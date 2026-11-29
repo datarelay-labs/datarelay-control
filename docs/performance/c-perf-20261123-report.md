@@ -181,3 +181,55 @@ lawfully qualify the isolated actual StreamRunner + PostgreSQL + HTTP
 baseline/candidate with the existing checkpoint/503 scenarios, measure
 operator-like workloads and only then decide whether a packaged opt-in
 native kernel merits integration. No blanket Rust rewrite.
+
+### C-PERF-3R follow-up — actual transport and PostgreSQL qualification
+
+On source `d82873f80631032b6930ba23e820d3550ddc8ba7`, the previously
+blocked dedicated PostgreSQL 16 test container was successfully created
+via the same DataRelay MCP endpoint on a fresh owner continue request.
+All tests used the isolated container, synthetic payloads and independent
+lock directory; no shared catalog, installed runtime or UX changes.
+
+Actual StreamRunner -> native WebhookSender -> HTTP receiver plus PostgreSQL
+A/B: Python/Rust/Rust/Python, two completed runs per variant, each with seven
+32-event batches and a delayed second route. All 12 scenarios passed; exact
+receiver counts, checkpoint and delivery logs matched the expected contract.
+The first combined Python invocation hit the MCP 30-second limit and was
+excluded from the A/B. One larger policy invocation also timed out; smaller
+selected policy tests were completed separately, not reported as full suites.
+
+| Routes | Python median EPS | Rust median EPS | EPS delta | Python CPU s | Rust CPU s |
+|---|---:|---:|---:|---:|---:|
+| 1 | 89.44 | 96.17 | +7.52% | 1.115 | 0.985 |
+| 2 | 85.64 | 98.62 | +15.15% | 1.070 | 0.850 |
+| 5 | 73.45 | 76.67 | +4.38% | 1.495 | 1.335 |
+
+The five-route Python trials varied from 67.80 to 79.09 EPS; Rust trials
+were 75.98 and 77.35 EPS. Short trial medians are directional, not
+statistically robust or a claim of customer throughput. None demonstrates
+the proposed 30% resource/latency improvement on the actual DB/HTTP path.
+Raw rows include RSS and tail latency in
+`evidence/cperf-rust-copy-http-db-20261129.json`.
+
+- Rust-enabled real HTTP/checkpoint tests 4/4 PASS (including 503).
+- Selected failover, retry, replay, quarantine and checkpoint recovery
+  tests 10/10 PASS; not a full suite.
+- Separate instrumented five-route E2E 1/1 PASS, with 1,000 actual calls
+  to the compiled native function recorded in cProfile.
+- New seed 46620261129, 18 selectors, two 1,200-case mapping/extraction
+  cohorts: 2,400/2,400 byte-identical results, zero errors.
+- Post-copy CPU profile (five medium/5-route batches): mapping 0.221 s,
+  JSONPath match evaluation 0.077 s, selected residual removal 0.044 s,
+  nested delivery sanitation 0.045 s, native-copy wrapper 0.029 s
+  inclusive out of 0.444 s cumulative exercise. These overlapping
+  profiler measurements guide the next bounded candidate, not additive
+  savings or throughput claims.
+
+Decision: copy kernel remains **NOT ADOPTED**, because a material
+representative full-pipeline gain is not established, despite correct
+results and promising synthetic CPU improvement. No native production
+dependency or production activation. Next: profile and trial a bounded
+mapping/residual-processing kernel without replacing JSONPath AST semantics;
+verify separately against optimized Python and only qualify combined
+candidates when justified. Packaging/advisory review and actual operator
+workload and authenticated Browser/FUE remain open.

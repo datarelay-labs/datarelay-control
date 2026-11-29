@@ -1,0 +1,356 @@
+{
+  "source_head": "d82873f80631032b6930ba23e820d3550ddc8ba7",
+  "scope": "isolated PostgreSQL 16 and actual loopback HTTP, synthetic data; no customer workload",
+  "runs": [
+    {
+      "mode": "python",
+      "run": "python-a",
+      "rows": [
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.07,
+          "cpu_user_s": 0.86,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            37,
+            3,
+            0
+          ],
+          "input_eps": 101.03,
+          "p50_ms": 148.431,
+          "p95_ms": 163.814,
+          "p99_ms": 163.814,
+          "receiver_events": 224,
+          "routes": 1,
+          "rss_kb": 186024,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        },
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.07,
+          "cpu_user_s": 0.81,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            16,
+            2,
+            0
+          ],
+          "input_eps": 93.78,
+          "p50_ms": 190.886,
+          "p95_ms": 201.139,
+          "p99_ms": 201.139,
+          "receiver_events": 448,
+          "routes": 2,
+          "rss_kb": 187176,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        },
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.14,
+          "cpu_user_s": 1.2,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            27,
+            3,
+            0
+          ],
+          "input_eps": 79.09,
+          "p50_ms": 234.871,
+          "p95_ms": 274.006,
+          "p99_ms": 274.006,
+          "receiver_events": 1120,
+          "routes": 5,
+          "rss_kb": 189992,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        }
+      ]
+    },
+    {
+      "mode": "rust",
+      "run": "rust-a",
+      "rows": [
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.06,
+          "cpu_user_s": 0.86,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            37,
+            3,
+            0
+          ],
+          "input_eps": 99.01,
+          "p50_ms": 151.464,
+          "p95_ms": 173.326,
+          "p99_ms": 173.326,
+          "receiver_events": 224,
+          "routes": 1,
+          "rss_kb": 186568,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        },
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.06,
+          "cpu_user_s": 0.75,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            16,
+            2,
+            0
+          ],
+          "input_eps": 101.55,
+          "p50_ms": 180.06,
+          "p95_ms": 187.2,
+          "p99_ms": 187.2,
+          "receiver_events": 448,
+          "routes": 2,
+          "rss_kb": 187848,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        },
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.14,
+          "cpu_user_s": 1.18,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            27,
+            3,
+            0
+          ],
+          "input_eps": 77.35,
+          "p50_ms": 237.36,
+          "p95_ms": 260.469,
+          "p99_ms": 260.469,
+          "receiver_events": 1120,
+          "routes": 5,
+          "rss_kb": 190792,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        }
+      ]
+    },
+    {
+      "mode": "rust",
+      "run": "rust-b",
+      "rows": [
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.1,
+          "cpu_user_s": 0.95,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            37,
+            3,
+            0
+          ],
+          "input_eps": 93.32,
+          "p50_ms": 163.698,
+          "p95_ms": 169.54,
+          "p99_ms": 169.54,
+          "receiver_events": 224,
+          "routes": 1,
+          "rss_kb": 186188,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        },
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.06,
+          "cpu_user_s": 0.83,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            16,
+            2,
+            0
+          ],
+          "input_eps": 95.68,
+          "p50_ms": 189.829,
+          "p95_ms": 195.663,
+          "p99_ms": 195.663,
+          "receiver_events": 448,
+          "routes": 2,
+          "rss_kb": 187468,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        },
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.14,
+          "cpu_user_s": 1.21,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            27,
+            3,
+            0
+          ],
+          "input_eps": 75.98,
+          "p50_ms": 225.939,
+          "p95_ms": 244.452,
+          "p99_ms": 244.452,
+          "receiver_events": 1120,
+          "routes": 5,
+          "rss_kb": 190412,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        }
+      ]
+    },
+    {
+      "mode": "python",
+      "run": "python-b",
+      "rows": [
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.1,
+          "cpu_user_s": 1.2,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            37,
+            3,
+            0
+          ],
+          "input_eps": 77.85,
+          "p50_ms": 198.002,
+          "p95_ms": 216.299,
+          "p99_ms": 216.299,
+          "receiver_events": 224,
+          "routes": 1,
+          "rss_kb": 186120,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        },
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.09,
+          "cpu_user_s": 1.17,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            16,
+            2,
+            0
+          ],
+          "input_eps": 77.5,
+          "p50_ms": 212.461,
+          "p95_ms": 278.877,
+          "p99_ms": 278.877,
+          "receiver_events": 448,
+          "routes": 2,
+          "rss_kb": 187272,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        },
+        {
+          "checkpoint": "batch06-event31",
+          "cpu_sys_s": 0.12,
+          "cpu_user_s": 1.53,
+          "event_payload_chars": 4096,
+          "events_per_run": 32,
+          "failures": 0,
+          "gc_collections": [
+            27,
+            3,
+            0
+          ],
+          "input_eps": 67.8,
+          "p50_ms": 278.354,
+          "p95_ms": 291.365,
+          "p99_ms": 291.365,
+          "receiver_events": 1120,
+          "routes": 5,
+          "rss_kb": 190088,
+          "runs": 7,
+          "scope": "isolated-db-http-e2e"
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "routes": 1,
+      "python_eps": 89.44,
+      "rust_eps": 96.16499999999999,
+      "eps_delta_pct": 7.52,
+      "python_cpu_s": 1.115,
+      "rust_cpu_s": 0.985,
+      "python_p95_ms": 190.0565,
+      "rust_p95_ms": 171.433
+    },
+    {
+      "routes": 2,
+      "python_eps": 85.64,
+      "rust_eps": 98.61500000000001,
+      "eps_delta_pct": 15.15,
+      "python_cpu_s": 1.07,
+      "rust_cpu_s": 0.85,
+      "python_p95_ms": 240.008,
+      "rust_p95_ms": 191.4315
+    },
+    {
+      "routes": 5,
+      "python_eps": 73.445,
+      "rust_eps": 76.66499999999999,
+      "eps_delta_pct": 4.38,
+      "python_cpu_s": 1.4949999999999999,
+      "rust_cpu_s": 1.335,
+      "python_p95_ms": 282.6855,
+      "rust_p95_ms": 252.4605
+    }
+  ],
+  "native_call_proof": {
+    "profiled_5_route_e2e_calls": 1000
+  },
+  "tests": {
+    "performance_scenarios": 12,
+    "native_checkpoint_and_503": 4,
+    "selected_native_policy_and_recovery": 10,
+    "mapping_extraction_byte_identical": 2400
+  },
+  "mapping_seed": 46620261129,
+  "mapping": [
+    {
+      "cohort": "plain",
+      "cases": 1200,
+      "sha256": "175ff74195ce765e02f8192dc2afff2c79cb00439d4566a6ab732e666e0d7db5",
+      "equal": true
+    },
+    {
+      "cohort": "empty",
+      "cases": 1200,
+      "sha256": "5e3cce0d87be78d4514f4858d0a63fffc8140cd9f3b4c74ea4f17cc9f6b83bfa",
+      "equal": true
+    }
+  ],
+  "limitations": [
+    "two repeats per mode, variable host load, seven batches per scenario, not actual operator workload",
+    "first combined baseline and larger policy run hit MCP 30-second timeout; excluded from completed evidence",
+    "no wheel packaging, advisory audit or authenticated Browser/FUE qualification"
+  ],
+  "disposition": "NOT_ADOPTED: net real DB/HTTP gain modest and not established as reliable"
+}
