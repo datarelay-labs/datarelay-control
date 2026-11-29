@@ -233,3 +233,55 @@ mapping/residual-processing kernel without replacing JSONPath AST semantics;
 verify separately against optimized Python and only qualify combined
 candidates when justified. Packaging/advisory review and actual operator
 workload and authenticated Browser/FUE remain open.
+
+### C-PERF-3R — second native candidate: residual projection (2026-11-30)
+
+Existing PR #468, baseline `c5bbe67f44e6a3c55ccac93949521632b20a3089`.
+A separate Rust/PyO3 residual projection kernel uses a concrete-path trie
+to preserve unselected fields, original array indices, key order and
+untouched empty containers. JSONPath parsing, AST matching, first-match
+selection and normalization remain Python. The experimental adapter
+supports Python, copy-only, residual-only and combined modes; unsupported
+inputs fall back to the previous Python implementation. No product runtime
+activation or changes to public, persistence, authorization or policy contracts.
+
+Two runs per mode, forward/reverse order, nine synthetic CPU workloads.
+All eight runs had matching receipt hashes/counts in every workload.
+Combined versus optimized Python median EPS:
+
+| Payload | 1 Route | 2 Routes | 5 Routes |
+|---|---:|---:|---:|
+| Small | +32.3% | +31.9% | +35.4% |
+| Medium | +44.4% | +36.2% | +35.7% |
+| Large | +11.4% | +4.8% | +2.2% |
+
+Actual StreamRunner/WebhookSender/HTTP/PostgreSQL comparison, using a fresh
+isolated test container: 1/2 Route single repeat per mode, 5 Route two
+repeats per mode. Eight completed scenarios passed with expected receipts,
+checkpoint and delivery log counts. 1 Route EPS 85.93 -> 85.11; 2 Route
+88.62 -> 86.31; 5 Route median 62.93 -> 65.15. Five-route baseline
+67.53/58.33 EPS and combined 66.42/63.88 EPS show run variability; these
+are small, synthetic local transport measurements, not operator evidence.
+The actual transport fixture uses simple mapping. Separate profiled
+five-route checkpoint E2E passed and recorded 996 copy and four residual
+native calls; the latter count makes this an insufficient representative
+residual-heavy workload. Two larger invocations exceeded the MCP 30s
+limit and are excluded from completed evidence.
+
+- Release build, format, Clippy PASS.
+- Native unit tests 9/9 PASS, including 3,000 randomized residual projections
+  against Python and independent array-index, overlapping path, literal
+  key, empty container and unsupported-shape assertions.
+- New seed 46620261130, 18 JSONPath selectors, two 1,200-case cohorts:
+  residual-only and combined each 2,400/2,400 byte-identical, zero errors.
+- Combined affected tests 67/67 PASS, including existing JSONPath identity,
+  mapping, extraction and actual HTTP loopback fanout.
+- Evidence: `evidence/cperf-rust-residual-20261130.json`.
+
+Decision: both kernels remain experimental, NOT ADOPTED. Do not add a
+production dependency based on CPU-only gain. Next: representative
+mapping-heavy per-route HTTP/DB workload with verified distinct mapping
+execution and receiver digests, profile DB/network versus CPU, then decide
+whether a third native kernel or Python/I/O optimization is justified.
+Full policy regression, packaging/advisory review, operator-scale validation
+and same-candidate authenticated BFS/FUE remain unqualified.

@@ -31,7 +31,9 @@ def python_copy(value):
     return value
 
 
-def enable_experiment():
+def enable_experiment(mode="rust"):
+    if mode not in ("rust", "residual", "combined"):
+        raise ValueError(f"Unsupported experimental mode: {mode}")
     native = load_native()
     original = copy_utils.copy_json_value
 
@@ -40,23 +42,46 @@ def enable_experiment():
         return python_copy(value) if result is None else result
 
     # Only in this explicit experiment process, replace already-imported aliases.
-    for name, module in list(sys.modules.items()):
-        if name.startswith("app.") and getattr(module, "copy_json_value", None) is original:
-            module.copy_json_value = candidate
+    if mode in ("rust", "combined"):
+        for name, module in list(sys.modules.items()):
+            if name.startswith("app.") and getattr(module, "copy_json_value", None) is original:
+                module.copy_json_value = candidate
+
+    if mode in ("residual", "combined"):
+        from app.mappers import pass_through as pt
+        original_residual = pt.build_residual_after_mapping
+
+        def native_residual(event, source_json_paths, *, selected_match_paths=None):
+            # Retain Python JSONPath AST matching and normalization. Materialize
+            # the iterable once, including when native processing declines it.
+            paths = tuple(source_json_paths)
+            if type(event) is not dict:
+                return original_residual(event, paths, selected_match_paths=selected_match_paths)
+            selected = (
+                {pt._concrete_tokens(path, source_event=event) for path in selected_match_paths}
+                if selected_match_paths is not None
+                else pt._selected_concrete_paths(event, paths)
+            )
+            result = native.try_residual(event, tuple(selected))
+            if result is None:
+                return original_residual(event, paths, selected_match_paths=selected_match_paths)
+            return result
+
+        pt.build_residual_after_mapping = native_residual
     return candidate
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["python", "rust"], required=True)
+    parser.add_argument("--mode", choices=["python", "rust", "residual", "combined"], required=True)
     parser.add_argument("--iterations", type=int, default=11)
     parser.add_argument("--events", type=int, default=40)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not (1 <= args.iterations <= 100 and 1 <= args.events <= 500):
         parser.error("Unbounded workload")
-    if args.mode == "rust":
-        enable_experiment()
+    if args.mode != "python":
+        enable_experiment(args.mode)
     rows = [measure(size, args.events, routes, args.iterations, True)
             for size in ("small", "medium", "large") for routes in (1, 2, 5)]
     args.output.write_text(json.dumps({"mode": args.mode, "rows": rows}, indent=2) + "\n")
