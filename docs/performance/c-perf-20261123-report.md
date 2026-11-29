@@ -117,3 +117,67 @@ To repeat from two isolated worktrees, use the candidate harness for both execut
 ## C-PERF-6 — Rollback and handoff
 
 Rollback is a normal revert of the two Python optimization commits (`11c8d6b6` and `e60d5390`) or using the previous immutable main-v2 artifact; no database schema, persisted contract, new service, Rust wheel or runtime flag is introduced. Disable by reverting commit, retest extraction and pass-through mapping. Do not deploy to production/merge until active UX user gates and exact-head CI/review are completed.
+
+## C-PERF-3R — Rust copy-kernel experiment (2026-11-29)
+
+Owner explicitly requested direct ChatGPT implementation. Existing PR #468
+source baseline: `736175313668ecf6ecb8a9999bcbd4bc54e9201f`. Existing UX
+and E2E worktrees, installed runtime and shared database were not changed.
+The historical no-toolchain finding is superseded: Rust 1.100.0 and cached
+PyO3 0.30.1 built successfully offline with a pinned Cargo.lock.
+
+Fresh optimized-Python cProfile: five medium/5-route batches, 0.553 s
+cumulative exercise time, 0.204 s cumulative recursive copy time
+(124,500/9,000 calls; inclusive, not a causal speedup prediction).
+The isolated `scripts/perf/rust_copy_poc/` trial uses Python objects directly
+through safe PyO3 APIs, not JSON encoding/decoding or integer conversion.
+It copies exact dict/list containers, retains immutable scalars and falls
+back to Python for unsupported types or depth >=64. The existing pipeline,
+API and security boundaries are unchanged. The candidate is enabled only
+inside an explicitly launched experiment process; it is not installed.
+
+Two runs per variant in Python/Rust/Rust/Python order, 11 batches of 40
+events per workload, all nine payload-size/route-count cases. Median
+input EPS across the two runs, including native-call overhead:
+
+| Payload | Routes | Optimized Python EPS | Experimental Rust EPS | Delta |
+|---|---:|---:|---:|---:|
+| small | 1 | 3247.4 | 3726.6 | +14.8% |
+| small | 2 | 1397.4 | 1689.4 | +20.9% |
+| small | 5 | 1252.7 | 1568.2 | +25.2% |
+| medium | 1 | 2642.2 | 3408.4 | +29.0% |
+| medium | 2 | 1195.0 | 1498.3 | +25.4% |
+| medium | 5 | 983.0 | 1185.0 | +20.6% |
+| large | 1 | 1455.8 | 1464.9 | +0.6% |
+| large | 2 | 669.5 | 789.2 | +17.9% |
+| large | 5 | 388.2 | 393.8 | +1.5% |
+
+All nine receiver digests/counts matched across all four runs. CPU and
+latency/RSS/GC metrics, source hashes and raw rows are recorded in
+`evidence/cperf-rust-copy-20261129.json`. These short synthetic CPU samples
+are directional, not real transport/DB throughput or operator evidence.
+
+- Cargo release build, format check and Clippy -D warnings: PASS.
+- Native unittest 4/4, including 2,400 randomized nested-value comparisons,
+  scalar precision/identity, non-aliasing, Unicode/surrogates, unsupported
+  shapes/depth and cycle error fallback: PASS.
+- Experimental native-enabled affected Pytest 24/24 PASS, including
+  extraction, residual mapping, match reuse and 1/2/5-route actual HTTP
+  loopback receiver scenarios. First collection failed for missing
+  Foundation wheel; resolved with the repository-pinned wheel on PYTHONPATH.
+- Cargo metadata: 13 dependency packages with declared permissive
+  licenses (MIT/Apache-2.0, Unicode-3.0, LLVM exception as applicable);
+  full advisory/security and wheel packaging qualification not performed.
+- Dedicated PostgreSQL test container creation was blocked by the platform
+  safety check; no alternative path or shared database used. Actual
+  StreamRunner/DB/HTTP A/B, operator workload, broader policy/replay/
+  quarantine/checkpoint verification, and authenticated BFS/FUE remain open.
+
+Disposition: **PoC implemented; NOT ADOPTED**. No native production
+dependency, fallback flag, deployment, or release change. Screening gains
+are promising for small/medium inputs but large single/five-route gains are
+minimal, and representative end-to-end benefit remains unproven. Next:
+lawfully qualify the isolated actual StreamRunner + PostgreSQL + HTTP
+baseline/candidate with the existing checkpoint/503 scenarios, measure
+operator-like workloads and only then decide whether a packaged opt-in
+native kernel merits integration. No blanket Rust rewrite.
