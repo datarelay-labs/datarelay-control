@@ -285,3 +285,50 @@ execution and receiver digests, profile DB/network versus CPU, then decide
 whether a third native kernel or Python/I/O optimization is justified.
 Full policy regression, packaging/advisory review, operator-scale validation
 and same-candidate authenticated BFS/FUE remain unqualified.
+
+### C-PERF-3R — mapping-heavy persisted-route transport qualification
+
+Baseline `83c6a467ba425c41301b38c6eb3a74d9c5134296`.
+Added `tests/test_cperf_mapping_heavy_io.py`: distinct persisted mappings and
+enrichment per route, 19 JSONPath selectors per mapping, overlapping nested
+objects, wildcard/negative-index matching, literal dotted keys, missing values,
+large exact integers, Unicode, untouched empty containers, classification and
+independent full-receipt assertions. Each run processes five 16-event batches
+through the actual StreamRunner, native WebhookSender, real loopback HTTP and
+isolated PostgreSQL 16. The source and rate limiters remain synthetic fixtures.
+
+The initial Python test failed because its independent expected output omitted
+the existing default INTERNAL classification field. Only the test expectation
+was corrected; the product pipeline was not changed.
+
+| Routes | Python EPS | Rust combined EPS | Delta |
+|---|---:|---:|---:|
+| 1 | 29.52 | 28.89 | -2.14% |
+| 2 | 25.59 | 32.24 | +25.99% |
+| 5 | 19.41 | 17.85 | -8.01% |
+
+Eight completed unprofiled scenarios (one repeat per mode for 1/2 routes,
+two for five routes), plus two separate profiled five-route scenarios, all
+passed with byte-equivalent canonical receiver digests, independently checked
+full event values, exact receipt counts and checkpoint/delivery logs. Five-route
+Python EPS 17.91/20.90 vs Rust 18.97/16.74; variability precludes a robust
+improvement claim. Warm-batch median for five routes 447.68 vs 452.94 ms,
+and median process CPU 2.856 vs 3.169 s. These are bounded synthetic results,
+not operator or production throughput. Profiled runs are excluded from A/B.
+
+Profiled combined run: 16,980 copy and 480 residual native calls, with
+all five distinct routes exercised. Python profile: mapping 2.773 s
+inclusive, JSONPath compilation 1.483 s (32 cache misses), recursive copy
+1.197 s, DB write 1.647 s. Combined profile: mapping 1.718 s, JSONPath
+compilation 1.018 s, DB write 1.757 s, WebhookSender 0.683 s. Timings
+overlap, profiling overhead and host variance matter; no additive savings
+or direct CPU attribution from cumulative wall-clock measurements.
+
+Evidence: `evidence/cperf-rust-mapping-heavy-20261130.json`.
+Disposition: both Rust kernels remain NOT ADOPTED. Further native
+implementation is conditional on measured benefit. Investigate the
+observed cold JSONPath compilation cost (parser construction on cache miss)
+and DB write/network overhead rather than assume a third native kernel
+solves the bottleneck. No production, shared database, installed runtime
+or public API change. Full policy regression, packaging/advisory review,
+operator-scale and authenticated BFS/FUE are separate unqualified gates.
