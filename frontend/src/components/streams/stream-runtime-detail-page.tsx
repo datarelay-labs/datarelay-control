@@ -2021,7 +2021,7 @@ export function StreamRuntimeDetailPage() {
                 {bfError}
               </p>
             ) : null}
-            {bfResult?.delivery_summary_json ? (
+            {bfResult ? (
               <div
                 className="mt-3 rounded-lg border border-slate-200/80 bg-slate-50 p-3 text-[12px] dark:border-gdc-border dark:bg-gdc-section"
                 data-testid="stream-backfill-result"
@@ -2039,26 +2039,30 @@ export function StreamRuntimeDetailPage() {
                     </>
                   ) : null}
                 </p>
-                <ul className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-slate-800 dark:text-slate-100 dark:border-gdc-divider">
-                  <li className="flex justify-between gap-2">
-                    <span className="text-slate-600 dark:text-gdc-muted">Delivery outcome</span>
-                    <span className="font-mono font-semibold">{String((bfResult.delivery_summary_json as Record<string, unknown>).status ?? '—')}</span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Sent</span>
-                    <span>{String((bfResult.delivery_summary_json as Record<string, unknown>).sent ?? '—')}</span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Failed</span>
-                    <span className="text-red-700 dark:text-red-300">
-                      {String((bfResult.delivery_summary_json as Record<string, unknown>).failed ?? '—')}
-                    </span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Skipped</span>
-                    <span>{String((bfResult.delivery_summary_json as Record<string, unknown>).skipped ?? '—')}</span>
-                  </li>
-                </ul>
+                {bfResult.delivery_summary_json ? (
+                  <ul className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-slate-800 dark:text-slate-100 dark:border-gdc-divider">
+                    <li className="flex justify-between gap-2">
+                      <span className="text-slate-600 dark:text-gdc-muted">Delivery outcome</span>
+                      <span className="font-mono font-semibold">{String(bfResult.delivery_summary_json.status ?? '—')}</span>
+                    </li>
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">Sent</span>
+                      <span>{String(bfResult.delivery_summary_json.sent ?? '—')}</span>
+                    </li>
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">Failed</span>
+                      <span className="text-red-700 dark:text-red-300">
+                        {String(bfResult.delivery_summary_json.failed ?? '—')}
+                      </span>
+                    </li>
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">Skipped</span>
+                      <span>{String(bfResult.delivery_summary_json.skipped ?? '—')}</span>
+                    </li>
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-[11px] text-slate-600 dark:text-gdc-muted">Delivery summary unavailable.</p>
+                )}
                 {bfResult.error_summary ? (
                   <p className="mt-2 text-[11px] text-red-700 dark:text-red-300">Error: {bfResult.error_summary}</p>
                 ) : null}
