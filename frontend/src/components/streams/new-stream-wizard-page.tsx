@@ -334,6 +334,7 @@ export function NewStreamWizardPage() {
   const updateApiTest = useCallback(
     (next: WizardState['apiTest']) => {
       setState((s) => {
+        if (s.connector.sourceType === 'DATABASE_QUERY') return { ...s, apiTest: next }
         const hadConfirmedSelection =
           s.stream.recordPathConfirmedForApiTestAt != null &&
           s.stream.checkpointConfirmedForApiTestAt != null

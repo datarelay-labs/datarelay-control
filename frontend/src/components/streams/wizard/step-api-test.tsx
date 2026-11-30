@@ -17,6 +17,7 @@ import {
   type WizardState,
 } from './wizard-state'
 import { detectEventRootCandidates, flattenSampleFields, wizardExtractEvents } from './wizard-json-extract'
+import { applyDatabaseSample, databaseSampleRows } from './wizard-database-sample'
 import { buildApiTestSuccessPatch } from '../../../utils/wizardUnionSchema'
 import { resolveHttpApiTestResult } from './wizard-step-gates'
 import type { OperationalSampleId } from './wizard-operational-samples'
@@ -73,14 +74,6 @@ function mapApiSteps(
     status_code: s.status_code ?? null,
     message: s.message ?? '',
   }))
-}
-
-function databaseSampleRows(value: unknown): Array<Record<string, unknown>> {
-  if (!Array.isArray(value)) return []
-  return value.filter(
-    (row): row is Record<string, unknown> =>
-      row != null && typeof row === 'object' && !Array.isArray(row),
-  )
 }
 
 function databaseSampleFieldTypes(rows: Array<Record<string, unknown>>): Array<{ name: string; type: string }> {
@@ -333,11 +326,11 @@ export function StepApiTest({
     (gen: number, next: WizardApiTestState) => {
       if (gen !== requestGenRef.current) return
       onChange({
-        ...next,
+        ...(state.connector.sourceType === 'DATABASE_QUERY' ? applyDatabaseSample(next) : next),
         configFingerprint: apiTestConfigFingerprint,
       })
     },
-    [apiTestConfigFingerprint, onChange],
+    [apiTestConfigFingerprint, onChange, state.connector.sourceType],
   )
 
   const sourcePres = useMemo(
@@ -1308,7 +1301,7 @@ export function StepApiTest({
               <span><strong>Elapsed:</strong> {elapsedMs == null ? '—' : `${elapsedMs} ms`}</span>
             </div>
             <p className="mt-2 text-slate-600 dark:text-gdc-mutedStrong">
-              Preview reads bounded rows only and does not advance the production checkpoint. Incremental sync must be confirmed against the latest sample in Record Selection before apply.
+              Preview reads bounded rows only and does not advance the production checkpoint. Review the configured SQL checkpoint against the latest sample in Record Selection before apply.
             </p>
             {dbFieldTypes.length > 0 ? (
               <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Database sample field types">

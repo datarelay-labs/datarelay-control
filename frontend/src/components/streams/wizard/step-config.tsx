@@ -229,7 +229,7 @@ export function StepConfig({ state, section = 'request', onChange }: StepConfigP
                   onChange={(e) =>
                     onChange({
                       dbCheckpointColumn: e.target.value,
-                      dbCheckpointMode: e.target.value.trim() ? 'SINGLE_COLUMN' : 'NONE',
+                      dbCheckpointMode: e.target.value.trim() ? (c.dbCheckpointMode === 'COMPOSITE_ORDER' ? 'COMPOSITE_ORDER' : 'SINGLE_COLUMN') : 'NONE',
                     })
                   }
                   placeholder="id (optional)"
@@ -237,6 +237,15 @@ export function StepConfig({ state, section = 'request', onChange }: StepConfigP
                   data-testid="wizard-database-checkpoint-column"
                 />
               </Field>
+              {c.dbCheckpointColumn.trim() && <Field label="Checkpoint mode">
+                <select value={c.dbCheckpointMode} onChange={(e) => onChange({ dbCheckpointMode: e.target.value })} className={inputCls}>
+                  <option value="SINGLE_COLUMN">Single column</option>
+                  <option value="COMPOSITE_ORDER">Composite order</option>
+                </select>
+              </Field>}
+              {c.dbCheckpointMode === 'COMPOSITE_ORDER' && <Field label="Checkpoint order column">
+                <input value={c.dbCheckpointOrderColumn ?? ''} onChange={(e) => onChange({ dbCheckpointOrderColumn: e.target.value })} className={inputCls} />
+              </Field>}
               <p className="text-[11px] text-slate-500 dark:text-gdc-muted">
                 SELECT-only queries. Builder filter values are stored as bound query parameters; editing Custom SQL clears generated filter binds. Leave checkpoint empty for full polling, or set a monotonic column for incremental fetch.
               </p>

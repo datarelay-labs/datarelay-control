@@ -1,3 +1,4 @@
+import { databaseCheckpointIssue } from './wizard-database-sample'
 import { incrementalRequestTestWarning } from './wizard-incremental-request'
 import { countDuplicateEnrichmentKeys } from './wizard-review-preview'
 import {
@@ -422,14 +423,16 @@ export function computeDeployReadiness(
 
   const previewErr = state.apiTest.analysis?.previewError
   const httpRecordSelection = wizardSourceRequiresHttpRecordSelection(state)
-  const eventPathOk = !httpRecordSelection || (wizardRecordPathConfirmed(state) && !previewErr)
-  const syncPositionOk = !httpRecordSelection || wizardCheckpointConfirmed(state)
+  const isDatabase = state.connector.sourceType === 'DATABASE_QUERY'
+  const dbIssue = isDatabase ? databaseCheckpointIssue(state) : null
+  const eventPathOk = isDatabase ? wizardApiTestReady(state) && !previewErr : !httpRecordSelection || (wizardRecordPathConfirmed(state) && !previewErr)
+  const syncPositionOk = isDatabase ? dbIssue == null : !httpRecordSelection || wizardCheckpointConfirmed(state)
 
   const mappedCount = state.mapping.filter((m) => m.outputField.trim() && m.sourceJsonPath.trim()).length
   const mappingReady =
     wizardMappingContentReady(state) ||
     state.transformRules.some((r) => r.outputField.trim()) ||
-    (!httpRecordSelection && state.unmappedFieldsPolicy === 'pass_through')
+    (!httpRecordSelection && !isDatabase && state.unmappedFieldsPolicy === 'pass_through')
   const enrichmentDupes = countDuplicateEnrichmentKeys(state.enrichment)
   const enrichmentValid =
     state.enrichment.length === 0 || state.enrichment.every((e) => e.fieldName.trim().length > 0)
@@ -565,16 +568,16 @@ export function computeDeployReadiness(
       label: 'Records',
       tone: recordsTone,
       summary: recordsOk
-        ? 'Record path and sync position confirmed'
+        ? isDatabase ? 'SQL rows and runtime checkpoint configuration confirmed' : 'Record path and sync position confirmed'
         : recordsWarn
           ? 'Record selection needs review'
-          : 'Confirm record path and sync position',
+          : isDatabase ? 'Review SQL rows and checkpoint configuration' : 'Confirm record path and sync position',
       detail:
-        incrementalTestWarn.level === 'warning'
+        dbIssue ?? (incrementalTestWarn.level === 'warning'
           ? incrementalTestWarn.message
           : previewErr && previewErr.length > 0
             ? previewErr
-            : undefined,
+            : undefined),
       stepKey: 'preview',
     },
     {

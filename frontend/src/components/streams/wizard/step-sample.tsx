@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { handleTablistKeyDown } from '../../../lib/tablist-keyboard'
 import { cn } from '../../../lib/utils'
 import { RecordSelectionWorkspace, scrollRecordSelectionWorkspaceToTop } from './record-selection-workspace'
+import { DatabaseRecordSelection } from './database-record-selection'
 import { StepApiTest } from './step-api-test'
 import type { WizardConfigState, WizardState } from './wizard-state'
 import type { OperationalSampleId } from './wizard-operational-samples'
@@ -69,8 +70,7 @@ export function StepSample({
           Sample &amp; Record Selection
         </h3>
         <p className="max-w-3xl text-sm leading-relaxed text-slate-600 dark:text-gdc-muted">
-          Fetch a sample first, then confirm the record path, event root, and sync position before choosing
-          destinations.
+          {state.connector.sourceType === 'DATABASE_QUERY' ? 'Fetch SQL rows and review the configured runtime checkpoint before choosing destinations.' : 'Fetch a sample first, then confirm the record path, event root, and sync position before choosing destinations.'}
         </p>
       </header>
 
@@ -119,7 +119,7 @@ export function StepSample({
             onAdvanceToRecordSelection={advanceToRecordSelection}
           />
         ) : null}
-        {activeTab === 'record_selection' ? (
+        {activeTab === 'record_selection' ? (state.connector.sourceType === 'DATABASE_QUERY' ? <DatabaseRecordSelection state={state} /> :
           <RecordSelectionWorkspace
             state={state}
             onSetEventArrayPath={onSetEventArrayPath}

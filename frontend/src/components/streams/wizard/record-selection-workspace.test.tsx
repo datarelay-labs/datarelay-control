@@ -78,6 +78,13 @@ describe('RecordSelectionWorkspace', () => {
     expect(onSetEventRootPath).toHaveBeenCalledWith('')
   })
 
+  it('offers the entire record as the explicit optional-root choice in Basic mode', async () => {
+    const user = userEvent.setup()
+    const { onSetEventRootPath } = renderWorkspace()
+    await user.click(screen.getByRole('button', { name: 'Use entire record' }))
+    expect(onSetEventRootPath).toHaveBeenCalledWith('')
+  })
+
   it('does not show Reset Event root while no Event root is chosen (F-008)', () => {
     renderWorkspace()
     expect(screen.queryByTestId('record-selection-reset-event-root')).toBeNull()

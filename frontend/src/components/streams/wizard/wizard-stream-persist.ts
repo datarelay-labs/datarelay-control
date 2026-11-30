@@ -499,12 +499,16 @@ export async function persistWizardStreamEdits(
       const mergedConfig = mergeStreamConfigJson(
         existingConfig,
         sourcePayload,
-        applyExplicitCheckpointClear(
+        state.connector.sourceType === 'DATABASE_QUERY' ? {} : applyExplicitCheckpointClear(
           buildAdvancedStreamConfigJsonPatch(state.stream),
           confirmed?.stream,
           state.stream,
         ),
       )
+      if (state.connector.sourceType === 'DATABASE_QUERY') {
+        if (state.stream.dbCheckpointMode === 'NONE') delete mergedConfig.checkpoint_column
+        if (state.stream.dbCheckpointMode !== 'COMPOSITE_ORDER') delete mergedConfig.checkpoint_order_column
+      }
       const eventPaths = applyExplicitEventPathClear(mergedConfig, confirmed?.stream, state.stream)
       const config_json = mergeSchemaDriftPolicyIntoConfigJson(eventPaths.config, state.dataProtection)
       if (
