@@ -217,61 +217,62 @@ async def get_stream_delete_impact(
 
 @router.delete("/{stream_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_stream(stream_id: int, request: Request, db: Session = Depends(get_db)) -> None:
-    row = streams_repository.get_stream_by_id(db, stream_id)
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error_code": "STREAM_NOT_FOUND", "message": f"stream not found: {stream_id}"},
-        )
-    if not bool(row.enabled) and str(row.status) in {"RUNNING", "STOPPING"}:
-        control_service.reconcile_stale_stream_runtime(db, stream_id)
-        db.expire_all()
+    with journal.audit_delete_failure(db, entity_type="STREAM", entity_id=stream_id, request=request):
         row = streams_repository.get_stream_by_id(db, stream_id)
-    lock_held = StreamRunner.is_lock_held(stream_id)
-    worker_alive = scheduler_runtime_state.is_stream_worker_alive(stream_id)
-    worker_owned = StreamRunner.is_worker_ownership_held(stream_id)
-    if row is not None and (
-        str(row.status) in {"RUNNING", "STOPPING"} or lock_held or worker_alive or worker_owned
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "STREAM_DELETE_BLOCKED_RUNNING",
-                "message": "Stop the stream and wait for runtime ownership to be released before deleting it.",
-            },
-        )
-    stream_name = str(row.name)
-    # Counted server-side at delete time (not trusted from the client) so the audit trail records
-    # exactly what this delete destroyed.
-    impact = stream_delete_impact(db, stream_id)
-    try:
-        journal.record_audit_event(
-            db,
-            action="STREAM_DELETED",
-            entity_type="STREAM",
-            entity_id=stream_id,
-            entity_name=stream_name,
-            details={
-                "quarantined_events_deleted": impact["quarantined_events"],
-                "pending_replay_jobs_deleted": impact["pending_replay_jobs"],
-                "resolved_quarantine_events_deleted": impact["resolved_quarantine_events"],
-                "completed_replay_jobs_deleted": impact["completed_replay_jobs"],
-                "backfill_jobs_deleted": impact["backfill_jobs"],
-                "protection_rules_deleted": impact["protection_rules"],
-                "routes_deleted": impact["routes"],
-                "delivery_logs_deleted": impact["delivery_logs"],
-            },
-            request=request,
-        )
-        delete_stream_and_dependencies(db, stream_id)
-        StreamRunner.discard_lock(stream_id)
-    except ValueError as exc:
-        if str(exc) == "STREAM_NOT_FOUND":
+        if row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"error_code": "STREAM_NOT_FOUND", "message": f"stream not found: {stream_id}"},
-            ) from exc
-        raise
+            )
+        if not bool(row.enabled) and str(row.status) in {"RUNNING", "STOPPING"}:
+            control_service.reconcile_stale_stream_runtime(db, stream_id)
+            db.expire_all()
+            row = streams_repository.get_stream_by_id(db, stream_id)
+        lock_held = StreamRunner.is_lock_held(stream_id)
+        worker_alive = scheduler_runtime_state.is_stream_worker_alive(stream_id)
+        worker_owned = StreamRunner.is_worker_ownership_held(stream_id)
+        if row is not None and (
+            str(row.status) in {"RUNNING", "STOPPING"} or lock_held or worker_alive or worker_owned
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "STREAM_DELETE_BLOCKED_RUNNING",
+                    "message": "Stop the stream and wait for runtime ownership to be released before deleting it.",
+                },
+            )
+        stream_name = str(row.name)
+        # Counted server-side at delete time (not trusted from the client) so the audit trail records
+        # exactly what this delete destroyed.
+        impact = stream_delete_impact(db, stream_id)
+        try:
+            journal.record_audit_event(
+                db,
+                action="STREAM_DELETED",
+                entity_type="STREAM",
+                entity_id=stream_id,
+                entity_name=stream_name,
+                details={
+                    "quarantined_events_deleted": impact["quarantined_events"],
+                    "pending_replay_jobs_deleted": impact["pending_replay_jobs"],
+                    "resolved_quarantine_events_deleted": impact["resolved_quarantine_events"],
+                    "completed_replay_jobs_deleted": impact["completed_replay_jobs"],
+                    "backfill_jobs_deleted": impact["backfill_jobs"],
+                    "protection_rules_deleted": impact["protection_rules"],
+                    "routes_deleted": impact["routes"],
+                    "delivery_logs_deleted": impact["delivery_logs"],
+                },
+                request=request,
+            )
+            delete_stream_and_dependencies(db, stream_id)
+            StreamRunner.discard_lock(stream_id)
+        except ValueError as exc:
+            if str(exc) == "STREAM_NOT_FOUND":
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={"error_code": "STREAM_NOT_FOUND", "message": f"stream not found: {stream_id}"},
+                ) from exc
+            raise
 
 
 @router.post("/{stream_id}/start", response_model=RuntimeStreamControlResponse)

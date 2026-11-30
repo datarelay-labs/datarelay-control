@@ -397,3 +397,56 @@ def test_connector_delete_blocked_message_is_actionable(client: TestClient, db_s
     # Reassigning a stream's connector is not possible from the browser: do not suggest it.
     assert "reassign" not in message.lower()
     assert detail["stream_count"] == 1
+
+
+def test_rejected_deletes_have_failure_audit_and_keep_configuration(client: TestClient, db_session: Session) -> None:
+    stream = _seed_stream(db_session, "e133-audit")
+    destination = _seed_destination(db_session, "e133-audit-destination", enabled=True)
+    route = Route(stream_id=stream.id, destination_id=destination.id, enabled=True,
+                  failure_policy="LOG_AND_CONTINUE", formatter_config_json={}, rate_limit_json={}, status="ENABLED")
+    db_session.add(route)
+    stream.enabled = True
+    stream.status = "RUNNING"
+    db_session.commit()
+    for resource, entity, entity_id, code in (
+        ("connectors", "CONNECTOR", stream.connector_id, "CONNECTOR_HAS_STREAMS"),
+        ("destinations", "DESTINATION", destination.id, "DESTINATION_DELETE_BLOCKED_ENABLED"),
+        ("streams", "STREAM", stream.id, "STREAM_DELETE_BLOCKED_RUNNING"),
+        ("routes", "ROUTE", route.id, "ROUTE_DELETE_WHILE_ENABLED"),
+    ):
+        response = client.delete(f"/api/v1/{resource}/{entity_id}")
+        assert response.status_code == 409, (resource, response.text)
+        audit = db_session.query(AuditLog).filter_by(action=f"{entity}_DELETE_FAILED", entity_id=entity_id).one()
+        assert audit.result == "failure"
+        assert audit.metadata_json == {"error_code": code, "http_status": 409}
+        assert audit.actor_username
+        assert db_session.query(AuditLog).filter_by(action=f"{entity}_DELETED", entity_id=entity_id).count() == 0
+    assert db_session.get(Stream, stream.id) is not None
+    assert db_session.get(Destination, destination.id) is not None
+    assert db_session.get(Route, route.id) is not None
+
+
+def test_delete_integrity_rollback_is_audited_in_separate_transaction(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = _seed_destination(db_session, "e133-db-rollback")
+    db_session.commit()
+    destination_id = int(destination.id)
+    commit = db_session.commit
+    attempts = 0
+
+    def fail_first_commit() -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise IntegrityError("DELETE", {}, Exception("fixture-only internal error"))
+        commit()
+
+    monkeypatch.setattr(db_session, "commit", fail_first_commit)
+    response = client.delete(f"/api/v1/destinations/{destination_id}")
+    assert response.status_code == 409
+    assert db_session.get(Destination, destination_id) is not None
+    audit = db_session.query(AuditLog).filter_by(action="DESTINATION_DELETE_FAILED", entity_id=destination_id).one()
+    assert audit.result == "failure"
+    assert audit.metadata_json == {"error_code": "DESTINATION_DELETE_BLOCKED_DEPENDENCY", "http_status": 409}
+    assert db_session.query(AuditLog).filter_by(action="DESTINATION_DELETED", entity_id=destination_id).count() == 0

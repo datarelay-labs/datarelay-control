@@ -382,108 +382,109 @@ async def get_destination_delete_impact(
 
 @router.delete("/{destination_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_destination(destination_id: int, request: Request, db: Session = Depends(get_db)) -> None:
-    row = db.query(Destination).filter(Destination.id == destination_id).first()
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error_code": "DESTINATION_NOT_FOUND", "message": f"destination not found: {destination_id}"},
-        )
-    if row.enabled:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "DESTINATION_DELETE_BLOCKED_ENABLED",
-                "message": "Disable the destination before deleting it.",
-            },
-        )
-    route_count = db.query(Route).filter(Route.destination_id == destination_id).count()
-    if route_count > 0:
-        distinct_streams = (
-            db.query(Route.stream_id).filter(Route.destination_id == destination_id).distinct().count()
-        )
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "DESTINATION_DELETE_BLOCKED_IN_USE",
-                "message": (
-                    f"Destination is still used by {distinct_streams} stream(s) "
-                    f"via {route_count} route(s). Remove or reassign routes first."
-                ),
-                "route_count": route_count,
-                "stream_count": distinct_streams,
-            },
-        )
-    failover_count = (
-        db.query(StreamFailoverRoute)
-        .filter(
-            or_(
-                StreamFailoverRoute.primary_destination_id == destination_id,
-                StreamFailoverRoute.secondary_destination_id == destination_id,
+    with journal.audit_delete_failure(db, entity_type="DESTINATION", entity_id=destination_id, request=request):
+        row = db.query(Destination).filter(Destination.id == destination_id).first()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error_code": "DESTINATION_NOT_FOUND", "message": f"destination not found: {destination_id}"},
             )
+        if row.enabled:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "DESTINATION_DELETE_BLOCKED_ENABLED",
+                    "message": "Disable the destination before deleting it.",
+                },
+            )
+        route_count = db.query(Route).filter(Route.destination_id == destination_id).count()
+        if route_count > 0:
+            distinct_streams = (
+                db.query(Route.stream_id).filter(Route.destination_id == destination_id).distinct().count()
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "DESTINATION_DELETE_BLOCKED_IN_USE",
+                    "message": (
+                        f"Destination is still used by {distinct_streams} stream(s) "
+                        f"via {route_count} route(s). Remove or reassign routes first."
+                    ),
+                    "route_count": route_count,
+                    "stream_count": distinct_streams,
+                },
+            )
+        failover_count = (
+            db.query(StreamFailoverRoute)
+            .filter(
+                or_(
+                    StreamFailoverRoute.primary_destination_id == destination_id,
+                    StreamFailoverRoute.secondary_destination_id == destination_id,
+                )
+            )
+            .count()
         )
-        .count()
-    )
-    if failover_count > 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "DESTINATION_DELETE_BLOCKED_FAILOVER",
-                "message": (
-                    f"Destination is still referenced by {failover_count} failover binding(s). "
-                    "Remove or reassign failover routes first."
-                ),
-                "failover_count": failover_count,
-            },
+        if failover_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "DESTINATION_DELETE_BLOCKED_FAILOVER",
+                    "message": (
+                        f"Destination is still referenced by {failover_count} failover binding(s). "
+                        "Remove or reassign failover routes first."
+                    ),
+                    "failover_count": failover_count,
+                },
+            )
+        dynamic_count = (
+            db.query(StreamDynamicRoute).filter(StreamDynamicRoute.destination_id == destination_id).count()
         )
-    dynamic_count = (
-        db.query(StreamDynamicRoute).filter(StreamDynamicRoute.destination_id == destination_id).count()
-    )
-    if dynamic_count > 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "DESTINATION_DELETE_BLOCKED_DYNAMIC_ROUTE",
-                "message": (
-                    f"Destination is still referenced by {dynamic_count} dynamic route(s). "
-                    "Remove or reassign dynamic routes first."
-                ),
-                "dynamic_route_count": dynamic_count,
-            },
-        )
-    dest_name = str(row.name)
-    # Counted server-side at delete time so the audit trail records exactly what was retained
-    # and removed (delivery logs are kept with destination_id NULL; replay jobs are removed).
-    impact = destination_delete_impact(db, int(destination_id))
-    try:
-        # delivery_logs.destination_id and stream_replay_events.destination_id are foreign keys
-        # without cascade: keep the logs (detached) and remove the undeliverable replay jobs so the
-        # destination row can be removed instead of failing with a database error (E-129).
-        detach_destination_history(db, int(destination_id))
-        purge_runtime_analytics(db, destination_id=int(destination_id))
-        db.delete(row)
-        journal.record_audit_event(
-            db,
-            action="DESTINATION_DELETED",
-            entity_type="DESTINATION",
-            entity_id=int(destination_id),
-            entity_name=dest_name,
-            details={
-                "delivery_logs_retained": impact["delivery_logs_retained"],
-                "pending_replay_jobs_deleted": impact["pending_replay_jobs"],
-                "completed_replay_jobs_deleted": impact["completed_replay_jobs"],
-            },
-            request=request,
-        )
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "DESTINATION_DELETE_BLOCKED_DEPENDENCY",
-                "message": (
-                    "Destination cannot be deleted because other configuration or history still "
-                    "references it. Remove its routes, failover and dynamic routes first, then retry."
-                ),
-            },
-        ) from exc
+        if dynamic_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "DESTINATION_DELETE_BLOCKED_DYNAMIC_ROUTE",
+                    "message": (
+                        f"Destination is still referenced by {dynamic_count} dynamic route(s). "
+                        "Remove or reassign dynamic routes first."
+                    ),
+                    "dynamic_route_count": dynamic_count,
+                },
+            )
+        dest_name = str(row.name)
+        # Counted server-side at delete time so the audit trail records exactly what was retained
+        # and removed (delivery logs are kept with destination_id NULL; replay jobs are removed).
+        impact = destination_delete_impact(db, int(destination_id))
+        try:
+            # delivery_logs.destination_id and stream_replay_events.destination_id are foreign keys
+            # without cascade: keep the logs (detached) and remove the undeliverable replay jobs so the
+            # destination row can be removed instead of failing with a database error (E-129).
+            detach_destination_history(db, int(destination_id))
+            purge_runtime_analytics(db, destination_id=int(destination_id))
+            db.delete(row)
+            journal.record_audit_event(
+                db,
+                action="DESTINATION_DELETED",
+                entity_type="DESTINATION",
+                entity_id=int(destination_id),
+                entity_name=dest_name,
+                details={
+                    "delivery_logs_retained": impact["delivery_logs_retained"],
+                    "pending_replay_jobs_deleted": impact["pending_replay_jobs"],
+                    "completed_replay_jobs_deleted": impact["completed_replay_jobs"],
+                },
+                request=request,
+            )
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "DESTINATION_DELETE_BLOCKED_DEPENDENCY",
+                    "message": (
+                        "Destination cannot be deleted because other configuration or history still "
+                        "references it. Remove its routes, failover and dynamic routes first, then retry."
+                    ),
+                },
+            ) from exc

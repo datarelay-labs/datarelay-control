@@ -1498,32 +1498,33 @@ async def update_connector(
 
 @router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_connector(connector_id: int, request: Request, db: Session = Depends(get_db)) -> None:
-    row = db.query(Connector).filter(Connector.id == connector_id).first()
-    if row is None:
-        raise _not_found(connector_id)
-    stream_count = int(db.query(func.count(Stream.id)).filter(Stream.connector_id == row.id).scalar() or 0)
-    if stream_count > 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "CONNECTOR_HAS_STREAMS",
-                "message": (
-                    f"Connector is still used by {stream_count} stream{'' if stream_count == 1 else 's'}. "
-                    "Delete those streams first, then delete the connector."
-                ),
-                "stream_count": stream_count,
-            },
+    with journal.audit_delete_failure(db, entity_type="CONNECTOR", entity_id=connector_id, request=request):
+        row = db.query(Connector).filter(Connector.id == connector_id).first()
+        if row is None:
+            raise _not_found(connector_id)
+        stream_count = int(db.query(func.count(Stream.id)).filter(Stream.connector_id == row.id).scalar() or 0)
+        if stream_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "CONNECTOR_HAS_STREAMS",
+                    "message": (
+                        f"Connector is still used by {stream_count} stream{'' if stream_count == 1 else 's'}. "
+                        "Delete those streams first, then delete the connector."
+                    ),
+                    "stream_count": stream_count,
+                },
+            )
+        name = str(row.name)
+        db.query(Source).filter(Source.connector_id == row.id).delete(synchronize_session=False)
+        db.delete(row)
+        journal.record_audit_event(
+            db,
+            action="CONNECTOR_DELETED",
+            entity_type="CONNECTOR",
+            entity_id=int(connector_id),
+            entity_name=name,
+            request=request,
         )
-    name = str(row.name)
-    db.query(Source).filter(Source.connector_id == row.id).delete(synchronize_session=False)
-    db.delete(row)
-    journal.record_audit_event(
-        db,
-        action="CONNECTOR_DELETED",
-        entity_type="CONNECTOR",
-        entity_id=int(connector_id),
-        entity_name=name,
-        request=request,
-    )
-    db.commit()
-    clear_connectors_read_cache()
+        db.commit()
+        clear_connectors_read_cache()
