@@ -1336,7 +1336,7 @@ export function AdminSettingsPage() {
             <span className="font-semibold text-slate-800 dark:text-slate-100">Environment</span> {systemFooter?.app_env ?? '—'}
           </span>
           <span>
-            <span className="font-semibold text-slate-800 dark:text-slate-100">Version</span> {systemFooter?.app_version ?? '—'}
+            <span className="font-semibold text-slate-800 dark:text-slate-100">API version</span> {systemFooter?.app_version ?? '—'}
           </span>
           <span>
             <span className="font-semibold text-slate-800 dark:text-slate-100">Uptime</span> {formatUptimeSeconds(systemFooter?.uptime_seconds ?? undefined)}
@@ -1346,7 +1346,7 @@ export function AdminSettingsPage() {
             {systemFooter?.database_reachable === false ? 'unreachable' : systemFooter?.database_version?.split(',')[0]?.trim() ?? '—'}
           </span>
           <span>
-            <span className="font-semibold text-slate-800 dark:text-slate-100">Timezone</span> {systemFooter?.timezone ?? '—'}
+            <span className="font-semibold text-slate-800 dark:text-slate-100">Host timezone</span> {systemFooter?.timezone ?? '—'}
           </span>
           <span className="tabular-nums">
             <span className="font-semibold text-slate-800 dark:text-slate-100">Server (UTC)</span>{' '}

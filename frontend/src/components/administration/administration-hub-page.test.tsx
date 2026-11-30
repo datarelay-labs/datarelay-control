@@ -151,12 +151,13 @@ describe('AdministrationHubPage modernization', () => {
     ['GOVERNANCE_REVIEWER', 'Governance Reviewer'],
     ['GOVERNANCE_APPROVER', 'Governance Approver'],
     ['GOVERNANCE_AUDITOR', 'Governance Auditor'],
-  ] as const)('explains why %s has no Administration task actions', (role, label) => {
+  ] as const)('offers %s personal password access without platform management actions', (role, label) => {
     signInAs(role)
     renderHub()
     const banner = screen.getByTestId('admin-hub-access-context')
     expect(banner).toHaveTextContent(label)
-    expect(banner).toHaveTextContent('No Administration tasks are available')
+    expect(banner).toHaveTextContent('You can change your own password')
+    expect(screen.getByTestId('admin-hub-personal-password')).toHaveAttribute('href', SETTINGS_SECTION_PATH.passwordManagement)
     expect(screen.queryByRole('button', { name: /^Manage |^View / })).not.toBeInTheDocument()
   })
 

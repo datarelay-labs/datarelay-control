@@ -236,7 +236,7 @@ function AccessContextBanner({ role }: { role: SessionRole | null }) {
         className="rounded-xl border border-slate-200/90 bg-slate-50/70 px-4 py-3 text-sm text-slate-700 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-200"
       >
         <p className="font-semibold">Signed in as {sessionRoleLabel(role)}.</p>
-        <p className="mt-1 text-sm leading-relaxed">No Administration tasks are available for this role. Continue with your permitted operational or Governance workspace.</p>
+        <p className="mt-1 text-sm leading-relaxed">Platform administration settings remain restricted. You can change your own password below or continue in your Governance workspace.</p>
       </div>
     )
   }
@@ -281,6 +281,12 @@ export function AdministrationHubPage() {
       />
 
       <AccessContextBanner role={role} />
+      {role != null && role !== 'ADMINISTRATOR' ? (
+        <Link to={SETTINGS_SECTION_PATH.passwordManagement} data-testid="admin-hub-personal-password"
+          className="w-fit rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-gdc-border dark:text-slate-100 dark:hover:bg-gdc-cardHover">
+          Change my password
+        </Link>
+      ) : null}
 
       <div className="flex flex-col gap-8" data-testid="admin-hub-task-groups">
         <AdministrationHub
