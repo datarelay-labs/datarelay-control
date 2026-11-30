@@ -123,6 +123,7 @@ export function OperationsBackupPage() {
     setPageError(null)
     setPageInfo(null)
     setPreview(null)
+    setConfirmApply(false)
     setApplyResult(null)
     const parsedBundle = parseImportBundleText(jsonText)
     if (parsedBundle.ok === false) {
@@ -177,6 +178,8 @@ export function OperationsBackupPage() {
       })
       applyIdempotencyKeyRef.current = null
       setApplyDialogOpen(false)
+      setPreview(null)
+      setConfirmApply(false)
       const pendingSecrets = res.secrets_to_reenter ?? []
       const counts = describeImportCounts(res)
       if (pendingSecrets.length > 0) {
@@ -517,15 +520,16 @@ export function OperationsBackupPage() {
                   </div>
                 ) : null}
 
+                {preview.ok && preview.preview_token ? (
                 <div className="space-y-3 border-t border-slate-100 pt-4 dark:border-gdc-border">
                   <p className={SECTION_STEP}>Explicit apply</p>
                   <label className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200">
-                    <input type="checkbox" checked={confirmApply} onChange={(e) => setConfirmApply(e.target.checked)} />
+                    <input type="checkbox" checked={confirmApply} disabled={!canApplyImport || applyBusy} onChange={(e) => setConfirmApply(e.target.checked)} />
                     I reviewed the preview and want to apply this import.
                   </label>
                   <button
                     type="button"
-                    disabled={applyBusy || !preview.ok || !preview.preview_token || !canApplyImport}
+                    disabled={applyBusy || !confirmApply || !canApplyImport}
                     title={!canApplyImport ? 'Administrator role required to apply import.' : undefined}
                     onClick={() => openApplyDialog()}
                     data-testid="backup-apply-open"
@@ -535,6 +539,9 @@ export function OperationsBackupPage() {
                     Apply import
                   </button>
                 </div>
+                ) : (
+                  <p role="status" className="text-sm text-amber-800 dark:text-amber-200">Resolve the preview conflicts and validate again before applying.</p>
+                )}
               </div>
             ) : null}
           </div>
@@ -593,7 +600,7 @@ export function OperationsBackupPage() {
         </Link>
       </p>
 
-      {applyDialogOpen ? (
+      {applyDialogOpen && preview ? (
         <DangerousActionDialog
           open
           onOpenChange={(open) => {
@@ -607,6 +614,7 @@ export function OperationsBackupPage() {
           confirmMode="click"
           impactBullets={[
             'Applies the selected import mode to the current workspace without deleting existing configuration.',
+            'Bundle contents: ' + Object.entries(preview.counts).map(([kind, count]) => kind + ': ' + count).join(' · ') + '. Actual creations can be lower if entities are skipped.',
             nameConflicts.length
               ? nameConflictChoice === 'skip'
                 ? `${nameConflicts.length} name conflict(s): those entities are skipped and nothing is duplicated.`

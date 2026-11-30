@@ -79,6 +79,8 @@ describe('OperationsBackupPage', () => {
     expect(await screen.findByText('Conflicts')).toBeInTheDocument()
     expect(screen.getByText(/MISSING_CONNECTORS/i)).toBeInTheDocument()
     expect(screen.getByTestId('backup-preview-result')).toBeInTheDocument()
+    expect(screen.queryByTestId('backup-apply-open')).not.toBeInTheDocument()
+    expect(screen.getByText(/Resolve the preview conflicts/)).toBeInTheDocument()
   })
 
   it('explains an empty import and never prints raw JSON engine messages (F-215)', async () => {
@@ -140,14 +142,17 @@ describe('OperationsBackupPage', () => {
     })
     await user.click(screen.getByRole('button', { name: 'Validate & preview' }))
     await screen.findByText('Preview OK')
+    expect(screen.getByTestId('backup-apply-open')).toBeDisabled()
     await user.click(screen.getByLabelText(/I reviewed the preview/i))
     await user.click(screen.getByTestId('backup-apply-open'))
     const dialog = await screen.findByTestId('backup-apply-dialog')
+    expect(dialog).toHaveTextContent(/Bundle contents: connectors: 1/)
     expect(dialog).not.toHaveTextContent(/Secrets remain masked/i)
     expect(dialog).toHaveTextContent(/never contain secrets/i)
     await user.click(within(dialog).getByRole('button', { name: 'Apply import' }))
 
     const panel = await screen.findByTestId('backup-secrets-reentry')
+    expect(screen.queryByTestId('backup-apply-open')).not.toBeInTheDocument()
     expect(panel).toHaveTextContent('Webhook receiver A')
     expect(panel).toHaveTextContent('Shared secret')
     expect(panel).toHaveTextContent(/cannot work until you do/i)
