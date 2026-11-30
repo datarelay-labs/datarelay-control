@@ -156,6 +156,24 @@ describe('DestinationsManagementPage - webhook headers survive an edit (F-137)',
     })
   })
 
+  it('blocks test and save of an unadded header rather than silently dropping it', async () => {
+    const user = userEvent.setup()
+    render(<MemoryRouter><DestinationsManagementPage /></MemoryRouter>)
+    await openEditSheet(user)
+    await user.type(await screen.findByLabelText('Header name'), 'X-Test-Key')
+    await user.type(screen.getByLabelText('Header value'), 'fixture-only')
+    await user.click(screen.getByRole('button', { name: /test connection/i }))
+    expect(screen.getByText(/Request header not added.*before testing/)).toBeInTheDocument()
+    expect(previewTestDestination).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    expect(screen.getByText(/Request header not added.*before saving/)).toBeInTheDocument()
+    expect(updateDestination).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Clear draft' }))
+    expect(screen.getByLabelText('Header value')).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() => expect(updateDestination).toHaveBeenCalledTimes(1))
+  })
+
   it('rejects an invalid header name, a duplicate name and the mask as a value', async () => {
     const user = userEvent.setup()
     render(

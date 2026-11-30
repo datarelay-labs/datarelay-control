@@ -798,6 +798,12 @@ export function DestinationsManagementPage() {
   const [newHeaderName, setNewHeaderName] = useState('')
   const [newHeaderValue, setNewHeaderValue] = useState('')
   const [headerError, setHeaderError] = useState<string | null>(null)
+  const pendingWebhookHeader = form.destination_type === 'WEBHOOK_POST' && Boolean(newHeaderName.trim() || newHeaderValue.length)
+  const clearHeaderDraft = () => {
+    setNewHeaderName('')
+    setNewHeaderValue('')
+    setHeaderError(null)
+  }
   const addWebhookHeader = () => {
     const name = newHeaderName.trim()
     if (!HEADER_NAME_RE.test(name)) {
@@ -959,6 +965,7 @@ export function DestinationsManagementPage() {
 
   function openCreateSheet() {
     if (!canMutateDestinations) return
+    clearHeaderDraft()
     setEditingId(null)
     setEditingRow(null)
     setSheetMode('create')
@@ -974,6 +981,7 @@ export function DestinationsManagementPage() {
 
   function openEditSheet(row: DestinationOverviewRow) {
     if (!canMutateDestinations) return
+    clearHeaderDraft()
     const next = formFromRow(row)
     setEditingId(row.id)
     setEditingRow(row)
@@ -989,6 +997,7 @@ export function DestinationsManagementPage() {
   }
 
   function forceCloseSheet() {
+    clearHeaderDraft()
     setSheetMode('closed')
     setEditingId(null)
     setEditingRow(null)
@@ -1007,7 +1016,7 @@ export function DestinationsManagementPage() {
 
   function closeSheet() {
     if (saving) return
-    if (sheetMode !== 'closed' && isDestinationFormDirty(formBaseline, form)) {
+    if (sheetMode !== 'closed' && (isDestinationFormDirty(formBaseline, form) || pendingWebhookHeader)) {
       setDiscardConfirmOpen(true)
       return
     }
@@ -1016,6 +1025,13 @@ export function DestinationsManagementPage() {
 
   async function onProbeForm() {
     if (!canTestDestinations || !canMutateDestinations) return
+    if (pendingWebhookHeader) {
+      setHeaderError('Request header not added. Select Add header or Clear draft before testing.')
+      setProbeOk(null)
+      setProbeResult(null)
+      setProbeBanner(null)
+      return
+    }
     if (!form.name.trim()) {
       setProbeBanner({ tone: 'error', text: 'Enter a name before running the connection test.' })
       return
@@ -1060,6 +1076,10 @@ export function DestinationsManagementPage() {
   async function onSubmitSheet(e: React.FormEvent) {
     e.preventDefault()
     if (!canMutateDestinations) return
+    if (pendingWebhookHeader) {
+      setHeaderError('Request header not added. Select Add header or Clear draft before saving.')
+      return
+    }
     if (!form.name.trim()) {
       setLocalError('Destination name is required. Enter a name before saving.')
       return
@@ -1732,6 +1752,10 @@ export function DestinationsManagementPage() {
                           value={form.destination_type}
                           onChange={(e) => {
                             const next = e.target.value as FormState['destination_type']
+                            if (pendingWebhookHeader && next !== 'WEBHOOK_POST') {
+                              setHeaderError('Request header not added. Select Add header or Clear draft before changing type.')
+                              return
+                            }
                             setForm((s) => {
                               const isSyslogChange = next !== s.destination_type && next !== 'WEBHOOK_POST'
                               return { ...s, destination_type: next, port: isSyslogChange ? defaultPortFor(next) : s.port }
@@ -1820,6 +1844,10 @@ export function DestinationsManagementPage() {
                               Add header
                             </button>
                           </div>
+                          {pendingWebhookHeader && <p className="text-xs text-amber-700 dark:text-amber-300">
+                            Header draft is not included until you select Add header.{' '}
+                            <button type="button" onClick={clearHeaderDraft} className="font-semibold underline">Clear draft</button>
+                          </p>}
                           {headerError ? (
                             <p role="alert" className="text-[12px] text-red-600 dark:text-red-400">
                               {headerError}
