@@ -53,6 +53,7 @@ import { AdminRetentionSettings } from './admin-retention-settings'
 import { AdminOperationalDashboard } from './admin-settings-operational'
 import { passwordsMatch, validateNewPassword } from './admin-settings-validation'
 import {
+  clearAdminSettingsSnapshot,
   httpsDraftFromSettings,
   readAdminSettingsSnapshot,
   writeAdminSettingsSnapshot,
@@ -123,6 +124,7 @@ export function AdminSettingsPage() {
     regenerate_certificate: boolean
   } | null>(() => sessionSnapshot?.httpsDraft ?? null)
   const [users, setUsers] = useState<PlatformUserDto[]>(() => sessionSnapshot?.users ?? [])
+  const [usersAvailable, setUsersAvailable] = useState(sessionSnapshot != null)
   const [pageMsg, setPageMsg] = useState<string | null>(null)
   const [pageErr, setPageErr] = useState<string | null>(null)
   const [pwError, setPwError] = useState<string | null>(null)
@@ -184,6 +186,7 @@ export function AdminSettingsPage() {
       setHttps(h)
       setHttpsDraft(draft)
       setUsers(u)
+      setUsersAvailable(true)
       setSystemFooter(sys)
       writeAdminSettingsSnapshot({ https: h, httpsDraft: draft, users: u, systemFooter: sys })
       if (who && (who.role === 'ADMINISTRATOR' || who.role === 'OPERATOR' || who.role === 'VIEWER')) {
@@ -193,9 +196,14 @@ export function AdminSettingsPage() {
         setOpReload((n) => n + 1)
       }
     } catch (e) {
-      if (!options?.background) {
-        setLoadError(e instanceof Error ? e.message : String(e))
-      }
+      // A denied or unavailable read is not evidence of an inactive listener or zero accounts.
+      clearAdminSettingsSnapshot()
+      setHttps(null)
+      setHttpsDraft(null)
+      setUsers([])
+      setUsersAvailable(false)
+      setSystemFooter(null)
+      setLoadError(e instanceof Error ? e.message : String(e))
     }
   }, [])
 
@@ -459,7 +467,7 @@ export function AdminSettingsPage() {
     }
   }
 
-  const httpsStatusLabel = https?.https_listener_active
+  const httpsStatusLabel = https == null ? 'Not available' : https.https_listener_active
     ? 'TLS active'
     : https?.enabled
       ? 'TLS pending'
@@ -635,7 +643,7 @@ export function AdminSettingsPage() {
               ].map((item) => (
                 <div key={item.term} className={cn('rounded-xl px-3 py-3', gdcUi.innerWell)}>
                   <dt className="text-xs font-medium text-slate-500 dark:text-gdc-muted">{item.term}</dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-50">{item.detail}</dd>
+                  <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-50">{https == null ? 'Not available' : item.detail}</dd>
                 </div>
               ))}
             </dl>
@@ -792,7 +800,7 @@ export function AdminSettingsPage() {
               <p className="text-sm text-slate-500" role="status" data-testid="admin-https-unavailable">
                 {loadError && effectiveRole !== 'ADMINISTRATOR'
                   ? 'HTTPS settings are available to Administrators only.'
-                  : 'Loading HTTPS settings…'}
+                  : loadError ? 'HTTPS settings could not be read.' : 'Loading HTTPS settings…'}
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1013,7 +1021,7 @@ export function AdminSettingsPage() {
             ].map((s) => (
               <div key={s.label} className={cn('rounded-xl px-3 py-3', gdcUi.innerWell)}>
                 <p className="text-xs font-medium text-slate-500 dark:text-gdc-muted">{s.label}</p>
-                <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">{s.value}</p>
+                <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">{usersAvailable ? s.value : '—'}</p>
               </div>
             ))}
           </div>
@@ -1031,10 +1039,10 @@ export function AdminSettingsPage() {
 
           {users.length === 0 ? (
             <div className={gdcUi.emptyPanel} data-testid="admin-users-empty" role="status">
-              <p className="text-sm font-medium text-slate-800 dark:text-slate-100">No platform users loaded</p>
+              <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{usersAvailable ? 'No platform users' : 'User list unavailable'}</p>
               <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">
                 {effectiveRole === 'ADMINISTRATOR'
-                  ? 'Create a local account or refresh admin settings after the API is available.'
+                  ? usersAvailable ? 'Create a local account.' : 'Refresh admin settings after the API is available.'
                   : 'The platform user list is visible to Administrators only.'}
               </p>
             </div>
@@ -1335,7 +1343,7 @@ export function AdminSettingsPage() {
           </span>
           <span className="max-w-[min(100%,28rem)] truncate" title={systemFooter?.database_version ?? ''}>
             <span className="font-semibold text-slate-800 dark:text-slate-100">Database</span>{' '}
-            {systemFooter?.database_reachable === false ? 'unreachable' : systemFooter?.database_version?.split(',')[0]?.trim() ?? 'PostgreSQL'}
+            {systemFooter?.database_reachable === false ? 'unreachable' : systemFooter?.database_version?.split(',')[0]?.trim() ?? '—'}
           </span>
           <span>
             <span className="font-semibold text-slate-800 dark:text-slate-100">Timezone</span> {systemFooter?.timezone ?? '—'}

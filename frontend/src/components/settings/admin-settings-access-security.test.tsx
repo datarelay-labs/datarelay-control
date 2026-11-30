@@ -442,6 +442,9 @@ describe('AdminSettingsPage Access & security modernization', () => {
     expect(screen.queryByText(/Could not load admin settings: 403/i)).not.toBeInTheDocument()
     expect(await screen.findByTestId('admin-https-unavailable')).toHaveTextContent(/Administrators only/i)
     expect(screen.getByTestId('admin-users-empty')).toHaveTextContent(/visible to Administrators only/i)
+    expect(screen.getByTestId('admin-https-status-badge')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('admin-https-current-state')).not.toHaveTextContent('Inactive')
+    expect(within(screen.getByTestId('admin-users-summary')).getByText('Total users').parentElement).toHaveTextContent('—')
     expect(screen.queryByText(/Create a local account/i)).not.toBeInTheDocument()
   })
 
