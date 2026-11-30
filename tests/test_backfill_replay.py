@@ -58,7 +58,7 @@ def test_replay_rejects_inverted_window(client: TestClient, db_session: Session)
     assert res.status_code == 400
 
 
-def test_replay_completes_with_mock_runner(monkeypatch: pytest.MonkeyPatch, client: TestClient, db_session: Session) -> None:
+def test_replay_partial_delivery_is_not_completed(monkeypatch: pytest.MonkeyPatch, client: TestClient, db_session: Session) -> None:
     seeded = _seed_stream_runtime(db_session)
     sid = int(seeded["stream_id"])
 
@@ -90,7 +90,9 @@ def test_replay_completes_with_mock_runner(monkeypatch: pytest.MonkeyPatch, clie
     )
     assert res.status_code == 201, res.text
     body = res.json()
-    assert body["status"] == "COMPLETED"
+    assert body["status"] == "FAILED"
+    assert body["failed_at"] and not body["completed_at"]
+    assert body["error_summary"]
     summ = body.get("delivery_summary_json") or {}
     assert summ.get("sent") == 2
     assert summ.get("failed") == 1
@@ -200,28 +202,30 @@ def test_replay_stream_runner_context_preserves_multi_route_fanout(
     assert captured.get("route_count") == 2
 
 
-@pytest.mark.parametrize("case", ["success", "source_failure", "pause_policy", "disable_policy", "dry_run"])
+@pytest.mark.parametrize("case", ["success", "source_failure", "pause_policy", "disable_policy", "log_continue", "mixed", "source_limit", "destination_limit", "empty", "dry_run"])
 def test_replay_execution_isolates_live_runtime(monkeypatch, client, db_session, case):
     from app.backfill.models import BackfillProgressEvent
     from app.routes.models import Route
     from app.streams.models import Stream
-    from tests.test_stream_runner_e2e import _FakePoller, _FakeWebhookSender, _build_runner
+    from tests.test_stream_runner_e2e import _FakePoller, _FakeWebhookSender, _build_runner, _DenyAllLimiter
 
     policy = {
         "pause_policy": "PAUSE_STREAM_ON_FAILURE",
         "disable_policy": "DISABLE_ROUTE_ON_FAILURE",
     }.get(case, "LOG_AND_CONTINUE")
-    seed = _seed_stream_runtime(db_session, failure_policies=[policy])
+    seed = _seed_stream_runtime(db_session, failure_policies=[policy] * (2 if case == "mixed" else 1))
     sid = seed["stream_id"]
     before = _checkpoint_value(db_session, sid)
     stream_status = db_session.get(Stream, sid).status
     route_id = seed["route_ids"][0]
     from app.destinations.models import Destination
     url = db_session.get(Destination, seed["destination_ids"][0]).config_json["url"]
-    poller = _FakePoller(response={"items": [{"id": "historical-1", "message": "fixture"}]},
+    poller = _FakePoller(response={"items": [] if case == "empty" else [{"id": "historical-1", "message": "fixture"}]},
                          error=RuntimeError("historical source failed") if case == "source_failure" else None)
-    sender = _FakeWebhookSender(fail_urls={url} if case in ("pause_policy", "disable_policy") else set())
-    runner = _build_runner(poller=poller, webhook_sender=sender)
+    sender = _FakeWebhookSender(fail_urls={url} if case in ("pause_policy", "disable_policy", "log_continue", "mixed") else set())
+    runner = _build_runner(poller=poller, webhook_sender=sender,
+                           source_limiter=_DenyAllLimiter() if case == "source_limit" else None,
+                           destination_limiter=_DenyAllLimiter() if case == "destination_limit" else None)
     monkeypatch.setattr("app.backfill.worker.StreamRunner", lambda: runner)
     now = datetime.now(timezone.utc)
     result = client.post("/api/v1/backfill/replay", json={
@@ -242,10 +246,28 @@ def test_replay_execution_isolates_live_runtime(monkeypatch, client, db_session,
         assert job["status"] == "FAILED"
         assert {"run_failed", "job_failed"} <= types
         assert not sender.calls
-    elif case in ("pause_policy", "disable_policy"):
+    elif case in ("pause_policy", "disable_policy", "log_continue", "mixed"):
         assert "route_send_failed" in types
-        assert len(sender.calls) == 1
+        assert len(sender.calls) == (2 if case == "mixed" else 1)
+        assert job["status"] == "FAILED"
+        assert job["failed_at"] and not job["completed_at"]
+        assert job["error_summary"]
+        assert "job_failed" in types and "replay_completed" not in types
+        assert job["delivery_summary_json"]["failed_routes"] == 1
+        if case == "mixed":
+            assert job["delivery_summary_json"]["status"] == "partial_failure"
+            assert job["delivery_summary_json"]["successful_routes"] == 1
+    elif case in ("source_limit", "destination_limit"):
+        assert not sender.calls
+        assert job["status"] == "FAILED"
+        assert "job_failed" in types and "replay_completed" not in types
+    elif case == "empty":
+        assert not sender.calls
+        assert job["status"] == "COMPLETED"
+        assert job["delivery_summary_json"]["status"] == "no_events"
     elif case == "dry_run":
+        assert job["status"] == "COMPLETED"
+        assert job["delivery_summary_json"]["status"] == "dry_run"
         assert not sender.calls
         assert "run_complete" in types
     else:

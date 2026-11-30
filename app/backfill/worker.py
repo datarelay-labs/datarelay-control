@@ -145,11 +145,39 @@ class BackfillWorker:
         sent = int(summary.get("delivered_batch_event_count") or 0)
         skipped = int(summary.get("skipped_delivery_count") or 0)
         failed = max(0, ex - sent - skipped)
+        failed_routes = int(summary.get("route_delivery_failure_count") or 0)
+        successful_routes = int(summary.get("route_delivery_success_count") or 0)
+        withheld_routes = int(summary.get("policy_withheld_route_count") or 0)
+        unavailable_routes = int(summary.get("backfill_unavailable_route_count") or 0)
+        dynamic_failures = int(summary.get("backfill_dynamic_failure_count") or 0)
+        confirmed = summary.get("backfill_confirmed_route_event_count")
+        incomplete = (
+            outcome not in ("completed", "no_events", "dry_run")
+            or (outcome == "completed" and (
+                failed > 0 or failed_routes > 0 or withheld_routes > 0
+                or unavailable_routes > 0 or dynamic_failures > 0
+                or bool(summary.get("partial_success"))
+            ))
+        )
+        if incomplete:
+            result_status = "partial_failure" if sent or successful_routes or confirmed else "failed"
+            if outcome not in ("completed", ""):
+                result_status = outcome
+            message = (
+                "Stream lock held; replay did not run" if outcome == "skipped_lock"
+                else f"Replay did not fully deliver: {outcome or 'unknown'}; "
+                     f"{failed} incomplete source event(s), {failed_routes} failed route(s), "
+                     f"{withheld_routes} withheld route(s), {unavailable_routes} unavailable route(s), "
+                     f"{dynamic_failures} dynamic delivery failure(s)"
+            )
+        else:
+            result_status = outcome
+            message = None
 
         merged = copy.deepcopy(job2.progress_json or {})
         merged.update(
             {
-                "phase": "completed",
+                "phase": "failed" if incomplete else "completed",
                 "stream_outcome": outcome,
                 "extracted_event_count": ex,
                 "delivered_batch_event_count": sent,
@@ -157,15 +185,21 @@ class BackfillWorker:
         )
         job2.progress_json = merged
         job2.delivery_summary_json = {
-            "status": outcome,
+            "status": result_status,
             "sent": sent,
             "failed": failed,
             "skipped": skipped,
+            "failed_routes": failed_routes,
+            "successful_routes": successful_routes,
+            "withheld_routes": withheld_routes,
+            "unavailable_routes": unavailable_routes,
+            "dynamic_failures": dynamic_failures,
+            "confirmed_route_events": confirmed,
         }
-        if outcome == "skipped_lock":
+        if incomplete:
             job2.status = "FAILED"
             job2.failed_at = utcnow()
-            job2.error_summary = "Stream lock held; replay did not run"
+            job2.error_summary = message
         else:
             job2.status = "COMPLETED"
             job2.completed_at = utcnow()
@@ -174,10 +208,11 @@ class BackfillWorker:
         self.emit_event(
             backfill_job_id=int(job_id),
             stream_id=stream_id,
-            event_type="replay_completed",
-            level="INFO",
-            message="Operational replay completed",
+            event_type="job_failed" if incomplete else "replay_completed",
+            level="ERROR" if incomplete else "INFO",
+            message=message or "Operational replay completed",
             progress_json=job2.delivery_summary_json,
+            error_code="REPLAY_FAILED" if incomplete else None,
         )
 
     def _fail_job(self, job_id: int, stream_id: int, message: str) -> None:

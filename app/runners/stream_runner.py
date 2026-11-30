@@ -355,6 +355,8 @@ class StreamRunner(BaseRunner):
                 stream_id,
                 dict(_get(runtime_stream, "rate_limit_json") or {}),
             ):
+                if run_opts.backfill_job_id is not None:
+                    summary["outcome"] = "source_rate_limited"
                 self._set_stream_status(runtime_stream, "RATE_LIMITED_SOURCE")
                 self._log(
                     {
@@ -538,6 +540,17 @@ class StreamRunner(BaseRunner):
                         if r.delivery_result is not None
                     ]
 
+                    if run_opts.backfill_job_id is not None:
+                        summary["backfill_confirmed_route_event_count"] = sum(
+                            r.delivery_result.confirmed_event_count for r in route_pipeline.stage_results
+                            if r.delivery_result is not None
+                        )
+                        summary["backfill_unavailable_route_count"] = sum(
+                            1 for r in route_pipeline.stage_results
+                            if r.delivery_result is not None
+                            and r.delivery_result.skip_reason in ("rate_limited", "destination_disabled")
+                        )
+
                     with PhaseTimer(self._run_timing, "routing"):
                         dynamic_routing = self._evaluate_dynamic_routes(
                             stream_id=stream_id,
@@ -555,6 +568,13 @@ class StreamRunner(BaseRunner):
                                 route_pipeline,
                                 checkpoint_events,
                             ),
+                        )
+                    if run_opts.backfill_job_id is not None:
+                        summary["backfill_dynamic_failure_count"] = sum(
+                            1 for item in self._pending_log_payloads
+                            if item.get("stage") in ("dynamic_route_send_failed", "dynamic_route_send_rate_limited")
+                            or (item.get("stage") == "dynamic_route_send_skip"
+                                and item.get("skip_reason") == "destination_disabled")
                         )
                     successful_events = fan_out.successful_events
                     summary["delivered_batch_event_count"] = len(successful_events) if successful_events else 0

@@ -174,6 +174,11 @@ def route_delivery_stage(
         adapter_stage=adapter_stage,
         quarantine_event_id=quarantine_event_id,
         delivery_log_id=None,
+        confirmed_event_count=(
+            0 if send_outcome is None or send_outcome.adapter_stage == "route_send_already_delivered"
+            else event_count if send_outcome.success
+            else max(0, min(event_count, send_outcome.delivered_event_count))
+        ),
         health_level=health_level,
         failure_absorbed=failure_absorbed,
         failover_attempted=failover_attempted,
