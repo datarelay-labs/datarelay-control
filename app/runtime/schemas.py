@@ -102,7 +102,7 @@ class StreamRuntimeStatsResponse(BaseModel):
 
 
 class WebhookIngestRecentResult(BaseModel):
-    """Latest pipeline ingest outcome from committed delivery_logs (if any)."""
+    """Latest pipeline ingest or pre-pipeline rejection from committed delivery_logs (if any)."""
 
     at: datetime | None = None
     outcome: Literal["success", "partial", "failed", "none"] = "none"
