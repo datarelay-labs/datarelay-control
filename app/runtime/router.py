@@ -1903,6 +1903,11 @@ async def acknowledge_stream_sensitive_finding(
             actor_username=actor.actor_username or "system",
             note=body.note,
         )
+        journal.record_audit_event(
+            db, action="SENSITIVE_FINDING_ACKNOWLEDGED", entity_type="STREAM_SENSITIVE_FINDING",
+            entity_id=int(finding.id), request=request,
+            details={"stream_id": stream_id, "status": finding.status},
+        )
         db.commit()
     except SensitiveFindingNotFoundError as exc:
         db.rollback()
@@ -2518,6 +2523,12 @@ async def create_stream_protection_rule(
             enabled=body.enabled,
             actor_username=actor.actor_username or "system",
         )
+        journal.record_audit_event(
+            db, action="PROTECTION_RULE_CREATED", entity_type="STREAM_PROTECTION_RULE",
+            entity_id=int(rule.id), request=request,
+            details={"stream_id": stream_id, "source_finding_id": body.source_finding_id,
+                     "protection_mode": body.protection_mode, "enabled": body.enabled},
+        )
         db.commit()
     except ProtectionRuleConflictError as exc:
         db.rollback()
@@ -2585,6 +2596,11 @@ async def create_stream_protection_rules_direct(
             rules=payload,
             actor_username=actor.actor_username or "wizard",
         )
+        if created or updated:
+            journal.record_audit_event(
+                db, action="PROTECTION_RULES_UPDATED", entity_type="STREAM", entity_id=stream_id,
+                request=request, details={"created": created, "updated": updated, "skipped": skipped},
+            )
         db.commit()
     except ProtectionRuleConflictError as exc:
         db.rollback()
@@ -2619,6 +2635,7 @@ async def patch_stream_protection_rule(
     stream_id: int,
     rule_id: int,
     body: ProtectionRulePatchRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> ProtectionRuleResponse:
     from app.protection.operator_workflow import (
@@ -2642,6 +2659,14 @@ async def patch_stream_protection_rule(
             protection_mode=body.protection_mode,
             enabled=body.enabled,
             sensitivity_class=body.sensitivity_class,
+        )
+        journal.record_audit_event(
+            db, action="PROTECTION_RULE_UPDATED", entity_type="STREAM_PROTECTION_RULE",
+            entity_id=rule_id, request=request,
+            details={"stream_id": stream_id, "changed_fields": [
+                key for key in ("protection_mode", "enabled", "sensitivity_class")
+                if getattr(body, key) is not None
+            ]},
         )
         db.commit()
     except ProtectionRuleNotFoundError as exc:
@@ -2697,6 +2722,11 @@ async def resolve_stream_sensitive_finding(
             resolution=body.resolution,
             actor_username=actor.actor_username or "system",
             note=body.note,
+        )
+        journal.record_audit_event(
+            db, action="SENSITIVE_FINDING_RESOLVED", entity_type="STREAM_SENSITIVE_FINDING",
+            entity_id=int(finding.id), request=request,
+            details={"stream_id": stream_id, "resolution": body.resolution},
         )
         db.commit()
     except SensitiveFindingNotFoundError as exc:
@@ -3299,7 +3329,7 @@ async def replay_stream_replay_event(
     from app.replay import service as replay_engine_service
 
     try:
-        result = replay_engine_service.execute_replay_event(db, event_id, allow_redelivery=allow_redelivery)
+        result = replay_engine_service.execute_replay_event(db, event_id, allow_redelivery=allow_redelivery, request=request)
     except replay_engine_service.ReplayEventNotFoundError as exc:
         raise HTTPException(
             status_code=404,
@@ -3331,20 +3361,6 @@ async def replay_stream_replay_event(
             detail={"error_code": "REPLAY_FAILED", "message": str(exc)},
         ) from exc
 
-    journal.record_audit_event(
-        db,
-        action="REPLAY_EVENT_EXECUTE",
-        entity_type="STREAM_REPLAY_EVENT",
-        entity_id=int(event_id),
-        details={
-            "outcome": result.get("outcome"),
-            "stream_id": result.get("stream_id"),
-            "destination_id": result.get("destination_id"),
-            "status": result.get("status"),
-            "retry_count": result.get("retry_count"),
-        },
-        request=request,
-    )
     db.commit()
     return ReplayEventActionResponse.model_validate(result)
 

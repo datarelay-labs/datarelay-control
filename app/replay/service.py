@@ -24,6 +24,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.audit.service import audit_actor_from_request
+from app.platform_admin import journal
 from app.checkpoints.repository import get_checkpoint_by_stream_id
 from app.delivery.syslog_sender import SyslogSender
 from app.delivery.webhook_sender import WebhookSender
@@ -362,6 +364,7 @@ def _commit_replay_claim(
     *,
     attempt: dict[str, Any],
     now: datetime,
+    request: Any = None,
 ) -> dict[str, Any]:
     """Persist replaying + attempt identity before any external side effect."""
 
@@ -385,14 +388,37 @@ def _commit_replay_claim(
         message="replay delivery started",
         extra={
             "attempt_id": attempt.get("attempt_id"),
+            "actor_username": attempt.get("actor_username"),
             "idempotency_key": attempt.get("idempotency_key"),
             "delivery_guarantee": attempt.get("delivery_guarantee"),
             "prior_delivery_uncertain": bool(attempt.get("prior_delivery_uncertain")),
         },
     )
+    if request is not None:
+        journal.record_audit_event(
+            db, action="REPLAY_EVENT_STARTED", entity_type="STREAM_REPLAY_EVENT",
+            entity_id=int(row.id), request=request,
+            details={"attempt_id": attempt.get("attempt_id"), "stream_id": int(row.stream_id),
+                     "destination_id": int(row.destination_id)},
+        )
     db.flush()
     db.commit()
     return attempt
+
+
+def _audit_replay_result(
+    db: Session, row: StreamReplayEvent, attempt: dict[str, Any], *, request: Any, outcome: str,
+) -> None:
+    if request is None:
+        return
+    journal.record_audit_event(
+        db, action="REPLAY_EVENT_EXECUTE", entity_type="STREAM_REPLAY_EVENT",
+        entity_id=int(row.id), request=request,
+        result="success" if outcome == "replayed" else "failure",
+        details={"outcome": outcome, "attempt_id": attempt.get("attempt_id"),
+                 "stream_id": int(row.stream_id), "destination_id": int(row.destination_id),
+                 "status": row.status, "retry_count": int(row.retry_count or 0)},
+    )
 
 
 def execute_replay_event(
@@ -402,6 +428,7 @@ def execute_replay_event(
     destination_registry: DestinationAdapterRegistry | None = None,
     destination_limiter: DestinationRateLimiter | None = None,
     allow_redelivery: bool = False,
+    request: Any = None,
 ) -> dict[str, Any]:
     """Resend stored protected payload; never updates checkpoints.
 
@@ -539,7 +566,9 @@ def execute_replay_event(
     # Preserve idempotency_key from an existing stale claim when present.
     if prior_delivery_uncertain and existing_attempt.get("idempotency_key"):
         attempt["idempotency_key"] = str(existing_attempt["idempotency_key"])
-    attempt = _commit_replay_claim(db, row, attempt=attempt, now=now)
+    if request is not None:
+        attempt["actor_username"] = audit_actor_from_request(request).actor_username
+    attempt = _commit_replay_claim(db, row, attempt=attempt, now=now, request=request)
     idempotency_key = str(attempt.get("idempotency_key") or "")
 
     send_started = time.monotonic()
@@ -604,9 +633,11 @@ def execute_replay_event(
                 "latency_ms": latency_ms,
                 "event_count": len(events),
                 "attempt_id": attempt.get("attempt_id"),
+                "actor_username": attempt.get("actor_username"),
                 "delivery_guarantee": REPLAY_DELIVERY_GUARANTEE_AT_LEAST_ONCE,
             },
         )
+        _audit_replay_result(db, row, attempt, request=request, outcome="failed")
         db.flush()
         return {
             **replay_event_to_dict(row),
@@ -651,6 +682,7 @@ def execute_replay_event(
             "event_count": len(events),
             "payload_hash": before_hash,
             "attempt_id": attempt.get("attempt_id"),
+            "actor_username": attempt.get("actor_username"),
             "idempotency_key": attempt.get("idempotency_key"),
             "delivery_guarantee": REPLAY_DELIVERY_GUARANTEE_AT_LEAST_ONCE,
             "prior_delivery_uncertain": bool(attempt.get("prior_delivery_uncertain")),
@@ -674,6 +706,7 @@ def execute_replay_event(
             window=source_window(row),
             known_run_ids=run_ids(row),
         )
+    _audit_replay_result(db, row, attempt, request=request, outcome="replayed")
     return {
         **replay_event_to_dict(row),
         "outcome": "replayed",

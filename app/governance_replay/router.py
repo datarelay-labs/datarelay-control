@@ -69,12 +69,13 @@ async def get_governance_replay_events(
 @router.post("/replay/bulk-execute", response_model=GovernanceReplayBulkResponse)
 async def bulk_execute_governance_replay_events(
     payload: GovernanceReplayBulkRequest,
+    request: Request,
     db: Session = Depends(get_db),
     _auth=Depends(require_replay_action()),
 ) -> GovernanceReplayBulkResponse:
     if not payload.ids:
         raise HTTPException(status_code=400, detail="ids must not be empty")
-    return bulk_execute_governance_replay(db, payload.ids, allow_redelivery=payload.allow_redelivery)
+    return bulk_execute_governance_replay(db, payload.ids, allow_redelivery=payload.allow_redelivery, request=request)
 
 
 @router.post("/replay/bulk-discard", response_model=GovernanceReplayBulkResponse)
@@ -120,6 +121,7 @@ async def get_governance_replay_by_id(
 @router.post("/replay/{replay_id}/execute", response_model=GovernanceReplayExecuteResponse)
 async def execute_governance_replay_event(
     replay_id: int,
+    request: Request,
     payload: GovernanceReplayExecuteRequest | None = None,
     db: Session = Depends(get_db),
     _auth=Depends(require_replay_action()),
@@ -129,6 +131,7 @@ async def execute_governance_replay_event(
             db,
             replay_id,
             allow_redelivery=bool(payload.allow_redelivery) if payload is not None else False,
+            request=request,
         )
     except GovernanceReplayNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

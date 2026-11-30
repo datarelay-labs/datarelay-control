@@ -769,7 +769,7 @@ def bulk_replay_quarantine_events(
             replay_context[REPLAY_CONTEXT_QUARANTINE_EVENT_ID_KEY] = int(row.id)
             replay_row.delivery_context_json = replay_context
             db.flush()
-            result = replay_service.execute_replay_event(db, int(replay_row.id))
+            result = replay_service.execute_replay_event(db, int(replay_row.id), request=request)
             outcome = str(result.get("outcome") or "unknown")
             if outcome == "replayed":
                 succeeded += 1

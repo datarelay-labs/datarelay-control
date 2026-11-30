@@ -149,3 +149,98 @@ def test_notification_configuration_audit_omits_values(admin_client, db_session)
     assert rows[0].actor_username == ADMIN
     assert "fixture@example.com" not in str(rows[0].metadata_json)
     assert "email_recipients" in rows[0].metadata_json["changed_fields"]
+
+
+
+@pytest.mark.parametrize("entrypoint", ["single", "bulk", "runtime", "quarantine"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_replay_execution_audit_actor(admin_client, db_session, monkeypatch, entrypoint, fails):
+    from app.governance_audit.service import get_governance_audit_detail
+    from app.replay.models import DELIVERY_ATTEMPT_CONTEXT_KEY
+    from tests.test_governance_replay_m20_1 import _create_replay_event, _create_quarantine
+    from tests.test_stream_runner_e2e import _seed_stream_runtime
+
+    seed = _seed_stream_runtime(db_session)
+    sid = seed["stream_id"]
+    q = _create_quarantine(db_session, stream_id=sid) if entrypoint == "quarantine" else None
+    if q is not None:
+        q.released_by = "different-operator"
+        db_session.commit()
+    replay = _create_replay_event(
+        db_session, stream_id=sid, destination_id=seed["destination_ids"][0],
+        route_id=seed["route_ids"][0], quarantine_event_id=q.id if q else None,
+    )
+    replay.delivery_context_json = {**replay.delivery_context_json, "destination_type": "WEBHOOK_POST"}
+    db_session.commit()
+    rid = int(replay.id)
+    sent = []
+
+    def send(self, events, config, **kwargs):
+        # Durable start audit exists before the adapter's external side effect.
+        started = _rows(db_session, "REPLAY_EVENT_STARTED")
+        assert len(started) == 1 and started[0].actor_username == ADMIN
+        sent.extend(events)
+        if fails:
+            raise RuntimeError("fixture delivery failed")
+
+    monkeypatch.setattr("app.replay.service.WebhookSender.send", send)
+    if entrypoint == "bulk":
+        response = admin_client.post("/api/v1/governance/replay/bulk-execute", json={"ids": [rid]})
+        outcome = response.json()["results"][0]["outcome"]
+    elif entrypoint == "quarantine":
+        response = admin_client.post("/api/v1/governance/quarantine/replay", json={"ids": [q.id]})
+        outcome = response.json()["results"][0]["outcome"]
+    else:
+        path = (f"/api/v1/governance/replay/{rid}/execute" if entrypoint == "single"
+                else f"/api/v1/runtime/replay-events/{rid}/replay")
+        response = admin_client.post(path)
+        outcome = response.json().get("outcome")
+    assert response.status_code == 200, response.text
+    assert outcome == ("failed" if fails else "replayed"), response.text
+    assert len(sent) == 1
+    for action in ("REPLAY_EVENT_STARTED", "REPLAY_EVENT_EXECUTE"):
+        rows = _rows(db_session, action)
+        assert len(rows) == 1
+        assert rows[0].actor_username == ADMIN
+        assert rows[0].entity_id == rid
+    assert _rows(db_session, "REPLAY_EVENT_EXECUTE")[0].result == ("failure" if fails else "success")
+    db_session.refresh(replay)
+    assert replay.delivery_context_json[DELIVERY_ATTEMPT_CONTEXT_KEY]["actor_username"] == ADMIN
+    detail = get_governance_audit_detail(db_session, f"r-{rid}")
+    steps = [s for s in detail.timeline if s.event_type in ("REPLAY_STARTED", "REPLAY_COMPLETED", "REPLAY_FAILED")]
+    assert {s.event_type for s in steps} == {"REPLAY_STARTED", "REPLAY_FAILED" if fails else "REPLAY_COMPLETED"}
+    assert all(s.actor == ADMIN for s in steps)
+
+
+def test_sensitive_finding_and_protection_audit_actor(admin_client, db_session):
+    from app.sensitive_detection.models import StreamSensitiveFinding
+    from tests.test_stream_runner_e2e import _seed_stream_runtime
+    sid = _seed_stream_runtime(db_session)["stream_id"]
+    finding = StreamSensitiveFinding(
+        stream_id=sid, field_path="$.email", sensitivity_class="pii",
+        detection_method="field_name", status="open", confirm_run_count=100,
+        finding_json={"example": "fixture@example.com"},
+    )
+    db_session.add(finding)
+    db_session.commit()
+    fid = finding.id
+    prefix = f"/api/v1/runtime/streams/{sid}"
+    response = admin_client.post(f"{prefix}/sensitive-findings/{fid}/acknowledge",
+                                 json={"note": "private fixture note"})
+    assert response.status_code == 200, response.text
+    response = admin_client.post(f"{prefix}/protection-rules", json={
+        "field_path": "$.email", "sensitivity_class": "pii", "protection_mode": "partial_mask",
+        "source_finding_id": fid, "enabled": True,
+    })
+    assert response.status_code == 200, response.text
+    rid = response.json()["rule"]["id"]
+    response = admin_client.patch(f"{prefix}/protection-rules/{rid}", json={"enabled": False})
+    assert response.status_code == 200, response.text
+    for action, entity_id in (("SENSITIVE_FINDING_ACKNOWLEDGED", fid),
+                              ("PROTECTION_RULE_CREATED", rid), ("PROTECTION_RULE_UPDATED", rid)):
+        rows = _rows(db_session, action)
+        assert len(rows) == 1
+        assert rows[0].actor_username == ADMIN and rows[0].entity_id == entity_id
+        assert rows[0].metadata_json["stream_id"] == sid
+        assert "fixture@example.com" not in str(rows[0].metadata_json)
+        assert "private fixture note" not in str(rows[0].metadata_json)

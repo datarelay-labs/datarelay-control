@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from fastapi import Request
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -514,6 +515,7 @@ def execute_governance_replay(
     replay_id: int,
     *,
     allow_redelivery: bool = False,
+    request: Request | None = None,
 ) -> GovernanceReplayExecuteResponse:
     from app.replay import service as replay_service
 
@@ -525,6 +527,7 @@ def execute_governance_replay(
             db,
             int(replay_id),
             allow_redelivery=allow_redelivery,
+            **({"request": request} if request is not None else {}),
         )
     except replay_service.ReplayEventNotFoundError as exc:
         raise GovernanceReplayNotFoundError(replay_id) from exc
@@ -576,6 +579,7 @@ def bulk_execute_governance_replay(
     ids: list[int],
     *,
     allow_redelivery: bool = False,
+    request: Request | None = None,
 ) -> GovernanceReplayBulkResponse:
     from app.replay import service as replay_service
 
@@ -588,6 +592,7 @@ def bulk_execute_governance_replay(
                 db,
                 int(replay_id),
                 allow_redelivery=allow_redelivery,
+                **({"request": request} if request is not None else {}),
             )
             outcome = str(result.get("outcome") or "unknown")
             if outcome == "replayed":
