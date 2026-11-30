@@ -228,9 +228,10 @@ export function AdminSettingsPage() {
     const total = users.length
     const active = users.filter((u) => u.status === 'ACTIVE').length
     const admins = users.filter((u) => u.role === 'ADMINISTRATOR').length
-    const operators = users.filter((u) => u.role === 'OPERATOR').length
+    const operators = users.filter((u) => u.role === 'OPERATOR' || u.role === 'CONNECTOR_OPERATOR').length
+    const governance = users.filter((u) => ['GOVERNANCE_OPERATOR', 'GOVERNANCE_REVIEWER', 'GOVERNANCE_APPROVER', 'GOVERNANCE_AUDITOR'].includes(u.role)).length
     const viewers = users.filter((u) => u.role === 'VIEWER').length
-    return { total, active, admins, operators, viewers }
+    return { total, active, admins, operators, governance, viewers }
   }, [users])
 
   const onSaveHttps = async () => {
@@ -990,12 +991,13 @@ export function AdminSettingsPage() {
         </div>
 
         <div className="space-y-4 px-4 py-5 md:px-6">
-          <div data-testid="admin-users-summary" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <div data-testid="admin-users-summary" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
             {[
               { label: 'Total users', value: userStats.total },
               { label: 'Active', value: userStats.active },
               { label: 'Administrators', value: userStats.admins },
-              { label: 'Operators', value: userStats.operators },
+              { label: 'Connector operators', value: userStats.operators },
+              { label: 'Governance users', value: userStats.governance },
               { label: 'Viewers', value: userStats.viewers },
             ].map((s) => (
               <div key={s.label} className={cn('rounded-xl px-3 py-3', gdcUi.innerWell)}>
@@ -1008,9 +1010,12 @@ export function AdminSettingsPage() {
             data-testid="admin-users-role-note"
             className="rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-3 text-sm leading-relaxed text-slate-600 dark:border-gdc-border dark:bg-gdc-panel dark:text-gdc-muted"
           >
-            Roles are stored for account management. Viewer sessions remain read-only in the UI and are rejected by the
-            backend role guard. Operator sessions cannot change HTTPS, accounts, retention policy, or alert settings.
-            Permission enforcement beyond these local-account guards is limited until a fuller RBAC model is implemented.
+            Administrators manage platform settings and accounts. Viewer sessions remain read-only.
+            Connector Operator (including legacy Operator) manages connector and stream operations.
+            Governance Operator manages governance policies, submits drafts, and handles quarantine and replay.
+            Governance Reviewer reviews and approves policies; Governance Approver can also activate approved policies.
+            Governance Auditor reads governance and audit evidence without performing policy or replay actions.
+            The backend enforces permissions for each operation.
           </p>
 
           {users.length === 0 ? (

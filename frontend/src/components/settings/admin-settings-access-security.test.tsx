@@ -266,6 +266,24 @@ describe('AdminSettingsPage Access & security modernization', () => {
     expect(screen.queryByText(/gdc_platform_ui_role/i)).not.toBeInTheDocument()
   })
 
+  it('includes connector and governance users in the summary and explains their roles', async () => {
+    vi.mocked(listAdminUsers).mockResolvedValue([
+      ...usersFixture,
+      ...['CONNECTOR_OPERATOR', 'GOVERNANCE_OPERATOR', 'GOVERNANCE_REVIEWER', 'GOVERNANCE_APPROVER', 'GOVERNANCE_AUDITOR'].map((role, index) => ({
+        ...usersFixture[1]!, id: index + 3, username: 'role-' + index, role,
+      })),
+    ])
+    renderPage()
+    const summary = await screen.findByTestId('admin-users-summary')
+    await waitFor(() => {
+      expect(within(summary).getByText('Connector operators').parentElement).toHaveTextContent('2')
+      expect(within(summary).getByText('Governance users').parentElement).toHaveTextContent('4')
+      expect(within(summary).getByText('Total users').parentElement).toHaveTextContent('7')
+    })
+    expect(screen.getByTestId('admin-users-role-note')).toHaveTextContent('Governance Auditor')
+    expect(screen.getByTestId('admin-users-role-note')).toHaveTextContent('activate approved policies')
+  })
+
   it('preserves last-active-administrator protection and row actions', async () => {
     const user = userEvent.setup()
     renderPage()
