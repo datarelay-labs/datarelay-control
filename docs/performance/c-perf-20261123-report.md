@@ -453,3 +453,49 @@ in this step. Do not mistake this bounded re-screen for formal acceptance.
 Remaining: inspect exact-HEAD CI/review, assess any unresolved performance
 findings (including sustained representative workload and release gates),
 and reconcile the performance lane with the current owner roadmap.
+
+### C-PERF — bounded sustained scheduler run and recovery qualification
+
+Baseline `67e8f8df7fa8e6539ea22394f8060d7ea11566a2` CI 3/3 SUCCESS
+before this test/evidence-only update. New reproducible test
+`tests/test_cperf_sustained_scheduler.py` uses five distinct persisted
+mappings, actual scheduler-style runner without caller session, HTTP/1.1
+and disposable PG. A 20ms delayed second destination provides bounded
+receiver latency. Receivers validate all values immediately and retain
+only bounded receipt IDs and digests, not payload history. Checkpoint,
+delivery counts, duplicate detection, original-event integrity verified.
+
+Initial 24-batch invocation hit the Managed Host 30s command timeout
+during cold setup/run; no completed evidence or surviving pytest process.
+Completed one 16-batch run per variant (256 inputs, 1,280 receipts each).
+These were ~9-second workload observations, **not long-duration soak**.
+
+| Metric | Optimized Python | Combined native experiment |
+|---|---:|---:|
+| Input EPS | 26.34 | 29.37 |
+| Wall seconds | 9.719 | 8.718 |
+| Process CPU seconds | 6.624 | 5.816 |
+| Warm batch p50 ms | 378.48 | 307.38 |
+| Warm maximum batch ms | 645.49 | 537.70 |
+| Warm RSS KiB | 194816 | 194804 |
+| Final RSS KiB | 197156 | 197148 |
+| TCP connections | 5 | 5 |
+| Receiver errors | 0 | 0 |
+
+Canonical receipt hashes match. Warm RSS increases about 2.3 MiB in
+both runs; this neither proves a leak nor long-run stability. CPU/RSS
+include the in-process test receiver. Only 13 warm samples per variant;
+nearest-rank p95/p99 equal the maximum and are not robust tail estimates.
+Native EPS +11.49%, CPU reduction ~12.20%; no material-gain threshold met.
+Four selected recovery tests per variant PASS (failover success/failed
+checkpoint, immutable replay payload, policy quarantine checkpoint block),
+plus actual HTTP 503 pause/hold in optimized Python 1/1 PASS.
+
+Evidence: `evidence/cperf-sustained-20261130.json`. No product runtime
+changes in this step. Retain optimized Python; native modules NOT ADOPTED.
+The 30s command limit prevents claiming a long-duration soak; optional
+72h native soak not justified for an unadopted candidate. Representative
+operator workload and formal integration acceptance remain open.
+#413 ACTIVE v305 remains Claude-owned, formal BFS 0/20, FUE 0/24,
+UX 0/57 not passed; do not overwrite that work packet. #467 remains open,
+#468 stacked Draft. Historical full frontend failure is not waived.
