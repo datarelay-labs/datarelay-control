@@ -127,6 +127,51 @@ def test_create_vendor_jwt_exchange_connector(client: TestClient) -> None:
     assert body["auth"]["user_id"] == "vendor-user"
 
 
+@pytest.mark.parametrize("mode, fields, secret_fields", [
+    ("basic_user_api_key", {"user_id": "fixture", "api_key": "fixture-secret"}, ["api_key"]),
+    ("basic_user_password", {"user_id": "fixture", "basic_password": "fixture-secret"}, ["basic_password"]),
+    ("basic_client_secret", {"oauth2_client_id": "fixture", "oauth2_client_secret": "fixture-secret"}, ["oauth2_client_secret"]),
+    ("bearer", {"bearer_token": "fixture-secret"}, ["bearer_token"]),
+    ("api_key_header", {"api_key_name": "X-API-Key", "api_key_value": "fixture-secret"}, ["api_key_value"]),
+    ("api_key_query", {"api_key_name": "api_key", "api_key_value": "fixture-secret"}, ["api_key_value"]),
+    ("custom_headers", {"token_custom_headers": {"X-API-Key": "fixture-secret"}}, []),
+    ("none", {}, []),
+])
+def test_vendor_token_modes_save_reload_and_normalize(client, db_session, mode, fields, secret_fields):
+    from app.connectors.auth.normalize import normalize_connector_auth
+    from app.connectors.auth_execute import build_vendor_token_exchange_auth_headers, _vendor_jwt_validate_credentials
+
+    payload = {"name": f"vendor-{mode}", "base_url": "https://api.example.com",
+               "auth_type": "vendor_jwt_exchange", "token_url": "/token",
+               "token_auth_mode": mode, **fields}
+    created = client.post("/api/v1/connectors/", json=payload)
+    assert created.status_code == 201, created.status_code
+    cid = created.json()["id"]
+    detail = client.get(f"/api/v1/connectors/{cid}")
+    assert detail.status_code == 200
+    assert "fixture-secret" not in detail.text
+    for key in secret_fields:
+        assert detail.json()["auth"][key] == "********"
+    edited = put_connector(client, cid, {"name": f"renamed-{mode}"})
+    assert edited.status_code == 200, edited.status_code
+    db_session.expire_all()
+    stored = db_session.query(Source).filter(Source.connector_id == cid).one().auth_json
+    for key, value in fields.items():
+        assert stored[key] == value
+    normalized = normalize_connector_auth(stored)
+    assert _vendor_jwt_validate_credentials(normalized, mode) is None
+    headers, query = build_vendor_token_exchange_auth_headers(normalized)
+    if mode == "bearer":
+        assert headers["Authorization"] == "Bearer fixture-secret"
+    elif mode == "api_key_query":
+        assert query == {"api_key": "fixture-secret"}
+    elif mode in {"api_key_header", "custom_headers"}:
+        assert headers["X-API-Key"] == "fixture-secret"
+    elif mode.startswith("basic_"):
+        import base64
+        assert base64.b64decode(headers["Authorization"].split()[1]).decode() == "fixture:fixture-secret"
+
+
 def test_validation_failure_for_missing_required_auth_fields(client: TestClient) -> None:
     res = client.post(
         "/api/v1/connectors/",

@@ -321,9 +321,14 @@ export function NewConnectorWizardPage({
       if (!(form.token_url ?? form.token_path)?.trim()) return 'Token URL or path is required.'
     }
     if (authType === 'vendor_jwt_exchange') {
-      if (!form.user_id?.trim() || !form.api_key?.trim() || !form.token_url?.trim()) {
-        return 'Vendor JWT exchange requires user ID, API key, and token URL.'
-      }
+      if (!form.token_url?.trim()) return 'Token exchange URL is required.'
+      const mode = form.token_auth_mode ?? 'basic_user_api_key'
+      if (['basic_user_api_key', 'basic_user_id_api_key'].includes(mode) && (!form.user_id?.trim() || !form.api_key?.trim())) return 'User ID and API key are required.'
+      if (mode === 'basic_user_password' && (!form.user_id?.trim() || !form.basic_password?.trim())) return 'User ID and password are required.'
+      if (mode === 'basic_client_secret' && (!form.oauth2_client_id?.trim() || !form.oauth2_client_secret?.trim())) return 'Client ID and client secret are required.'
+      if (mode === 'bearer' && !form.bearer_token?.trim() && !form.refresh_token?.trim()) return 'Token exchange bearer token is required.'
+      if (['api_key_header', 'api_key_query'].includes(mode) && (!form.api_key_name?.trim() || !form.api_key_value?.trim())) return 'Token API key name and value are required.'
+      if (mode === 'custom_headers' && !Object.keys(form.token_custom_headers ?? {}).length) return 'Valid token request custom headers are required.'
     }
     return null
   }

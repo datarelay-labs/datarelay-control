@@ -113,7 +113,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
           row.auth.session_cookie_name != null ? String(row.auth.session_cookie_name) : '',
         login_username: String(row.auth.login_username ?? ''),
         login_password: '',
-        refresh_token: '',
+        refresh_token: String(row.auth.refresh_token ?? ''),
         token_url: String(row.auth.token_url ?? ''),
         token_path: String(row.auth.token_path ?? ''),
         token_http_method: String(row.auth.token_http_method ?? 'POST').toUpperCase(),

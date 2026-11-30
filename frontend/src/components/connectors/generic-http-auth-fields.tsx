@@ -102,6 +102,8 @@ function buildSessionLoginTemplatePreview(
 
 export function GenericHttpAuthFields({ form, authType, set, configured }: Props) {
   /** Local textarea text so invalid JSON while typing does not snap back (controlled parse-only onChange bug). */
+  const [tokenHeadersDraft, setTokenHeadersDraft] = useState<string | null>(null)
+  const tokenMode = form.token_auth_mode === 'basic_user_id_api_key' ? 'basic_user_api_key' : (form.token_auth_mode ?? 'basic_user_api_key')
   const [loginHeadersDraft, setLoginHeadersDraft] = useState<string | null>(null)
   const [loginBodyDraft, setLoginBodyDraft] = useState<string | null>(null)
   const [preflightHeadersDraft, setPreflightHeadersDraft] = useState<string | null>(null)
@@ -595,8 +597,26 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
             requires it.
           </p>
           <div className="grid gap-2 md:grid-cols-2">
-            <input aria-label="User ID" placeholder="User ID" value={form.user_id ?? ''} onChange={(e) => set('user_id', e.target.value)} className={httpField} />
-            <input aria-label="API Key" type="password" placeholder={configured?.api_key ? MASK_PLACEHOLDER : 'API Key'} value={form.api_key ?? ''} onChange={(e) => set('api_key', e.target.value)} className={httpField} />
+            {(tokenMode === 'basic_user_api_key' || tokenMode === 'basic_user_password') && (
+              <input aria-label="User ID" placeholder="User ID" value={form.user_id ?? ''} onChange={(e) => set('user_id', e.target.value)} className={httpField} />
+            )}
+            {tokenMode === 'basic_user_api_key' && (
+              <input aria-label="API Key" type="password" placeholder={configured?.api_key ? MASK_PLACEHOLDER : 'API Key'} value={form.api_key ?? ''} onChange={(e) => set('api_key', e.target.value)} className={httpField} />
+            )}
+            {tokenMode === 'basic_user_password' && (
+              <input aria-label="Token exchange password" type="password" placeholder={configured?.basic_password ? MASK_PLACEHOLDER : 'Password'} value={form.basic_password ?? ''} onChange={(e) => set('basic_password', e.target.value)} className={httpField} />
+            )}
+            {tokenMode === 'basic_client_secret' && <>
+              <input aria-label="Token client ID" placeholder="Client ID" value={form.oauth2_client_id ?? ''} onChange={(e) => set('oauth2_client_id', e.target.value)} className={httpField} />
+              <input aria-label="Token client secret" type="password" placeholder={configured?.oauth2_client_secret ? MASK_PLACEHOLDER : 'Client secret'} value={form.oauth2_client_secret ?? ''} onChange={(e) => set('oauth2_client_secret', e.target.value)} className={httpField} />
+            </>}
+            {tokenMode === 'bearer' && (
+              <input aria-label="Token exchange bearer token" type="password" placeholder={configured?.bearer_token || configured?.refresh_token ? MASK_PLACEHOLDER : 'Bearer token'} value={form.bearer_token ?? ''} onChange={(e) => set('bearer_token', e.target.value)} className={httpField} />
+            )}
+            {(tokenMode === 'api_key_header' || tokenMode === 'api_key_query') && <>
+              <input aria-label="Token API key name" placeholder="API key name" value={form.api_key_name ?? ''} onChange={(e) => set('api_key_name', e.target.value)} className={httpField} />
+              <input aria-label="Token API key value" type="password" placeholder={configured?.api_key_value ? MASK_PLACEHOLDER : 'API key value'} value={form.api_key_value ?? ''} onChange={(e) => set('api_key_value', e.target.value)} className={httpField} />
+            </>}
             <input
               aria-label="Token exchange URL"
               placeholder="/connect/api/v1/access_token"
@@ -621,7 +641,7 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
               </select>
               <select
                 aria-label="Token auth mode"
-                value={form.token_auth_mode ?? 'basic_user_api_key'}
+                value={tokenMode}
                 onChange={(e) => set('token_auth_mode', e.target.value)}
                 className={httpSelect}
               >
@@ -712,14 +732,20 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
                   <textarea
                     aria-label="Token custom headers JSON"
                     placeholder='{"Authorization": "Bearer …"}'
-                    value={JSON.stringify(form.token_custom_headers ?? {}, null, 2)}
+                    value={tokenHeadersDraft ?? JSON.stringify(form.token_custom_headers ?? {}, null, 2)}
                     onChange={(e) => {
+                      setTokenHeadersDraft(e.target.value)
                       const parsed = parseJsonObject(e.target.value)
-                      if (parsed) set('token_custom_headers', parsed as Record<string, string>)
+                      set('token_custom_headers', parsed && Object.values(parsed).every((v) => typeof v === 'string')
+                        ? parsed as Record<string, string> : {})
                     }}
                     rows={4}
                     className={cn(gdcUi.input, 'w-full py-1.5 font-mono text-[12px]')}
                   />
+                  {tokenHeadersDraft !== null && (!parseJsonObject(tokenHeadersDraft) ||
+                    !Object.values(parseJsonObject(tokenHeadersDraft) ?? {}).every((v) => typeof v === 'string')) && (
+                    <span role="alert" className="text-xs text-red-600 dark:text-red-300">Enter a JSON object with string header values.</span>
+                  )}
                 </label>
               ) : null}
             </div>

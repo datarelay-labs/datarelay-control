@@ -548,30 +548,59 @@ def _build_auth_json(
             "custom_headers",
             "none",
         }
-        uid = incoming.get("user_id", payload.user_id)
-        api_key = _merge_secret("api_key", incoming, existing_auth)
-        token_url = incoming.get("token_url", payload.token_url)
-        token_method = str(incoming.get("token_method", payload.token_method) or "POST").strip().upper()
-        token_auth_mode = str(incoming.get("token_auth_mode", payload.token_auth_mode) or "basic_user_api_key").strip().lower()
-        token_path = str(incoming.get("token_path", payload.token_path) or "$.access_token").strip()
-        token_content_type = incoming.get("token_content_type", payload.token_content_type)
-        token_body_mode = incoming.get("token_body_mode", payload.token_body_mode)
-        # token_body is a secret (E-098): masked on read, so the masked placeholder / a blank value keeps the
-        # stored template and only a newly typed value replaces it (same contract as api_key).
+        from app.connectors.auth_execute import normalize_vendor_token_auth_mode, _vendor_jwt_validate_credentials
+
+        prev = existing_auth or {}
+        def field(key: str, default: Any = None) -> Any:
+            return incoming.get(key, prev.get(key, default) if partial else default)
+
+        token_url = field("token_url")
+        token_method = str(field("token_method") or "POST").strip().upper()
+        token_auth_mode = normalize_vendor_token_auth_mode(field("token_auth_mode"))
+        token_path = str(field("token_path") or "$.access_token").strip()
+        token_content_type = field("token_content_type")
+        token_body_mode = field("token_body_mode")
         token_body = _merge_secret("token_body", incoming, existing_auth)
-        access_token_injection = str(incoming.get("access_token_injection", payload.access_token_injection) or "bearer_authorization").strip().lower()
-        access_token_query_name = incoming.get("access_token_query_name", payload.access_token_query_name)
-        token_custom_headers = incoming.get("token_custom_headers", payload.token_custom_headers)
-        if not (uid and str(uid).strip()):
-            raise _bad_request("user_id is required when auth_type=vendor_jwt_exchange")
-        if not api_key:
-            raise _bad_request("api_key is required when auth_type=vendor_jwt_exchange")
+        access_token_injection = str(field("access_token_injection") or "bearer_authorization").strip().lower()
+        access_token_query_name = field("access_token_query_name")
+        token_custom_headers = field("token_custom_headers")
         if not (token_url and str(token_url).strip()):
             raise _bad_request("token_url is required when auth_type=vendor_jwt_exchange")
         if token_auth_mode not in allowed_modes:
             raise _bad_request(f"token_auth_mode must be one of {sorted(allowed_modes)} for vendor_jwt_exchange")
-        auth["user_id"] = str(uid).strip()
-        auth["api_key"] = api_key
+        # Validate the selected mode, preserving legacy explicit user/API key fields for clone fidelity.
+        text_fields = {
+            "basic_user_api_key": ("user_id",),
+            "basic_user_password": ("user_id",),
+            "basic_client_secret": ("oauth2_client_id",),
+            "api_key_header": ("api_key_name",),
+            "api_key_query": ("api_key_name",),
+        }
+        secret_fields = {
+            "basic_user_api_key": ("api_key",),
+            "basic_user_password": ("basic_password",),
+            "basic_client_secret": ("oauth2_client_secret",),
+            "bearer": ("bearer_token", "refresh_token"),
+            "api_key_header": ("api_key_value",),
+            "api_key_query": ("api_key_value",),
+        }
+        for key in text_fields.get(token_auth_mode, ()):
+            auth[key] = str(field(key) or "").strip()
+        for key in secret_fields.get(token_auth_mode, ()):
+            secret = _merge_secret(key, incoming, existing_auth)
+            if secret and secret != _MASK:
+                auth[key] = secret
+        if "user_id" not in auth and field("user_id"):
+            auth["user_id"] = str(field("user_id")).strip()
+        if "api_key" not in auth:
+            legacy_key = _merge_secret("api_key", incoming, existing_auth)
+            if legacy_key and legacy_key != _MASK:
+                auth["api_key"] = legacy_key
+        if token_auth_mode == "custom_headers" and isinstance(token_custom_headers, dict):
+            auth["token_custom_headers"] = token_custom_headers
+        err = _vendor_jwt_validate_credentials(auth, token_auth_mode)
+        if err:
+            raise _bad_request(err)
         auth["token_url"] = str(token_url).strip()
         auth["token_method"] = token_method
         auth["token_auth_mode"] = token_auth_mode
@@ -585,8 +614,9 @@ def _build_auth_json(
         auth["access_token_injection"] = access_token_injection
         if access_token_query_name is not None:
             auth["access_token_query_name"] = str(access_token_query_name).strip()
-        if isinstance(token_custom_headers, dict):
-            auth["token_custom_headers"] = token_custom_headers
+        if access_token_injection == "custom_header":
+            auth["access_token_header_name"] = str(field("access_token_header_name") or "Authorization").strip()
+            auth["access_token_header_prefix"] = str(field("access_token_header_prefix", "Bearer") or "").strip()
         return auth
 
     return auth
