@@ -7,13 +7,17 @@ import json
 import os
 import pstats
 import resource
+import re
+import sys
 import statistics
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from sqlalchemy import event as sa_event
 from sqlalchemy.orm import Session
+from app.database import engine as runtime_engine
 
 from app.checkpoints.models import Checkpoint
 from app.config import settings
@@ -98,6 +102,33 @@ def test_mapping_heavy_http_postgres(db_session: Session, monkeypatch, route_cou
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     urls = []
+    db_metrics = {}
+    stage_metrics = {}
+    attached = []
+    def add_metric(target, key, elapsed):
+        row = target.setdefault(key, {"calls": 0, "seconds": 0.0})
+        row["calls"] += 1
+        row["seconds"] += elapsed
+
+    def before_sql(conn, cursor, statement, parameters, context, executemany):
+        context._cperf_started = time.perf_counter()
+
+    def after_sql(conn, cursor, statement, parameters, context, executemany):
+        # Record statement class and first table only, never parameters or payloads.
+        match = re.search(r"\b(?:FROM|INTO|UPDATE|JOIN)\s+([a-zA-Z_][a-zA-Z0-9_]*)", statement, re.I)
+        key = statement.split(None, 1)[0].upper() + ":" + (match.group(1) if match else "-")
+        add_metric(db_metrics, key, time.perf_counter()-context._cperf_started)
+
+    def timed(original, kind):
+        def wrapped(fn):
+            key = kind + ":" + sys._getframe(1).f_code.co_name
+            started = time.perf_counter()
+            try:
+                return original(fn)
+            finally:
+                add_metric(stage_metrics, key, time.perf_counter()-started)
+        return wrapped
+
     try:
         seed = _seed_stream_runtime(db_session, failure_policies=["LOG_AND_CONTINUE"]*route_count)
         for idx, (rid, did) in enumerate(zip(seed["route_ids"], seed["destination_ids"])):
@@ -116,16 +147,26 @@ def test_mapping_heavy_http_postgres(db_session: Session, monkeypatch, route_cou
         expected_batches = {(s, r): [expected(s, j, r) for j in range(EVENTS)]
                             for s in range(BATCHES) for r in range(route_count)}
         profile = cProfile.Profile() if os.environ.get("CPERF_PROFILE") == "1" else None
+        if os.environ.get("CPERF_DB_PROFILE") == "1":
+            for engine in {runtime_engine, db_session.get_bind()}:
+                sa_event.listen(engine, "before_cursor_execute", before_sql)
+                sa_event.listen(engine, "after_cursor_execute", after_sql)
+                attached.append(engine)
+            monkeypatch.setattr(runner, "_db_read", timed(runner._db_read, "read"))
+            monkeypatch.setattr(runner, "_db_write", timed(runner._db_write, "write"))
         cpu_before = time.process_time()
         wall_before = time.perf_counter()
         latencies = []
+        scheduler_mode = os.environ.get("CPERF_SCHEDULER_MODE") == "1"
         for s, batch in enumerate(batches):
             poller.response = {"items": batch}
             ctx = load_stream_context(db_session, seed["stream_id"])
+            if scheduler_mode:
+                db_session.rollback()
             t0 = time.perf_counter()
             if profile:
                 profile.enable()
-            result = runner.run(ctx, db=db_session)
+            result = runner.run(ctx, db=None if scheduler_mode else db_session)
             if profile:
                 profile.disable()
             latencies.append((time.perf_counter()-t0)*1000)
@@ -150,11 +191,14 @@ def test_mapping_heavy_http_postgres(db_session: Session, monkeypatch, route_cou
         assert checkpoint.checkpoint_value_json["last_success_event"]["event_id"] == "b04-e15"
         assert db_session.query(DeliveryLog).filter_by(
             stream_id=seed["stream_id"], stage="route_send_success").count() == BATCHES*route_count
-        out = {"routes":route_count, "input_eps": BATCHES*EVENTS/elapsed,
+        out = {"routes":route_count, "scheduler_mode":scheduler_mode, "input_eps": BATCHES*EVENTS/elapsed,
                "cpu_s":cpu, "wall_s":elapsed, "latencies_ms":latencies,
                "p50_ms":statistics.median(latencies), "rss_kb":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                "receiver_events":BATCHES*EVENTS*route_count, "receipt_sha256":digest(sorted(hashes)),
                "checkpoint":"b04-e15", "errors":0}
+        if attached:
+            out["sql_metrics"] = db_metrics
+            out["db_stage_metrics"] = stage_metrics
         if profile:
             stats = pstats.Stats(profile).stats
             out["profile"] = [{"file": k[0].rsplit("/",1)[-1], "name":k[2], "calls":v[0], "self_s":v[2], "cum_s":v[3]}
@@ -162,6 +206,9 @@ def test_mapping_heavy_http_postgres(db_session: Session, monkeypatch, route_cou
             out["native_calls"] = {k[2]:v[0] for k,v in stats.items() if "control_copy_poc.try_" in k[2]}
         print("CPERF_HEAVY_JSON="+json.dumps(out,sort_keys=True))
     finally:
+        for engine in attached:
+            sa_event.remove(engine, "before_cursor_execute", before_sql)
+            sa_event.remove(engine, "after_cursor_execute", after_sql)
         for url in urls:
             invalidate_httpx_client(f"webhook:{url}")
         server.shutdown()

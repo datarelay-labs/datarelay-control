@@ -363,3 +363,44 @@ include cold startup and warm batches, and are not operator throughput claims.
   instrumentation, preserve transaction/checkpoint/audit contracts. Full
   same-candidate acceptance and operator workload remain open. No installed
   runtime, shared DB, production or release changes.
+
+### C-PERF — bounded SQL profiling and duplicate route query removal
+
+Baseline `3087459d3ade468114907f940eba05514fba5e34`.
+Added opt-in SQL-class/table count and elapsed-time instrumentation to the
+existing mapping-heavy HTTP/PG test. No SQL parameters or payload contents
+are recorded; listeners are removed in finally. Stage timings encompass
+short session work, not just database execution. Added scheduler-style
+execution (no caller DB session, release fixture read transaction before
+runner invocation) to distinguish actual scheduler persistence boundaries.
+
+Caller-session baseline: 31 delivery_logs SELECTs (0.498s), 10 INSERT
+statements (0.218s), 15 routes SELECTs, five batches. Most repeated
+delivery_logs SELECTs come from protection metrics with caller DB supplied.
+Scheduler-style baseline: only six delivery_logs SELECTs; the 25
+caller-session protection reads are not a general scheduler bottleneck.
+Final scheduler buffered-write stage took 0.237s across five batches;
+schema observation stage 0.248s. These timings overlap and are directional.
+
+Dynamic Routing selected-destination resolution previously queried identical
+enabled base-route rows twice, for ID suppression and ordered names.
+One ordered query now supplies both; disabled destination handling,
+ID/name deduplication, route order and public helper contract are retained.
+No persistent cache, transaction change, audit reduction or checkpoint change.
+
+Four actual 5-route HTTP/PG scenarios passed; all 400 receipts per run
+matched independent expected values and identical canonical digest, with
+checkpoint and delivery log counts intact. In both caller and scheduler
+mode, route SELECTs decreased from 15 to 10 across five batches.
+Caller single-run EPS 20.25 -> 23.22; scheduler single-run EPS
+23.22 -> 25.87. Host variability and single repeats preclude causal EPS
+claims. The demonstrated improvement is one fewer query per cycle.
+Four focused tests passed (query count, ID/name deduplication, duplicate
+delivery prevention and failed dynamic-route checkpoint isolation).
+Evidence: `evidence/cperf-db-query-20261130.json`.
+
+Keep this minimal optimization in Draft PR #468. No DB write batching
+or transaction-boundary change justified yet. Next: measure network sender
+and serialization/payload preparation separately, including scheduler-mode
+A/B. Preserve failure/replay/checkpoint guarantees. Rust remains NOT ADOPTED.
+No installed runtime or production changes.

@@ -17,9 +17,8 @@ from app.dynamic_routing.dynamic_routing_metrics import (
 from app.routes.models import Route
 
 
-def base_enabled_destination_ids(db: Session, stream_id: int) -> set[int]:
-    """Enabled base-route destination ids (for duplicate suppression)."""
-
+def _enabled_base_destinations(db: Session, stream_id: int) -> list[tuple[int, str]]:
+    """Read enabled destination identities and names in one ordered query."""
     routes = (
         db.query(Route)
         .options(joinedload(Route.destination))
@@ -27,12 +26,16 @@ def base_enabled_destination_ids(db: Session, stream_id: int) -> set[int]:
         .order_by(Route.id.asc())
         .all()
     )
-    ids: set[int] = set()
-    for route in routes:
-        dest = route.destination
-        if dest is not None and bool(dest.enabled):
-            ids.add(int(dest.id))
-    return ids
+    return [
+        (int(route.destination.id), str(route.destination.name))
+        for route in routes
+        if route.destination is not None and bool(route.destination.enabled)
+    ]
+
+
+def base_enabled_destination_ids(db: Session, stream_id: int) -> set[int]:
+    """Enabled base-route destination ids (for duplicate suppression)."""
+    return {destination_id for destination_id, _ in _enabled_base_destinations(db, stream_id)}
 
 
 def resolve_selected_destination_names(
@@ -50,19 +53,9 @@ def resolve_selected_destination_names(
 
     base_names: list[str] = []
     seen_names: set[str] = set()
-    base_dest_ids = base_enabled_destination_ids(db, stream_id)
-    routes = (
-        db.query(Route)
-        .options(joinedload(Route.destination))
-        .filter(Route.stream_id == int(stream_id), Route.enabled.is_(True))
-        .order_by(Route.id.asc())
-        .all()
-    )
-    for route in routes:
-        dest = route.destination
-        if dest is None or not bool(dest.enabled):
-            continue
-        name = str(dest.name)
+    destinations = _enabled_base_destinations(db, stream_id)
+    base_dest_ids = {destination_id for destination_id, _ in destinations}
+    for _, name in destinations:
         if name not in seen_names:
             seen_names.add(name)
             base_names.append(name)
