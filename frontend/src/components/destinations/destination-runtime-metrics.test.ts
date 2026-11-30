@@ -261,7 +261,7 @@ describe('destination-runtime-metrics', () => {
     expect(metrics.health).toBe('Idle')
   })
 
-  it('shows Connectivity verified - No deliveries observed (not Healthy) when the probe passed but the runtime snapshot is absent', () => {
+  it('shows UDP receipt unconfirmed (not Healthy) when the probe passed but the runtime snapshot is absent', () => {
     const lookup = buildDestinationRuntimeLookup(null)
     const row = {
       ...catalogRow(99),
@@ -269,7 +269,7 @@ describe('destination-runtime-metrics', () => {
       last_connectivity_test_at: '2026-06-23T10:00:00Z',
     }
     const metrics = listRuntimeMetricsForDestination(row, lookup, null, null, '1h')
-    expect(metrics.health).toBe('Connectivity verified · No deliveries observed')
+    expect(metrics.health).toBe('UDP sent · Receipt unconfirmed')
     expect(metrics.health).not.toBe('Healthy')
   })
 

@@ -122,7 +122,7 @@ export function DestinationDetailPage() {
 
   async function onTestConnection() {
     const result = await runtime.runConnectivityTest()
-    setTestMessage(`${result.success ? 'Success' : 'Failed'}: ${result.message}`)
+    setTestMessage(`${result.success ? ((runtime.destination ?? runtime.listRow)?.destination_type === 'SYSLOG_UDP' ? 'Sent — receipt unconfirmed' : 'Success') : 'Failed'}: ${result.message}`)
   }
 
   if (backendDestinationNumericId == null) {

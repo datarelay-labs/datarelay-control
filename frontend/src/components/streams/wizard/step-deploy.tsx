@@ -309,6 +309,11 @@ function DeployRouteHealthCard({ route }: { route: RouteDeployHealth }) {
           ))}
         </div>
       </div>
+      {(route.warningReasons.length > 0 || route.errorReasons.length > 0) && (
+        <ul className="mt-2 space-y-0.5 text-[11px] text-slate-700 dark:text-slate-300">
+          {[...route.errorReasons, ...route.warningReasons].map((reason) => <li key={reason}>{reason}</li>)}
+        </ul>
+      )}
       {route.intentOnlyConcerns.length > 0 ? (
         <ul
           className="mt-2 space-y-0.5 border-t border-slate-200/80 pt-2 text-[10px] text-amber-800 dark:border-gdc-border dark:text-amber-200"
@@ -1036,6 +1041,7 @@ export function StepDeploy({
     const destById = new Map(destinations.map((d) => [d.id, d]))
     let failed = false
     let unknown = false
+    let udpReceiptUnconfirmed = false
     for (const route of routeDrafts) {
       const meta = destById.get(route.destinationId)
       if (!meta) {
@@ -1043,9 +1049,12 @@ export function StepDeploy({
         continue
       }
       if (meta.last_connectivity_test_success === false) failed = true
-      else if (!isDestinationConnectivityVerified(meta)) unknown = true
+      else if (!isDestinationConnectivityVerified(meta)) {
+        unknown = true
+        if (meta.destination_type === 'SYSLOG_UDP' && meta.last_connectivity_test_success === true) udpReceiptUnconfirmed = true
+      }
     }
-    return { ok: !failed && !unknown, failed, unknown }
+    return { ok: !failed && !unknown, failed, unknown, udpReceiptUnconfirmed }
   }, [catalogLoadFailed, destinations, state.destinations.routeDrafts])
 
   const readiness = useMemo(

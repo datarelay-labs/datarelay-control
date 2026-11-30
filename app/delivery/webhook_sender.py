@@ -88,7 +88,7 @@ class WebhookSender:
         # Leading events confirmed by the receiver; lets the runner resume a Route mid-batch.
         delivered_event_count = 0
         try:
-            for batch in batches:
+            for batch_index, batch in enumerate(batches):
                 if prefix_on:
                     text = "\n".join(
                         f"{resolve_message_prefix_template(prefix_template, event=event, context=prefix_context).rstrip()} "
@@ -102,11 +102,18 @@ class WebhookSender:
                     post_kwargs = {"headers": headers, "json": dict(batch[0])}
                 else:
                     post_kwargs = {"headers": headers, "json": format_webhook_events(batch)}
+                # A logical send may contain multiple HTTP requests. Reuse the
+                # request key on retry, but never let distinct batches share it.
+                if idempotency_key and len(batches) > 1:
+                    post_kwargs["headers"] = {
+                        **post_kwargs["headers"],
+                        "Idempotency-Key": f"{idempotency_key}-batch-{batch_index}",
+                    }
                 attempts = retries + 1
 
                 for attempt in range(1, attempts + 1):
                     try:
-                        response = client.post(url, **post_kwargs)
+                        response = client.post(url, timeout=httpx_timeout, **post_kwargs)
                         response.raise_for_status()
                         break
                     except httpx.HTTPStatusError as exc:

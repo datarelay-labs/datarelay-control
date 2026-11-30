@@ -91,6 +91,20 @@ def test_service_sends_exact_requested_synthetic_events_without_exposing_webhook
     assert "token" not in result["target"]
 
 
+def test_udp_service_distinguishes_send_from_receiver_receipt() -> None:
+    row = Destination(
+        id=1, name="udp", destination_type="SYSLOG_UDP",
+        config_json={"host": "127.0.0.1", "port": 5514}, enabled=True,
+    )
+    result = run_bounded_destination_test_delivery(
+        row, count=2, registry=_RecordingRegistry(_RecordingAdapter())
+    )
+    assert result["success"] is True
+    assert result["logical_event_count"] == 2
+    assert "UDP receipt is unconfirmed" in result["message"]
+    assert "test delivery ID" in result["message"]
+
+
 @pytest.mark.parametrize("count", [0, 101])
 def test_service_rejects_out_of_bounds_count(db_session: Session, count: int) -> None:
     row = _destination(db_session)

@@ -112,6 +112,7 @@ type FormState = {
   port: string
   url: string
   webhookPayloadMode: WebhookPayloadMode
+  webhookTimeout: string
   enabled: boolean
   tlsVerifyMode: TlsVerifyMode
   tlsCaCertPath: string
@@ -144,6 +145,7 @@ const INITIAL_FORM: FormState = {
   port: '514',
   url: '',
   webhookPayloadMode: 'SINGLE_EVENT_OBJECT',
+  webhookTimeout: '10',
   enabled: true,
   tlsVerifyMode: 'strict',
   tlsCaCertPath: '',
@@ -250,7 +252,7 @@ function payloadFromForm(form: FormState, options: { forProbe?: boolean } = {}):
       name: form.name.trim(),
       destination_type: 'WEBHOOK_POST',
       enabled: form.enabled,
-      config_json: { ...extra, url: form.url.trim(), payload_mode: form.webhookPayloadMode },
+      config_json: { ...extra, url: form.url.trim(), payload_mode: form.webhookPayloadMode, timeout_seconds: Number(form.webhookTimeout) },
       rate_limit_json,
     }
   }
@@ -300,6 +302,7 @@ function formFromRow(row: DestinationListItem): FormState {
     port: String(cfg.port ?? defaultPortFor(row.destination_type)),
     url: String(cfg.url ?? ''),
     webhookPayloadMode: normalizeWebhookPayloadMode(cfg.payload_mode),
+    webhookTimeout: row.destination_type === 'WEBHOOK_POST' && cfg.timeout_seconds != null ? String(cfg.timeout_seconds) : '10',
     enabled: row.enabled,
     tlsVerifyMode: normalizeTlsVerifyMode(cfg.tls_verify_mode),
     tlsCaCertPath: String(cfg.tls_ca_cert_path ?? ''),
@@ -324,10 +327,23 @@ function formatEps(eps: number | null): string {
 
 
 function protocolLabel(form: FormState): string {
-  if (form.destination_type === 'WEBHOOK_POST') return 'HTTPS POST'
+  if (form.destination_type === 'WEBHOOK_POST') {
+    const url = form.url.trim().toLowerCase()
+    return url.startsWith('https://') ? 'HTTPS POST' : url.startsWith('http://') ? 'HTTP POST' : 'HTTP(S) POST'
+  }
   if (form.destination_type === 'SYSLOG_TLS') return 'TCP + TLS'
   if (form.destination_type === 'SYSLOG_TCP') return 'TCP'
   return 'UDP'
+}
+
+function validateTransportForm(form: FormState): string | null {
+  if (form.destination_type === 'SYSLOG_TLS' && Boolean(form.tlsClientCertPath.trim()) !== Boolean(form.tlsClientKeyPath.trim())) {
+    return 'Client certificate and client key paths must be provided together.'
+  }
+  if (form.destination_type === 'WEBHOOK_POST' && (!form.webhookTimeout.trim() || !Number.isFinite(Number(form.webhookTimeout)) || Number(form.webhookTimeout) < 1)) {
+    return 'Webhook timeout must be a finite number of at least 1 second.'
+  }
+  return null
 }
 
 function validateCapacityForm(form: FormState): string | null {
@@ -352,6 +368,7 @@ function validateCapacityForm(form: FormState): string | null {
 }
 
 type TestBottomToast = {
+  udp?: boolean
   destinationName: string
   success: boolean
   message: string
@@ -541,6 +558,7 @@ function Pagination({
 // ─── Form-level probe result (persisted until save/close) ─────────────────────
 
 type FormProbeResult = {
+  udp?: boolean
   success: boolean
   latencyMs: number
   message: string
@@ -704,7 +722,7 @@ function TestConnectionResultCard({ result }: { result: FormProbeResult }) {
         <div className="flex items-center justify-between gap-2">
           <span className="text-slate-500 dark:text-gdc-muted">Connection</span>
           <span className={cn('font-bold', result.success ? 'text-emerald-400' : 'text-red-400')}>
-            {result.success ? '✓ Success' : '✗ Failed'}
+            {result.success ? (result.udp ? 'Sent — receipt unconfirmed' : '✓ Success') : '✗ Failed'}
           </span>
         </div>
         {result.success && result.latencyMs > 0 && (
@@ -712,6 +730,9 @@ function TestConnectionResultCard({ result }: { result: FormProbeResult }) {
             <span className="text-slate-500 dark:text-gdc-muted">Latency</span>
             <span className="tabular-nums font-semibold text-slate-800 dark:text-slate-200">{result.latencyMs.toFixed(1)} ms</span>
           </div>
+        )}
+        {result.success && result.udp && (
+          <p className="text-slate-500 dark:text-gdc-muted">UDP does not confirm receiver receipt. Verify the event at the receiver.</p>
         )}
         {!result.success && result.message && (
           <div className="flex items-start justify-between gap-2">
@@ -843,6 +864,7 @@ export function DestinationsManagementPage() {
   const [probeBanner, setProbeBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
   const [probeResult, setProbeResult] = useState<FormProbeResult | null>(null)
   const [testBusyId, setTestBusyId] = useState<number | null>(null)
+  const testBusyRef = useRef(false)
   const [actionBusyId, setActionBusyId] = useState<number | null>(null)
   const [deleteModal, setDeleteModal] = useState<{ row: DestinationListItem; confirm: string } | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -1044,6 +1066,13 @@ export function DestinationsManagementPage() {
       setProbeBanner({ tone: 'error', text: 'Enter both host and port before testing.' })
       return
     }
+    const transportError = validateTransportForm(form)
+    if (transportError) {
+      setProbeOk(null)
+      setProbeResult(null)
+      setProbeBanner({ tone: 'error', text: transportError })
+      return
+    }
     setProbeBusy(true)
     setProbeBanner(null)
     setLocalError(null)
@@ -1053,6 +1082,7 @@ export function DestinationsManagementPage() {
       const testedAt = new Date().toLocaleTimeString()
       setProbeOk(result.success)
       setProbeResult({
+        udp: form.destination_type === 'SYSLOG_UDP',
         success: result.success,
         latencyMs: Number(result.latency_ms),
         message: result.message,
@@ -1060,7 +1090,7 @@ export function DestinationsManagementPage() {
       })
       setProbeBanner({
         tone: result.success ? 'success' : 'error',
-        text: `${result.success ? 'Test finished (ok)' : 'Test finished (failed)'} · ${result.message} · ${Number(result.latency_ms).toFixed(1)} ms`,
+        text: `${result.success ? (form.destination_type === 'SYSLOG_UDP' ? 'Sent — receipt unconfirmed' : 'Test finished (ok)') : 'Test finished (failed)'} · ${result.message} · ${Number(result.latency_ms).toFixed(1)} ms`,
       })
     } catch (err) {
       const testedAt = new Date().toLocaleTimeString()
@@ -1102,6 +1132,11 @@ export function DestinationsManagementPage() {
       return
     }
 
+    const transportError = validateTransportForm(form)
+    if (transportError) {
+      setLocalError(transportError)
+      return
+    }
     setSaving(true)
     setLocalError(null)
     try {
@@ -1211,7 +1246,8 @@ export function DestinationsManagementPage() {
   }
 
   async function onTestRow(row: DestinationListItem) {
-    if (!canTestDestinations) return
+    if (!canTestDestinations || testBusyRef.current) return
+    testBusyRef.current = true
     setTestBusyId(row.id)
     setLocalError(null)
     const testTime = new Date().toISOString().slice(0, 19).replace('T', ' ')
@@ -1232,6 +1268,7 @@ export function DestinationsManagementPage() {
       })
       showTestToast({
         destinationName: row.name,
+        udp: row.destination_type === 'SYSLOG_UDP',
         success: result.success,
         message: result.message,
         latencyMs: Number(result.latency_ms),
@@ -1252,6 +1289,7 @@ export function DestinationsManagementPage() {
         tlsDetail: null,
       })
     } finally {
+      testBusyRef.current = false
       setTestBusyId(null)
     }
   }
@@ -1416,6 +1454,7 @@ export function DestinationsManagementPage() {
 
       {/* Table / Card toolbar */}
       <div className="flex flex-wrap items-center gap-2" data-testid="destinations-list-toolbar">
+        {testBusyId != null && <span role="status" className="text-xs text-slate-600 dark:text-gdc-muted">Testing destination connection…</span>}
         <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
           Destinations
           <span className="ml-1.5 tabular-nums text-slate-500 dark:text-gdc-muted">({filteredRows.length})</span>
@@ -1875,6 +1914,16 @@ export function DestinationsManagementPage() {
                             <option value="BATCH_JSON_ARRAY">Batch JSON Array</option>
                           </select>
                         </label>
+                        <label className="block text-[13px] font-medium text-slate-700 dark:text-slate-300">
+                          Webhook Timeout (s)
+                          <input type="number" min={1} step="any" value={form.webhookTimeout}
+                            onChange={(e) => setForm((s) => ({ ...s, webhookTimeout: e.target.value }))}
+                            className="mt-1.5 h-10 w-full rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 text-[13px] text-slate-900 dark:text-slate-50" />
+                        </label>
+                        <p className="text-xs text-slate-500 dark:text-gdc-muted">Applies to connection tests and delivery read/write timeouts. Retries are at-least-once: a receiver may accept a request before its response times out. Use receiver-side deduplication where supported.</p>
+                        {form.url.trim().toLowerCase().startsWith('http://') && (
+                          <p className="text-xs text-amber-700 dark:text-amber-300">HTTP is unencrypted. Use HTTPS to protect credentials and events in transit.</p>
+                        )}
                       </div>
                     ) : (
                       <div className="space-y-4">
@@ -1925,6 +1974,7 @@ export function DestinationsManagementPage() {
                                 Insecure mode disables certificate verification. Use only for lab/local testing.
                               </p>
                             )}
+                            <p className="text-xs text-slate-500 dark:text-gdc-muted">Certificate and key paths refer to files accessible to the API/runtime host (container), not your browser or workstation. Client certificate and key must be configured together.</p>
                             <div className="grid gap-3 sm:grid-cols-2">
                               {[
                                 { label: 'CA Certificate Path (optional)', key: 'tlsCaCertPath' as const, placeholder: '/etc/gdc/tls/ca.pem' },
@@ -2304,7 +2354,7 @@ export function DestinationsManagementPage() {
               </p>
               <p className="mt-1 line-clamp-3 text-[12px] leading-snug text-slate-700 dark:text-slate-300">
                 <span className={testBottomToast.success ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300'}>
-                  {testBottomToast.success ? 'Success' : 'Failed'}
+                  {testBottomToast.success ? (testBottomToast.udp ? 'Sent — receipt unconfirmed' : 'Success') : 'Failed'}
                 </span>
                 {testBottomToast.latencyMs > 0 && (
                   <span className="text-slate-500 dark:text-gdc-muted"> · {testBottomToast.latencyMs.toFixed(1)} ms</span>
@@ -2373,6 +2423,7 @@ export function DestinationsManagementPage() {
           impactBullets={[
             'Stops delivery on routes that use this destination.',
             'Configuration is kept — re-enable when ready.',
+            'Events processed while this destination is disabled may be skipped. Re-enabling does not automatically catch up; review available Replay recovery or source reprocessing.'
           ]}
           dependencies={
             disableDialogRow.routes.length > 0
@@ -2382,7 +2433,7 @@ export function DestinationsManagementPage() {
                 ]
               : []
           }
-          reversibility="Reversible — enable the destination again to resume delivery."
+          reversibility="Reversible configuration — enabling resumes new delivery, not automatic backfill."
           risk="medium"
           primaryLabel="Disable destination"
           busy={actionBusyId === disableDialogRow.id}

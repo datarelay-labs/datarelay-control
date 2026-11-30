@@ -310,7 +310,7 @@ function OverviewTab({
                 <AlertTriangle className="h-4 w-4 text-red-400" />
               )}
               <span className={cn('text-[13px] font-semibold', lastTestResult.success ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300')}>
-                {lastTestResult.success ? 'Success' : 'Failed'}
+                {lastTestResult.success ? (row.destination_type === 'SYSLOG_UDP' ? 'Sent — receipt unconfirmed' : 'Success') : 'Failed'}
               </span>
               <span className="text-[11px] text-slate-500 dark:text-gdc-muted">{lastTestResult.time}</span>
             </div>

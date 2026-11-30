@@ -73,6 +73,7 @@ export type DeployConnectivityInfo = {
   ok: boolean
   failed: boolean
   unknown: boolean
+  udpReceiptUnconfirmed?: boolean
 }
 
 export type DeployReadinessSnapshot = {
@@ -253,6 +254,7 @@ export type RouteDeployReadinessSnapshot = {
 export type RouteDeployDestinationMeta = {
   id: number
   name?: string | null
+  destination_type?: string | null
   last_connectivity_test_success?: boolean | null
   last_connectivity_test_at?: string | null
 }
@@ -312,7 +314,8 @@ function evaluateRouteDeployHealth(
     if (destination.last_connectivity_test_success === false) {
       errorReasons.push('Connectivity test failed')
     } else if (!isDestinationConnectivityVerified(destination)) {
-      warningReasons.push('Connectivity not verified')
+      warningReasons.push(destination.destination_type === 'SYSLOG_UDP' && destination.last_connectivity_test_success === true
+        ? 'UDP sent — receipt unconfirmed' : 'Connectivity not verified')
     }
   }
 
@@ -646,7 +649,9 @@ export function computeDeployReadiness(
       detail: connectivity.failed
         ? 'One or more destinations reported a failed connectivity test.'
         : connectivity.unknown && routeDrafts.length > 0
-          ? 'Run Test from Destinations to verify connectivity.'
+          ? (connectivity.udpReceiptUnconfirmed
+            ? 'UDP send does not confirm receiver receipt. Verify events at the receiver; test any other unverified destinations.'
+            : 'Run Test from Destinations to verify connectivity.')
           : enabledRoutes === 0 && routeDrafts.length > 0
             ? `Enable at least one ${WIZARD_LABEL.deliveryPath.toLowerCase()} before deploying.`
             : undefined,

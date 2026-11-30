@@ -114,6 +114,8 @@ def run_bounded_destination_test_delivery(
         "message": (
             f"Sent {count} synthetic logical test event{'s' if count != 1 else ''}. "
             "Transport retries are not counted as additional logical events."
+            + (" UDP receipt is unconfirmed. Verify the test delivery ID at the receiver."
+               if destination_type == "SYSLOG_UDP" else "")
         ),
     }
 

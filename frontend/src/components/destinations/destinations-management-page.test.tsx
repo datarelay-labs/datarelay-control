@@ -273,7 +273,10 @@ describe('DestinationsManagementPage', () => {
     expect(tr).toBeTruthy()
     const actionButtons = within(tr as HTMLElement).getAllByRole('button')
     await user.click(actionButtons[actionButtons.length - 1])
-    expect(await screen.findByRole('button', { name: /test delivery/i })).toBeInTheDocument()
+    const testAction = await screen.findByRole('button', { name: /test delivery/i })
+    expect(testAction).toBeInTheDocument()
+    await user.click(testAction)
+    expect(await screen.findByText('Sent — receipt unconfirmed')).toBeInTheDocument()
   })
 
   it('shows runtime KPI columns', async () => {

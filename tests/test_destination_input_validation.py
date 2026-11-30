@@ -162,3 +162,13 @@ def test_ulc001_combined_invalid_create(client: TestClient) -> None:
     )
     assert 400 <= res.status_code < 500, res.text
     assert res.status_code != 201
+
+
+@pytest.mark.parametrize("timeout", [0, -1, "nan", "inf", None, True, "bad"])
+def test_webhook_timeout_rejects_invalid_values(timeout: Any) -> None:
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        validate_destination_config("WEBHOOK_POST", {"url": "https://example.test/h", "timeout_seconds": timeout})
+
+
+def test_webhook_timeout_accepts_fractional_seconds() -> None:
+    validate_destination_config("WEBHOOK_POST", {"url": "https://example.test/h", "timeout_seconds": 2.5})

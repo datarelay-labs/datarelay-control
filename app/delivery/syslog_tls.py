@@ -9,6 +9,7 @@ and probe both rely on this helper so verification semantics stay identical.
 from __future__ import annotations
 
 import select
+from pathlib import Path
 import ssl
 import time
 from dataclasses import dataclass
@@ -93,9 +94,13 @@ def normalize_syslog_tls_config(config: dict[str, Any]) -> SyslogTlsConfig:
                 f"post_handshake_check_seconds must be between 0 and {MAX_POST_HANDSHAKE_CHECK_SECONDS:g}"
             )
 
-    ca_cert_path = config.get("tls_ca_cert_path") or None
-    client_cert_path = config.get("tls_client_cert_path") or None
-    client_key_path = config.get("tls_client_key_path") or None
+    ca_cert_path = str(config.get("tls_ca_cert_path") or "").strip() or None
+    client_cert_path = str(config.get("tls_client_cert_path") or "").strip() or None
+    client_key_path = str(config.get("tls_client_key_path") or "").strip() or None
+    if client_cert_path and not client_key_path:
+        raise ValueError("tls_client_cert_path requires tls_client_key_path")
+    if client_key_path and not client_cert_path:
+        raise ValueError("tls_client_key_path requires tls_client_cert_path")
 
     return SyslogTlsConfig(
         host=host,
@@ -114,17 +119,30 @@ def normalize_syslog_tls_config(config: dict[str, Any]) -> SyslogTlsConfig:
 def build_syslog_tls_context(cfg: SyslogTlsConfig) -> ssl.SSLContext:
     """Build an ``ssl.SSLContext`` honoring verify mode + optional CA/client cert."""
 
+    for field, path in (
+        ("tls_ca_cert_path", cfg.ca_cert_path if cfg.verify_mode == "strict" else None),
+        ("tls_client_cert_path", cfg.client_cert_path),
+        ("tls_client_key_path", cfg.client_key_path),
+    ):
+        if path and not Path(path).is_file():
+            raise FileNotFoundError(f"{field}: file not found on the API/runtime host")
     if cfg.verify_mode == "insecure_skip_verify":
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     else:
-        ctx = ssl.create_default_context(cafile=cfg.ca_cert_path) if cfg.ca_cert_path else ssl.create_default_context()
+        try:
+            ctx = ssl.create_default_context(cafile=cfg.ca_cert_path) if cfg.ca_cert_path else ssl.create_default_context()
+        except (OSError, ssl.SSLError) as exc:
+            raise ssl.SSLError(f"tls_ca_cert_path: unable to load CA certificate ({exc})") from exc
         ctx.check_hostname = True
         ctx.verify_mode = ssl.CERT_REQUIRED
 
     if cfg.client_cert_path and cfg.client_key_path:
-        ctx.load_cert_chain(certfile=cfg.client_cert_path, keyfile=cfg.client_key_path)
+        try:
+            ctx.load_cert_chain(certfile=cfg.client_cert_path, keyfile=cfg.client_key_path)
+        except (OSError, ssl.SSLError) as exc:
+            raise ssl.SSLError(f"tls_client_cert_path / tls_client_key_path: unable to load certificate and key ({exc})") from exc
 
     return ctx
 
