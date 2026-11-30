@@ -255,6 +255,20 @@ describe('AppShellLayout responsive accessibility', () => {
     expect(getOperationalSnapshot).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['gdc-runtime-control-updated', 'gdc-runtime-run-once'])('refreshes shell counters after %s without manual refresh', async (event) => {
+    const makeSnapshot = (count: number) => ({
+      updated_at: new Date().toISOString(),
+      global: { health_status: 'HEALTHY', running_streams: count, enabled_streams: count, total_routes: 3 },
+    } as Awaited<ReturnType<typeof getOperationalSnapshot>> & object)
+    vi.mocked(getOperationalSnapshot).mockResolvedValueOnce(makeSnapshot(2))
+    vi.mocked(getOperationalSnapshot).mockResolvedValue(makeSnapshot(1))
+    renderShell('/streams')
+    await waitFor(() => expect(screen.getByTestId('shell-runtime-evidence')).toHaveTextContent('2 running / 2 enabled'))
+    window.dispatchEvent(new CustomEvent(event))
+    await waitFor(() => expect(screen.getByTestId('shell-runtime-evidence')).toHaveTextContent('1 running / 1 enabled'))
+    expect(getOperationalSnapshot).toHaveBeenCalledTimes(2)
+  })
+
   it('does not treat an opted-in development fixture as live runtime health', async () => {
     vi.mocked(isRuntimeFixtureModeActive).mockResolvedValue(true)
     vi.mocked(getOperationalSnapshot).mockResolvedValue({

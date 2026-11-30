@@ -1249,6 +1249,11 @@ export function StreamRuntimeDetailPage() {
             </button>
           ) : null}
           </div>
+          {canRuntimeControl && displayStatus === 'STOPPED' && !streamStopping ? (
+            <p className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-runtime-manual-run-note">
+              Run Now executes the saved pipeline even while the scheduler is stopped. Successful delivery can advance the live checkpoint; the scheduler remains stopped.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2" aria-label="Secondary actions" data-testid="stream-runtime-secondary-actions">
           {canBackfill ? (
             <button

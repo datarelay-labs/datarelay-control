@@ -1,5 +1,5 @@
 import { MarkerType, Position, type Edge, type Node } from '@xyflow/react'
-import type { OperationalSnapshotResponse, OperationalHealthStatus } from '../../api/operationalSnapshot'
+import type { OperationalSnapshotResponse, OperationalHealthStatus, OperationalStreamSnapshot } from '../../api/operationalSnapshot'
 import { destinationDetailPath, routeEditPath, streamRuntimePath } from '../../config/nav-paths'
 
 export type FlowNodeData = Record<string, unknown> & {
@@ -33,6 +33,17 @@ const safeId = (id: number | null | undefined): id is number =>
 export function snapshotIsFresh(timestamp: string | null | undefined, nowMs = Date.now()): boolean {
   const observed = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN
   return Number.isFinite(observed) && nowMs >= observed && nowMs - observed <= 90_000
+}
+
+/** Lifecycle takes precedence over health when a Stream is stopped or stopping. */
+export function streamFlowStatus(stream: Pick<OperationalStreamSnapshot, 'status' | 'enabled' | 'health_status'>): string {
+  switch (stream.status) {
+    case 'STOPPED': return 'Stopped'
+    case 'STOPPING': return 'Stopping'
+    case 'STOP_FAILED': return 'Stop failed'
+    case 'PAUSED': return 'Paused'
+    default: return stream.enabled ? stream.health_status : 'Disabled'
+  }
 }
 
 const stateClass = (status: OperationalHealthStatus | string, enabled: boolean): string =>
@@ -165,9 +176,9 @@ export function buildRuntimeFlowTopology(
   nodes.push(node(streamNodeId, 242, centerY, {
     kind: 'stream',
     label: stream.stream_name || `Stream #${stream.stream_id}`,
-    detail: `Stream #${stream.stream_id} · ${evidenceLabel(stream.enabled ? stream.health_status : 'Disabled')}`,
+    detail: `Stream #${stream.stream_id} · ${evidenceLabel(streamFlowStatus(stream))}`,
     href: streamRuntimePath(String(stream.stream_id)),
-    status: evidenceLabel(stream.enabled ? stream.health_status : 'Disabled'),
+    status: evidenceLabel(streamFlowStatus(stream)),
     metricEps: Number.isFinite(stream.eps_1m) && stream.eps_1m >= 0 ? stream.eps_1m : null,
     metricLabel: 'Stream ingest · 1m',
   }, evidenceClass(stream.health_status, stream.enabled)))

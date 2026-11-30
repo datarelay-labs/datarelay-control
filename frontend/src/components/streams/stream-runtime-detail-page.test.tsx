@@ -1619,6 +1619,8 @@ describe('StreamRuntimeDetailPage diagnosis overview', () => {
     const source = await screen.findByTestId('stream-diagnosis-cause-source')
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'inactive'))
     expect(source).toHaveTextContent('Stopped')
+    expect(screen.getByTestId('stream-runtime-manual-run-note')).toHaveTextContent(/advance the live checkpoint/)
+    expect(screen.getByTestId('stream-runtime-manual-run-note')).toHaveTextContent(/scheduler remains stopped/)
     expect(screen.getByTestId('stream-diagnosis-summary')).toHaveTextContent(/stopped or paused/i)
     expect(document.querySelector('[data-testid^="stream-diagnosis-cause-"][data-tone="attention"]')).toBeNull()
   })
