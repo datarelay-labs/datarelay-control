@@ -95,3 +95,57 @@ def test_case_insensitive_duplicate_username_is_rejected(admin_client: TestClien
         assert dup.status_code == 409, variant
         assert dup.json()["detail"]["error_code"] == "USER_USERNAME_TAKEN"
     assert db_session.query(PlatformUser).filter(PlatformUser.username.ilike("alice")).count() == 1
+
+
+def test_backfill_registration_and_cancellation_audit_actor(admin_client, db_session):
+    from tests.test_stream_runner_e2e import _seed_stream_runtime
+    sid = _seed_stream_runtime(db_session)["stream_id"]
+    response = admin_client.post("/api/v1/backfill/jobs", json={
+        "stream_id": sid, "backfill_mode": "INITIAL_FILL", "requested_by": "not-the-actor",
+    })
+    assert response.status_code == 201, response.text
+    job = response.json()
+    assert job["requested_by"] == ADMIN
+    cancelled = admin_client.post(f"/api/v1/backfill/jobs/{job['id']}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    for action in ("BACKFILL_JOB_CREATED", "BACKFILL_JOB_CANCEL_REQUESTED"):
+        rows = _rows(db_session, action)
+        assert len(rows) == 1
+        assert rows[0].actor_username == ADMIN
+        assert rows[0].entity_id == job["id"]
+        assert rows[0].metadata_json["stream_id"] == sid
+
+
+def test_backfill_replay_audit_actor(admin_client, db_session, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from tests.test_stream_runner_e2e import _seed_stream_runtime
+    sid = _seed_stream_runtime(db_session)["stream_id"]
+    monkeypatch.setattr("app.backfill.worker.StreamRunner.run", lambda *args, **kwargs: {
+        "outcome": "no_events", "extracted_event_count": 0, "delivered_batch_event_count": 0,
+    })
+    now = datetime.now(timezone.utc)
+    response = admin_client.post("/api/v1/backfill/replay", json={
+        "stream_id": sid, "start_time": (now-timedelta(days=1)).isoformat(),
+        "end_time": now.isoformat(), "requested_by": "not-the-actor", "dry_run": True,
+    })
+    assert response.status_code == 201, response.text
+    job = response.json()
+    assert job["requested_by"] == ADMIN
+    for action in ("BACKFILL_JOB_CREATED", "BACKFILL_JOB_STARTED"):
+        rows = _rows(db_session, action)
+        assert len(rows) == 1
+        assert rows[0].actor_username == ADMIN
+        assert rows[0].entity_id == job["id"]
+        assert rows[0].metadata_json["dry_run"] is True
+
+
+def test_notification_configuration_audit_omits_values(admin_client, db_session):
+    response = admin_client.put("/api/v1/governance/notifications/config", json={
+        "email_enabled": True, "email_recipients": ["fixture@example.com"],
+    })
+    assert response.status_code == 200, response.text
+    rows = _rows(db_session, "GOVERNANCE_NOTIFICATION_CONFIG_UPDATED")
+    assert len(rows) == 1
+    assert rows[0].actor_username == ADMIN
+    assert "fixture@example.com" not in str(rows[0].metadata_json)
+    assert "email_recipients" in rows[0].metadata_json["changed_fields"]

@@ -1561,12 +1561,13 @@ async def post_stream_incremental_test(
 async def post_stream_operational_replay(
     stream_id: int,
     payload: StreamReplayRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> StreamReplayResponse:
     """Operational replay / backfill entrypoint for the Configuration tab."""
 
     try:
-        return stream_configuration_service.run_stream_operational_replay(db, stream_id, payload)
+        return stream_configuration_service.run_stream_operational_replay(db, stream_id, payload, request=request)
     except stream_configuration_service.StreamNotFoundError as exc:
         _raise_stream_configuration_not_found(exc)
     except replay_service.ReplayAlreadyDeliveredError as exc:
