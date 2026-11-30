@@ -27,6 +27,7 @@ import {
 import { humanizeQuarantineReason } from '../../lib/humanize-quarantine-reason'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
@@ -42,11 +43,7 @@ const SEVERITIES: readonly QuarantineSeverity[] = ['HIGH', 'MEDIUM', 'LOW'] as c
 const CLASSIFICATIONS = ['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED'] as const
 
 function formatTime(iso: string) {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatTimestampWithResolvedTimezone(iso, { withTimezoneLabel: true })
 }
 
 function formatCount(value: number): string {
@@ -610,6 +607,13 @@ export function QuarantineCenterPage() {
   }
 
   const pendingCount = pendingAction?.ids.length ?? 0
+  const pendingEventCounts = (pendingAction?.ids ?? []).map((id) =>
+    events.find((row) => row.id === id)?.event_count ??
+      (detail?.entry.id === id ? detail.quarantine_metadata.event_count : null),
+  )
+  const pendingPayloadCount = pendingEventCounts.every((count) => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)
+    ? pendingEventCounts.reduce<number>((sum, count) => sum + (count ?? 0), 0)
+    : null
   const pendingTitle =
     pendingAction?.kind === 'release'
       ? pendingCount > 1
@@ -1103,7 +1107,12 @@ export function QuarantineCenterPage() {
           typeNameValue={confirmTypeValue}
           onTypeNameChange={setConfirmTypeValue}
           impactBullets={pendingImpact}
-          dependencies={[{ label: 'Selected items', count: pendingCount }]}
+          dependencies={[
+            { label: 'Selected quarantine records', count: pendingCount },
+            pendingPayloadCount == null
+              ? { label: 'Original payload events', detail: 'Count unavailable' }
+              : { label: 'Original payload events', count: pendingPayloadCount },
+          ]}
           reversibility={
             pendingAction.kind === 'discard'
               ? 'Discard is irreversible.'

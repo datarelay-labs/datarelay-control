@@ -21,6 +21,7 @@ const sampleEntry: gdcGovernanceQuarantine.GovernanceQuarantineEntry = {
   status: 'QUARANTINED',
   quarantined_at: '2026-06-06T10:00:00Z',
   violation_id: 'q-42',
+  event_count: 100,
 }
 
 const sampleDetail: gdcGovernanceQuarantine.GovernanceQuarantineDetailResponse = {
@@ -319,6 +320,7 @@ describe('QuarantineCenterPage', () => {
     await waitFor(() => expect(screen.getByTestId('quarantine-action-discard')).toBeInTheDocument())
     await user.click(screen.getByTestId('quarantine-action-discard'))
     expect(await screen.findByTestId('quarantine-center-discard-dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('quarantine-center-discard-dialog-dependencies')).toHaveTextContent('Original payload events: 100')
     expect(discardSpy).not.toHaveBeenCalled()
     await user.click(screen.getByTestId('quarantine-center-discard-dialog-confirm'))
     await waitFor(() => expect(discardSpy).toHaveBeenCalled())

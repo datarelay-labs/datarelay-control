@@ -306,6 +306,11 @@ def _row_to_entry(
         status=status,
         quarantined_at=row.created_at,
         violation_id=_violation_id_for_quarantine(int(row.id)),
+        event_count=(
+            meta["event_count"]
+            if type(meta.get("event_count")) is int and meta["event_count"] >= 0
+            else len(events) if events else None
+        ),
     )
 
 

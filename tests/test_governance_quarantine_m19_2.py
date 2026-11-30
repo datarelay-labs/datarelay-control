@@ -152,6 +152,7 @@ def test_list_quarantine_events(governance_read_client: TestClient, db_session: 
     assert row["classification"] == "RESTRICTED"
     assert row["status"] == "QUARANTINED"
     assert row["violation_id"] == f"q-{q_row.id}"
+    assert row["event_count"] == 1
 
 
 def test_list_quarantine_filter_classification(governance_read_client: TestClient, db_session: Session) -> None:
