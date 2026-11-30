@@ -125,6 +125,10 @@ export function AdminSettingsPage() {
   const [users, setUsers] = useState<PlatformUserDto[]>(() => sessionSnapshot?.users ?? [])
   const [pageMsg, setPageMsg] = useState<string | null>(null)
   const [pageErr, setPageErr] = useState<string | null>(null)
+  const [pwError, setPwError] = useState<string | null>(null)
+  const [pwMessage, setPwMessage] = useState<string | null>(null)
+  const [userError, setUserError] = useState<string | null>(null)
+  const [userMessage, setUserMessage] = useState<string | null>(null)
 
   const [pwCurrent, setPwCurrent] = useState('')
   const [pwNew, setPwNew] = useState('')
@@ -271,15 +275,15 @@ export function AdminSettingsPage() {
   }
 
   const onChangePassword = async () => {
-    setPageErr(null)
-    setPageMsg(null)
+    setPwError(null)
+    setPwMessage(null)
     const v = validateNewPassword(pwNew)
     if (v) {
-      setPageErr(v)
+      setPwError(v)
       return
     }
     if (!passwordsMatch(pwNew, pwConfirm)) {
-      setPageErr('New password and confirmation do not match.')
+      setPwError('New password and confirmation do not match.')
       return
     }
     setBusy(true)
@@ -291,7 +295,7 @@ export function AdminSettingsPage() {
           new_password: pwNew,
           confirm_password: pwConfirm,
         })
-        setPageMsg('Password updated.')
+        setPwMessage('Password updated.')
       } else {
         await postAuthChangePassword({
           current_password: pwCurrent,
@@ -304,14 +308,14 @@ export function AdminSettingsPage() {
         } catch {
           /* ignore */
         }
-        setPageMsg('Password updated. Sign in again with your new password.')
+        setPwMessage('Password updated. Sign in again with your new password.')
         clearSession()
       }
       setPwCurrent('')
       setPwNew('')
       setPwConfirm('')
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPwError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
@@ -319,6 +323,8 @@ export function AdminSettingsPage() {
 
   const openCreateUser = () => {
     if (accountMutationReadOnly) return
+    setUserError(null)
+    setUserMessage(null)
     setUserForm({ username: '', password: '', role: 'VIEWER', status: 'ACTIVE' })
     setEditingUser(null)
     setUserModal('create')
@@ -326,6 +332,8 @@ export function AdminSettingsPage() {
 
   const openEditUser = (u: PlatformUserDto) => {
     if (accountMutationReadOnly) return
+    setUserError(null)
+    setUserMessage(null)
     setEditingUser(u)
     setUserForm({ username: u.username, password: '', role: u.role, status: u.status })
     setUserModal('edit')
@@ -333,14 +341,14 @@ export function AdminSettingsPage() {
 
   const onSaveUser = async () => {
     if (accountMutationReadOnly) return
-    setPageErr(null)
-    setPageMsg(null)
+    setUserError(null)
+    setUserMessage(null)
     setBusy(true)
     try {
       if (userModal === 'create') {
         const err = validateNewPassword(userForm.password)
         if (err) {
-          setPageErr(err)
+          setUserError(err)
           return
         }
         await createAdminUser({
@@ -348,13 +356,13 @@ export function AdminSettingsPage() {
           password: userForm.password,
           role: userForm.role,
         })
-        setPageMsg('User created.')
+        setUserMessage('User created.')
       } else if (editingUser) {
         const body: { password?: string; role?: string; status?: string } = {}
         if (userForm.password.trim()) {
           const err = validateNewPassword(userForm.password)
           if (err) {
-            setPageErr(err)
+            setUserError(err)
             return
           }
           body.password = userForm.password
@@ -362,16 +370,16 @@ export function AdminSettingsPage() {
         if (userForm.role !== editingUser.role) body.role = userForm.role
         if (userForm.status !== editingUser.status) body.status = userForm.status
         if (Object.keys(body).length === 0) {
-          setPageMsg('No changes to save.')
+          setUserMessage('No changes to save.')
         } else {
           await updateAdminUser(editingUser.id, body)
-          setPageMsg('User updated.')
+          setUserMessage('User updated.')
         }
       }
       setUserModal(null)
       await refreshAll()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setUserError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
@@ -932,6 +940,8 @@ export function AdminSettingsPage() {
               />
             </div>
           </div>
+          {pwError ? <p role="alert" data-testid="admin-password-error" className="text-sm text-red-800 dark:text-red-200">{pwError}</p> : null}
+          {pwMessage ? <p role="status" className="text-sm text-emerald-800 dark:text-emerald-200">{pwMessage}</p> : null}
           <div className="flex justify-end border-t border-slate-100 pt-4 dark:border-gdc-border">
             <button
               type="submit"
@@ -991,6 +1001,7 @@ export function AdminSettingsPage() {
         </div>
 
         <div className="space-y-4 px-4 py-5 md:px-6">
+          {userMessage ? <p role="status" data-testid="admin-users-message" className="text-sm text-emerald-800 dark:text-emerald-200">{userMessage}</p> : null}
           <div data-testid="admin-users-summary" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
             {[
               { label: 'Total users', value: userStats.total },
@@ -1490,6 +1501,7 @@ export function AdminSettingsPage() {
                 </div>
               ) : null}
             </div>
+            {userError ? <p role="alert" data-testid="admin-user-modal-error" className="mt-3 text-sm text-red-800 dark:text-red-200">{userError}</p> : null}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"

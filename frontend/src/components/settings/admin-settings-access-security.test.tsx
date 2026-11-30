@@ -284,6 +284,25 @@ describe('AdminSettingsPage Access & security modernization', () => {
     expect(screen.getByTestId('admin-users-role-note')).toHaveTextContent('activate approved policies')
   })
 
+  it('shows create and edit validation errors in the active user dialog', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('admin-users-create'))
+    let dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Username'), 'new-user')
+    await user.type(within(dialog).getByLabelText('Password'), 'abc')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/at least 8 characters/i)
+    expect(createAdminUser).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await user.click(within(screen.getByTestId('admin-user-row-ops')).getByRole('button', { name: /Edit user ops/i }))
+    dialog = screen.getByRole('dialog')
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText('New password (optional)'), 'abc')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/at least 8 characters/i)
+  })
+
   it('preserves last-active-administrator protection and row actions', async () => {
     const user = userEvent.setup()
     renderPage()
@@ -514,7 +533,7 @@ describe('AdminSettingsPage Access & security modernization', () => {
       await fillPasswordForm(user, 'wrong-secret', 'long-enough', 'long-enough')
       await user.click(screen.getByTestId('admin-password-submit'))
 
-      expect(await screen.findByRole('alert')).toHaveTextContent(/Current password is incorrect/i)
+      expect(await screen.findByTestId('admin-password-error')).toHaveTextContent(/Current password is incorrect/i)
       expect(localStorage.getItem('gdc_platform_session_v1')).not.toBeNull()
     })
 
