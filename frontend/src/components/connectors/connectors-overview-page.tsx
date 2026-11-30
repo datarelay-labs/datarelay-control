@@ -1,6 +1,6 @@
 import { Loader2, Plus, RefreshCw, ChevronDown, ChevronRight } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { deleteConnector, CONNECTORS_LIST_LOAD_FAILED_MESSAGE } from '../../api/gdcConnectors'
 import type { CurlImportDraft } from '../../api/gdcBackup'
 import { useConnectorsOverviewData } from '../../hooks/use-connectors-overview-data'
@@ -64,6 +64,7 @@ const CONNECTORS_HELP: PageHelpContent = {
 
 export function ConnectorsOverviewPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const canMutateConnectors = useSessionCapabilities().workspace_mutations === true
   const {
     rows,
@@ -82,6 +83,7 @@ export function ConnectorsOverviewPage() {
     patchConnector,
   } = useConnectorsOverviewData()
   const [showImport, setShowImport] = useState(false)
+  const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [labFilterOnly, setLabFilterOnly] = useState(false)
   const [expandedConnectorId, setExpandedConnectorId] = useState<number | null>(null)
@@ -112,8 +114,10 @@ export function ConnectorsOverviewPage() {
     if (getSessionCapabilities().workspace_mutations !== true) return
     try {
       setDeleteError(null)
+      setDeleteSuccess(null)
       setDeleteBusy(true)
       await deleteConnector(row.id)
+      setDeleteSuccess('Connector deleted.')
       if (expandedConnectorId === row.id) setExpandedConnectorId(null)
       setDeleteDialogRow(null)
       reload({ bustCache: true })
@@ -279,6 +283,10 @@ export function ConnectorsOverviewPage() {
         </p>
       ) : null}
 
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
+      {deleteSuccess ? <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{deleteSuccess}</p> : null}
       {deleteError ? (
         <p className="rounded-md border border-red-200 bg-red-50 p-2 text-[12px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
           {deleteError}

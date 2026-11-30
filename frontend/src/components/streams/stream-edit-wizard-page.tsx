@@ -1110,7 +1110,7 @@ export function StreamEditWizardPage({
       await deleteStream(backendStreamId)
       // The operator explicitly confirmed deletion; do not block its completed exit.
       allowedNextPathRef.current = NAV_PATH.streams
-      navigate(NAV_PATH.streams)
+      navigate(NAV_PATH.streams, { state: { operationNotice: 'Stream deleted.' } })
     } catch (e) {
       setStreamDeleteError(formatApiErrorMessage(e, 'Delete failed.'))
     } finally {

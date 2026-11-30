@@ -190,7 +190,7 @@ export function OperationsBackupPage() {
             'Some secrets must be re-entered before the imported connectors work — see the list below.',
         )
       } else if (res.redirect_path) {
-        navigate(res.redirect_path)
+        navigate(res.redirect_path, { state: { operationNotice: `${res.idempotent_replay ? 'Import already applied (idempotent replay)' : 'Import completed'}: ${counts}.` } })
       } else {
         setApplyResult(res)
         setPageInfo(

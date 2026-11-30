@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   buildConnectorExportPath,
   downloadBackupUrl,
@@ -53,6 +53,7 @@ export function ConnectorDetailPage() {
 
 function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const caps = useSessionCapabilities()
   const canMutateConnectors = caps.workspace_mutations === true
   const canTestConnectors = caps.validation_mutations === true
@@ -398,7 +399,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
     try {
       await deleteConnector(Number(connectorId))
       setDeleteOpen(false)
-      navigate('/connectors')
+      navigate('/connectors', { state: { operationNotice: 'Connector deleted.' } })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -407,12 +408,14 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
   }
 
   async function onExportConnectorJson() {
+    setSuccess(null)
     setBackupBusy(true)
     setError(null)
     try {
       const id = Number(connectorId)
       const url = buildConnectorExportPath(id, { include_destinations: true })
       await downloadBackupUrl(url, `connector-${id}-export.json`)
+      setSuccess('Export downloaded.')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -427,7 +430,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
     try {
       const id = Number(connectorId)
       const res = await postCloneConnector(id)
-      navigate(res.redirect_path)
+      navigate(res.redirect_path, { state: { operationNotice: 'Connector cloned successfully. Review the copy before starting its streams.' } })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -448,8 +451,11 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
                 ? 'Edit Webhook Receiver Connector'
                 : 'Edit Generic HTTP Connector'}
       </h2>
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
       {success ? (
-        <p className="rounded border border-emerald-200 bg-emerald-50 p-2 text-[12px] text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{success}</p>
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-[12px] text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{success}</p>
       ) : null}
       <p className={cn('text-[11px]', gdcUi.textMuted)}>
         Source type: <span className="font-semibold">{String(form.source_type ?? '').replace(/_/g, ' ')}</span>

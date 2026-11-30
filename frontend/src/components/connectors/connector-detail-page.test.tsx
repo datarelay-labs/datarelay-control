@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConnectorDetailPage } from './connector-detail-page'
+import * as gdcBackup from '../../api/gdcBackup'
 import { clearTestSession, persistTestSession } from '../../lib/governance-rbac'
 import { persistSession, readSession } from '../../auth/session'
 
@@ -217,6 +218,30 @@ describe('ConnectorDetailPage effective role/capability view', () => {
     expect(screen.getByText('View connector')).toBeInTheDocument()
     for (const name of ['Save', 'Delete', 'Clone connector', 'Test Authentication']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+  })
+
+  it('announces a completed export and clone on the resulting page', async () => {
+    persistTestSession('OPERATOR')
+    const download = vi.spyOn(gdcBackup, 'downloadBackupUrl').mockResolvedValue({
+      secretsMasked: true, maskedFieldCount: 0, issues: [],
+    })
+    const clone = vi.spyOn(gdcBackup, 'postCloneConnector').mockResolvedValue({
+      connector_id: 8, stream_ids: [], redirect_path: '/connectors/8',
+    })
+    try {
+      showConnector()
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Export JSON' }))
+      expect(await screen.findByText('Export downloaded.')).toHaveAttribute('role', 'status')
+      expect(download).toHaveBeenCalledTimes(1)
+      await user.click(screen.getByRole('button', { name: 'Clone connector' }))
+      expect(await screen.findByText('Connector cloned successfully. Review the copy before starting its streams.')).toHaveAttribute('role', 'status')
+      expect(clone).toHaveBeenCalledWith(7)
+      await waitFor(() => expect(fetchConnectorByIdMock).toHaveBeenCalledWith(8))
+    } finally {
+      download.mockRestore()
+      clone.mockRestore()
     }
   })
 

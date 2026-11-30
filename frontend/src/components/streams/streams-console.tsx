@@ -795,6 +795,9 @@ export function StreamsConsole() {
       data-testid="streams-console"
     >
     <div className={cn('flex min-w-0 flex-col gap-5', selectedStreamRow ? 'flex-1' : 'w-full')}>
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
       <PagePurposeHeader
         title="Streams"
         showTitle={false}

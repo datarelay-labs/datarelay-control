@@ -8,7 +8,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import type { StreamIssueContext } from '../../lib/stream-issue-context'
 import {
   buildIssueWhyChain,
@@ -200,6 +200,7 @@ export function StreamRuntimeDetailPage() {
 function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
   const activeTab = useStreamDetailTab()
   const navigate = useNavigate()
+  const location = useLocation()
   const { isGovernance } = usePersonaMode()
   const data = useMemo(() => emptyStreamRuntimeDetail(streamId), [streamId])
   // Preserve path diagnosis between compact Overview and full Events, but never
@@ -761,7 +762,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
     setBackupMsg(null)
     try {
       const r = await postCloneStream(backendStreamId)
-      navigate(r.redirect_path)
+      navigate(r.redirect_path, { state: { operationNotice: 'Stream cloned successfully. Review the copy before starting it.' } })
     } catch (e) {
       setBackupMsg(e instanceof Error ? e.message : String(e))
     } finally {
@@ -1360,13 +1361,16 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         </div>
       ) : null}
       {controlMessage ? <p className="text-[11px] font-medium text-slate-600 dark:text-gdc-mutedStrong">{controlMessage}</p> : null}
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
       {backupMsg ? (
         <p
           className={cn(
             'text-[11px] font-medium',
             backupMsg.startsWith('Export downloaded') ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300',
           )}
-          role={backupMsg.startsWith('Export downloaded') ? undefined : 'alert'}
+          role={backupMsg.startsWith('Export downloaded') ? 'status' : 'alert'}
         >
           {backupMsg}
         </p>
