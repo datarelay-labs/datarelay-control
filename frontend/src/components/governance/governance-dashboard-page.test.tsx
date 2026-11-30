@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as gdcGovernanceDashboard from '../../api/gdcGovernanceDashboard'
 import * as gdcGovernanceViolations from '../../api/gdcGovernanceViolations'
 import * as operationalSnapshot from '../../api/operationalSnapshot'
+import * as runtimeApi from '../../api/gdcRuntime'
 import { NAV_PATH } from '../../config/nav-paths'
 import { GovernanceDashboardPage } from './governance-dashboard-page'
 
@@ -57,6 +58,7 @@ describe('GovernanceDashboardPage', () => {
       ],
     })
     vi.spyOn(operationalSnapshot, 'getOperationalSnapshot').mockRejectedValue(new Error('snapshot unavailable'))
+    vi.spyOn(runtimeApi, 'fetchRuntimeDashboardSummary').mockResolvedValue(null)
   })
 
   it('E-132 routes notification-only failures to notification history, not the violation center', async () => {
@@ -95,6 +97,15 @@ describe('GovernanceDashboardPage', () => {
     expect(screen.getByTestId('gov-action-failed-replays')).toHaveAttribute('href', `${NAV_PATH.governanceReplay}?status=FAILED`)
     expect(screen.getByTestId('gov-action-critical-violations')).toHaveTextContent('Review 4 high-severity violations')
     expect(screen.getByTestId('gov-action-critical-violations')).toHaveAttribute('href', NAV_PATH.governanceViolations)
+  })
+
+  it('uses the same verified open schema drift count as Dashboard even when the operational snapshot fails', async () => {
+    vi.spyOn(runtimeApi, 'fetchRuntimeDashboardSummary').mockResolvedValue({
+      open_schema_field_drift_count: 17,
+    } as Awaited<ReturnType<typeof runtimeApi.fetchRuntimeDashboardSummary>>)
+    render(<MemoryRouter><GovernanceDashboardPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('gov-action-schema-drift')).toHaveTextContent('Check 17 schema changes'))
+    expect(screen.getByTestId('gov-issue-schema-drift')).toHaveTextContent('17')
   })
 
   it('renders governance overview layout sections', async () => {

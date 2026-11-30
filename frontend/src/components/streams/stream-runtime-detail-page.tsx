@@ -100,6 +100,7 @@ import { buildStreamDiagnosis, deriveFailingRoutes, deriveSourceObserved, isChec
 import { StreamRuntimeDiagnosisOverview } from './stream-runtime-diagnosis-overview'
 import { formatRelativeShort } from '../../lib/stream-console-metrics'
 import { StreamDetailDeliveryPanel } from './stream-detail-delivery-panel'
+import { SchemaDriftPanel } from './schema-drift-panel'
 import { StreamDetailSettingsPanel } from './stream-detail-settings-panel'
 import { StreamIssueRail } from './stream-issue-rail'
 import { StreamRunControlSwitch } from './stream-run-control-switch'
@@ -1654,6 +1655,14 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
               </span>
             )}
           </div>
+          {backendStreamId != null && backendStreamId > 0 && (
+            <SchemaDriftPanel
+              key={backendStreamId}
+              streamId={backendStreamId}
+              canOperate={canRuntimeControl}
+              initialSummary={governanceSnapshot?.schemaDrift}
+            />
+          )}
           <StreamDetailDeliveryPanel
             streamId={streamId}
             canConfigure={canMutateWorkspace}

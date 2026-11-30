@@ -21,6 +21,7 @@ import {
   type ViolationWindow,
 } from '../../api/gdcGovernanceViolations'
 import { clearOperationalSnapshotCache, getOperationalSnapshot } from '../../api/operationalSnapshot'
+import { fetchRuntimeDashboardSummary } from '../../api/gdcRuntime'
 import { NAV_PATH } from '../../config/nav-paths'
 import { cn } from '../../lib/utils'
 import { buttonClassName } from '../ui/button-classes'
@@ -182,12 +183,14 @@ export function GovernanceDashboardPage() {
   }, [window])
 
   const loadOperationalIssues = useCallback(async () => {
-    try {
-      const snapshot = await getOperationalSnapshot()
-      setOperationalIssues(deriveGovernanceOperationalIssues(snapshot, null))
-    } catch {
-      setOperationalIssues(deriveGovernanceOperationalIssues(null, null))
-    }
+    const [snapshot, dashboard] = await Promise.allSettled([
+      getOperationalSnapshot(),
+      fetchRuntimeDashboardSummary(),
+    ])
+    setOperationalIssues(deriveGovernanceOperationalIssues(
+      snapshot.status === 'fulfilled' ? snapshot.value : null,
+      dashboard.status === 'fulfilled' ? dashboard.value : null,
+    ))
   }, [])
 
   const refreshAll = useCallback(async () => {

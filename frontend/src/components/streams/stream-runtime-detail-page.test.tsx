@@ -1686,6 +1686,8 @@ describe('StreamRuntimeDetailPage diagnosis overview', () => {
     const user = userEvent.setup()
     await user.click(screen.getByTestId('stream-detail-tab-schema'))
     expect(screen.getByTestId('stream-detail-delivery-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('schema-drift-panel')).toBeInTheDocument()
+    expect(screen.queryByTestId('schema-drift-reset-baseline')).not.toBeInTheDocument()
     const { getSessionCapabilities } = await import('../../lib/rbac')
     const { readSession } = await import('../../auth/session')
     expect(readSession()?.user.role).toBe('VIEWER')
