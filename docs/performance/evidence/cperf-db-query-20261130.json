@@ -1,0 +1,668 @@
+{
+  "baseline_head": "3087459d3ade468114907f940eba05514fba5e34",
+  "source_sha256": {
+    "app/dynamic_routing/dynamic_routing_service.py": "347d6b78a24c84f316c21ee928fd6c117b6b57fc55448752e357390dd4584b41",
+    "tests/test_cperf_mapping_heavy_io.py": "768776bad7a1e4277dad741febc172b29dd631f5c1ba118e4364b6f858c43e0d",
+    "tests/test_cperf_dynamic_destination_query.py": "f89e64e042d441c8033206da51589055a1e232b2a90ea31745ae34b005f1b2f0"
+  },
+  "runs": [
+    {
+      "name": "baseline-5",
+      "mode": "caller",
+      "metrics": {
+        "checkpoint": "b04-e15",
+        "cpu_s": 2.5747250590000004,
+        "db_stage_metrics": {
+          "read:_fan_out": {
+            "calls": 5,
+            "seconds": 0.029922836925834417
+          },
+          "write:_apply_schema_drift_policy": {
+            "calls": 5,
+            "seconds": 0.04659747052937746
+          },
+          "write:_commit_lifecycle_entry": {
+            "calls": 5,
+            "seconds": 0.11885573761537671
+          },
+          "write:_detect_sensitive_fields": {
+            "calls": 5,
+            "seconds": 0.1160116964019835
+          },
+          "write:_evaluate_dynamic_routes": {
+            "calls": 5,
+            "seconds": 0.0917169046588242
+          },
+          "write:_fan_out": {
+            "calls": 5,
+            "seconds": 0.07977073453366756
+          },
+          "write:_observe_extracted_event_schema": {
+            "calls": 5,
+            "seconds": 0.22376613039523363
+          }
+        },
+        "errors": 0,
+        "input_eps": 20.253324520913484,
+        "latencies_ms": [
+          1292.848780285567,
+          529.0836109779775,
+          436.26878783106804,
+          432.88370594382286,
+          482.06689674407244
+        ],
+        "p50_ms": 482.06689674407244,
+        "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+        "receiver_events": 400,
+        "routes": 5,
+        "rss_kb": 204212,
+        "sql_metrics": {
+          "CREATE:-": {
+            "calls": 1,
+            "seconds": 0.001641441136598587
+          },
+          "INSERT:delivery_logs": {
+            "calls": 10,
+            "seconds": 0.21764117293059826
+          },
+          "INSERT:stream_observed_schemas": {
+            "calls": 1,
+            "seconds": 0.006823696196079254
+          },
+          "SELECT:checkpoints": {
+            "calls": 11,
+            "seconds": 0.038338663056492805
+          },
+          "SELECT:delivery_logs": {
+            "calls": 31,
+            "seconds": 0.4977701618336141
+          },
+          "SELECT:destinations": {
+            "calls": 5,
+            "seconds": 0.02459490392357111
+          },
+          "SELECT:enrichments": {
+            "calls": 5,
+            "seconds": 0.024604152888059616
+          },
+          "SELECT:mappings": {
+            "calls": 5,
+            "seconds": 0.024290759582072496
+          },
+          "SELECT:route_classification_rules": {
+            "calls": 5,
+            "seconds": 0.02435845136642456
+          },
+          "SELECT:route_enrichments": {
+            "calls": 5,
+            "seconds": 0.02086970303207636
+          },
+          "SELECT:route_mappings": {
+            "calls": 5,
+            "seconds": 0.029936397448182106
+          },
+          "SELECT:route_policy_rules": {
+            "calls": 5,
+            "seconds": 0.022099999245256186
+          },
+          "SELECT:route_protection_rules": {
+            "calls": 5,
+            "seconds": 0.02581516746431589
+          },
+          "SELECT:routes": {
+            "calls": 15,
+            "seconds": 0.06161679979413748
+          },
+          "SELECT:sources": {
+            "calls": 5,
+            "seconds": 0.020202030893415213
+          },
+          "SELECT:stream_classification_rules": {
+            "calls": 5,
+            "seconds": 0.02347223088145256
+          },
+          "SELECT:stream_dynamic_routes": {
+            "calls": 5,
+            "seconds": 0.015085927210748196
+          },
+          "SELECT:stream_failover_routes": {
+            "calls": 5,
+            "seconds": 0.009073072578758001
+          },
+          "SELECT:stream_observed_schemas": {
+            "calls": 5,
+            "seconds": 0.017658942379057407
+          },
+          "SELECT:stream_policy_rules": {
+            "calls": 5,
+            "seconds": 0.02320995507761836
+          },
+          "SELECT:stream_protection_rules": {
+            "calls": 5,
+            "seconds": 0.03462878568097949
+          },
+          "SELECT:stream_schema_field_drifts": {
+            "calls": 5,
+            "seconds": 0.024822366889566183
+          },
+          "SELECT:streams": {
+            "calls": 10,
+            "seconds": 0.0636199084110558
+          },
+          "SET:-": {
+            "calls": 5,
+            "seconds": 0.005542159080505371
+          },
+          "UPDATE:checkpoints": {
+            "calls": 5,
+            "seconds": 0.01730504259467125
+          },
+          "UPDATE:stream_observed_schemas": {
+            "calls": 4,
+            "seconds": 0.024644762743264437
+          }
+        },
+        "wall_s": 3.9499688022769988
+      }
+    },
+    {
+      "name": "optimized-5",
+      "mode": "caller",
+      "metrics": {
+        "checkpoint": "b04-e15",
+        "cpu_s": 2.225597995000001,
+        "db_stage_metrics": {
+          "read:_fan_out": {
+            "calls": 5,
+            "seconds": 0.0304165524430573
+          },
+          "write:_apply_schema_drift_policy": {
+            "calls": 5,
+            "seconds": 0.04586654016748071
+          },
+          "write:_commit_lifecycle_entry": {
+            "calls": 5,
+            "seconds": 0.10360230598598719
+          },
+          "write:_detect_sensitive_fields": {
+            "calls": 5,
+            "seconds": 0.10646010423079133
+          },
+          "write:_evaluate_dynamic_routes": {
+            "calls": 5,
+            "seconds": 0.07997031230479479
+          },
+          "write:_fan_out": {
+            "calls": 5,
+            "seconds": 0.06944880960509181
+          },
+          "write:_observe_extracted_event_schema": {
+            "calls": 5,
+            "seconds": 0.21393191488459706
+          }
+        },
+        "errors": 0,
+        "input_eps": 23.22339165294384,
+        "latencies_ms": [
+          1024.4843713007867,
+          594.7391176596284,
+          392.4092366360128,
+          388.7757468037307,
+          414.80582393705845
+        ],
+        "p50_ms": 414.80582393705845,
+        "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+        "receiver_events": 400,
+        "routes": 5,
+        "rss_kb": 202716,
+        "sql_metrics": {
+          "CREATE:-": {
+            "calls": 1,
+            "seconds": 0.001659853383898735
+          },
+          "INSERT:delivery_logs": {
+            "calls": 10,
+            "seconds": 0.18596412055194378
+          },
+          "INSERT:stream_observed_schemas": {
+            "calls": 1,
+            "seconds": 0.006752524990588427
+          },
+          "SELECT:checkpoints": {
+            "calls": 11,
+            "seconds": 0.033959304448217154
+          },
+          "SELECT:delivery_logs": {
+            "calls": 31,
+            "seconds": 0.47020691400393844
+          },
+          "SELECT:destinations": {
+            "calls": 5,
+            "seconds": 0.022641611751168966
+          },
+          "SELECT:enrichments": {
+            "calls": 5,
+            "seconds": 0.024848044849932194
+          },
+          "SELECT:mappings": {
+            "calls": 5,
+            "seconds": 0.02529509039595723
+          },
+          "SELECT:route_classification_rules": {
+            "calls": 5,
+            "seconds": 0.02117149392142892
+          },
+          "SELECT:route_enrichments": {
+            "calls": 5,
+            "seconds": 0.020210730843245983
+          },
+          "SELECT:route_mappings": {
+            "calls": 5,
+            "seconds": 0.0297184307128191
+          },
+          "SELECT:route_policy_rules": {
+            "calls": 5,
+            "seconds": 0.019850334618240595
+          },
+          "SELECT:route_protection_rules": {
+            "calls": 5,
+            "seconds": 0.02454547630622983
+          },
+          "SELECT:routes": {
+            "calls": 10,
+            "seconds": 0.052603654097765684
+          },
+          "SELECT:sources": {
+            "calls": 5,
+            "seconds": 0.019704127684235573
+          },
+          "SELECT:stream_classification_rules": {
+            "calls": 5,
+            "seconds": 0.018425516318529844
+          },
+          "SELECT:stream_dynamic_routes": {
+            "calls": 5,
+            "seconds": 0.016880064737051725
+          },
+          "SELECT:stream_failover_routes": {
+            "calls": 5,
+            "seconds": 0.008947125636041164
+          },
+          "SELECT:stream_observed_schemas": {
+            "calls": 5,
+            "seconds": 0.016551696695387363
+          },
+          "SELECT:stream_policy_rules": {
+            "calls": 5,
+            "seconds": 0.018767820205539465
+          },
+          "SELECT:stream_protection_rules": {
+            "calls": 5,
+            "seconds": 0.0273786298930645
+          },
+          "SELECT:stream_schema_field_drifts": {
+            "calls": 5,
+            "seconds": 0.02513540768995881
+          },
+          "SELECT:streams": {
+            "calls": 10,
+            "seconds": 0.06585628213360906
+          },
+          "SET:-": {
+            "calls": 5,
+            "seconds": 0.005248375702649355
+          },
+          "UPDATE:checkpoints": {
+            "calls": 5,
+            "seconds": 0.013937463518232107
+          },
+          "UPDATE:stream_observed_schemas": {
+            "calls": 4,
+            "seconds": 0.02145950635895133
+          }
+        },
+        "wall_s": 3.444802602287382
+      }
+    },
+    {
+      "name": "scheduler-baseline-5",
+      "mode": "scheduler",
+      "metrics": {
+        "checkpoint": "b04-e15",
+        "cpu_s": 2.509805781999999,
+        "db_stage_metrics": {
+          "read:_fan_out": {
+            "calls": 5,
+            "seconds": 0.03636262891814113
+          },
+          "write:_apply_schema_drift_policy": {
+            "calls": 5,
+            "seconds": 0.04791187681257725
+          },
+          "write:_commit_lifecycle_entry": {
+            "calls": 5,
+            "seconds": 0.13094691326841712
+          },
+          "write:_detect_sensitive_fields": {
+            "calls": 5,
+            "seconds": 0.14274252019822598
+          },
+          "write:_evaluate_dynamic_routes": {
+            "calls": 5,
+            "seconds": 0.10698760766535997
+          },
+          "write:_fan_out": {
+            "calls": 5,
+            "seconds": 0.08709452860057354
+          },
+          "write:_flush_pending_writes": {
+            "calls": 5,
+            "seconds": 0.2371342466212809
+          },
+          "write:_observe_extracted_event_schema": {
+            "calls": 5,
+            "seconds": 0.2479432732798159
+          }
+        },
+        "errors": 0,
+        "input_eps": 23.21519898175373,
+        "latencies_ms": [
+          1081.6918248310685,
+          581.6114591434598,
+          367.399281822145,
+          348.02526282146573,
+          322.5950701162219
+        ],
+        "p50_ms": 367.399281822145,
+        "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+        "receiver_events": 400,
+        "routes": 5,
+        "rss_kb": 202300,
+        "scheduler_mode": true,
+        "sql_metrics": {
+          "CREATE:-": {
+            "calls": 1,
+            "seconds": 0.0018047480843961239
+          },
+          "INSERT:delivery_logs": {
+            "calls": 10,
+            "seconds": 0.1736926008015871
+          },
+          "INSERT:stream_observed_schemas": {
+            "calls": 1,
+            "seconds": 0.008131347130984068
+          },
+          "SELECT:checkpoints": {
+            "calls": 11,
+            "seconds": 0.042520712595433
+          },
+          "SELECT:delivery_logs": {
+            "calls": 6,
+            "seconds": 0.1170452325604856
+          },
+          "SELECT:destinations": {
+            "calls": 5,
+            "seconds": 0.02353858482092619
+          },
+          "SELECT:enrichments": {
+            "calls": 5,
+            "seconds": 0.02662850357592106
+          },
+          "SELECT:mappings": {
+            "calls": 5,
+            "seconds": 0.026544316671788692
+          },
+          "SELECT:route_classification_rules": {
+            "calls": 5,
+            "seconds": 0.026366925332695246
+          },
+          "SELECT:route_enrichments": {
+            "calls": 5,
+            "seconds": 0.023780860472470522
+          },
+          "SELECT:route_mappings": {
+            "calls": 5,
+            "seconds": 0.034426385536789894
+          },
+          "SELECT:route_policy_rules": {
+            "calls": 5,
+            "seconds": 0.022558402735739946
+          },
+          "SELECT:route_protection_rules": {
+            "calls": 5,
+            "seconds": 0.02760740788653493
+          },
+          "SELECT:routes": {
+            "calls": 15,
+            "seconds": 0.06873212056234479
+          },
+          "SELECT:sources": {
+            "calls": 5,
+            "seconds": 0.02347024390473962
+          },
+          "SELECT:stream_classification_rules": {
+            "calls": 5,
+            "seconds": 0.022076879162341356
+          },
+          "SELECT:stream_dynamic_routes": {
+            "calls": 5,
+            "seconds": 0.016639782581478357
+          },
+          "SELECT:stream_failover_routes": {
+            "calls": 5,
+            "seconds": 0.010106083005666733
+          },
+          "SELECT:stream_observed_schemas": {
+            "calls": 5,
+            "seconds": 0.013333611655980349
+          },
+          "SELECT:stream_policy_rules": {
+            "calls": 5,
+            "seconds": 0.020361324306577444
+          },
+          "SELECT:stream_protection_rules": {
+            "calls": 5,
+            "seconds": 0.035570151172578335
+          },
+          "SELECT:stream_schema_field_drifts": {
+            "calls": 5,
+            "seconds": 0.02690308867022395
+          },
+          "SELECT:streams": {
+            "calls": 10,
+            "seconds": 0.07543992437422276
+          },
+          "SET:-": {
+            "calls": 5,
+            "seconds": 0.00631733238697052
+          },
+          "UPDATE:checkpoints": {
+            "calls": 5,
+            "seconds": 0.008482672274112701
+          },
+          "UPDATE:stream_observed_schemas": {
+            "calls": 4,
+            "seconds": 0.02306363172829151
+          }
+        },
+        "wall_s": 3.4460182772018015
+      }
+    },
+    {
+      "name": "scheduler-5",
+      "mode": "scheduler",
+      "metrics": {
+        "checkpoint": "b04-e15",
+        "cpu_s": 2.129284308000001,
+        "db_stage_metrics": {
+          "read:_fan_out": {
+            "calls": 5,
+            "seconds": 0.033966788556426764
+          },
+          "write:_apply_schema_drift_policy": {
+            "calls": 5,
+            "seconds": 0.04927706206217408
+          },
+          "write:_commit_lifecycle_entry": {
+            "calls": 5,
+            "seconds": 0.1128623690456152
+          },
+          "write:_detect_sensitive_fields": {
+            "calls": 5,
+            "seconds": 0.09717534994706511
+          },
+          "write:_evaluate_dynamic_routes": {
+            "calls": 5,
+            "seconds": 0.07975243125110865
+          },
+          "write:_fan_out": {
+            "calls": 5,
+            "seconds": 0.08748424472287297
+          },
+          "write:_flush_pending_writes": {
+            "calls": 5,
+            "seconds": 0.22810430405661464
+          },
+          "write:_observe_extracted_event_schema": {
+            "calls": 5,
+            "seconds": 0.20180284045636654
+          }
+        },
+        "errors": 0,
+        "input_eps": 25.869189061303278,
+        "latencies_ms": [
+          925.2160429023206,
+          511.8725751526654,
+          307.62352608144283,
+          314.5377221517265,
+          327.1715356968343
+        ],
+        "p50_ms": 327.1715356968343,
+        "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+        "receiver_events": 400,
+        "routes": 5,
+        "rss_kb": 202444,
+        "scheduler_mode": true,
+        "sql_metrics": {
+          "CREATE:-": {
+            "calls": 1,
+            "seconds": 0.0019132569432258606
+          },
+          "INSERT:delivery_logs": {
+            "calls": 10,
+            "seconds": 0.17408253252506256
+          },
+          "INSERT:stream_observed_schemas": {
+            "calls": 1,
+            "seconds": 0.009243354201316833
+          },
+          "SELECT:checkpoints": {
+            "calls": 11,
+            "seconds": 0.04141721548512578
+          },
+          "SELECT:delivery_logs": {
+            "calls": 6,
+            "seconds": 0.11780036427080631
+          },
+          "SELECT:destinations": {
+            "calls": 5,
+            "seconds": 0.024294407572597265
+          },
+          "SELECT:enrichments": {
+            "calls": 5,
+            "seconds": 0.027229461818933487
+          },
+          "SELECT:mappings": {
+            "calls": 5,
+            "seconds": 0.03210241347551346
+          },
+          "SELECT:route_classification_rules": {
+            "calls": 5,
+            "seconds": 0.02724019018933177
+          },
+          "SELECT:route_enrichments": {
+            "calls": 5,
+            "seconds": 0.02619176497682929
+          },
+          "SELECT:route_mappings": {
+            "calls": 5,
+            "seconds": 0.033696554601192474
+          },
+          "SELECT:route_policy_rules": {
+            "calls": 5,
+            "seconds": 0.027237539645284414
+          },
+          "SELECT:route_protection_rules": {
+            "calls": 5,
+            "seconds": 0.030630730092525482
+          },
+          "SELECT:routes": {
+            "calls": 10,
+            "seconds": 0.05762026319280267
+          },
+          "SELECT:sources": {
+            "calls": 5,
+            "seconds": 0.023752419743686914
+          },
+          "SELECT:stream_classification_rules": {
+            "calls": 5,
+            "seconds": 0.024465390015393496
+          },
+          "SELECT:stream_dynamic_routes": {
+            "calls": 5,
+            "seconds": 0.0177080649882555
+          },
+          "SELECT:stream_failover_routes": {
+            "calls": 5,
+            "seconds": 0.01112038316205144
+          },
+          "SELECT:stream_observed_schemas": {
+            "calls": 5,
+            "seconds": 0.0170224467292428
+          },
+          "SELECT:stream_policy_rules": {
+            "calls": 5,
+            "seconds": 0.02449915697798133
+          },
+          "SELECT:stream_protection_rules": {
+            "calls": 5,
+            "seconds": 0.03643617173656821
+          },
+          "SELECT:stream_schema_field_drifts": {
+            "calls": 5,
+            "seconds": 0.030027465894818306
+          },
+          "SELECT:streams": {
+            "calls": 10,
+            "seconds": 0.07409845944494009
+          },
+          "SET:-": {
+            "calls": 5,
+            "seconds": 0.005836139433085918
+          },
+          "UPDATE:checkpoints": {
+            "calls": 5,
+            "seconds": 0.009752772282809019
+          },
+          "UPDATE:stream_observed_schemas": {
+            "calls": 4,
+            "seconds": 0.02195817045867443
+          }
+        },
+        "wall_s": 3.092481940984726
+      }
+    }
+  ],
+  "tests": {
+    "focused": 4,
+    "actual_mapping_heavy_http_pg": 4
+  },
+  "limitations": [
+    "one trial per variant and execution mode, host variance",
+    "caller-mode instrumentation initially lacked explicit scheduler_mode field; both caller trials passed db_session",
+    "scheduler-mode baseline loaded prior committed dynamic routing module only inside experiment process",
+    "SQL timing excludes commit/pool checkout and Python preparation; stage timings overlap",
+    "synthetic source and limiters, no operator capacity or full E2E claim"
+  ],
+  "decision": "retain deterministic duplicate query elimination; do not attribute single-run EPS changes solely to the patch; preserve all write/commit boundaries"
+}

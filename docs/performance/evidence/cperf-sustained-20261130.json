@@ -1,0 +1,282 @@
+{
+  "baseline_head": "67e8f8df7fa8e6539ea22394f8060d7ea11566a2",
+  "source_sha256": {
+    "tests/test_cperf_sustained_scheduler.py": "40755f20311ddc15845460cb798d1be6fd2a91302a0f2e45937100ee5ddc5d18",
+    "tests/test_cperf_mapping_heavy_io.py": "539353fd170aa77ecd56616456d207051f6af3179ca40795eb87464aef5787c8",
+    "scripts/perf/rust_copy_poc/src/lib.rs": "6e9a73bd184ebae72df0e0e139413671207b1052e397bf42effd61ed076ca75d",
+    "scripts/perf/rust_copy_poc/probe.py": "93c1a41e922d745d4533ab9f7054b26c0f1895aa193124ff21016f73aeeace25"
+  },
+  "runs": {
+    "python": {
+      "batches": 16,
+      "checkpoint": "b15-e15",
+      "cpu_s": 6.623607225999999,
+      "errors": 0,
+      "gc_collections": [
+        920,
+        84,
+        3
+      ],
+      "http_connections": 5,
+      "input_eps": 26.339125353736648,
+      "input_events": 256,
+      "receipt_sha256": "ca8adafecccbdb53013cb70346592d9f7f58b374b08acc8e0d21fdcec661c807",
+      "receiver_events": 1280,
+      "routes": 5,
+      "rss_final_kib": 197156,
+      "rss_initial_kib": 183660,
+      "rss_peak_sample_kib": 197156,
+      "rss_warm_kib": 194816,
+      "samples": [
+        {
+          "batch": 0,
+          "cpu_ms": 736.6068620000003,
+          "rss_kib": 192096,
+          "wall_ms": 934.4671778380871
+        },
+        {
+          "batch": 1,
+          "cpu_ms": 310.16927100000123,
+          "rss_kib": 193488,
+          "wall_ms": 391.2396002560854
+        },
+        {
+          "batch": 2,
+          "cpu_ms": 247.15035100000017,
+          "rss_kib": 194148,
+          "wall_ms": 314.04295563697815
+        },
+        {
+          "batch": 3,
+          "cpu_ms": 502.5799360000001,
+          "rss_kib": 194816,
+          "wall_ms": 577.0537960343063
+        },
+        {
+          "batch": 4,
+          "cpu_ms": 302.368242,
+          "rss_kib": 195480,
+          "wall_ms": 378.4780730493367
+        },
+        {
+          "batch": 5,
+          "cpu_ms": 291.0078390000006,
+          "rss_kib": 196140,
+          "wall_ms": 370.83809077739716
+        },
+        {
+          "batch": 6,
+          "cpu_ms": 383.83426100000054,
+          "rss_kib": 196820,
+          "wall_ms": 464.98768916353583
+        },
+        {
+          "batch": 7,
+          "cpu_ms": 292.86528899999985,
+          "rss_kib": 196904,
+          "wall_ms": 371.1795089766383
+        },
+        {
+          "batch": 8,
+          "cpu_ms": 541.1915109999992,
+          "rss_kib": 196908,
+          "wall_ms": 613.1034730933607
+        },
+        {
+          "batch": 9,
+          "cpu_ms": 271.8292420000026,
+          "rss_kib": 196912,
+          "wall_ms": 338.7417709454894
+        },
+        {
+          "batch": 10,
+          "cpu_ms": 266.2830800000009,
+          "rss_kib": 196912,
+          "wall_ms": 341.1119622178376
+        },
+        {
+          "batch": 11,
+          "cpu_ms": 275.5186350000009,
+          "rss_kib": 196972,
+          "wall_ms": 356.7628380842507
+        },
+        {
+          "batch": 12,
+          "cpu_ms": 329.35070099999916,
+          "rss_kib": 197056,
+          "wall_ms": 482.9051229171455
+        },
+        {
+          "batch": 13,
+          "cpu_ms": 287.32230900000036,
+          "rss_kib": 197128,
+          "wall_ms": 444.5672412402928
+        },
+        {
+          "batch": 14,
+          "cpu_ms": 566.9026689999974,
+          "rss_kib": 197156,
+          "wall_ms": 645.4917481169105
+        },
+        {
+          "batch": 15,
+          "cpu_ms": 273.9517489999983,
+          "rss_kib": 197156,
+          "wall_ms": 345.86167614907026
+        }
+      ],
+      "slow_ms": 20,
+      "wall_s": 9.719381208065897,
+      "warm_max_cpu_ms": 566.9026689999974,
+      "warm_p50_ms": 378.4780730493367,
+      "warm_p95_ms": 645.4917481169105,
+      "warm_p99_ms": 645.4917481169105
+    },
+    "rust": {
+      "batches": 16,
+      "checkpoint": "b15-e15",
+      "cpu_s": 5.815763722,
+      "errors": 0,
+      "gc_collections": [
+        849,
+        77,
+        3
+      ],
+      "http_connections": 5,
+      "input_eps": 29.365898812029705,
+      "input_events": 256,
+      "receipt_sha256": "ca8adafecccbdb53013cb70346592d9f7f58b374b08acc8e0d21fdcec661c807",
+      "receiver_events": 1280,
+      "routes": 5,
+      "rss_final_kib": 197148,
+      "rss_initial_kib": 183744,
+      "rss_peak_sample_kib": 197148,
+      "rss_warm_kib": 194804,
+      "samples": [
+        {
+          "batch": 0,
+          "cpu_ms": 779.4740900000008,
+          "rss_kib": 192284,
+          "wall_ms": 1016.8173220008612
+        },
+        {
+          "batch": 1,
+          "cpu_ms": 306.85381500000017,
+          "rss_kib": 193568,
+          "wall_ms": 383.3705303259194
+        },
+        {
+          "batch": 2,
+          "cpu_ms": 471.33943099999874,
+          "rss_kib": 194132,
+          "wall_ms": 550.2441190183163
+        },
+        {
+          "batch": 3,
+          "cpu_ms": 235.19472600000137,
+          "rss_kib": 194804,
+          "wall_ms": 328.79916299134493
+        },
+        {
+          "batch": 4,
+          "cpu_ms": 239.7994539999999,
+          "rss_kib": 195468,
+          "wall_ms": 313.1407140754163
+        },
+        {
+          "batch": 5,
+          "cpu_ms": 213.45597000000004,
+          "rss_kib": 196176,
+          "wall_ms": 276.46727999672294
+        },
+        {
+          "batch": 6,
+          "cpu_ms": 220.89332500000046,
+          "rss_kib": 196896,
+          "wall_ms": 292.3821900039911
+        },
+        {
+          "batch": 7,
+          "cpu_ms": 281.3855140000001,
+          "rss_kib": 196980,
+          "wall_ms": 350.04698717966676
+        },
+        {
+          "batch": 8,
+          "cpu_ms": 443.9790779999999,
+          "rss_kib": 197000,
+          "wall_ms": 512.8749879077077
+        },
+        {
+          "batch": 9,
+          "cpu_ms": 237.94700999999918,
+          "rss_kib": 197000,
+          "wall_ms": 307.38394195213914
+        },
+        {
+          "batch": 10,
+          "cpu_ms": 216.82286199999723,
+          "rss_kib": 197004,
+          "wall_ms": 288.6956459842622
+        },
+        {
+          "batch": 11,
+          "cpu_ms": 234.2484159999998,
+          "rss_kib": 197012,
+          "wall_ms": 302.305500023067
+        },
+        {
+          "batch": 12,
+          "cpu_ms": 221.67813799999792,
+          "rss_kib": 197072,
+          "wall_ms": 294.4217720068991
+        },
+        {
+          "batch": 13,
+          "cpu_ms": 286.6067910000005,
+          "rss_kib": 197132,
+          "wall_ms": 358.13780687749386
+        },
+        {
+          "batch": 14,
+          "cpu_ms": 469.09237600000256,
+          "rss_kib": 197144,
+          "wall_ms": 537.696085870266
+        },
+        {
+          "batch": 15,
+          "cpu_ms": 231.1334539999983,
+          "rss_kib": 197148,
+          "wall_ms": 306.7501443438232
+        }
+      ],
+      "slow_ms": 20,
+      "wall_s": 8.717594569083303,
+      "warm_max_cpu_ms": 469.09237600000256,
+      "warm_p50_ms": 307.38394195213914,
+      "warm_p95_ms": 537.696085870266,
+      "warm_p99_ms": 537.696085870266
+    }
+  },
+  "delta": {
+    "eps_pct": 11.491548856096156,
+    "cpu_reduction_pct": 12.19642826689553,
+    "warm_p50_reduction_pct": 18.78421397689002,
+    "warm_max_reduction_pct": 16.69977386405267
+  },
+  "tests": {
+    "sustained_short": 2,
+    "python_recovery": 4,
+    "native_recovery": 4,
+    "python_actual_http_503": 1
+  },
+  "limitations": [
+    "24-batch cold attempt timed out at Managed Host 30s, no surviving pytest process, excluded",
+    "16-batch single trial per mode, ~9 seconds workload, 13 warm samples; nearest-rank p95/p99 are maximum, not robust tail estimates",
+    "CPU/RSS include loopback receiver in same process; fixture retains bounded receipt IDs and samples, not payloads",
+    "20ms delayed route models bounded receiver latency, not production backpressure or external network",
+    "not a 72h soak, not proof of no memory leak, not operator acceptance",
+    "formal BFS/FUE/UX and frontend full regression remain unqualified"
+  ],
+  "decision": "retain optimized Python; native candidates remain experimental NOT ADOPTED"
+}

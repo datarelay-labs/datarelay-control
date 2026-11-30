@@ -1,0 +1,812 @@
+{
+  "baseline_head": "83c6a467ba425c41301b38c6eb3a74d9c5134296",
+  "test_source_sha256": "38c44d55b8b7e64749b165f570d86bf5f4ddca2b757563c525107359a9a8a2e6",
+  "runs": [
+    {
+      "mode": "python",
+      "cohort": "12",
+      "profiled": false,
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.5895814589999997,
+          "errors": 0,
+          "input_eps": 29.519877753152155,
+          "latencies_ms": [
+            885.1390108466148,
+            355.060966219753,
+            259.96130192652345,
+            256.7458860576153,
+            245.14495860785246
+          ],
+          "p50_ms": 259.96130192652345,
+          "receipt_sha256": "2b9950e69ef04fcc4cb5dc89755d33dcdf99f30a0e89c49c640f2c893f84801b",
+          "receiver_events": 80,
+          "routes": 1,
+          "rss_kb": 188940,
+          "wall_s": 2.71003832295537
+        },
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.0193875499999994,
+          "errors": 0,
+          "input_eps": 25.591277859805977,
+          "latencies_ms": [
+            944.5630027912557,
+            303.68327675387263,
+            360.24601804092526,
+            509.0122977271676,
+            350.41689220815897
+          ],
+          "p50_ms": 360.24601804092526,
+          "receipt_sha256": "bb2f2c7a9ae43c0bfa87d40fcd8357f020d6ef45c359ade499a6b2f6283b07ae",
+          "receiver_events": 160,
+          "routes": 2,
+          "rss_kb": 192652,
+          "wall_s": 3.1260650772601366
+        }
+      ]
+    },
+    {
+      "mode": "python",
+      "cohort": "5-b",
+      "profiled": false,
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 3.102863684000001,
+          "errors": 0,
+          "input_eps": 17.913255727631206,
+          "latencies_ms": [
+            1485.932867974043,
+            781.909504905343,
+            439.77511627599597,
+            523.0137282051146,
+            480.1007849164307
+          ],
+          "p50_ms": 523.0137282051146,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 202564,
+          "wall_s": 4.4659665008075535
+        }
+      ]
+    },
+    {
+      "mode": "python",
+      "cohort": "5-c",
+      "profiled": false,
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.6096805179999993,
+          "errors": 0,
+          "input_eps": 20.90033870462377,
+          "latencies_ms": [
+            1355.170794762671,
+            669.9241730384529,
+            367.0327700674534,
+            387.59191473945975,
+            400.00040223822
+          ],
+          "p50_ms": 400.00040223822,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 202600,
+          "wall_s": 3.8276891647838056
+        }
+      ]
+    },
+    {
+      "mode": "python",
+      "cohort": "5-profile",
+      "profiled": true,
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 7.011569924999998,
+          "errors": 0,
+          "input_eps": 9.658340569108825,
+          "latencies_ms": [
+            2975.770825985819,
+            1401.0049058124423,
+            1022.2306968644261,
+            1095.6230470910668,
+            1085.7549123466015
+          ],
+          "native_calls": {},
+          "p50_ms": 1095.6230470910668,
+          "profile": [
+            {
+              "calls": 5,
+              "cum_s": 5.352562843,
+              "file": "stream_runner.py",
+              "name": "_execute_route_pipeline",
+              "self_s": 0.001707692
+            },
+            {
+              "calls": 25,
+              "cum_s": 5.031391586000001,
+              "file": "route_stage.py",
+              "name": "process_route_pipeline",
+              "self_s": 0.009626422
+            },
+            {
+              "calls": 5,
+              "cum_s": 4.981242417000001,
+              "file": "route_stage.py",
+              "name": "process_routes",
+              "self_s": 0.001140236
+            },
+            {
+              "calls": 25,
+              "cum_s": 3.56379553,
+              "file": "route_stage.py",
+              "name": "_apply_route_transform",
+              "self_s": 0.001475261
+            },
+            {
+              "calls": 30,
+              "cum_s": 2.7732803770000003,
+              "file": "mapper.py",
+              "name": "apply_mappings_with_results",
+              "self_s": 0.012040316
+            },
+            {
+              "calls": 1,
+              "cum_s": 2.551839138,
+              "file": "stream_runner.py",
+              "name": "run",
+              "self_s": 0.013787815
+            },
+            {
+              "calls": 35,
+              "cum_s": 1.6929271920000002,
+              "file": "stream_runner_db.py",
+              "name": "run_with_db",
+              "self_s": 0.00089964
+            },
+            {
+              "calls": 30,
+              "cum_s": 1.6470962770000002,
+              "file": "stream_runner.py",
+              "name": "_db_write",
+              "self_s": 0.0004964650000000001
+            },
+            {
+              "calls": 8335,
+              "cum_s": 1.4831489240000002,
+              "file": "jsonpath_parser.py",
+              "name": "compile_jsonpath",
+              "self_s": 0.012430598000000001
+            },
+            {
+              "calls": 32,
+              "cum_s": 1.460632917,
+              "file": "jsonpath_parser.py",
+              "name": "_compile",
+              "self_s": 0.000122986
+            },
+            {
+              "calls": 32,
+              "cum_s": 1.460485328,
+              "file": "parser.py",
+              "name": "parse",
+              "self_s": 0.000395833
+            },
+            {
+              "calls": 480,
+              "cum_s": 1.3670025330000002,
+              "file": "mapper.py",
+              "name": "apply_compiled_mapping",
+              "self_s": 0.050244574
+            },
+            {
+              "calls": 32,
+              "cum_s": 1.345658188,
+              "file": "parser.py",
+              "name": "__init__",
+              "self_s": 0.006453574
+            },
+            {
+              "calls": 5,
+              "cum_s": 1.334842662,
+              "file": "stream_runner.py",
+              "name": "_collect_and_transform_events",
+              "self_s": 0.000416771
+            },
+            {
+              "calls": 30,
+              "cum_s": 1.329140795,
+              "file": "mapper.py",
+              "name": "compile_mappings",
+              "self_s": 0.0007360660000000001
+            },
+            {
+              "calls": 17460,
+              "cum_s": 1.196702772,
+              "file": "copy_utils.py",
+              "name": "copy_json_value",
+              "self_s": 0.8758637290000001
+            },
+            {
+              "calls": 30,
+              "cum_s": 1.072657535,
+              "file": "enrichment_engine.py",
+              "name": "apply_enrichments_batch",
+              "self_s": 0.000248564
+            },
+            {
+              "calls": 30,
+              "cum_s": 1.072408971,
+              "file": "rule_executor.py",
+              "name": "execute_enrichments_batch",
+              "self_s": 0.007766762000000001
+            },
+            {
+              "calls": 480,
+              "cum_s": 1.0632793310000002,
+              "file": "rule_executor.py",
+              "name": "execute_enrichment",
+              "self_s": 0.013383584
+            },
+            {
+              "calls": 32,
+              "cum_s": 1.0466711850000001,
+              "file": "yacc.py",
+              "name": "yacc",
+              "self_s": 0.00674104
+            },
+            {
+              "calls": 96,
+              "cum_s": 0.9940798110000001,
+              "file": "base.py",
+              "name": "execute",
+              "self_s": 0.0011670060000000002
+            },
+            {
+              "calls": 96,
+              "cum_s": 0.992912805,
+              "file": "elements.py",
+              "name": "_execute_on_connection",
+              "self_s": 0.000721218
+            },
+            {
+              "calls": 96,
+              "cum_s": 0.9921915870000001,
+              "file": "base.py",
+              "name": "_execute_clauseelement",
+              "self_s": 0.004322882
+            },
+            {
+              "calls": 99,
+              "cum_s": 0.870701135,
+              "file": "base.py",
+              "name": "_execute_context",
+              "self_s": 0.002742773
+            },
+            {
+              "calls": 25,
+              "cum_s": 0.8649006,
+              "file": "stage.py",
+              "name": "route_protection_stage",
+              "self_s": 0.003313102
+            },
+            {
+              "calls": 130,
+              "cum_s": 0.8471784830000001,
+              "file": "~",
+              "name": "<method 'execute' of 'psycopg2.extensions.cursor' objects>",
+              "self_s": 0.843417705
+            },
+            {
+              "calls": 480,
+              "cum_s": 0.8390612040000001,
+              "file": "payload_safety.py",
+              "name": "sanitize_delivery_event",
+              "self_s": 0.011066218000000001
+            },
+            {
+              "calls": 5,
+              "cum_s": 0.8366056190000001,
+              "file": "stream_runner.py",
+              "name": "_collect_source_events",
+              "self_s": 0.0008437490000000001
+            },
+            {
+              "calls": 32,
+              "cum_s": 0.8252396830000001,
+              "file": "yacc.py",
+              "name": "__init__",
+              "self_s": 0.0011083900000000001
+            },
+            {
+              "calls": 99,
+              "cum_s": 0.806331197,
+              "file": "default.py",
+              "name": "do_execute",
+              "self_s": 0.000349891
+            },
+            {
+              "calls": 480,
+              "cum_s": 0.774280005,
+              "file": "pass_through.py",
+              "name": "merge_unknown_field_pass_through",
+              "self_s": 0.00377858
+            },
+            {
+              "calls": 75,
+              "cum_s": 0.758313317,
+              "file": "session.py",
+              "name": "execute",
+              "self_s": 0.000560478
+            },
+            {
+              "calls": 75,
+              "cum_s": 0.757752839,
+              "file": "session.py",
+              "name": "_execute_internal",
+              "self_s": 0.003490019
+            },
+            {
+              "calls": 32,
+              "cum_s": 0.742314612,
+              "file": "yacc.py",
+              "name": "lr_parse_table",
+              "self_s": 0.14844309900000002
+            },
+            {
+              "calls": 5,
+              "cum_s": 0.7233688330000001,
+              "file": "stream_runner.py",
+              "name": "_observe_extracted_event_schema",
+              "self_s": 0.00017770600000000002
+            }
+          ],
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204656,
+          "wall_s": 8.282996383029968
+        }
+      ]
+    },
+    {
+      "mode": "combined",
+      "cohort": "12",
+      "profiled": false,
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.5650869540000016,
+          "errors": 0,
+          "input_eps": 28.88925616676683,
+          "latencies_ms": [
+            1078.2839581370354,
+            237.16342775151134,
+            218.40249467641115,
+            248.7764530815184,
+            259.8286564461887
+          ],
+          "p50_ms": 248.7764530815184,
+          "receipt_sha256": "2b9950e69ef04fcc4cb5dc89755d33dcdf99f30a0e89c49c640f2c893f84801b",
+          "receiver_events": 80,
+          "routes": 1,
+          "rss_kb": 189168,
+          "wall_s": 2.769195563159883
+        },
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.3042690829999994,
+          "errors": 0,
+          "input_eps": 32.241946870941184,
+          "latencies_ms": [
+            754.084890242666,
+            262.9280756227672,
+            283.60563702881336,
+            270.4891599714756,
+            289.13385001942515
+          ],
+          "p50_ms": 283.60563702881336,
+          "receipt_sha256": "bb2f2c7a9ae43c0bfa87d40fcd8357f020d6ef45c359ade499a6b2f6283b07ae",
+          "receiver_events": 160,
+          "routes": 2,
+          "rss_kb": 192624,
+          "wall_s": 2.4812397439964116
+        }
+      ]
+    },
+    {
+      "mode": "combined",
+      "cohort": "5-b",
+      "profiled": false,
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.886105601999999,
+          "errors": 0,
+          "input_eps": 18.965731853657545,
+          "latencies_ms": [
+            1451.4491390436888,
+            729.748098179698,
+            481.9507459178567,
+            431.92417873069644,
+            386.210769880563
+          ],
+          "p50_ms": 481.9507459178567,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 202948,
+          "wall_s": 4.218134086113423
+        }
+      ]
+    },
+    {
+      "mode": "combined",
+      "cohort": "5-c",
+      "profiled": false,
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 3.45256217,
+          "errors": 0,
+          "input_eps": 16.73713726744424,
+          "latencies_ms": [
+            1872.9716846719384,
+            794.0238821320236,
+            466.16541082039475,
+            431.7303989082575,
+            421.9137108884752
+          ],
+          "p50_ms": 466.16541082039475,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 203300,
+          "wall_s": 4.779789919964969
+        }
+      ]
+    },
+    {
+      "mode": "combined",
+      "cohort": "5-profile",
+      "profiled": true,
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 4.914895483999999,
+          "errors": 0,
+          "input_eps": 13.128261649170083,
+          "latencies_ms": [
+            2327.652835752815,
+            1020.0246176682413,
+            711.1831987276673,
+            732.8320238739252,
+            660.8859742991626
+          ],
+          "native_calls": {
+            "<built-in method control_copy_poc.try_copy_json>": 16980,
+            "<built-in method control_copy_poc.try_residual>": 480
+          },
+          "p50_ms": 732.8320238739252,
+          "profile": [
+            {
+              "calls": 25,
+              "cum_s": 3.381719464,
+              "file": "route_stage.py",
+              "name": "process_route_pipeline",
+              "self_s": 0.007869982000000001
+            },
+            {
+              "calls": 5,
+              "cum_s": 3.2637111350000003,
+              "file": "stream_runner.py",
+              "name": "_execute_route_pipeline",
+              "self_s": 0.0011207060000000002
+            },
+            {
+              "calls": 5,
+              "cum_s": 3.054779883,
+              "file": "route_stage.py",
+              "name": "process_routes",
+              "self_s": 0.0008314520000000001
+            },
+            {
+              "calls": 1,
+              "cum_s": 2.241968351,
+              "file": "stream_runner.py",
+              "name": "run",
+              "self_s": 0.007510293
+            },
+            {
+              "calls": 25,
+              "cum_s": 2.149629349,
+              "file": "route_stage.py",
+              "name": "_apply_route_transform",
+              "self_s": 0.000888083
+            },
+            {
+              "calls": 30,
+              "cum_s": 1.7573727360000002,
+              "file": "stream_runner.py",
+              "name": "_db_write",
+              "self_s": 0.000494645
+            },
+            {
+              "calls": 30,
+              "cum_s": 1.7182047340000002,
+              "file": "mapper.py",
+              "name": "apply_mappings_with_results",
+              "self_s": 0.010165042000000001
+            },
+            {
+              "calls": 35,
+              "cum_s": 1.475826388,
+              "file": "stream_runner_db.py",
+              "name": "run_with_db",
+              "self_s": 0.0008578290000000001
+            },
+            {
+              "calls": 5,
+              "cum_s": 1.089677599,
+              "file": "stream_runner.py",
+              "name": "_collect_and_transform_events",
+              "self_s": 0.000304265
+            },
+            {
+              "calls": 8335,
+              "cum_s": 1.01816809,
+              "file": "jsonpath_parser.py",
+              "name": "compile_jsonpath",
+              "self_s": 0.011128863000000001
+            },
+            {
+              "calls": 32,
+              "cum_s": 0.982182862,
+              "file": "jsonpath_parser.py",
+              "name": "_compile",
+              "self_s": 6.5478e-05
+            },
+            {
+              "calls": 32,
+              "cum_s": 0.982117384,
+              "file": "parser.py",
+              "name": "parse",
+              "self_s": 0.000318874
+            },
+            {
+              "calls": 30,
+              "cum_s": 0.927131503,
+              "file": "mapper.py",
+              "name": "compile_mappings",
+              "self_s": 0.000631191
+            },
+            {
+              "calls": 96,
+              "cum_s": 0.899423751,
+              "file": "base.py",
+              "name": "execute",
+              "self_s": 0.00079201
+            },
+            {
+              "calls": 96,
+              "cum_s": 0.8986317410000001,
+              "file": "elements.py",
+              "name": "_execute_on_connection",
+              "self_s": 0.0004379
+            },
+            {
+              "calls": 96,
+              "cum_s": 0.8981938410000001,
+              "file": "base.py",
+              "name": "_execute_clauseelement",
+              "self_s": 0.0033249390000000003
+            },
+            {
+              "calls": 32,
+              "cum_s": 0.8880694640000001,
+              "file": "parser.py",
+              "name": "__init__",
+              "self_s": 0.004883073
+            },
+            {
+              "calls": 32,
+              "cum_s": 0.8820983880000001,
+              "file": "yacc.py",
+              "name": "yacc",
+              "self_s": 0.0057636630000000005
+            },
+            {
+              "calls": 99,
+              "cum_s": 0.7995379800000001,
+              "file": "base.py",
+              "name": "_execute_context",
+              "self_s": 0.0021443200000000003
+            },
+            {
+              "calls": 480,
+              "cum_s": 0.7815507490000001,
+              "file": "mapper.py",
+              "name": "apply_compiled_mapping",
+              "self_s": 0.049504012
+            },
+            {
+              "calls": 130,
+              "cum_s": 0.773144284,
+              "file": "~",
+              "name": "<method 'execute' of 'psycopg2.extensions.cursor' objects>",
+              "self_s": 0.769832273
+            },
+            {
+              "calls": 99,
+              "cum_s": 0.737771928,
+              "file": "default.py",
+              "name": "do_execute",
+              "self_s": 0.000288775
+            },
+            {
+              "calls": 25,
+              "cum_s": 0.706719345,
+              "file": "stage.py",
+              "name": "route_delivery_stage",
+              "self_s": 0.001144133
+            },
+            {
+              "calls": 32,
+              "cum_s": 0.706497323,
+              "file": "yacc.py",
+              "name": "__init__",
+              "self_s": 0.0008065980000000001
+            },
+            {
+              "calls": 25,
+              "cum_s": 0.703851447,
+              "file": "stream_runner.py",
+              "name": "_send",
+              "self_s": 0.000153439
+            },
+            {
+              "calls": 25,
+              "cum_s": 0.7036902070000001,
+              "file": "stream_runner.py",
+              "name": "_deliver_single_route",
+              "self_s": 0.001059766
+            },
+            {
+              "calls": 25,
+              "cum_s": 0.700658813,
+              "file": "stream_runner.py",
+              "name": "_send_route_events",
+              "self_s": 0.001540256
+            },
+            {
+              "calls": 75,
+              "cum_s": 0.6930964780000001,
+              "file": "session.py",
+              "name": "execute",
+              "self_s": 0.00045931400000000005
+            },
+            {
+              "calls": 75,
+              "cum_s": 0.692592545,
+              "file": "session.py",
+              "name": "_execute_internal",
+              "self_s": 0.002680764
+            },
+            {
+              "calls": 25,
+              "cum_s": 0.684629786,
+              "file": "stream_runner.py",
+              "name": "_send_to_destination",
+              "self_s": 0.00039151
+            },
+            {
+              "calls": 25,
+              "cum_s": 0.6838363150000001,
+              "file": "webhook_post.py",
+              "name": "send",
+              "self_s": 0.000272662
+            },
+            {
+              "calls": 25,
+              "cum_s": 0.6833685420000001,
+              "file": "webhook_sender.py",
+              "name": "send",
+              "self_s": 0.001425306
+            },
+            {
+              "calls": 32,
+              "cum_s": 0.645742516,
+              "file": "yacc.py",
+              "name": "lr_parse_table",
+              "self_s": 0.13250662600000002
+            },
+            {
+              "calls": 65,
+              "cum_s": 0.6200418790000001,
+              "file": "context.py",
+              "name": "orm_execute_statement",
+              "self_s": 0.000532077
+            },
+            {
+              "calls": 94,
+              "cum_s": 0.61699998,
+              "file": "base.py",
+              "name": "_exec_single_context",
+              "self_s": 0.0033451540000000004
+            }
+          ],
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204688,
+          "wall_s": 6.093723764643073
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "routes": 1,
+      "repeats_per_mode": 1,
+      "median_eps": {
+        "python": 29.519877753152155,
+        "combined": 28.88925616676683
+      },
+      "eps_delta_pct": -2.14,
+      "median_cpu_s": {
+        "python": 1.5895814589999997,
+        "combined": 1.5650869540000016
+      },
+      "median_warm_batch_ms": {
+        "python": 258.35359399206936,
+        "combined": 242.96994041651487
+      }
+    },
+    {
+      "routes": 2,
+      "repeats_per_mode": 1,
+      "median_eps": {
+        "python": 25.591277859805977,
+        "combined": 32.241946870941184
+      },
+      "eps_delta_pct": 25.99,
+      "median_cpu_s": {
+        "python": 2.0193875499999994,
+        "combined": 1.3042690829999994
+      },
+      "median_warm_batch_ms": {
+        "python": 355.3314551245421,
+        "combined": 277.0473985001445
+      }
+    },
+    {
+      "routes": 5,
+      "repeats_per_mode": 2,
+      "median_eps": {
+        "python": 19.406797216127487,
+        "combined": 17.851434560550892
+      },
+      "eps_delta_pct": -8.01,
+      "median_cpu_s": {
+        "python": 2.856272101,
+        "combined": 3.1693338859999995
+      },
+      "median_warm_batch_ms": {
+        "python": 447.67670752480626,
+        "combined": 452.94268359430134
+      }
+    }
+  ],
+  "scope": "synthetic persisted distinct per-route mappings, actual StreamRunner, native WebhookSender, loopback HTTP, isolated PostgreSQL16; fake source and allow-all fixture limiters",
+  "limitations": [
+    "one repeat per mode for 1/2 routes, two for 5; cold/warm mix, host variance",
+    "profiled runs excluded from performance comparison",
+    "first Python run failed independent expectation missing default classification_level; corrected test expectation only",
+    "not production throughput, not full policy or authenticated user E2E"
+  ],
+  "disposition": "NOT_ADOPTED"
+}

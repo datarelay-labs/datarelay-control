@@ -1,0 +1,316 @@
+{
+  "baseline": "0cdea717db6c53de90b9d809e8862814cde3f76e",
+  "candidate": "34b6ba81cb5548b79906bf766bd08b8f9f512350",
+  "source_sha256": {
+    "scripts/perf/cperf_baseline_runner.py": "21fe97877ae04986e564e7340b76e066962238896b5fd42909ca128123eee851",
+    "tests/test_cperf_mapping_heavy_io.py": "539353fd170aa77ecd56616456d207051f6af3179ca40795eb87464aef5787c8",
+    "app/dynamic_routing/dynamic_routing_service.py": "347d6b78a24c84f316c21ee928fd6c117b6b57fc55448752e357390dd4584b41",
+    "app/mappers/mapper.py": "d9908be51623ff33b1b4ecb7babb00f2c3eeb04c0574768af56733490a37e791",
+    "app/mappers/pass_through.py": "363672f332427eb0f4b703363f5d9fc8942e8c7a200833fc99f304e64f97774b",
+    "app/parsers/event_extractor.py": "4d7cc51e3e12c84e47c0cd8eeab88e36355136219a9b3a2d327dbdd37e8b779a",
+    "app/parsers/jsonpath_parser.py": "fc3c384e99cb4f434bae61e580ac2fe5f7982770a8a49cb87d81018909f192d2"
+  },
+  "runs": [
+    {
+      "mode": "baseline",
+      "cohort": "5-a",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.7545791070000014,
+          "errors": 0,
+          "http_connections": 5,
+          "http_keepalive": true,
+          "input_eps": 22.182848788433855,
+          "latencies_ms": [
+            1549.2861000820994,
+            382.1527110412717,
+            335.07652627304196,
+            323.97995982319117,
+            335.7525817118585
+          ],
+          "p50_ms": 335.7525817118585,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 206380,
+          "scheduler_mode": true,
+          "wall_s": 3.6063898177817464
+        }
+      ]
+    },
+    {
+      "mode": "candidate",
+      "cohort": "5-a",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.3634216509999995,
+          "errors": 0,
+          "http_connections": 5,
+          "http_keepalive": true,
+          "input_eps": 24.130628410330306,
+          "latencies_ms": [
+            939.5768172107637,
+            590.496112126857,
+            301.0673229582608,
+            306.7348599433899,
+            386.91036915406585
+          ],
+          "p50_ms": 386.91036915406585,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204452,
+          "scheduler_mode": true,
+          "wall_s": 3.315288712736219
+        }
+      ]
+    },
+    {
+      "mode": "candidate",
+      "cohort": "5-b",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.492703957,
+          "errors": 0,
+          "http_connections": 5,
+          "http_keepalive": true,
+          "input_eps": 23.608886981469297,
+          "latencies_ms": [
+            1014.0495640225708,
+            597.8862890042365,
+            405.89213324710727,
+            324.8780188150704,
+            314.23795176669955
+          ],
+          "p50_ms": 405.89213324710727,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204624,
+          "scheduler_mode": true,
+          "wall_s": 3.388554490637034
+        }
+      ]
+    },
+    {
+      "mode": "baseline",
+      "cohort": "5-b",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 3.3683728760000005,
+          "errors": 0,
+          "http_connections": 5,
+          "http_keepalive": true,
+          "input_eps": 18.141119856704893,
+          "latencies_ms": [
+            1596.7687391676009,
+            714.4194608554244,
+            457.64908473938704,
+            355.84150440990925,
+            407.5169712305069
+          ],
+          "p50_ms": 457.64908473938704,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204520,
+          "scheduler_mode": true,
+          "wall_s": 4.409871090203524
+        }
+      ]
+    },
+    {
+      "mode": "baseline",
+      "cohort": "12",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.3558978849999992,
+          "errors": 0,
+          "http_connections": 1,
+          "http_keepalive": true,
+          "input_eps": 37.110276385866904,
+          "latencies_ms": [
+            764.5675311796367,
+            186.03141093626618,
+            176.61058204248548,
+            168.95508486777544,
+            190.69739058613777
+          ],
+          "p50_ms": 186.03141093626618,
+          "receipt_sha256": "2b9950e69ef04fcc4cb5dc89755d33dcdf99f30a0e89c49c640f2c893f84801b",
+          "receiver_events": 80,
+          "routes": 1,
+          "rss_kb": 189108,
+          "scheduler_mode": true,
+          "wall_s": 2.1557371108792722
+        },
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.4588723869999995,
+          "errors": 0,
+          "http_connections": 2,
+          "http_keepalive": true,
+          "input_eps": 35.606026179040555,
+          "latencies_ms": [
+            745.5525989644229,
+            211.26891113817692,
+            244.16645988821983,
+            211.50014409795403,
+            206.5410320647061
+          ],
+          "p50_ms": 211.50014409795403,
+          "receipt_sha256": "bb2f2c7a9ae43c0bfa87d40fcd8357f020d6ef45c359ade499a6b2f6283b07ae",
+          "receiver_events": 160,
+          "routes": 2,
+          "rss_kb": 193076,
+          "scheduler_mode": true,
+          "wall_s": 2.2468106830492616
+        }
+      ]
+    },
+    {
+      "mode": "candidate",
+      "cohort": "12",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.0789029140000004,
+          "errors": 0,
+          "http_connections": 1,
+          "http_keepalive": true,
+          "input_eps": 43.19468605894678,
+          "latencies_ms": [
+            535.1648880168796,
+            158.5642546415329,
+            171.5461560525,
+            162.8943020477891,
+            167.43504675105214
+          ],
+          "p50_ms": 167.43504675105214,
+          "receipt_sha256": "2b9950e69ef04fcc4cb5dc89755d33dcdf99f30a0e89c49c640f2c893f84801b",
+          "receiver_events": 80,
+          "routes": 1,
+          "rss_kb": 188236,
+          "scheduler_mode": true,
+          "wall_s": 1.8520796722732484
+        },
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.3168678729999996,
+          "errors": 0,
+          "http_connections": 2,
+          "http_keepalive": true,
+          "input_eps": 37.93644383473701,
+          "latencies_ms": [
+            692.6820278167725,
+            205.33115230500698,
+            209.16186273097992,
+            197.32539867982268,
+            186.85155734419823
+          ],
+          "p50_ms": 205.33115230500698,
+          "receipt_sha256": "bb2f2c7a9ae43c0bfa87d40fcd8357f020d6ef45c359ade499a6b2f6283b07ae",
+          "receiver_events": 160,
+          "routes": 2,
+          "rss_kb": 192844,
+          "scheduler_mode": true,
+          "wall_s": 2.108790174126625
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "routes": 1,
+      "median": {
+        "baseline": {
+          "input_eps": 37.110276385866904,
+          "cpu_s": 1.3558978849999992,
+          "p50_ms": 186.03141093626618,
+          "rss_kb": 189108,
+          "cold_batch_ms": 764.5675311796367,
+          "warm_batch_ms": 181.32099648937583,
+          "trials": 1
+        },
+        "candidate": {
+          "input_eps": 43.19468605894678,
+          "cpu_s": 1.0789029140000004,
+          "p50_ms": 167.43504675105214,
+          "rss_kb": 188236,
+          "cold_batch_ms": 535.1648880168796,
+          "warm_batch_ms": 165.16467439942062,
+          "trials": 1
+        }
+      },
+      "eps_delta_pct": 16.395484662563888,
+      "cpu_reduction_pct": 20.428896162781385
+    },
+    {
+      "routes": 2,
+      "median": {
+        "baseline": {
+          "input_eps": 35.606026179040555,
+          "cpu_s": 1.4588723869999995,
+          "p50_ms": 211.50014409795403,
+          "rss_kb": 193076,
+          "cold_batch_ms": 745.5525989644229,
+          "warm_batch_ms": 211.38452761806548,
+          "trials": 1
+        },
+        "candidate": {
+          "input_eps": 37.93644383473701,
+          "cpu_s": 1.3168678729999996,
+          "p50_ms": 205.33115230500698,
+          "rss_kb": 192844,
+          "cold_batch_ms": 692.6820278167725,
+          "warm_batch_ms": 201.32827549241483,
+          "trials": 1
+        }
+      },
+      "eps_delta_pct": 6.545009105981769,
+      "cpu_reduction_pct": 9.733854397780162
+    },
+    {
+      "routes": 5,
+      "median": {
+        "baseline": {
+          "input_eps": 20.161984322569374,
+          "cpu_s": 3.061475991500001,
+          "p50_ms": 396.7008332256228,
+          "rss_kb": 205450.0,
+          "cold_batch_ms": 1573.0274196248502,
+          "warm_batch_ms": 383.9987909886986,
+          "trials": 2
+        },
+        "candidate": {
+          "input_eps": 23.8697576958998,
+          "cpu_s": 2.4280628039999996,
+          "p50_ms": 396.40125120058656,
+          "rss_kb": 204538.0,
+          "cold_batch_ms": 976.8131906166673,
+          "warm_batch_ms": 356.10384528990835,
+          "trials": 2
+        }
+      },
+      "eps_delta_pct": 18.38992290644694,
+      "cpu_reduction_pct": 20.68979764200778
+    }
+  ],
+  "validation_guard": {
+    "passed": 33,
+    "remaining": "11 test cases not qualified in completed run; combined full guard timed out, subsequent seed invocation platform-blocked before execution"
+  },
+  "limitations": [
+    "one pair each 1/2 routes, two pairs 5 routes",
+    "five batches per trial, cold/warm mix, host variance; no robust tail or operator throughput claim",
+    "baseline exact five changed Python modules loaded before first import, unchanged other modules and same harness",
+    "synthetic source/limiters, loopback HTTP, isolated PostgreSQL",
+    "no full frontend/authenticated user acceptance"
+  ],
+  "decision": "retain Python candidate, native NOT ADOPTED, integration gates open"
+}
