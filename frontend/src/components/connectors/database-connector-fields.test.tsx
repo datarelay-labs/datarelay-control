@@ -15,12 +15,13 @@ describe('DatabaseConnectorFields SSL verification modes (F-111)', () => {
     const note = screen.getByTestId('db-ssl-verify-note')
     expect(note).toHaveTextContent(mode)
     expect(note).toHaveTextContent('root certificate installed on the DataRelay server')
-    expect(note).toHaveTextContent('cannot upload a CA')
+    expect(screen.getByLabelText('CA certificate bundle (PEM)')).toBeInTheDocument()
     expect(note).toHaveTextContent('REQUIRE')
   })
 
   it.each(['DISABLE', 'PREFER', 'REQUIRE'])('shows no certificate note for %s', (mode) => {
     renderWith(mode)
     expect(screen.queryByTestId('db-ssl-verify-note')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('CA certificate bundle (PEM)')).not.toBeInTheDocument()
   })
 })

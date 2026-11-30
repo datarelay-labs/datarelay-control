@@ -153,6 +153,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         db_username: row.db_username ?? '',
         db_password: row.db_password_configured ? '********' : '',
         ssl_mode: row.ssl_mode ?? 'PREFER',
+        ssl_ca_pem: row.ssl_ca_pem ?? '',
         connection_timeout_seconds: row.connection_timeout_seconds ?? 15,
         remote_username: row.remote_username ?? '',
         remote_password: row.remote_password_configured ? '********' : '',
@@ -167,8 +168,8 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         receiver_key: row.receiver_key ?? '',
         webhook_auth_mode: row.webhook_auth_mode ?? 'no_auth',
         webhook_auth_header_name: row.webhook_auth_header_name ?? 'X-GDC-Webhook-Secret',
-        webhook_shared_secret: row.webhook_shared_secret_configured ? '********' : '',
-        webhook_bearer_token: row.webhook_bearer_token_configured ? '********' : '',
+        webhook_shared_secret: '',
+        webhook_bearer_token: '',
         max_request_bytes: row.max_request_bytes ?? 1048576,
         payload_preview: row.payload_preview ?? '',
         auth_test_path: row.auth_test_path ?? '',
@@ -359,6 +360,12 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
       setSuccess('Saved.')
       const refreshed = await fetchConnectorById(Number(connectorId))
       if (refreshed) {
+        if (isWebhook) {
+          setForm((prev) => prev ? {
+            ...prev, webhook_shared_secret: '', webhook_bearer_token: '',
+            webhook_auth_mode: refreshed.webhook_auth_mode ?? 'no_auth',
+          } : prev)
+        }
         setConfiguredSecrets({
           basic_password: Boolean(refreshed.auth.basic_password_configured),
           bearer_token: Boolean(refreshed.auth.bearer_token_configured),

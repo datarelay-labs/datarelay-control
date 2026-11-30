@@ -12,6 +12,7 @@ from psycopg2.extras import RealDictCursor
 from app.runtime.errors import SourceFetchError
 from app.sources.database_query.query_validator import coerce_query_params, validate_select_query
 from app.sources.database_query.row_codec import json_safe_row
+from app.sources.database_query.tls import connect_postgres, safe_connection_error
 from app.sources.database_query.sql_builder import build_wrapped_select
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,7 @@ def _describe_result_columns(
     )
     conn = None
     try:
-        conn = psycopg2.connect(
+        conn = connect_postgres(
             host=host,
             port=port,
             dbname=database,
@@ -99,6 +100,7 @@ def _describe_result_columns(
             password=password,
             connect_timeout=conn_timeout,
             sslmode=_ssl_mode_pg(str(_get(source_config, "ssl_mode") or "PREFER")),
+            ssl_ca_pem=_get(source_config, "ssl_ca_pem"),
             options=f"-c statement_timeout={int(statement_ms)}",
         )
         with conn.cursor() as cur:
@@ -106,7 +108,7 @@ def _describe_result_columns(
             return {str(d[0]): int(d[1]) for d in (cur.description or [])}
     except Exception as exc:
         if conn is None:
-            raise SourceFetchError(f"PostgreSQL connection failed: {exc}") from exc
+            raise SourceFetchError(f"PostgreSQL connection failed: {safe_connection_error(exc)}") from exc
         raise SourceFetchError(f"PostgreSQL query failed: {exc}") from exc
     finally:
         if conn is not None:
@@ -248,6 +250,7 @@ def fetch_database_rows(
         user=user,
         password=password,
         ssl_mode=str(_get(source_config, "ssl_mode") or "PREFER"),
+        ssl_ca_pem=_get(source_config, "ssl_ca_pem"),
         connect_timeout=conn_timeout,
         statement_ms=stmt_ms,
         sql_text=sql_text,
@@ -263,6 +266,7 @@ def _fetch_postgres(
     user: str,
     password: str,
     ssl_mode: str,
+    ssl_ca_pem: str | None = None,
     connect_timeout: int,
     statement_ms: int,
     sql_text: str,
@@ -272,7 +276,7 @@ def _fetch_postgres(
     conn = None
     rows: list[Any] = []
     try:
-        conn = psycopg2.connect(
+        conn = connect_postgres(
             host=host,
             port=port,
             dbname=database,
@@ -280,6 +284,7 @@ def _fetch_postgres(
             password=password,
             connect_timeout=connect_timeout,
             sslmode=sslmode,
+            ssl_ca_pem=ssl_ca_pem,
             options=f"-c statement_timeout={int(statement_ms)}",
         )
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -287,7 +292,7 @@ def _fetch_postgres(
             rows = cur.fetchall()
     except Exception as exc:
         if conn is None:
-            raise SourceFetchError(f"PostgreSQL connection failed: {exc}") from exc
+            raise SourceFetchError(f"PostgreSQL connection failed: {safe_connection_error(exc)}") from exc
         raise SourceFetchError(f"PostgreSQL query failed: {exc}") from exc
     finally:
         if conn is not None:
@@ -319,6 +324,7 @@ def probe_database_connection(source_config: dict[str, Any]) -> dict[str, Any]:
             user=str(cfg.get("username") or "").strip(),
             password=str(cfg.get("password") or ""),
             ssl_mode=str(cfg.get("ssl_mode") or "PREFER"),
+            ssl_ca_pem=cfg.get("ssl_ca_pem"),
             connect_timeout=int(cfg.get("connection_timeout_seconds", 15) or 15),
             statement_ms=5_000,
             sql_text="SELECT 1 AS gdc_ok",

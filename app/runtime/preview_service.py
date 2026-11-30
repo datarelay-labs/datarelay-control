@@ -1336,6 +1336,7 @@ def _run_connector_auth_test(
             "username": str(source_config.get("username") or "").strip(),
             "password": str(source_config.get("password") or ""),
             "ssl_mode": str(source_config.get("ssl_mode") or "PREFER").strip().upper(),
+            "ssl_ca_pem": source_config.get("ssl_ca_pem"),
             "connection_timeout_seconds": int(source_config.get("connection_timeout_seconds") or 15),
         }
         probe = probe_database_connection(flat)

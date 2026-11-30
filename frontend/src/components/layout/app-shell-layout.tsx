@@ -617,7 +617,7 @@ export function AppShellLayout() {
     document.title = `${headerTitle} · DataRelay`
   }, [headerTitle])
 
-  const entityStatus = shellLabels.stream?.status ?? shellLabels.connector?.status
+  const entityStatus = shellLabels.stream?.status
   const operationalHeader = useShellRuntimeStatus(!location.pathname.startsWith('/help'))
   const runtimeSummary = location.pathname.startsWith('/help')
     ? 'In-product workflow guidance. Preview and configuration do not replace runtime verification.'
@@ -650,9 +650,7 @@ export function AppShellLayout() {
                     : connectorMatch?.params.connectorId
                       ? shellLabels.loading
                         ? 'Loading connector context…'
-                        : `Connector · ${shellLabels.connector?.name ?? connectorMatch.params.connectorId}${
-                            entityStatus ? ` · ${entityStatus}` : ''
-                          }`
+                        : `Connector · ${shellLabels.connector?.name ?? connectorMatch.params.connectorId} · Source configuration; stream runtime status is shown in Streams.`
                       : mappingMatch && shellStreamId
                         ? `Mapping workspace · ${streamLabel}`
                         : runtimeMatch && shellStreamId

@@ -37,6 +37,7 @@ from app.connectors.read_cache import (
 )
 from app.database import SessionLocal, get_db, get_db_read_bounded, utcnow
 from app.sources.models import Source
+from app.sources.database_query.tls import normalize_ca_pem
 from app.platform_admin import journal
 from app.security.secrets import (
     SOURCE_SECRET_FIELDS,
@@ -758,6 +759,12 @@ def _build_database_query_config_json(
         port = 5432 if db_type == "POSTGRESQL" else 3306
 
     ssl_mode = str(gv("ssl_mode") or "PREFER").strip().upper()
+    if ssl_mode not in {"DISABLE", "PREFER", "REQUIRE", "VERIFY_CA", "VERIFY_FULL"}:
+        raise _bad_request("Unsupported PostgreSQL SSL mode")
+    try:
+        ssl_ca_pem = normalize_ca_pem(gv("ssl_ca_pem"))
+    except ValueError as exc:
+        raise _bad_request(str(exc)) from exc
     cto = int(gv("connection_timeout_seconds") or 15)
 
     return {
@@ -769,6 +776,7 @@ def _build_database_query_config_json(
         "username": username,
         "password": password,
         "ssl_mode": ssl_mode,
+        **({"ssl_ca_pem": ssl_ca_pem} if ssl_ca_pem else {}),
         "connection_timeout_seconds": max(1, min(cto, 600)),
     }
 
@@ -1030,6 +1038,11 @@ def _serialize(connector: Connector, source: Source | None, stream_count: int) -
         )
     elif st == "DATABASE_QUERY" and isinstance(config, dict):
         pw = config.get("password")
+        try:
+            public_ca = normalize_ca_pem(config.get("ssl_ca_pem")) or None
+        except ValueError:
+            # An imported or older raw source configuration must not expose arbitrary PEM material.
+            public_ca = _MASK
         read_kw.update(
             endpoint_url=None,
             bucket=None,
@@ -1046,6 +1059,7 @@ def _serialize(connector: Connector, source: Source | None, stream_count: int) -
             db_username=str(config.get("username") or "") or None,
             db_password_configured=bool(pw not in (None, "")),
             ssl_mode=str(config.get("ssl_mode") or "") or None,
+            ssl_ca_pem=public_ca,
             connection_timeout_seconds=int(config.get("connection_timeout_seconds") or 0) or None,
             remote_username=None,
             remote_password_configured=None,
