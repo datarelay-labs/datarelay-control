@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.config_concurrency import require_fresh_updated_at
+from app.platform_admin import journal
 from app.destinations.models import Destination
 from app.protection.models import (
     PROTECTION_MODE_DROP_FIELD,
@@ -90,6 +91,8 @@ def put_stream_governance(
     db: Session,
     stream_id: int,
     payload: StreamGovernanceWrite,
+    *,
+    request: Any = None,
 ) -> StreamGovernanceResponse | None:
     stream = db.query(Stream).filter(Stream.id == stream_id).with_for_update().first()
     if stream is None:
@@ -120,6 +123,12 @@ def put_stream_governance(
     stream.config_json = config
     stream.updated_at = _utc_now()
     db.add(stream)
+    journal.record_audit_event(
+        db, action="STREAM_GOVERNANCE_UPDATED", entity_type="STREAM", entity_id=stream_id,
+        request=request, details={"enabled": payload.enabled, "rule_count": len(normalized_rules),
+                                  "route_override_count": len(flat_overrides),
+                                  "route_ids": sorted({int(item["route_id"]) for item in flat_overrides})},
+    )
     db.commit()
     db.refresh(stream)
     return _governance_to_response(stream_id, _load_governance_dict(stream), stream.updated_at)

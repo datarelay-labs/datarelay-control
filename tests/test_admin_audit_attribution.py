@@ -244,3 +244,24 @@ def test_sensitive_finding_and_protection_audit_actor(admin_client, db_session):
         assert rows[0].metadata_json["stream_id"] == sid
         assert "fixture@example.com" not in str(rows[0].metadata_json)
         assert "private fixture note" not in str(rows[0].metadata_json)
+
+
+def test_stream_governance_override_audit_actor(admin_client, db_session):
+    from tests.test_stream_runner_e2e import _seed_stream_runtime
+    from app.streams.models import Stream
+    seed = _seed_stream_runtime(db_session)
+    sid, rid = seed["stream_id"], seed["route_ids"][0]
+    revision = db_session.get(Stream, sid).updated_at.isoformat()
+    response = admin_client.put(f"/api/v1/runtime/streams/{sid}/governance", json={
+        "expected_updated_at": revision, "enabled": True, "rules": [],
+        "route_overrides": [{"route_id": rid, "enabled": True, "delivery_behavior": "quarantine"}],
+    })
+    assert response.status_code == 200, response.text
+    rows = _rows(db_session, "STREAM_GOVERNANCE_UPDATED")
+    assert len(rows) == 1 and rows[0].actor_username == ADMIN
+    assert rows[0].entity_id == sid and rows[0].metadata_json["route_ids"] == [rid]
+    stale = admin_client.put(f"/api/v1/runtime/streams/{sid}/governance", json={
+        "expected_updated_at": revision, "enabled": True, "rules": [], "route_overrides": [],
+    })
+    assert stale.status_code == 409, stale.text
+    assert len(_rows(db_session, "STREAM_GOVERNANCE_UPDATED")) == 1
