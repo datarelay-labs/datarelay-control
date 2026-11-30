@@ -864,8 +864,12 @@ OWNER-REQUESTED CONTROL RUNTIME PERFORMANCE OPTIMIZATION — 2026-11-23
 C-PERF (Roadmap #354, implementation tracker #466)
 ==================================================
 
-Status: IN PROGRESS — isolated Python candidate and synthetic/loopback tests;
-formal UX/BFS/FUE and product E2E gates remain open (2026-11-23).
+Status: IN PROGRESS — isolated Python optimization candidate implemented and
+scoped source audit completed (2026-11-30). Conditional Rust evaluation:
+NOT ADOPTED; no native runtime dependency. Cumulative synthetic scheduler
+HTTP/PostgreSQL A/B and integrity evidence recorded; representative operator
+workload, long-duration stability, exact-head integration/regression and
+formal UX/BFS/FUE/product E2E gates remain open.
 Evidence: docs/performance/c-perf-20261123-report.md, PR for C-PERF
 implementation; no deployment/main merge/production approval.
 Priority/scheduling: existing owner-approved integrated UX program

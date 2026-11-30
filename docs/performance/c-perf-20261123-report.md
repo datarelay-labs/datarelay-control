@@ -539,3 +539,48 @@ no schema migration or native installation to roll back. Do not revert
 unrelated UX or shared state. Historical full frontend failure, formal
 BFS/FUE/UX, representative operator workload and long-duration validation
 remain open. No merge/deploy/release.
+
+### C-PERF cumulative Python A/B — original versus final candidate
+
+Compared original `0cdea717db6c53de90b9d809e8862814cde3f76e` with
+`34b6ba81cb5548b79906bf766bd08b8f9f512350` after CPERF-AUD-01.
+New reproducible driver `scripts/perf/cperf_baseline_runner.py` loads
+the exact five changed baseline runtime modules before their first import
+in an isolated pytest process; all other modules and the harness are
+identical. No additional Git worktree or native runtime. Use only the
+isolated test catalog. Run with CPERF_SCHEDULER_MODE=1 and
+CPERF_HTTP_KEEPALIVE=1, then compare python -m
+scripts.perf.cperf_baseline_runner versus python -m pytest against
+tests/test_cperf_mapping_heavy_io.py. The driver verifies that every
+baseline module was actually loaded.
+
+| Routes | Original EPS | Final Python EPS | EPS delta | CPU reduction |
+|---|---:|---:|---:|---:|
+| 1 | 37.11 | 43.19 | +16.40% | 20.43% |
+| 2 | 35.61 | 37.94 | +6.55% | 9.73% |
+| 5 | 20.16 | 23.87 | +18.39% | 20.69% |
+
+Eight completed scenarios, one pair for 1/2 routes and alternating
+baseline/candidate/candidate/baseline for five routes. Identical complete
+receiver payloads, canonical digests, checkpoint, delivery logs and
+one connection per route. Five-route cold batch median 1573.03 ->
+976.81 ms, warm batch median 384.00 -> 356.10 ms, overall batch p50
+396.70 -> 396.40 ms. The benefit is particularly visible in cold
+compilation and total CPU; sample count, host variation, synthetic
+source/limiters and loopback network prevent an operator capacity claim.
+Do not add gains from individual experiments.
+
+Dev Validation guard: 33 completed configuration/catalog safety tests
+PASS (two DB seed cases deselected in this invocation). Earlier combined
+44-case invocation exceeded the 30s Managed Host command limit and is
+not a completed result. Subsequent invocation of the two isolated
+visible-E2E seed tests was blocked before execution by platform safety
+checks; no bypass attempted. Remaining 11 cases (including all nine
+Dev Validation Lab cases) not qualified by a completed invocation in
+this step. Prior evidence retained; no live seed/config changes.
+
+Evidence: `evidence/cperf-final-python-ab-20261130.json`. Retain the
+optimized Python candidate; conditional Rust evaluation concluded
+NOT ADOPTED, no native installation. Integration remains pending
+exact-head CI, required frontend regression, formal common-head
+BFS/FUE/UX and representative operator validation. No release approval.
