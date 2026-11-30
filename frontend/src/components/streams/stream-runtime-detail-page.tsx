@@ -178,6 +178,25 @@ function runtimeAuthorityRevision(
 
 export function StreamRuntimeDetailPage() {
   const { streamId = '' } = useParams<{ streamId: string }>()
+  const numericId = Number(streamId)
+  if (!/^\d+$/.test(streamId) || !Number.isSafeInteger(numericId) || numericId <= 0) {
+    return (
+      <section role="alert" data-testid="stream-runtime-load-error"
+        className="rounded-xl border border-red-200/90 bg-red-50/80 px-4 py-5 dark:border-red-500/35 dark:bg-red-500/10">
+        <h2 className="text-[15px] font-semibold text-red-950 dark:text-red-100">Stream unavailable</h2>
+        <p className="mt-1 text-[13px] text-red-900 dark:text-red-200">
+          Invalid stream id. Stream IDs are positive whole numbers.
+        </p>
+        <Link to={NAV_PATH.streams} className="mt-3 inline-flex text-[12px] font-semibold text-violet-700 hover:underline dark:text-violet-300">
+          Back to Streams
+        </Link>
+      </section>
+    )
+  }
+  return <StreamRuntimeDetailContent streamId={streamId} />
+}
+
+function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
   const activeTab = useStreamDetailTab()
   const navigate = useNavigate()
   const { isGovernance } = usePersonaMode()
@@ -270,7 +289,7 @@ export function StreamRuntimeDetailPage() {
   // pending requests settle: it can create false Route-specific diagnostics.
   // Metrics are scoped to both the Stream and the requested time range.
   // Never display a previous range's counts under newly selected controls.
-  const runtimeMetrics = runtimeMetricsStored?.data.stream.id === backendStreamId &&
+  const runtimeMetrics = runtimeMetricsStored != null && runtimeMetricsStored.data.stream.id === backendStreamId &&
     runtimeMetricsStored.window === metricsWindow ? runtimeMetricsStored.data : null
   const timelineScopeValid = timelineSourceStreamId === backendStreamId
   const timelineLoadState = timelineScopeValid ? timelineLoadStateStored : null

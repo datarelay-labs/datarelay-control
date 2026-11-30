@@ -705,9 +705,11 @@ export function StreamsConsole() {
     return () => window.clearTimeout(timer)
   }, [highlightedGroupLabel, productGroups.length, selectedGroupLabel])
 
+  // The health card and its operations counts describe the same full catalog.
+  // Search and quick filters affect only the list below.
   const streamsPageKpi = useMemo(
-    () => computeStreamsPageKpi(productGroups, filteredRows),
-    [productGroups, filteredRows],
+    () => computeStreamsPageKpi(groupRowsBySourceProduct(displayRows), displayRows),
+    [displayRows],
   )
 
   const toggleProductGroup = useCallback((productLabel: string) => {
@@ -830,7 +832,7 @@ export function StreamsConsole() {
       <StreamsHealthOverview
         kpi={streamsPageKpi}
         summary={operationsSummary}
-        groupCount={productGroups.length}
+        groupCount={streamsPageKpi.totalGroups}
         loading={initialLoading}
       />
       <section

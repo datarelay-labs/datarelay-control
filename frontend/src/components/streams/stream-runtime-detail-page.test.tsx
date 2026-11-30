@@ -212,6 +212,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('StreamRuntimeDetailPage invalid route identity', () => {
+  it.each(['-1', '2%00', '0', '99999999999999999'])('rejects invalid stream id %s before loading runtime data', async (id) => {
+    mockFetchStreamById.mockClear()
+    renderRuntimePage(id)
+    expect(await screen.findByText('Stream unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Streams' })).toBeInTheDocument()
+    expect(mockFetchStreamById).not.toHaveBeenCalled()
+  })
+})
+
 describe('StreamRuntimeDetailPage routes section', () => {
   it('shows connected destination fields for stream routes', async () => {
     vi.stubGlobal(
