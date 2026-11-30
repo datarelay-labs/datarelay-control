@@ -811,6 +811,8 @@ class StreamRunner(BaseRunner):
             extracted_events=extracted_events,
             shared_runtime_data={
                 "extracted_event_count": tx_stats.get("extracted_count"),
+                "backfill_job_id": self._run_opts.backfill_job_id,
+                "run_id": self._run_id,
                 "stream_protection_rules": list(_get(runtime_stream, "stream_protection_rules", []) or []),
                 "stream_classification_rules": list(_get(runtime_stream, "stream_classification_rules", []) or []),
                 "stream_policy_rules": list(_get(runtime_stream, "stream_policy_rules", []) or []),

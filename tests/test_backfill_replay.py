@@ -277,3 +277,125 @@ def test_replay_execution_isolates_live_runtime(monkeypatch, client, db_session,
     run_events = [e for e in progress if e.event_type in {"run_started", "run_failed", "run_complete", "route_send_success", "route_send_failed"}]
     assert len({e.progress_json["run_id"] for e in run_events}) == 1
     assert all("replay_events" not in e.progress_json for e in run_events)
+
+
+@pytest.mark.parametrize("case", ["success", "failure", "rate_limit", "disabled", "duplicate"])
+def test_replay_dynamic_route_terminal_outcome(monkeypatch, client, db_session, case):
+    from app.backfill.models import BackfillProgressEvent
+    from app.destinations.models import Destination
+    from app.dynamic_routing.operator_workflow import create_dynamic_route
+    from app.mappings.models import Mapping
+    from tests.test_stream_runner_e2e import _FakePoller, _FakeWebhookSender, _build_runner
+
+    monkeypatch.setattr("app.config.settings.GDC_SENSITIVE_DETECTION_ENABLED", True)
+    seed = _seed_stream_runtime(db_session)
+    sid = seed["stream_id"]
+    before = _checkpoint_value(db_session, sid)
+    base = db_session.get(Destination, seed["destination_ids"][0])
+    target = base if case == "duplicate" else Destination(
+        name="Replay fixture target", destination_type="WEBHOOK_POST",
+        config_json={"url": "https://replay-fixture.example.com/events"},
+        rate_limit_json={}, enabled=True,
+    )
+    if case != "duplicate":
+        db_session.add(target)
+        db_session.flush()
+    create_dynamic_route(db_session, stream_id=sid, name="Replay fixture",
+                         enabled=True, condition_json={"sensitivity_class": "secret"},
+                         destination_id=target.id)
+    if case == "disabled":
+        target.enabled = False
+    mapping = db_session.query(Mapping).filter_by(stream_id=sid).one()
+    mapping.field_mappings_json = {**mapping.field_mappings_json, "api_key": "$.api_key"}
+    target_url = target.config_json["url"]
+    base_url = base.config_json["url"]
+    db_session.commit()
+
+    class Limiter:
+        def allow(self, key, rate_limit_json=None):
+            return not (case == "rate_limit" and key < 0)
+
+    sender = _FakeWebhookSender(fail_urls={target_url} if case == "failure" else set())
+    runner = _build_runner(
+        poller=_FakePoller(response={"items": [{"id": "dynamic-fixture",
+                                               "api_key": "super-secret-token-value",
+                                               "message": "fixture"}]}),
+        webhook_sender=sender, destination_limiter=Limiter(),
+    )
+    monkeypatch.setattr("app.backfill.worker.StreamRunner", lambda: runner)
+    now = datetime.now(timezone.utc)
+    response = client.post("/api/v1/backfill/replay", json={
+        "stream_id": sid, "start_time": (now - timedelta(days=1)).isoformat(),
+        "end_time": now.isoformat(), "dry_run": False,
+    })
+    assert response.status_code == 201, response.text
+    job = response.json()
+    failed = case in ("failure", "rate_limit", "disabled")
+    assert job["status"] == ("FAILED" if failed else "COMPLETED"), job
+    assert job["delivery_summary_json"]["dynamic_failures"] == int(failed)
+    assert bool(job["failed_at"]) == failed
+    urls = [call["config"]["url"] for call in sender.calls]
+    assert urls == ([base_url, target_url] if case in ("success", "failure") else [base_url])
+    db_session.expire_all()
+    assert _checkpoint_value(db_session, sid) == before
+    assert db_session.query(DeliveryLog).filter_by(stream_id=sid).count() == 0
+    types = {row.event_type for row in db_session.query(BackfillProgressEvent).filter_by(backfill_job_id=job["id"])}
+    assert ("job_failed" if failed else "replay_completed") in types
+    assert ("replay_completed" if failed else "job_failed") not in types
+
+
+@pytest.mark.parametrize("behavior", ["block", "quarantine", "require_review"])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_replay_policy_withheld_route_terminal_outcome(monkeypatch, client, db_session, behavior, mixed):
+    from app.backfill.models import BackfillProgressEvent
+    from app.destinations.models import Destination
+    from app.streams.models import Stream
+    from tests.test_stream_runner_e2e import _FakePoller, _FakeWebhookSender, _build_runner
+
+    seed = _seed_stream_runtime(db_session, failure_policies=["LOG_AND_CONTINUE"] * (2 if mixed else 1))
+    sid = seed["stream_id"]
+    before = _checkpoint_value(db_session, sid)
+    stream = db_session.get(Stream, sid)
+    stream.config_json = {**stream.config_json, "governance": {"route_overrides": [
+        {"route_id": seed["route_ids"][0], "enabled": True, "delivery_behavior": behavior}
+    ]}}
+    db_session.commit()
+    sender = _FakeWebhookSender()
+    runner = _build_runner(poller=_FakePoller(response={"items": [{"id": "policy-fixture", "message": "fixture"}]}),
+                           webhook_sender=sender)
+    monkeypatch.setattr("app.backfill.worker.StreamRunner", lambda: runner)
+    now = datetime.now(timezone.utc)
+    response = client.post("/api/v1/backfill/replay", json={
+        "stream_id": sid, "start_time": (now - timedelta(days=1)).isoformat(),
+        "end_time": now.isoformat(), "dry_run": False,
+    })
+    assert response.status_code == 201, response.text
+    job = response.json()
+    assert job["status"] == "FAILED", job
+    summary = job["delivery_summary_json"]
+    assert summary["withheld_routes"] == 1
+    assert summary["failed_routes"] == 0
+    assert summary["status"] == ("partial_failure" if mixed else "failed")
+    expected = [db_session.get(Destination, seed["destination_ids"][1]).config_json["url"]] if mixed else []
+    assert [call["config"]["url"] for call in sender.calls] == expected
+    db_session.expire_all()
+    assert _checkpoint_value(db_session, sid) == before
+    assert db_session.query(DeliveryLog).filter_by(stream_id=sid).count() == 0
+    types = {row.event_type for row in db_session.query(BackfillProgressEvent).filter_by(backfill_job_id=job["id"])}
+    assert "job_failed" in types and "replay_completed" not in types
+    from app.quarantine.models import StreamQuarantineEvent
+    quarantines = db_session.query(StreamQuarantineEvent).filter_by(stream_id=sid).all()
+    if behavior == "quarantine":
+        assert len(quarantines) == 1
+        row = quarantines[0]
+        assert row.route_id == seed["route_ids"][0]
+        assert row.metadata_json["backfill_job_id"] == job["id"]
+        progress = db_session.query(BackfillProgressEvent).filter_by(
+            backfill_job_id=job["id"], event_type="quarantine_event_created"
+        ).one()
+        assert progress.progress_json["quarantine_event_id"] == row.id
+        assert progress.progress_json["run_id"] == row.metadata_json["run_id"]
+        assert progress.progress_json["route_id"] == row.route_id
+        assert progress.progress_json["event_count"] == 1
+    else:
+        assert not quarantines

@@ -125,6 +125,8 @@ def record_route_policy_quarantine_event(
     classification_result: Any | None = None,
     override_delivery_behavior: str | None = None,
     drift_quarantine: bool = False,
+    backfill_job_id: int | None = None,
+    run_id: str | None = None,
 ) -> StreamQuarantineEvent | None:
     """Route-scoped quarantine from per-route policy stage (M13.5)."""
 
@@ -155,6 +157,9 @@ def record_route_policy_quarantine_event(
         "classification_level": cls_level,
         "drift_quarantine": drift_quarantine,
     }
+    if backfill_job_id is not None:
+        metadata["backfill_job_id"] = backfill_job_id
+        metadata["run_id"] = run_id
     if matched:
         metadata["policy_ids"] = [int(item.policy_id) for item in matched]
         metadata["policy_names"] = [str(item.policy_name) for item in matched]
@@ -181,6 +186,8 @@ def record_route_policy_quarantine_event(
             status=row.status,
             quarantine_reason=reason,
             message="route policy quarantine event created",
+            backfill_job_id=backfill_job_id,
+            run_id=run_id,
             extra={
                 "event_count": len(payload),
                 "quarantine_source": QUARANTINE_SOURCE_POLICY,
@@ -209,6 +216,8 @@ def record_route_policy_quarantine_event(
                 log_status="FAILED",
                 error_code="QUARANTINE_RECORD_FAILED",
                 extra={"route_id": int(route_id)},
+                backfill_job_id=backfill_job_id,
+                run_id=run_id,
             )
         except Exception:
             logger.exception("quarantine_event_create_failed_log_failed stream_id=%s", stream_id)
