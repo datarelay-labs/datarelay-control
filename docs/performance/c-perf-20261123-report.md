@@ -332,3 +332,34 @@ and DB write/network overhead rather than assume a third native kernel
 solves the bottleneck. No production, shared database, installed runtime
 or public API change. Full policy regression, packaging/advisory review,
 operator-scale and authenticated BFS/FUE are separate unqualified gates.
+
+### C-PERF-3R follow-up — Python JSONPath parser reuse (2026-11-30)
+
+The mapping-heavy profile identified repeated PLY parser construction on
+JSONPath AST cache misses. Retain upstream jsonpath-ng grammar, existing
+normalization and the bounded 1,024-entry AST cache. Reuse one lazily created
+parser under a lock only for cache misses. Reset the parser after any failed
+parse, preserving the exact previous error type/message; do not change
+cached AST evaluation, mapping semantics, public API or persistence.
+No native dependency or Rust activation.
+
+Cold compilation of 128 distinct expressions, two runs per mode in
+fresh/reuse/reuse/fresh order: median 1.4353 -> 0.1098 seconds (~13.1x).
+The actual mapping-heavy five-route HTTP/PostgreSQL workload, same candidate
+source with baseline _parse_uncached temporarily replaced by upstream parse
+in the experiment process, two trials per mode in the same order:
+19.72 -> 23.55 input EPS (~19.4%); all four full-receipt comparisons,
+400 receipts per run, checkpoint and delivery logs passed with identical
+canonical digest. Both variants use Python (no Rust). These small samples
+include cold startup and warm batches, and are not operator throughput claims.
+
+- Focused parser reuse, mapping, extraction and pass-through tests 102/102
+  PASS, including concurrent distinct cache misses and upstream error parity.
+- Independent mapping/extraction comparison (new seed 466202611301),
+  2,400/2,400 byte-identical, zero errors.
+- Evidence: `evidence/cperf-jsonpath-reuse-20261130.json`.
+- Keep parser reuse in Draft PR #468 for full validation; Rust remains
+  NOT ADOPTED. Next: inspect DB write stage and network I/O with bounded
+  instrumentation, preserve transaction/checkpoint/audit contracts. Full
+  same-candidate acceptance and operator workload remain open. No installed
+  runtime, shared DB, production or release changes.

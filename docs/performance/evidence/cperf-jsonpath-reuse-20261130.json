@@ -1,0 +1,167 @@
+{
+  "baseline_head": "84d76f4426935390a71a878b4923dd55e8bc4b67",
+  "source_sha256": {
+    "app/parsers/jsonpath_parser.py": "fc3c384e99cb4f434bae61e580ac2fe5f7982770a8a49cb87d81018909f192d2",
+    "tests/test_cperf_jsonpath_parser_reuse.py": "55754946b0eff1dea9d71a979f0ce8e115c570261e3d11c93c3b1e64913be550",
+    "tests/test_cperf_mapping_heavy_io.py": "38c44d55b8b7e64749b165f570d86bf5f4ddca2b757563c525107359a9a8a2e6"
+  },
+  "cold_compile_runs": [
+    {
+      "mode": "fresh",
+      "seconds": 1.4478153050877154,
+      "expressions": 128
+    },
+    {
+      "mode": "reuse",
+      "seconds": 0.10638897167518735,
+      "expressions": 128
+    },
+    {
+      "mode": "reuse",
+      "seconds": 0.11327390605583787,
+      "expressions": 128
+    },
+    {
+      "mode": "fresh",
+      "seconds": 1.422783272806555,
+      "expressions": 128
+    }
+  ],
+  "cold_compile_median_s": {
+    "fresh": 1.4352992889471352,
+    "reuse": 0.10983143886551261
+  },
+  "http_postgres_runs": [
+    {
+      "mode": "fresh",
+      "run": "a",
+      "metrics": {
+        "checkpoint": "b04-e15",
+        "cpu_s": 3.028928207999998,
+        "errors": 0,
+        "input_eps": 18.75175378695359,
+        "latencies_ms": [
+          1777.8776320628822,
+          461.9418899528682,
+          449.30829480290413,
+          452.04509096220136,
+          445.2598812058568
+        ],
+        "p50_ms": 452.04509096220136,
+        "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+        "receiver_events": 400,
+        "routes": 5,
+        "rss_kb": 204204,
+        "wall_s": 4.266267620027065
+      }
+    },
+    {
+      "mode": "reuse",
+      "run": "a",
+      "metrics": {
+        "checkpoint": "b04-e15",
+        "cpu_s": 2.1746806460000006,
+        "errors": 0,
+        "input_eps": 23.280856601937558,
+        "latencies_ms": [
+          991.3753201253712,
+          597.2339739091694,
+          385.31340984627604,
+          407.9733337275684,
+          380.57777704671025
+        ],
+        "p50_ms": 407.9733337275684,
+        "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+        "receiver_events": 400,
+        "routes": 5,
+        "rss_kb": 202876,
+        "wall_s": 3.4362996760755777
+      }
+    },
+    {
+      "mode": "reuse",
+      "run": "b",
+      "metrics": {
+        "checkpoint": "b04-e15",
+        "cpu_s": 2.1570064010000003,
+        "errors": 0,
+        "input_eps": 23.811805568119336,
+        "latencies_ms": [
+          964.721601922065,
+          653.019355610013,
+          368.6477360315621,
+          380.4072090424597,
+          368.95221937447786
+        ],
+        "p50_ms": 380.4072090424597,
+        "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+        "receiver_events": 400,
+        "routes": 5,
+        "rss_kb": 202612,
+        "wall_s": 3.3596780290827155
+      }
+    },
+    {
+      "mode": "fresh",
+      "run": "b",
+      "metrics": {
+        "checkpoint": "b04-e15",
+        "cpu_s": 2.628411347,
+        "errors": 0,
+        "input_eps": 20.684618396517507,
+        "latencies_ms": [
+          1315.7170577906072,
+          616.9704291969538,
+          385.24740003049374,
+          402.814581990242,
+          494.2551259882748
+        ],
+        "p50_ms": 494.2551259882748,
+        "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+        "receiver_events": 400,
+        "routes": 5,
+        "rss_kb": 203044,
+        "wall_s": 3.8676082133315504
+      }
+    }
+  ],
+  "median": {
+    "fresh": {
+      "input_eps": 19.718186091735546,
+      "cpu_s": 2.828669777499999,
+      "wall_s": 4.066937916679308,
+      "rss_kb": 203624.0
+    },
+    "reuse": {
+      "input_eps": 23.54633108502845,
+      "cpu_s": 2.1658435235000004,
+      "wall_s": 3.3979888525791466,
+      "rss_kb": 202744.0
+    }
+  },
+  "mapping_seed": 466202611301,
+  "mapping_differential": [
+    {
+      "cohort": "plain",
+      "cases": 1200,
+      "sha256": "f978f5c52cf910f8215d06787cef2245ae3a2b6de665d2dc657c828d4cd3cd87"
+    },
+    {
+      "cohort": "empty",
+      "cases": 1200,
+      "sha256": "24b8f5e606bd4a9caee23ceeed6db68ef218660398d617ad5b85340d22c78e8e"
+    }
+  ],
+  "tests": {
+    "affected": 102,
+    "mapping_heavy_5_route": 4,
+    "mapping_differential_cases": 2400
+  },
+  "scope": "synthetic isolated PostgreSQL/loopback HTTP; same candidate source with baseline _parse_uncached replaced in experiment process by upstream parse; Rust disabled",
+  "limitations": [
+    "two runs per variant",
+    "cold and warm mixed, host variance",
+    "operator workloads and full authenticated UI gates unqualified"
+  ],
+  "decision": "retain Python parser reuse in draft candidate; native kernels still NOT ADOPTED"
+}

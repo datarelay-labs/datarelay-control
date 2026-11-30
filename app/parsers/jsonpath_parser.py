@@ -7,14 +7,34 @@ against any JSON-like root is used by :mod:`app.parsers.event_extractor`.
 from __future__ import annotations
 
 from functools import lru_cache
+from threading import Lock
 from typing import Any
 
-from jsonpath_ng import parse as parse_jsonpath
+from jsonpath_ng.parser import JsonPathParser
 from jsonpath_ng.exceptions import JsonPathParserError
 
 from app.runtime.errors import ParserError
 
 _JSONPATH_ROOT = "$"
+
+# PLY's parser and lexer construction use mutable state. Serialize only cache
+# misses; compiled AST evaluation and cache hits do not acquire this lock.
+_parser_lock = Lock()
+_parser: JsonPathParser | None = None
+
+
+def _parse_uncached(path: str) -> Any:
+    global _parser
+    with _parser_lock:
+        if _parser is None:
+            _parser = JsonPathParser()
+        try:
+            return _parser.parse(path)
+        except BaseException:
+            # Never reuse partially consumed parser/lexer state after failure.
+            # Preserve the original exception, including lexer errors.
+            _parser = None
+            raise
 
 
 def _normalize_jsonpath(path: str | None) -> str:
@@ -40,7 +60,7 @@ def _compile(path: str) -> Any:
     """Compile JSONPath or raise :class:`ParserError`."""
 
     try:
-        return parse_jsonpath(path)
+        return _parse_uncached(path)
     except JsonPathParserError as exc:
         raise ParserError(f"Invalid JSONPath expression: {path!r} ({exc})") from exc
 
