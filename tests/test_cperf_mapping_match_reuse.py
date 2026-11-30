@@ -88,3 +88,28 @@ def test_optimized_matching_equals_legacy_residual_for_varied_paths() -> None:
         )
         assert observed == expected, paths
         assert source == before, paths
+
+
+def test_whole_event_custom_source_path_preserves_legacy_short_circuit() -> None:
+    # The independent pass-through contract does not compile other source
+    # selectors once the complete event is consumed.
+    event = {"id": 7, "other": "kept"}
+    compiled = compile_mappings({"whole": "$", "id": "$.id"})
+    actual = apply_compiled_mapping(
+        event, compiled, source_json_paths=("$", "$['unterminated")
+    )
+    assert actual == {"whole": event, "id": 7}
+    actual["whole"]["other"] = "changed"
+    assert event["other"] == "kept"
+
+
+def test_invalid_custom_source_selector_retains_original_lexer_error() -> None:
+    import pytest
+    from jsonpath_ng.exceptions import JsonPathLexerError
+
+    event = {"id": 7, "other": "kept"}
+    compiled = compile_mappings({"id": "$.id", "other": "$.other"})
+    with pytest.raises(JsonPathLexerError, match="Unexpected EOF"):
+        apply_compiled_mapping(
+            event, compiled, source_json_paths=(" $.id ", "$['unterminated")
+        )

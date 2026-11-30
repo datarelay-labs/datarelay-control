@@ -499,3 +499,43 @@ operator workload and formal integration acceptance remain open.
 #413 ACTIVE v305 remains Claude-owned, formal BFS 0/20, FUE 0/24,
 UX 0/57 not passed; do not overwrite that work packet. #467 remains open,
 #468 stacked Draft. Historical full frontend failure is not waived.
+
+### C-PERF scoped final source audit — 2026-11-30
+
+Reviewed cumulative product diff from `0cdea717`: five Python modules
+(dynamic destination resolution, mapper, residual pass-through, extractor,
+JSONPath compiler). No frontend, dependency manifest, DB migration or
+deployment changes; no production imports of experimental PyO3 modules.
+Observed remote main-v2 `d909b32ae61360bf7a34490cfab0d2803cc2b193`
+is an ancestor of the current performance branch; stacked docs PR #467
+still open. This is a self-audit, not independent acceptance.
+
+CPERF-AUD-01: the speculative identity comparison of custom source
+selectors could throw JsonPathLexerError before the original whole-event
+pass-through short circuit. Reproduced with compiled mappings for $
+and $.id, source selectors $ and an unterminated quoted key. Legacy
+returns the whole-event mapping; candidate raised lexer error. New RED
+test failed as expected (1 failed/1 passed). Guard now declines the
+optimization on lexer errors as well as ParserError, preserving the
+original independent residual selection/error path. Invalid selectors
+still raise if residual selection actually requires them. No fail-open
+policy or authorization change. Combined RED/GREEN command timed out
+at the 30s tool limit; separate GREEN completed 107/107 focused tests,
+including error recovery, concurrent parser use, extraction, pass-through
+and loopback route receipts.
+
+Re-ran source differential against the exact original four mapping/
+extraction modules from `0cdea717` loaded only in a separate experiment
+process, same harness and new seed 466202611302. Standard and empty-container
+cohorts each 1,200; all 2,400 outcomes byte-identical, zero errors.
+Evidence `evidence/cperf-final-audit-20261130.json`.
+
+Disposition: retain optimized Python in Draft #468; Rust NOT ADOPTED.
+Native package/security-advisory/portability qualification is not
+claimed. Rollback product code by reverting the runtime-only optimization
+commits in reverse order after identifying their exact SHAs, including
+this audit correction, f6b4ccd3, 3087459d, e60d5390, 11c8d6b6;
+no schema migration or native installation to roll back. Do not revert
+unrelated UX or shared state. Historical full frontend failure, formal
+BFS/FUE/UX, representative operator workload and long-duration validation
+remain open. No merge/deploy/release.

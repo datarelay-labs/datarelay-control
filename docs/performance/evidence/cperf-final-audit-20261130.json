@@ -1,0 +1,43 @@
+{
+  "baseline": "0cdea717db6c53de90b9d809e8862814cde3f76e",
+  "prior_head": "b18a264eead0709d0b4128cf1329bb0e09551289",
+  "main_v2_observed": "d909b32ae61360bf7a34490cfab0d2803cc2b193",
+  "product_source_sha256": {
+    "app/dynamic_routing/dynamic_routing_service.py": "347d6b78a24c84f316c21ee928fd6c117b6b57fc55448752e357390dd4584b41",
+    "app/mappers/mapper.py": "d9908be51623ff33b1b4ecb7babb00f2c3eeb04c0574768af56733490a37e791",
+    "app/mappers/pass_through.py": "363672f332427eb0f4b703363f5d9fc8942e8c7a200833fc99f304e64f97774b",
+    "app/parsers/event_extractor.py": "4d7cc51e3e12c84e47c0cd8eeab88e36355136219a9b3a2d327dbdd37e8b779a",
+    "app/parsers/jsonpath_parser.py": "fc3c384e99cb4f434bae61e580ac2fe5f7982770a8a49cb87d81018909f192d2"
+  },
+  "finding": {
+    "id": "CPERF-AUD-01",
+    "description": "Speculative mapping match identity check raised JsonPathLexerError before legacy whole-event residual short circuit.",
+    "red": "1 failed, 1 passed",
+    "fix": "Catch lexer errors in optimization guard only; original residual selection still raises when needed.",
+    "green": "107 passed"
+  },
+  "differential": {
+    "seed": 466202611302,
+    "baseline_method": "load exact baseline versions of four extraction/mapping modules in isolated Python process; other modules unchanged for this diff",
+    "cohorts": [
+      {
+        "cohort": "plain",
+        "cases": 1200,
+        "sha256": "4d0b867fd1225ebd94b1e5249d95196bd7424a807e471b7183f4b6e0662de260"
+      },
+      {
+        "cohort": "empty",
+        "cases": 1200,
+        "sha256": "e89053b43bdfbb29cb710fb41dfedaba4cbf55848684887c29d2ef88c843dcb3"
+      }
+    ]
+  },
+  "limits": [
+    "first combined RED/GREEN command timed out at 30s; separate GREEN completed",
+    "not independent external audit",
+    "no full frontend or authenticated user acceptance",
+    "operator workload/long soak unqualified",
+    "native modules not adopted; packaging/security advisory review not complete"
+  ],
+  "decision": "preserve Draft; optimized Python candidate for integration after common-head gates; no native runtime dependency"
+}

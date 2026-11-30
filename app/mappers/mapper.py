@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from jsonpath_ng.exceptions import JsonPathLexerError
+
 from app.runtime.copy_utils import copy_json_value
 
 from app.mappers.full_event_mapping import (
@@ -247,8 +249,9 @@ def apply_compiled_mapping(
                 compile_jsonpath(path) is compiled_expr
                 for path, compiled_expr in zip(source_json_paths, compiled_mappings.values())
             )
-        except ParserError:
-            # Preserve the previous error stage for malformed custom paths.
+        except (ParserError, JsonPathLexerError):
+            # This check is only an optimization. Independent residual selection
+            # must retain its original error ordering and whole-event short circuit.
             reuse_matches = False
 
     first_match_paths: list[Any] = []
