@@ -5,9 +5,31 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import httpx
+
 _PAGINATION_QUERY_KEYS = frozenset(
     {"cursor", "limit", "page", "offset", "page_size", "per_page", "since", "next", "next_token"}
 )
+
+
+def merge_url_query_params(url: str, params: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Keep URL query values when HTTPX receives explicit params.
+
+    HTTPX replaces the URL query when params is supplied. Explicit parameters
+    win for matching keys; unrelated repeated and blank URL values survive.
+    With no explicit parameters, leave the original URL untouched.
+    """
+    if not params:
+        return None
+    grouped: dict[str, list[str]] = {}
+    for key, value in httpx.URL(url).params.multi_items():
+        grouped.setdefault(key, []).append(value)
+    merged: dict[str, Any] = {
+        key: values[0] if len(values) == 1 else values
+        for key, values in grouped.items()
+    }
+    merged.update(params)
+    return merged
 
 
 def _get(data: Any, key: str, default: Any = None) -> Any:
