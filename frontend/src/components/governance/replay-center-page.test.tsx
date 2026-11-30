@@ -268,6 +268,22 @@ describe('ReplayCenterPage', () => {
     })
   })
 
+  it('selects a replay with Space without activating its investigation row', async () => {
+    vi.spyOn(gdcGovernanceReplay, 'fetchGovernanceReplayEvents').mockResolvedValue({
+      window: '24h', total: 1, replay_events: [sampleEntry],
+      queue_count: 1, failed_count: 0, recent_count: 0,
+    })
+    const detailSpy = vi.spyOn(gdcGovernanceReplay, 'fetchGovernanceReplayDetail').mockResolvedValue(sampleDetail)
+    renderPage()
+    const user = userEvent.setup()
+    const checkbox = await screen.findByRole('checkbox', { name: 'Select replay 7' })
+    checkbox.focus()
+    await user.keyboard(' ')
+    expect(checkbox).toBeChecked()
+    expect(detailSpy).not.toHaveBeenCalled()
+    expect(screen.getByRole('region', { name: 'Scrollable replay queue' })).toBeInTheDocument()
+  })
+
   it('bulk execute selected replays', async () => {
     vi.spyOn(gdcGovernanceReplay, 'fetchGovernanceReplayEvents').mockResolvedValue({
       window: '24h',

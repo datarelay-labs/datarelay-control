@@ -722,13 +722,13 @@ export function ReplayCenterPage() {
             execute.
           </p>
         </div>
-        <div className="flex flex-wrap items-end gap-3" data-testid="replay-filters">
-          <label className="flex min-w-[7rem] flex-col gap-1">
+        <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="replay-filters">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className={gdcUi.formLabel}>Time range</span>
             <select
               value={window}
               onChange={(e) => setWindow(e.target.value as ReplayWindow)}
-              className={gdcUi.select}
+              className={cn(gdcUi.select, "min-w-0 w-full")}
               data-testid="replay-filter-window"
               aria-label="Time range"
             >
@@ -739,12 +739,12 @@ export function ReplayCenterPage() {
               ))}
             </select>
           </label>
-          <label className="flex min-w-[10rem] flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className={gdcUi.formLabel}>Policy</span>
             <select
               value={policyId}
               onChange={(e) => setPolicyId(e.target.value === '' ? '' : Number(e.target.value))}
-              className={gdcUi.select}
+              className={cn(gdcUi.select, "min-w-0 w-full")}
               data-testid="replay-filter-policy"
               aria-label="Policy"
             >
@@ -756,12 +756,12 @@ export function ReplayCenterPage() {
               ))}
             </select>
           </label>
-          <label className="flex min-w-[10rem] flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className={gdcUi.formLabel}>Stream</span>
             <select
               value={streamId}
               onChange={(e) => setStreamId(e.target.value === '' ? '' : Number(e.target.value))}
-              className={gdcUi.select}
+              className={cn(gdcUi.select, "min-w-0 w-full")}
               data-testid="replay-filter-stream"
               aria-label="Stream"
             >
@@ -773,12 +773,12 @@ export function ReplayCenterPage() {
               ))}
             </select>
           </label>
-          <label className="flex min-w-[8rem] flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className={gdcUi.formLabel}>Status</span>
             <select
               value={status}
               onChange={(e) => updateStatusFilter(e.target.value as ReplayDisplayStatus | '')}
-              className={gdcUi.select}
+              className={cn(gdcUi.select, "min-w-0 w-full")}
               data-testid="replay-filter-status"
               aria-label="Status"
             >
@@ -870,7 +870,7 @@ export function ReplayCenterPage() {
             </div>
           )
         ) : (
-          <div className={cn(gdcUi.cardShell, 'overflow-x-auto')}>
+          <div role="region" aria-label="Scrollable replay queue" tabIndex={0} className={cn(gdcUi.cardShell, 'min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2')}>
             <table className={opTable} data-testid="replay-table">
               <thead>
                 <tr className={opThRow}>
@@ -878,6 +878,7 @@ export function ReplayCenterPage() {
                     <th className={opTh} scope="col">
                       <input
                         type="checkbox"
+                        className="h-6 w-6 cursor-pointer align-middle"
                         checked={
                           events.filter(isRetryable).length > 0 &&
                           selectedIds.size === events.filter(isRetryable).length
@@ -935,7 +936,7 @@ export function ReplayCenterPage() {
                         data-testid={`replay-row-${entry.id}`}
                         onClick={() => void openDetail(entry.id)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                             e.preventDefault()
                             void openDetail(entry.id)
                           }
@@ -950,6 +951,7 @@ export function ReplayCenterPage() {
                             {isRetryable(entry) ? (
                               <input
                                 type="checkbox"
+                                className="h-6 w-6 cursor-pointer align-middle"
                                 checked={selectedIds.has(entry.id)}
                                 onChange={() => toggleSelect(entry.id)}
                                 aria-label={`Select replay ${entry.id}`}

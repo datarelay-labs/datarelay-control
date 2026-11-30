@@ -917,7 +917,7 @@ export function StreamsConsole() {
           </div>
         ) : (
           <>
-            <div className="relative overflow-x-auto">
+            <div role="region" aria-label="Scrollable stream groups" tabIndex={0} className="relative min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]">
               <table className="w-full min-w-[40rem] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-slate-200/80 dark:border-gdc-border">

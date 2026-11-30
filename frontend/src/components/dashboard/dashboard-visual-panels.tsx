@@ -745,17 +745,18 @@ export function DashboardGroupSummaryPanel({ groupHealth }: { groupHealth: Strea
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         {criticalGroups.length > 0 ? (
           <div data-testid="dashboard-group-summary-critical">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-red-400">Critical groups</p>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-red-700 dark:text-red-400">Critical groups</p>
             <ul className="mt-2 space-y-2">
               {criticalGroups.map((group) => (
                 <li key={group.productLabel}>
                   <Link
                     to={streamsExpandedGroupPath(group.productLabel)}
+                    aria-label={`Open stream group ${group.productLabel}`}
                     data-testid={`dashboard-group-summary-critical-${group.productLabel}`}
                     className="block rounded-lg border border-red-500/25 bg-red-500/5 px-2.5 py-2 transition hover:border-red-500/40"
                   >
-                    <p className="text-[13px] font-semibold text-slate-100">{group.productLabel}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{affectedStreamsLabel(group.issueCount, group.rows.length)}</p>
+                    <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">{group.productLabel}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">{affectedStreamsLabel(group.issueCount, group.rows.length)}</p>
                   </Link>
                 </li>
               ))}
@@ -764,17 +765,18 @@ export function DashboardGroupSummaryPanel({ groupHealth }: { groupHealth: Strea
         ) : null}
         {warningGroups.length > 0 ? (
           <div data-testid="dashboard-group-summary-warning">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-amber-400">Warning groups</p>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-400">Warning groups</p>
             <ul className="mt-2 space-y-2">
               {warningGroups.map((group) => (
                 <li key={group.productLabel}>
                   <Link
                     to={streamsExpandedGroupPath(group.productLabel)}
+                    aria-label={`Open stream group ${group.productLabel}`}
                     data-testid={`dashboard-group-summary-warning-${group.productLabel}`}
                     className="block rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 transition hover:border-amber-500/40"
                   >
-                    <p className="text-[13px] font-semibold text-slate-100">{group.productLabel}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{affectedStreamsLabel(group.issueCount, group.rows.length)}</p>
+                    <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">{group.productLabel}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">{affectedStreamsLabel(group.issueCount, group.rows.length)}</p>
                   </Link>
                 </li>
               ))}
@@ -1443,11 +1445,11 @@ const MATRIX_CELL_ICON: Record<import('./dashboard-charter-metrics').StreamHealt
 }
 
 const MATRIX_CELL_CLASS: Record<import('./dashboard-charter-metrics').StreamHealthMatrixCellStatus, string> = {
-  healthy: 'text-emerald-400 bg-emerald-500/10',
-  warning: 'text-amber-400 bg-amber-500/10',
-  failed: 'text-red-400 bg-red-500/10',
-  'no-data': 'text-slate-500 bg-slate-700/20',
-  'not-connected': 'text-slate-700 bg-transparent',
+  healthy: 'text-emerald-800 bg-emerald-500/10 dark:text-emerald-400',
+  warning: 'text-amber-800 bg-amber-500/10 dark:text-amber-400',
+  failed: 'text-red-700 bg-red-500/10 dark:text-red-400',
+  'no-data': 'text-slate-600 bg-slate-100 dark:bg-slate-700/20 dark:text-slate-400',
+  'not-connected': 'text-slate-600 bg-transparent dark:text-slate-400',
 }
 
 export function StreamHealthMatrix({
@@ -1462,13 +1464,13 @@ export function StreamHealthMatrix({
       <section
         aria-label="Stream Health Matrix"
         data-testid="dashboard-stream-health-matrix"
-        className={cn(dashboardCardClass, className)}
+        className={cn(dashboardCardClass, "min-w-0", className)}
       >
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="text-[14px] font-semibold text-slate-900 dark:text-slate-100">Stream Health Matrix</h2>
         </div>
         <div className="mt-4 flex flex-col items-center justify-center gap-1.5 py-6 text-center">
-          <p className="text-[12px] font-semibold text-slate-400">No delivery path data</p>
+          <p className="text-[12px] font-semibold text-slate-600 dark:text-slate-400">No delivery path data</p>
           <p className="text-[10px] text-slate-500">Configure streams and destinations to see the matrix.</p>
         </div>
       </section>
@@ -1481,13 +1483,13 @@ export function StreamHealthMatrix({
     <section
       aria-label="Stream Health Matrix"
       data-testid="dashboard-stream-health-matrix"
-      className={cn(dashboardCardClass, className)}
+      className={cn(dashboardCardClass, "min-w-0", className)}
     >
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-[14px] font-semibold text-slate-900 dark:text-slate-100">Stream Health Matrix</h2>
         <div className="flex items-center gap-2">
           {showViewAll ? (
-            <Link to={NAV_PATH.streams} className="text-[11px] font-semibold text-violet-400 hover:underline">
+            <Link to={NAV_PATH.streams} aria-label="View all stream groups" className="inline-flex min-h-6 items-center text-[11px] font-semibold text-violet-700 hover:underline dark:text-violet-300">
               View all →
             </Link>
           ) : null}
@@ -1495,7 +1497,7 @@ export function StreamHealthMatrix({
       </div>
       <p className="text-[10px] text-slate-500 dark:text-gdc-muted">Source / Destination delivery status</p>
 
-      <div className="mt-3 overflow-x-auto">
+      <div role="region" aria-label="Scrollable delivery health matrix" tabIndex={0} className="mt-3 min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
         <table className="w-full min-w-[320px] text-[11px]">
           <thead>
             <tr>
@@ -1503,11 +1505,12 @@ export function StreamHealthMatrix({
                 Source / Destination
               </th>
               {matrix.columns.map((col) => (
-                <th key={col.id} className="pb-2 text-center text-[10px] font-semibold leading-tight text-slate-400">
+                <th key={col.id} className="pb-2 text-center text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-400">
                   <Link
                     to={destinationDetailPath(String(col.id))}
-                    className="truncate hover:text-violet-400"
+                    className="inline-flex min-h-6 items-center truncate hover:text-violet-700 dark:hover:text-violet-300"
                     title={col.name}
+                    aria-label={`Open destination ${col.name}`}
                   >
                     {col.name.length > 10 ? `${col.name.slice(0, 10)}…` : col.name}
                   </Link>
@@ -1521,9 +1524,10 @@ export function StreamHealthMatrix({
                 <td className="py-1.5 pr-3">
                   <Link
                     to={streamsExpandedGroupPath(row.label)}
-                    className="flex items-baseline gap-1.5 hover:text-violet-300"
+                    aria-label={`Open stream group ${row.label}`}
+                    className="flex min-h-6 items-center gap-1.5 hover:text-violet-700 dark:hover:text-violet-300"
                   >
-                    <span className="truncate font-medium text-slate-200">{row.label}</span>
+                    <span className="truncate font-medium text-slate-800 dark:text-slate-200">{row.label}</span>
                     <span className="shrink-0 text-[10px] text-slate-500">{row.streamCount}</span>
                   </Link>
                 </td>
@@ -1540,6 +1544,7 @@ export function StreamHealthMatrix({
                               : destinationDetailPath(String(colDest.id))
                           }
                           title={`${row.label} → ${colDest.name}: ${cell.status}${cell.problemRouteId != null ? ` · Route #${cell.problemRouteId}` : ''}`}
+                          aria-label={`${row.label} to ${colDest.name}: ${cell.status}${cell.problemRouteId != null ? ` · Route #${cell.problemRouteId}` : ''}`}
                           className={cn(
                             'inline-flex h-6 w-6 items-center justify-center rounded',
                             MATRIX_CELL_CLASS[cell.status],
@@ -1559,7 +1564,7 @@ export function StreamHealthMatrix({
 
       {/* Total streams row */}
       <div className="mt-3 border-t border-slate-700/30 pt-2">
-        <div className="flex items-center gap-2 text-[10px] text-slate-500">
+        <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-600 dark:text-slate-400">
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden /> Healthy</span>
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden /> Warning</span>
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-400" aria-hidden /> Failed</span>
