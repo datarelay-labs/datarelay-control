@@ -62,6 +62,20 @@ describe('AuditLogsPage', () => {
     expect(screen.queryByText(/unexpected-secret-value|private@example.test|private.example.test/)).not.toBeInTheDocument()
   })
 
+  it('distinguishes user role, status and password-reset metadata without rendering secrets', async () => {
+    const result = await listAuditLogs()
+    vi.mocked(listAuditLogs).mockResolvedValueOnce({
+      ...result, items: [{
+        ...result.items[0], action: 'USER_UPDATED',
+        metadata_json: { role: 'GOVERNANCE_REVIEWER', status: 'DISABLED',
+          must_change_password: true, password: 'never-display-this' },
+      }],
+    })
+    render(<AuditLogsPage />)
+    expect(await screen.findByText('Changed: Role: Governance Reviewer, Status: Disabled, Password reset (change required)')).toBeInTheDocument()
+    expect(screen.queryByText(/never-display-this/)).not.toBeInTheDocument()
+  })
+
   it('renders audit table rows from API', async () => {
     render(<AuditLogsPage />)
     const table = await screen.findByTestId('audit-logs-table')

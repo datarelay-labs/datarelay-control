@@ -177,7 +177,9 @@ export function AdminDisplayTimezoneSettings({
             <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">
               Optional personal override. Clear it to fall back to the platform default, then the browser timezone.
             </p>
+            {readOnly && <p className={fieldHint}>Your current role cannot save this preference. Your existing override or the platform default remains in effect.</p>}
           </div>
+          {readOnly && <p role="status" className={fieldHint}>Your current read-only role cannot save a timezone preference.</p>}
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <label className={fieldLabel} htmlFor="user-display-timezone-filter">
@@ -237,8 +239,7 @@ export function AdminDisplayTimezoneSettings({
             <div>
               <p className={sectionStepLabel}>Platform default</p>
               <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">
-                Used when a user has no personal override. Administrator only — Operators and Viewers can still set a
-                personal timezone above.
+                Used when a user has no personal override. Only Administrators can change the platform default.
               </p>
             </div>
             {!isAdmin ? (

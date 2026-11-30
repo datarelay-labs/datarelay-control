@@ -42,6 +42,8 @@ import { isDevValidationLabUiEnabled } from '../../lib/feature-flags'
 import { gdcUi, isAdminUiReadOnly, readAdminUiRole } from '../../lib/gdc-ui-tokens'
 import { isGovernanceOnlyRole } from '../../lib/governance-rbac'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { AdminDevValidationPanel } from './admin-dev-validation-panel'
 import { AdminDisplayTimezoneSettings } from './admin-display-timezone-settings'
 import { AdminMaintenanceCenter } from './admin-maintenance-center'
@@ -139,6 +141,10 @@ export function AdminSettingsPage() {
   const [pwUser, setPwUser] = useState(() => getSessionUsername() || 'admin')
   const [showPw, setShowPw] = useState(false)
 
+  const [deleteTarget, setDeleteTarget] = useState<PlatformUserDto | null>(null)
+  const [deleteTyped, setDeleteTyped] = useState('')
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [selfDisableConfirmed, setSelfDisableConfirmed] = useState(false)
   const [userModal, setUserModal] = useState<'create' | 'edit' | null>(null)
   const [editingUser, setEditingUser] = useState<PlatformUserDto | null>(null)
   const [userForm, setUserForm] = useState<UserFormState>({ username: '', password: '', role: 'VIEWER', status: 'ACTIVE' })
@@ -323,7 +329,7 @@ export function AdminSettingsPage() {
       setPwNew('')
       setPwConfirm('')
     } catch (e) {
-      setPwError(e instanceof Error ? e.message : String(e))
+      setPwError(formatApiErrorMessage(e, 'Unable to change password.'))
     } finally {
       setBusy(false)
     }
@@ -342,13 +348,18 @@ export function AdminSettingsPage() {
     if (accountMutationReadOnly) return
     setUserError(null)
     setUserMessage(null)
+    setSelfDisableConfirmed(false)
     setEditingUser(u)
     setUserForm({ username: u.username, password: '', role: u.role, status: u.status })
     setUserModal('edit')
   }
 
+  const selfDisablePending = Boolean(userModal === 'edit' && editingUser &&
+    editingUser.username === getSessionUsername() && editingUser.status !== 'DISABLED' &&
+    userForm.status === 'DISABLED')
+
   const onSaveUser = async () => {
-    if (accountMutationReadOnly) return
+    if (accountMutationReadOnly || busy || (selfDisablePending && !selfDisableConfirmed)) return
     setUserError(null)
     setUserMessage(null)
     setBusy(true)
@@ -387,24 +398,32 @@ export function AdminSettingsPage() {
       setUserModal(null)
       await refreshAll()
     } catch (e) {
-      setUserError(e instanceof Error ? e.message : String(e))
+      setUserError(formatApiErrorMessage(e, 'Unable to save user.'))
     } finally {
       setBusy(false)
     }
   }
 
-  const onDeleteUser = async (u: PlatformUserDto) => {
-    if (accountMutationReadOnly) return
-    if (!window.confirm(`Delete user ${u.username}?`)) return
-    setPageErr(null)
-    setPageMsg(null)
+  const openDeleteUser = (u: PlatformUserDto) => {
+    if (accountMutationReadOnly || busy) return
+    setDeleteTarget(u)
+    setDeleteTyped('')
+    setDeleteError(null)
+  }
+
+  const onDeleteUser = async () => {
+    if (accountMutationReadOnly || busy || !deleteTarget ||
+        deleteTyped.trim() !== deleteTarget.username.trim()) return
+    setDeleteError(null)
+    setUserMessage(null)
     setBusy(true)
     try {
-      await deleteAdminUser(u.id)
-      setPageMsg('User deleted.')
+      await deleteAdminUser(deleteTarget.id)
+      setDeleteTarget(null)
+      setUserMessage('User deleted.')
       await refreshAll()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setDeleteError(formatApiErrorMessage(e, 'Unable to delete user.'))
     } finally {
       setBusy(false)
     }
@@ -1156,7 +1175,8 @@ export function AdminSettingsPage() {
                                   type="button"
                                   className={cn('rounded-md p-1.5 text-red-600 hover:bg-red-500/10', focusRing)}
                                   aria-label={`Delete user ${u.username}`}
-                                  onClick={() => void onDeleteUser(u)}
+                                  disabled={busy}
+                                  onClick={() => openDeleteUser(u)}
                                 >
                                   <Trash2 className="h-4 w-4" aria-hidden />
                                 </button>
@@ -1374,6 +1394,29 @@ export function AdminSettingsPage() {
         </div>
       </section>
 
+      <DangerousActionDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => { if (!open && !busy) setDeleteTarget(null) }}
+        title="Delete user"
+        targetName={deleteTarget?.username}
+        impactBullets={[
+          'This account will no longer be able to sign in or use its existing sessions.',
+          'The deletion is recorded in the audit log.',
+          ...(deleteTarget?.username === getSessionUsername() ? ['This is your own account. You will lose access and be signed out.'] : []),
+        ]}
+        reversibility="Account deletion cannot be undone."
+        confirmMode="type-name"
+        typeNameValue={deleteTyped}
+        onTypeNameChange={setDeleteTyped}
+        expectedTypeName={deleteTarget?.username}
+        primaryLabel="Delete user"
+        busy={busy}
+        error={deleteError}
+        blockReason={accountMutationReadOnly ? 'Administrator access required.' : null}
+        onConfirm={onDeleteUser}
+        dataTestId="admin-delete-user-dialog"
+      />
+
       {mfaResetUser ? (
         <div
           className="fixed inset-0 z-20 flex items-center justify-center bg-black/40 p-4 dark:bg-black/60"
@@ -1501,7 +1544,7 @@ export function AdminSettingsPage() {
                     id="user-form-status"
                     className={cn('mt-1.5 w-full', gdcUi.select, 'dark:[color-scheme:dark]')}
                     value={userForm.status}
-                    onChange={(e) => setUserForm((f) => ({ ...f, status: e.target.value }))}
+                    onChange={(e) => { setSelfDisableConfirmed(false); setUserForm((f) => ({ ...f, status: e.target.value })) }}
                   >
                     <option value="ACTIVE">Active</option>
                     <option value="DISABLED">Disabled</option>
@@ -1509,6 +1552,13 @@ export function AdminSettingsPage() {
                 </div>
               ) : null}
             </div>
+            {selfDisablePending && (
+              <label className="mt-3 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-300">
+                <input type="checkbox" checked={selfDisableConfirmed}
+                  onChange={(e) => setSelfDisableConfirmed(e.target.checked)} />
+                I understand that disabling my own account ends my access and requires another administrator to restore it.
+              </label>
+            )}
             {userError ? <p role="alert" data-testid="admin-user-modal-error" className="mt-3 text-sm text-red-800 dark:text-red-200">{userError}</p> : null}
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -1520,7 +1570,7 @@ export function AdminSettingsPage() {
               </button>
               <button
                 type="button"
-                disabled={accountMutationReadOnly || busy}
+                disabled={accountMutationReadOnly || busy || (selfDisablePending && !selfDisableConfirmed)}
                 className={cn('rounded-lg bg-gdc-primary px-3 py-1.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-50', focusRing)}
                 onClick={() => void onSaveUser()}
               >

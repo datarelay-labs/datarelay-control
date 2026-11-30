@@ -244,7 +244,7 @@ export async function tryRefreshSession(): Promise<boolean> {
  * shows the login screen again.  Safe to call multiple times.
  */
 function handleAuthFailure(): void {
-  clearSession()
+  clearSession('reauthentication-required')
   if (typeof window === 'undefined') return
   // Avoid redirect loops on the login flow itself.
   const path = window.location.pathname || ''

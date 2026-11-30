@@ -2,6 +2,7 @@ import { ClipboardList, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { listAuditLogs, type AuditLogItemDto } from '../../api/gdcAudit'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { sessionRoleLabel } from '../../auth/role-labels'
 import { cn } from '../../lib/utils'
 import { useDisplayTimezoneOptional } from '../../contexts/display-timezone-context'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
@@ -28,7 +29,17 @@ const CHANGE_FIELDS: Record<string, Record<string, string>> = {
 }
 
 function changedFieldLabels(row: AuditLogItemDto): string[] {
-  const fields = CHANGE_FIELDS[row.action]
+  if (row.action === 'USER_UPDATED') {
+    const meta = row.metadata_json ?? {}
+    const role = typeof meta.role === 'string' ? sessionRoleLabel(meta.role) : 'Unknown role'
+    return [
+      ...(role !== 'Unknown role' ? [`Role: ${role}`] : []),
+      ...(meta.status === 'ACTIVE' ? ['Status: Active'] : meta.status === 'DISABLED' ? ['Status: Disabled'] : []),
+      ...(Object.prototype.hasOwnProperty.call(meta, 'timezone') ? ['Display timezone'] : []),
+      ...(meta.must_change_password === true ? ['Password reset (change required)'] : []),
+    ]
+  }
+  const fields = Object.prototype.hasOwnProperty.call(CHANGE_FIELDS, row.action) ? CHANGE_FIELDS[row.action] : undefined
   const reported = row.metadata_json?.changed_fields
   if (!fields || !Array.isArray(reported)) return []
   return Object.entries(fields)

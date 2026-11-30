@@ -176,6 +176,7 @@ describe('AdminSettingsPage Access & security modernization', () => {
       role: body.role ?? usersFixture[1].role,
       status: body.status ?? usersFixture[1].status,
     }))
+    vi.mocked(deleteAdminUser).mockReset()
     vi.mocked(deleteAdminUser).mockResolvedValue(undefined)
   })
 
@@ -319,6 +320,42 @@ describe('AdminSettingsPage Access & security modernization', () => {
     await user.click(within(opsRow).getByRole('button', { name: /Edit user ops/i }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByLabelText('Username')).toBeDisabled()
+  })
+
+  it('requires an explicit typed confirmation before deleting a user', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Delete user ops' }))
+    let dialog = screen.getByTestId('admin-delete-user-dialog')
+    expect(dialog).toHaveTextContent('Account deletion cannot be undone.')
+    expect(within(dialog).getByRole('button', { name: 'Delete user' })).toBeDisabled()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(deleteAdminUser).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Delete user ops' }))
+    dialog = screen.getByTestId('admin-delete-user-dialog')
+    await user.type(within(dialog).getByTestId('admin-delete-user-dialog-type-name'), 'ops')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete user' }))
+    await waitFor(() => expect(deleteAdminUser).toHaveBeenCalledWith(2))
+  })
+
+  it('requires a separate acknowledgement before disabling the signed-in administrator', async () => {
+    persistSession({
+      access_token: 'test', refresh_token: 'test', expires_at: '2099-01-01T00:00:00Z',
+      user: { username: 'admin2', role: 'ADMINISTRATOR', status: 'ACTIVE' },
+    })
+    vi.mocked(listAdminUsers).mockResolvedValue([
+      ...usersFixture, { ...usersFixture[0], id: 3, username: 'admin2' },
+    ])
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Edit user admin2' }))
+    const dialog = screen.getByRole('dialog')
+    await user.selectOptions(within(dialog).getByLabelText('Status'), 'DISABLED')
+    const save = within(dialog).getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    await user.click(within(dialog).getByRole('checkbox', { name: /disabling my own account/ }))
+    expect(save).toBeEnabled()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
   })
 
   it('protects an enrolled account MFA reset with typed target and administrator password', async () => {
