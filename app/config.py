@@ -6,12 +6,15 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+API_IMPLEMENTATION_VERSION = "0.1.0"
+
+
 class Settings(BaseSettings):
     """Runtime settings loaded from environment / .env."""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    APP_NAME: str = "Generic Data Connector Platform API"
+    APP_NAME: str = "Data Relay Control API"
     APP_ENV: str = "development"
     API_PREFIX: str = "/api/v1"
     DATABASE_URL: str = "postgresql://gdc:gdc@postgres:5432/gdc"
