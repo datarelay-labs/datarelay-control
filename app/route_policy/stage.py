@@ -129,6 +129,8 @@ def route_policy_stage(
                     drift_quarantine=drift_only,
                     backfill_job_id=shared_batch.shared_runtime_data.get("backfill_job_id"),
                     run_id=shared_batch.shared_runtime_data.get("run_id"),
+                    source_window=shared_batch.shared_runtime_data.get("quarantine_source_window"),
+                    source_batch=shared_batch.shared_runtime_data.get("quarantine_source_batch"),
                 )
                 if row is None:
                     raise QuarantinePersistenceError(route_id=route_ctx.route_id)

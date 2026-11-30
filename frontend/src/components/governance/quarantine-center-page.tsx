@@ -1048,6 +1048,15 @@ export function QuarantineCenterPage() {
                         <td className={opTd}>{row.classification ?? '—'}</td>
                         <td className={cn(opTd, 'max-w-xs truncate')} title={row.reason}>
                           {humanizeQuarantineReason(row.reason)}
+                          {(row.poll_occurrences ?? 1) > 1 ? (
+                            <span
+                              className="ml-1.5 text-xs text-slate-600 dark:text-gdc-muted"
+                              title="The same held source batch was quarantined again; no additional event record was created."
+                              data-testid={`quarantine-occurrences-${row.id}`}
+                            >
+                              · {row.poll_occurrences} polls
+                            </span>
+                          ) : null}
                         </td>
                         <td className={opTd}>
                           <span

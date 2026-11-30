@@ -153,6 +153,13 @@ def test_list_quarantine_events(governance_read_client: TestClient, db_session: 
     assert row["status"] == "QUARANTINED"
     assert row["violation_id"] == f"q-{q_row.id}"
     assert row["event_count"] == 1
+    assert row["poll_occurrences"] is None
+    q_row.metadata_json = {**q_row.metadata_json, "poll_occurrences": 3}
+    db_session.commit()
+    updated = governance_read_client.get("/api/v1/governance/quarantine?window=24h").json()
+    assert updated["total"] == 1
+    assert updated["quarantine_events"][0]["event_count"] == 1
+    assert updated["quarantine_events"][0]["poll_occurrences"] == 3
 
 
 def test_list_quarantine_filter_classification(governance_read_client: TestClient, db_session: Session) -> None:

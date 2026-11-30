@@ -7,8 +7,11 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy import cast, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
+from app.checkpoints.route_delivery_state import checkpoint_anchor
 from app.protection.policy_engine import PolicyBatchResult
 from app.quarantine.metrics import (
     QUARANTINE_EVENT_CREATE_FAILED_STAGE,
@@ -127,8 +130,10 @@ def record_route_policy_quarantine_event(
     drift_quarantine: bool = False,
     backfill_job_id: int | None = None,
     run_id: str | None = None,
+    source_window: str | None = None,
+    source_batch: str | None = None,
 ) -> StreamQuarantineEvent | None:
-    """Route-scoped quarantine from per-route policy stage (M13.5)."""
+    """Route-scoped quarantine; reuse only an open, exact held-window occurrence."""
 
     matched = matched_quarantine_evaluations(policy_result)
     explicit_override_quarantine = str(override_delivery_behavior or "").strip().lower() == "quarantine"
@@ -163,6 +168,39 @@ def record_route_policy_quarantine_event(
     if matched:
         metadata["policy_ids"] = [int(item.policy_id) for item in matched]
         metadata["policy_names"] = [str(item.policy_name) for item in matched]
+
+    # Do not fold pushes, backfills, incomplete snapshots, changed source batches,
+    # changed policy decisions or already resolved records into an open quarantine.
+    # The runner serializes Stream runs; lock the matched row against resolution.
+    if source_window and source_batch and backfill_job_id is None and len(payload) == len(delivery_events):
+        metadata["source_window"] = source_window
+        metadata["source_batch"] = source_batch
+        metadata["protected_batch"] = checkpoint_anchor(payload)
+        existing = db.execute(
+            select(StreamQuarantineEvent)
+            .where(
+                StreamQuarantineEvent.stream_id == int(stream_id),
+                StreamQuarantineEvent.route_id == int(route_id),
+                StreamQuarantineEvent.quarantine_source == QUARANTINE_SOURCE_POLICY,
+                StreamQuarantineEvent.status == QUARANTINE_STATUS_QUARANTINED,
+                StreamQuarantineEvent.quarantine_reason == reason[:256],
+                # Older installations use JSON columns rather than JSONB.
+                cast(StreamQuarantineEvent.metadata_json, JSONB).contains(metadata),
+            )
+            .order_by(StreamQuarantineEvent.id)
+            .limit(1)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if existing is not None and existing.protected_payload_json == {"events": payload} and all(
+            existing.metadata_json.get(key) == value for key, value in metadata.items()
+        ):
+            previous = dict(existing.metadata_json or {})
+            previous["poll_occurrences"] = int(previous.get("poll_occurrences", 1)) + 1
+            existing.metadata_json = previous
+            existing.updated_at = now
+            db.flush()
+            return existing
+        metadata["poll_occurrences"] = 1
 
     row = StreamQuarantineEvent(
         stream_id=int(stream_id),

@@ -311,6 +311,11 @@ def _row_to_entry(
             if type(meta.get("event_count")) is int and meta["event_count"] >= 0
             else len(events) if events else None
         ),
+        poll_occurrences=(
+            meta["poll_occurrences"]
+            if type(meta.get("poll_occurrences")) is int and meta["poll_occurrences"] >= 1
+            else None
+        ),
     )
 
 

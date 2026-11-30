@@ -826,10 +826,15 @@ class StreamRunner(BaseRunner):
         )
         if self._route_delivery_enabled:
             # Fingerprint source events before any Route stage can touch the shared batch.
-            self._route_delivery_batch_fps = (
-                id(shared_batch.extracted_events),
-                event_fingerprints(shared_batch.extracted_events),
-            )
+            source_fingerprints = event_fingerprints(shared_batch.extracted_events)
+            self._route_delivery_batch_fps = (id(shared_batch.extracted_events), source_fingerprints)
+            # Reuse the existing pre-transform fingerprints. Bind the exact batch
+            # to the source and held window, rather than only its protected copy.
+            shared_batch.shared_runtime_data["quarantine_source_window"] = self._current_source_window()
+            shared_batch.shared_runtime_data["quarantine_source_batch"] = checkpoint_anchor({
+                "source_id": _get(runtime_stream, "source_id"),
+                "events": source_fingerprints,
+            })
         route_contexts, build_metrics = build_route_runtime_contexts(runtime_stream)
         pipeline = process_routes(
             route_contexts,

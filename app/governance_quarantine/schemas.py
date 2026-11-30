@@ -25,6 +25,7 @@ class GovernanceQuarantineEntry(BaseModel):
     quarantined_at: datetime
     violation_id: str | None = None
     event_count: int | None = None
+    poll_occurrences: int | None = None
 
 
 class GovernanceQuarantineListResponse(BaseModel):
