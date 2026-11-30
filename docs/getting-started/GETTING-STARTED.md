@@ -37,12 +37,7 @@ A **Connector** defines how Data Relay reaches your source product (credentials,
 
 See [`samples/http/example-api.json`](../../samples/http/example-api.json) for a reference payload.
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/01-connectors-new.png
-(Capture: Connectors overview → New Connector form)
-```
+**Screen to open:** Connectors overview → New Connector form.
 
 ### Tips
 
@@ -59,12 +54,7 @@ docs/getting-started/images/01-connectors-new.png
    - Configure the HTTP source: method, endpoint path, polling interval.
    - Complete authentication if required.
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/02-wizard-connect.png
-(Capture: Stream Wizard — Connect step with connector selected)
-```
+**Screen to open:** Stream Wizard — Connect step with connector selected.
 
 ### Tips
 
@@ -84,12 +74,7 @@ Validate that Data Relay can reach your source and identify event records.
 3. Set **Record path** / **Event root** so the platform knows where events live in the payload.
 4. Confirm **Checkpoint** preview (where ingestion will resume).
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/03-wizard-sample-test.png
-(Capture: Sample step — successful API test + record path)
-```
+**Screen to open:** Sample step — successful API test + record path.
 
 ### Tips
 
@@ -108,12 +93,7 @@ Choose where events will be delivered. Each destination becomes a **route** on t
 2. Configure per-route delivery settings (enabled, failure policy, formatter).
 3. Review route drafts in the list.
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/04-wizard-destinations.png
-(Capture: Destinations step — destination selected, route draft visible)
-```
+**Screen to open:** Destinations step — destination selected, route draft visible.
 
 ### Sample destinations
 
@@ -140,12 +120,7 @@ Configure **Shared Processing** (applies to all routes unless overridden) and op
 
 > **Known limitation:** Route-level Protection / Classification / Policy override bundles marked **Intent only** at deploy are **not persisted automatically**. Complete Transform overrides persist at deploy. After deploy, use **Route Edit** for remaining Intent-only bundles. See [Known Limitations](../release/KNOWN-LIMITATIONS.md#route-bundle-persist).
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/05-wizard-route-processing.png
-(Capture: Route Processing — shared mapping + route list)
-```
+**Screen to open:** Route Processing — shared mapping + route list.
 
 ### Sample mapping
 
@@ -163,17 +138,12 @@ Review the **Deployment Decision Center** and create the stream.
 2. Click **Create Stream** (and optionally **Start**).
 3. Note any warnings (e.g. Intent only overrides).
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/06-wizard-deploy.png
-(Capture: Deploy step — readiness green, create button)
-```
+**Screen to open:** Deploy step — readiness green, create button.
 
 ### After deploy
 
 - Stream appears on **Streams** console under its product group.
-- Routes are listed under **Delivery → Routes**.
+- Routes are listed under **Delivery → Data Flows**.
 
 ---
 
@@ -187,12 +157,7 @@ Confirm the pipeline is healthy and events are flowing.
 2. Review **Overall Health**, **Group KPI**, **Operational Issues**.
 3. Drill down: click a group → **Streams** opens with `expand_group` query.
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/07-dashboard-overview.png
-(Capture: Dashboard — health hero + group KPI strip)
-```
+**Screen to open:** Dashboard — health hero + group KPI strip.
 
 ### Streams console
 
@@ -200,12 +165,7 @@ docs/getting-started/images/07-dashboard-overview.png
 2. Expand a group to see per-stream status, rates, issues.
 3. Click a stream row → **Stream Runtime** detail.
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/08-streams-console.png
-(Capture: Streams — expanded group with RUNNING status)
-```
+**Screen to open:** Streams — expanded group with RUNNING status.
 
 ### Stream runtime
 
@@ -213,12 +173,7 @@ docs/getting-started/images/08-streams-console.png
 - Metrics, health, routes, delivery logs, checkpoint
 - Backfill (where supported)
 
-### Screenshot placeholder
-
-```
-docs/getting-started/images/09-stream-runtime.png
-(Capture: Stream runtime — overview tab with metrics)
-```
+**Screen to open:** Stream runtime — overview tab with metrics.
 
 ---
 
@@ -234,6 +189,21 @@ If your role includes `governance_read`:
 | **Governance → Notifications** | Email/webhook alert channels |
 
 Governance is **optional** — core delivery works without configuring governance rules.
+
+---
+
+## Delete and retention lifecycle
+
+Deleting active configuration is irreversible in the product UI. Review the impact dialog and use the required confirmation; cancel if the impact is not what you intend.
+
+| Entity | Before deleting | Effect |
+|---|---|---|
+| Connector | Delete dependent Streams first. Disabling a Stream alone does not remove the dependency. | Removes the connector and its source configuration. |
+| Stream | Stop the Stream and wait for runtime ownership to be released. Type its exact name. | Deletes its Routes, checkpoint, protection configuration, delivery logs, quarantine records (including decisions), replay jobs and backfill jobs. Connector, source and destination records remain. |
+| Destination | Disable it and remove or reassign every Route, failover and dynamic Route binding. Type its exact name. | Delivery logs remain with the Destination association removed; replay jobs targeting this Destination are deleted. |
+| Route / Data Flow | Disable before deleting directly, or review the Remove Route impact in Stream Edit and save the change. | Removes its delivery path and transform/policy configuration; delivery logs, quarantine events and replay jobs retain their records but lose the Route association. Route analytics are removed. |
+
+Configuration revisions and audit records may remain under their retention rules even when the active configuration has been removed. A retained revision is not a promise that a deleted object can be restored. Export configuration before removal if you need to recreate it; exports do not preserve credentials. A log link scoped to a deleted Route may no longer match detached history: explicitly remove that Route filter to inspect wider Stream history.
 
 ---
 
