@@ -245,6 +245,23 @@ describe('destination-runtime-metrics', () => {
     expect(destinationIssuesForListRow(row, null)).toContain('Connection refused')
   })
 
+  it('distinguishes recovered live TLS delivery from historical failures and a previous failed probe', () => {
+    const row = { ...catalogRow(7), destination_type: 'SYSLOG_TLS' as const,
+      last_connectivity_test_success: false, last_connectivity_test_at: '2026-06-23T10:00:00Z',
+      last_connectivity_test_message: 'Certificate verification failed' }
+    const health = healthRow()
+    health.metrics.current_runtime_health = 'HEALTHY'
+    health.metrics.last_success_at = '2026-06-23T10:01:00Z'
+    const metrics = listRuntimeMetricsForDestination(row, buildDestinationRuntimeLookup(null), null, health)
+    expect(metrics.health).toBe('Healthy')
+    expect(metrics.successRatePct).toBe(90)
+    expect(metrics.recoveryNote).toMatch(/recovered after the last failed connection test/)
+    expect(metrics.recentIssues).toContain('Previous connection test failed: Certificate verification failed')
+    expect(metrics.recentIssues).toContain('Historical window: High failure rate')
+    expect(destinationUiHealthForListRow({ ...row, last_connectivity_test_at: '2026-06-23T10:02:00Z' }, health, null, undefined)).toBe('Critical')
+    expect(destinationUiHealthForListRow({ ...row, destination_type: 'SYSLOG_UDP' }, health, null, undefined)).toBe('Critical')
+  })
+
   it('derives delivery metrics from health row counts', () => {
     const metrics = destinationDeliveryMetricsFromHealthRow(healthRow(), '1h')
     expect(metrics.successRatePct).toBe(90)

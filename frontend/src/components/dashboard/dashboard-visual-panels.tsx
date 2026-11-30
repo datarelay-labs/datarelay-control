@@ -1034,7 +1034,7 @@ export function DataFlowOverview({
         </span>
         <span className="inline-flex items-center gap-1.5 text-[11px]">
           <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden />
-          <span className="tabular-nums font-bold text-amber-400">{streamsStatus.warning}</span>
+          <span className="tabular-nums font-bold text-amber-800 dark:text-amber-400">{streamsStatus.warning}</span>
           <span className="text-slate-500">Warning</span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[11px]">
@@ -1801,31 +1801,31 @@ export function TrafficOverviewPanel({
 const ISSUE_ROW_STYLES = {
   'no-data': {
     bar: 'bg-red-500',
-    count: 'text-red-400',
-    chip: 'border-red-500/40 bg-red-500/10 text-red-300',
+    count: 'text-red-800 dark:text-red-300',
+    chip: 'border-red-300 bg-red-50 text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300',
     icon: Flame,
-    iconClass: 'text-red-400',
+    iconClass: 'text-red-800 dark:text-red-400',
   },
   'low-volume': {
     bar: 'bg-orange-500',
-    count: 'text-orange-400',
-    chip: 'border-orange-500/40 bg-orange-500/10 text-orange-300',
+    count: 'text-orange-800 dark:text-orange-300',
+    chip: 'border-orange-300 bg-orange-50 text-orange-800 dark:border-orange-500/40 dark:bg-orange-500/10 dark:text-orange-300',
     icon: Zap,
-    iconClass: 'text-orange-400',
+    iconClass: 'text-orange-800 dark:text-orange-400',
   },
   'schema-drift': {
     bar: 'bg-amber-500',
-    count: 'text-amber-400',
-    chip: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+    count: 'text-amber-800 dark:text-amber-300',
+    chip: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300',
     icon: AlertTriangle,
-    iconClass: 'text-amber-400',
+    iconClass: 'text-amber-800 dark:text-amber-400',
   },
   'dest-capacity': {
     bar: 'bg-sky-500',
-    count: 'text-sky-400',
-    chip: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+    count: 'text-sky-800 dark:text-sky-300',
+    chip: 'border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-300',
     icon: Database,
-    iconClass: 'text-sky-400',
+    iconClass: 'text-sky-800 dark:text-sky-400',
   },
 } as const
 
@@ -1954,7 +1954,7 @@ export function OperationalIssuesPanel({
                   <span className={cn('block text-sm font-medium', hot ? 'text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-gdc-muted')}>
                     {row.label}
                   </span>
-                  <span className={cn('block text-[11px]', hot ? 'text-violet-700 dark:text-violet-300' : 'text-slate-400 dark:text-gdc-placeholder')}>
+                  <span className={cn('block text-[11px]', hot ? 'text-violet-700 dark:text-violet-300' : 'text-slate-600 dark:text-gdc-muted')}>
                     {!known ? 'Data unavailable' : stale ? hot ? 'Last reported — review' : 'Last reported — no issue' : hot ? row.action : 'No issue'}
                   </span>
                 </span>

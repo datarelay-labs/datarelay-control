@@ -521,7 +521,7 @@ function Pagination({
   const to = Math.min(page * pageSize, total)
 
   return (
-    <div className="flex items-center justify-between px-3 py-2 text-[11px] text-slate-400 dark:text-gdc-muted">
+    <div className="flex items-center justify-between px-3 py-2 text-[11px] text-slate-600 dark:text-gdc-muted">
       <div className="flex items-center gap-2">
         <span>Rows per page</span>
         <select
@@ -742,7 +742,7 @@ function TestConnectionResultCard({ result }: { result: FormProbeResult }) {
         )}
         <div className="flex items-center justify-between gap-2">
           <span className="text-slate-500 dark:text-gdc-muted">Last Tested</span>
-          <span className="text-slate-400 dark:text-gdc-muted">{result.testedAt}</span>
+          <span className="text-slate-600 dark:text-gdc-muted">{result.testedAt}</span>
         </div>
       </div>
     </div>
@@ -1559,9 +1559,9 @@ export function DestinationsManagementPage() {
                       <th className={TH}>Destination</th>
                       <th className={cn(TH, 'text-center')}>Capacity Usage</th>
                       <th className={TH}>EPS (Current)</th>
-                      <th className={cn(TH, 'text-center')}>Success Rate</th>
+                      <th className={cn(TH, 'text-center')}>Success Rate ({timeRange})</th>
                       <th className={TH}>Queue Depth</th>
-                      <th className={TH}>Status</th>
+                      <th className={TH}>Current status</th>
                       <th className={cn(TH, 'text-right')}>Actions</th>
                     </tr>
                   </thead>
@@ -1584,7 +1584,7 @@ export function DestinationsManagementPage() {
                             {/* Destination */}
                             <td className={cn(TD, 'min-w-[180px]')}>
                               <div className="flex items-start gap-2">
-                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section text-[11px] font-bold text-slate-400 dark:text-gdc-muted">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section text-[11px] font-bold text-slate-600 dark:text-gdc-muted">
                                   {row.name.slice(0, 2).toUpperCase()}
                                 </div>
                                 <div className="min-w-0">
@@ -1629,6 +1629,7 @@ export function DestinationsManagementPage() {
                             {/* Status */}
                             <td className={TD}>
                               <HealthBadge health={rt.health} />
+                              {rt.recoveryNote ? <p className="mt-1 max-w-48 text-[10px] text-slate-600 dark:text-gdc-muted">{rt.recoveryNote}</p> : null}
                             </td>
 
                             {/* Actions */}
@@ -1958,7 +1959,7 @@ export function DestinationsManagementPage() {
                             <legend className="px-1 text-[12px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300">
                               TLS Settings
                             </legend>
-                            <label className="block text-[13px] font-medium text-slate-400 dark:text-gdc-muted">
+                            <label className="block text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                               Verification Mode
                               <select
                                 className="mt-1.5 h-10 w-full rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 text-[13px] text-slate-900 dark:text-slate-50"
@@ -1982,7 +1983,7 @@ export function DestinationsManagementPage() {
                                 { label: 'Client Certificate Path (optional)', key: 'tlsClientCertPath' as const, placeholder: '/etc/gdc/tls/client.crt' },
                                 { label: 'Client Key Path (optional)', key: 'tlsClientKeyPath' as const, placeholder: '/etc/gdc/tls/client.key' },
                               ].map(({ label, key, placeholder }) => (
-                                <label key={key} className="text-[13px] font-medium text-slate-400 dark:text-gdc-muted">
+                                <label key={key} className="text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                                   {label}
                                   <input
                                     placeholder={placeholder}
@@ -1996,7 +1997,7 @@ export function DestinationsManagementPage() {
                                 { label: 'Connect Timeout (s)', key: 'tlsConnectTimeout' as const },
                                 { label: 'Write Timeout (s)', key: 'tlsWriteTimeout' as const },
                               ].map(({ label, key }) => (
-                                <label key={key} className="text-[13px] font-medium text-slate-400 dark:text-gdc-muted">
+                                <label key={key} className="text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                                   {label}
                                   <input
                                     type="number"
@@ -2014,7 +2015,7 @@ export function DestinationsManagementPage() {
                       </div>
                     )}
 
-                    <label className="inline-flex items-center gap-2 text-[13px] text-slate-400 dark:text-gdc-muted">
+                    <label className="inline-flex items-center gap-2 text-[13px] text-slate-600 dark:text-gdc-muted">
                       <input
                         type="checkbox"
                         checked={form.enabled}
@@ -2044,7 +2045,7 @@ export function DestinationsManagementPage() {
                   <div className="space-y-4">
                     {/* Maximum Throughput */}
                     <div>
-                      <p className="mb-1.5 text-[13px] font-medium text-slate-400 dark:text-gdc-muted">
+                      <p className="mb-1.5 text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                         Maximum Throughput (EPS)
                         <HelpTooltip content="Expected maximum events per second. Used for capacity gauges and alerts only — does not throttle delivery." ariaLabel="Maximum throughput help" />
                       </p>
@@ -2068,7 +2069,7 @@ export function DestinationsManagementPage() {
                         >
                           <option value="EPS">EPS</option>
                         </select>
-                        <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-400 dark:text-gdc-muted">
+                        <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-600 dark:text-gdc-muted">
                           <input
                             type="checkbox"
                             checked={form.capacityUnlimited}
@@ -2177,7 +2178,7 @@ export function DestinationsManagementPage() {
                       <button
                         key={label}
                         type="button"
-                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 py-1.5 text-[11px] text-slate-500 dark:text-gdc-muted hover:border-slate-600 hover:text-slate-400 dark:text-gdc-muted"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 py-1.5 text-[11px] text-slate-500 dark:text-gdc-muted hover:border-slate-600 hover:text-slate-600 dark:text-gdc-muted"
                         disabled
                       >
                         <ChevronRight className="h-3 w-3" />
@@ -2189,7 +2190,10 @@ export function DestinationsManagementPage() {
 
                 {probeOk === false && (
                   <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-[12px] leading-relaxed text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100">
-                    The last connection test did not succeed. You can still save; verify host, port, or URL and firewall rules.
+                    The last connection test did not succeed. You can still save.{' '}
+                    {form.destination_type === 'SYSLOG_TLS' && /certificate|issuer|verify|hostname|trust|\bCA\b/i.test(probeResult?.message ?? '')
+                      ? 'Check the trusted CA certificate path, server certificate chain, TLS server name and any required client certificate and key. Keep certificate verification enabled and retest.'
+                      : 'Verify host, port, or URL and firewall rules.'}
                   </div>
                 )}
               </div>
@@ -2214,7 +2218,7 @@ export function DestinationsManagementPage() {
                     : liveUsagePct >= warnPct ? `${liveUsagePct}% Capacity`
                     : `${liveUsagePct}% Capacity`
                   const healthColor =
-                    form.capacityUnlimited ? 'text-slate-400 dark:text-gdc-muted border-slate-600 bg-slate-700/30'
+                    form.capacityUnlimited ? 'text-slate-600 dark:text-gdc-muted border-slate-600 bg-slate-700/30'
                     : liveUsagePct == null ? 'text-slate-500 dark:text-gdc-muted border-slate-700 bg-transparent'
                     : liveUsagePct >= critPct ? 'text-red-300 border-red-500/40 bg-red-500/10'
                     : liveUsagePct >= warnPct ? 'text-amber-300 border-amber-500/40 bg-amber-500/10'
@@ -2362,7 +2366,7 @@ export function DestinationsManagementPage() {
                 <span className="text-slate-500 dark:text-gdc-muted"> · {testBottomToast.message}</span>
               </p>
               {testBottomToast.tlsDetail && (
-                <p data-testid="tls-test-detail" className="mt-1 text-[11px] font-mono text-slate-400 dark:text-gdc-muted">
+                <p data-testid="tls-test-detail" className="mt-1 text-[11px] font-mono text-slate-600 dark:text-gdc-muted">
                   TLS · {testBottomToast.tlsDetail.verifyMode ?? '—'}
                   {testBottomToast.tlsDetail.negotiatedVersion ? ` · ${testBottomToast.tlsDetail.negotiatedVersion}` : ''}
                   {testBottomToast.tlsDetail.cipher ? ` · ${testBottomToast.tlsDetail.cipher}` : ''}
@@ -2400,7 +2404,7 @@ export function DestinationsManagementPage() {
             { label: 'Streams using destination', count: deleteModal.row.streams_using_count ?? 0 },
           ]}
           blockReason={deleteBlockReason(deleteModal.row)}
-          reversibility="Delete is permanent. Disable instead to stop delivery while keeping configuration."
+          reversibility="Active destination deletion is permanent. Saved configuration revisions and audit records are retained under their retention rules. Disable instead to stop delivery while keeping configuration."
           confirmMode="type-name"
           expectedTypeName={deleteModal.row.name}
           typeNameValue={deleteModal.confirm}

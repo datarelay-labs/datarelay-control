@@ -345,7 +345,7 @@ export function Sidebar({
           <PersonaSwitcher persona={persona} collapsed={collapsed} onPersonaChange={onPersonaChange} />
         ) : null}
         {!collapsed ? (
-          <p className="px-2 text-[11px] text-slate-400 dark:text-gdc-muted">
+          <p className="px-2 text-[11px] text-slate-600 dark:text-gdc-muted">
             {apiVersion ? `API version ${apiVersion}` : 'API version unavailable'}
           </p>
         ) : null}

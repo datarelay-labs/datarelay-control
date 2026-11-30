@@ -285,7 +285,7 @@ describe('DestinationsManagementPage', () => {
         <DestinationsManagementPage />
       </MemoryRouter>,
     )
-    expect(await screen.findByText('Success Rate')).toBeInTheDocument()
+    expect(await screen.findByText('Success Rate (1h)')).toBeInTheDocument()
     expect(screen.getByText('EPS (Current)')).toBeInTheDocument()
     expect(screen.getAllByText(/Healthy/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('99%').length).toBeGreaterThanOrEqual(1)

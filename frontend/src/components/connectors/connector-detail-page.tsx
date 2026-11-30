@@ -611,7 +611,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
             ? [{ label: 'Connected streams', count: connectorSummary?.stream_count }]
             : []
         }
-        reversibility="Delete is permanent. Stop or remove dependent streams first if needed."
+        reversibility="Active connector deletion is permanent. Audit records and any saved configuration revisions are retained under their retention rules. Stop or remove dependent streams first if needed."
         primaryLabel="Delete connector"
         busy={deleteBusy}
         error={error ? formatApiErrorMessage(error) : error}

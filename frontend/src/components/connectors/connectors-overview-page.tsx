@@ -484,7 +484,7 @@ export function ConnectorsOverviewPage() {
                               {eventTrend.label}
                             </span>
                           ) : (
-                            <span className="text-slate-400 dark:text-gdc-muted">—</span>
+                            <span className="text-slate-600 dark:text-gdc-muted">—</span>
                           )}
                         </td>
                         <td className="px-3 py-2 text-[11px]" data-testid={`connector-last-event-${row.id}`}>
@@ -563,7 +563,7 @@ export function ConnectorsOverviewPage() {
               ? [{ label: 'Connected streams', count: deleteDialogRow.stream_count }]
               : []
           }
-          reversibility="Delete is permanent. Disable streams first if you only need to stop processing."
+          reversibility="Active connector deletion is permanent. Audit records and any saved configuration revisions are retained under their retention rules. Disable streams first if you only need to stop processing."
           confirmMode="click"
           primaryLabel="Delete connector"
           busy={deleteBusy}
