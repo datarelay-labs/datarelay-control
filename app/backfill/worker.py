@@ -114,6 +114,7 @@ class BackfillWorker:
         ctx = replace(
             base,
             persist_checkpoint=False,
+            backfill_job_id=int(job_id),
             replay_start=start_dt,
             replay_end=end_dt,
             dry_run=dry_run,

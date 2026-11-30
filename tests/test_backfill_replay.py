@@ -198,3 +198,60 @@ def test_replay_stream_runner_context_preserves_multi_route_fanout(
     )
     assert res.status_code == 201, res.text
     assert captured.get("route_count") == 2
+
+
+@pytest.mark.parametrize("case", ["success", "source_failure", "pause_policy", "disable_policy", "dry_run"])
+def test_replay_execution_isolates_live_runtime(monkeypatch, client, db_session, case):
+    from app.backfill.models import BackfillProgressEvent
+    from app.routes.models import Route
+    from app.streams.models import Stream
+    from tests.test_stream_runner_e2e import _FakePoller, _FakeWebhookSender, _build_runner
+
+    policy = {
+        "pause_policy": "PAUSE_STREAM_ON_FAILURE",
+        "disable_policy": "DISABLE_ROUTE_ON_FAILURE",
+    }.get(case, "LOG_AND_CONTINUE")
+    seed = _seed_stream_runtime(db_session, failure_policies=[policy])
+    sid = seed["stream_id"]
+    before = _checkpoint_value(db_session, sid)
+    stream_status = db_session.get(Stream, sid).status
+    route_id = seed["route_ids"][0]
+    from app.destinations.models import Destination
+    url = db_session.get(Destination, seed["destination_ids"][0]).config_json["url"]
+    poller = _FakePoller(response={"items": [{"id": "historical-1", "message": "fixture"}]},
+                         error=RuntimeError("historical source failed") if case == "source_failure" else None)
+    sender = _FakeWebhookSender(fail_urls={url} if case in ("pause_policy", "disable_policy") else set())
+    runner = _build_runner(poller=poller, webhook_sender=sender)
+    monkeypatch.setattr("app.backfill.worker.StreamRunner", lambda: runner)
+    now = datetime.now(timezone.utc)
+    result = client.post("/api/v1/backfill/replay", json={
+        "stream_id": sid, "start_time": (now - timedelta(days=1)).isoformat(),
+        "end_time": now.isoformat(), "dry_run": case == "dry_run",
+    })
+    assert result.status_code == 201, result.text
+    job = result.json()
+    db_session.expire_all()
+    assert db_session.get(Stream, sid).status == stream_status
+    assert db_session.get(Route, route_id).enabled is True
+    assert _checkpoint_value(db_session, sid) == before
+    assert db_session.query(DeliveryLog).filter_by(stream_id=sid).count() == 0
+    progress = db_session.query(BackfillProgressEvent).filter_by(backfill_job_id=job["id"]).all()
+    types = {row.event_type for row in progress}
+    assert "run_started" in types
+    if case == "source_failure":
+        assert job["status"] == "FAILED"
+        assert {"run_failed", "job_failed"} <= types
+        assert not sender.calls
+    elif case in ("pause_policy", "disable_policy"):
+        assert "route_send_failed" in types
+        assert len(sender.calls) == 1
+    elif case == "dry_run":
+        assert not sender.calls
+        assert "run_complete" in types
+    else:
+        assert len(sender.calls) == 1
+        assert {"route_send_success", "run_complete"} <= types
+        assert job["status"] == "COMPLETED"
+    run_events = [e for e in progress if e.event_type in {"run_started", "run_failed", "run_complete", "route_send_success", "route_send_failed"}]
+    assert len({e.progress_json["run_id"] for e in run_events}) == 1
+    assert all("replay_events" not in e.progress_json for e in run_events)

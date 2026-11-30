@@ -125,6 +125,7 @@ class StreamRunOptions:
     replay_start: datetime | None = None
     replay_end: datetime | None = None
     apply_dedup: bool = True
+    backfill_job_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,11 +262,12 @@ class StreamRunner(BaseRunner):
 
         if isinstance(stream, StreamContext):
             run_opts = StreamRunOptions(
-                persist_checkpoint=stream.persist_checkpoint,
+                persist_checkpoint=stream.persist_checkpoint and stream.backfill_job_id is None,
                 dry_run=stream.dry_run,
                 replay_start=stream.replay_start,
                 replay_end=stream.replay_end,
                 apply_dedup=bool(getattr(stream, "apply_dedup", True)),
+                backfill_job_id=stream.backfill_job_id,
             )
         else:
             run_opts = StreamRunOptions()
@@ -2339,18 +2341,23 @@ class StreamRunner(BaseRunner):
 
     def _set_stream_status(self, stream: Any, status: str) -> None:
         stream_id = int(_get(stream, "id"))
-        self._pending_stream_status[stream_id] = status
+        is_backfill = self._run_opts.backfill_job_id is not None
+        if not is_backfill:
+            self._pending_stream_status[stream_id] = status
+        # Backfill may apply failure policy to its detached runtime snapshot,
+        # but never persist a pause/rate-limit state to the live Stream.
         if isinstance(stream, dict):
             stream["status"] = status
-        else:
+        elif not is_backfill:
             setattr(stream, "status", status)
 
     def _set_route_enabled(self, route: Any, enabled: bool) -> None:
-        if enabled is False:
+        is_backfill = self._run_opts.backfill_job_id is not None
+        if enabled is False and not is_backfill:
             self._pending_disabled_routes.add(int(_get(route, "id")))
         if isinstance(route, dict):
             route["enabled"] = enabled
-        else:
+        elif not is_backfill:
             setattr(route, "enabled", enabled)
 
     def _resolve_checkpoint(
@@ -3084,6 +3091,51 @@ class StreamRunner(BaseRunner):
         )
         return after_preview if isinstance(after_preview, dict) else None
 
+    def _stage_run_log(self, db: Session, row: DeliveryLog) -> bool:
+        """Append to the owning run's log channel; return whether it is live telemetry."""
+        job_id = self._run_opts.backfill_job_id
+        if job_id is None:
+            db.add(row)
+            return True
+
+        from app.backfill.repository import stage_progress_event
+
+        # Preserve diagnostic metadata and correlation, never copy event bodies
+        # into the backfill progress API. No live analytics ingestion.
+        keys = (
+            "event_count", "input_events", "processed_events", "delivered_events",
+            "failed_events", "extracted_event_count", "mapped_event_count",
+            "delivered_event_count", "success_events", "checkpoint_updated",
+            "update_reason", "retry_pending", "partial_success",
+        )
+        progress = {
+            key: row.payload_sample[key]
+            for key in keys
+            if key in row.payload_sample
+        }
+        progress.update({
+            "run_id": row.run_id,
+            "route_id": row.route_id,
+            "destination_id": row.destination_id,
+            "status": row.status,
+            "http_status": row.http_status,
+            "latency_ms": row.latency_ms,
+            "policy_action": row.policy_action,
+            "delivery_disposition": row.delivery_disposition,
+            "skip_reason": row.skip_reason,
+        })
+        stage_progress_event(
+            db,
+            backfill_job_id=job_id,
+            stream_id=int(row.stream_id),
+            event_type=row.stage,
+            level=row.level,
+            message=row.message,
+            progress_json=progress,
+            error_code=row.error_code[:64] if row.error_code else None,
+        )
+        return False
+
     def _commit_lifecycle_entry(self, *, stream_id: int | None = None) -> None:
         """Persist staged run_started rows on an isolated short-lived session."""
 
@@ -3097,7 +3149,7 @@ class StreamRunner(BaseRunner):
             for payload in payloads:
                 row = self._build_delivery_log_row(payload)
                 if row is not None:
-                    db.add(row)
+                    self._stage_run_log(db, row)
             if hasattr(db, "flush"):
                 db.flush()
 
@@ -3124,7 +3176,7 @@ class StreamRunner(BaseRunner):
             row = self._build_delivery_log_row(enriched)
             if row is None or not hasattr(db, "add"):
                 return
-            db.add(row)
+            self._stage_run_log(db, row)
             if hasattr(db, "flush"):
                 db.flush()
 
@@ -3164,8 +3216,7 @@ class StreamRunner(BaseRunner):
             if hasattr(db, "add"):
                 for payload in self._pending_log_payloads:
                     row = self._build_delivery_log_row(payload)
-                    if row is not None:
-                        db.add(row)
+                    if row is not None and self._stage_run_log(db, row):
                         self._pending_delivery_log_rows.append(row)
                 if self._pending_delivery_log_rows and hasattr(db, "flush"):
                     db.flush()
