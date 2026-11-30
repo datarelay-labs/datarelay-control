@@ -1000,13 +1000,18 @@ export function StreamEditWizardPage({
   }, [backendStreamId, canRuntimeControl, controlBusy, isStarting, refreshRuntimeSnapshot, runOnceBusy, runtimeVerificationBlockedNow])
 
   const handleStart = useCallback(async () => {
-    if (!canRuntimeControl || backendStreamId == null || isStarting || runOnceBusy || runtimeVerificationBlockedNow()) return
+    if (!canRuntimeControl || backendStreamId == null || isStarting || controlBusy || runOnceBusy || isStreamSchedulerActive(runtimeStatus) || runtimeVerificationBlockedNow()) return
     setIsStarting(true)
     setControlMessage(null)
     try {
       const result = await startRuntimeStream(backendStreamId)
       setControlMessage(result?.message ?? 'Runtime start result could not be verified.')
       await refreshRuntimeSnapshot()
+      if (result) {
+        const found = await fetchStreamById(backendStreamId)
+        if (found?.status) setRuntimeStatus(mapBackendStreamStatus(found.status))
+        adoptServerStreamRevision(found?.updated_at)
+      }
     } catch (error) {
       setControlMessage(
         `Runtime start failed · ${error instanceof Error ? error.message : String(error)}`,
@@ -1014,7 +1019,7 @@ export function StreamEditWizardPage({
     } finally {
       setIsStarting(false)
     }
-  }, [backendStreamId, canRuntimeControl, isStarting, refreshRuntimeSnapshot, runOnceBusy, runtimeVerificationBlockedNow])
+  }, [adoptServerStreamRevision, backendStreamId, canRuntimeControl, controlBusy, isStarting, refreshRuntimeSnapshot, runOnceBusy, runtimeStatus, runtimeVerificationBlockedNow])
 
   const handleApplyAndStart = useCallback(async () => {
     if (
@@ -1543,6 +1548,7 @@ export function StreamEditWizardPage({
             onStart={() => void handleStart()}
             onNavigateToLegacySubstep={navigateToLegacySubstep}
             runtimeVerificationBlocked={runtimeVerificationBlocked}
+            existingStreamSchedulerActive={isStreamSchedulerActive(runtimeStatus)}
             sharedRunOnce={{
               busy: runOnceBusy,
               proof: editDeliveryProof,

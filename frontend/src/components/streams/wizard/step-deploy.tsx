@@ -68,6 +68,8 @@ export type StepDeployProps = {
   canRuntimeControl?: boolean
   onStart: () => void
   onNavigateToLegacySubstep: (key: WizardLegacySubstepKey) => void
+  /** Edit mode supplies the scheduler state of the existing Stream. */
+  existingStreamSchedulerActive?: boolean
   /** Edit mode: block Start and Run Once until the visible draft matches a confirmed save. */
   runtimeVerificationBlocked?: boolean
   /** Edit mode shares one Run Once controller with the page header. */
@@ -709,6 +711,7 @@ function DeployCreatedPanel({
   onNavigateToLegacySubstep,
   runtimeVerificationBlocked = false,
   sharedRunOnce = null,
+  existingStreamSchedulerActive,
 }: {
   state: WizardState
   isStarting: boolean
@@ -717,6 +720,7 @@ function DeployCreatedPanel({
   onNavigateToLegacySubstep: (key: WizardLegacySubstepKey) => void
   runtimeVerificationBlocked?: boolean
   sharedRunOnce?: StepDeployProps['sharedRunOnce']
+  existingStreamSchedulerActive?: boolean
 }) {
   const outcome = state.outcome
   const streamNumericId = outcome?.streamId ?? null
@@ -798,7 +802,9 @@ function DeployCreatedPanel({
         <div className="min-w-0 flex-1 space-y-3">
           <div>
             <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-              {createdTone === 'success' ? 'Stream created successfully' : 'Stream created with warnings'}
+              {existingStreamSchedulerActive !== undefined
+                ? existingStreamSchedulerActive ? 'Existing Stream · scheduler active' : 'Existing Stream'
+                : createdTone === 'success' ? 'Stream created successfully' : 'Stream created with warnings'}
             </h4>
             <p className="mt-0.5 text-[12px] text-slate-600 dark:text-gdc-muted">
               {state.startMessage?.trim() || 'Your stream is ready. Use the actions below to verify delivery or open runtime.'}
@@ -876,10 +882,10 @@ function DeployCreatedPanel({
               <button
                 type="button"
                 onClick={() => {
-                  if (displayedRunBusy || isStarting || runtimeVerificationBlocked) return
+                  if (displayedRunBusy || isStarting || runtimeVerificationBlocked || existingStreamSchedulerActive) return
                   onStart()
                 }}
-                disabled={!wizardCreateIsStartEligible(outcome) || isStarting || displayedRunBusy || runtimeVerificationBlocked}
+                disabled={!wizardCreateIsStartEligible(outcome) || isStarting || displayedRunBusy || runtimeVerificationBlocked || existingStreamSchedulerActive === true}
                 className={buttonClassName({ variant: 'secondary' })}
                 title={
                   wizardCreateIsConfigurationIncomplete(outcome)
@@ -890,9 +896,11 @@ function DeployCreatedPanel({
                 {isStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Zap className="h-3.5 w-3.5" aria-hidden />}
                 {isStarting
                   ? 'Starting…'
-                  : wizardCreateIsConfigurationIncomplete(outcome)
-                    ? 'Start Blocked'
-                    : 'Start Stream'}
+                  : existingStreamSchedulerActive
+                    ? 'Already active'
+                    : wizardCreateIsConfigurationIncomplete(outcome)
+                      ? 'Start Blocked'
+                      : 'Start Stream'}
               </button>
             ) : null}
             {canRuntimeControl ? (
@@ -1010,6 +1018,7 @@ export function StepDeploy({
   onNavigateToLegacySubstep,
   runtimeVerificationBlocked = false,
   sharedRunOnce = null,
+  existingStreamSchedulerActive,
 }: StepDeployProps) {
   const created = state.outcome?.streamId != null
   const [destinations, setDestinations] = useState<DestinationListItem[]>([])
@@ -1106,6 +1115,7 @@ export function StepDeploy({
               onNavigateToLegacySubstep={onNavigateToLegacySubstep}
               runtimeVerificationBlocked={runtimeVerificationBlocked}
               sharedRunOnce={sharedRunOnce}
+              existingStreamSchedulerActive={existingStreamSchedulerActive}
             />
           )}
 

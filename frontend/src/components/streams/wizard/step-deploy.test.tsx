@@ -415,6 +415,21 @@ function traceSuccess(runId: string, stage = 'route_send_success') {
 }
 
 describe('StepDeploy Flow-First next actions', () => {
+  it('shows an existing active stream without a creation claim or a second start action', () => {
+    const onStart = vi.fn()
+    render(
+      <MemoryRouter>
+        <StepDeploy state={createdDeployState()} existingStreamSchedulerActive onStart={onStart} onNavigateToLegacySubstep={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Existing Stream · scheduler active')).toBeInTheDocument()
+    expect(screen.queryByText('Stream created successfully')).not.toBeInTheDocument()
+    const start = screen.getByRole('button', { name: 'Already active' })
+    expect(start).toBeDisabled()
+    fireEvent.click(start)
+    expect(onStart).not.toHaveBeenCalled()
+  })
+
   it('links a created Stream to the Data Flows topology without substituting it for runtime verification', () => {
     render(
       <MemoryRouter>
