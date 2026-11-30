@@ -404,3 +404,52 @@ or transaction-boundary change justified yet. Next: measure network sender
 and serialization/payload preparation separately, including scheduler-mode
 A/B. Preserve failure/replay/checkpoint guarantees. Rust remains NOT ADOPTED.
 No installed runtime or production changes.
+
+### C-PERF — HTTP keep-alive and final native re-screen against optimized Python
+
+Baseline `f6b4ccd3f93e82b78496ffdf6773f422b7969e61`.
+The previous mapping-heavy receiver used HTTP/1.0, so it did not prove
+TCP connection reuse. Added opt-in HTTP/1.1 with explicit Content-Length,
+connection counting, and bounded test-only timing of WebhookSender,
+client-pool acquisition, POST and HTTPX JSON encoding. The product sender,
+connection pool, timeouts, retry policy and serialization were not changed.
+
+Scheduler-style five-route Python run: HTTP/1.0 used 25 connections for
+25 POSTs, HTTP/1.1 used five. With HTTP/1.1, sender time was 0.557s,
+pool acquisition (including initial client creation) 0.361s, POST 0.193s,
+and JSON encoding 0.032s, over 3.277s elapsed. Timings overlap; encoding
+is included in POST. JSON encoding accounted for about 1% of the measured
+elapsed time. No material serializer rewrite or shared-client expansion
+is justified by this sample. Do not weaken per-destination state isolation.
+
+Re-screened combined native copy/residual against the latest optimized
+Python, with real HTTP/1.1, persisted distinct mappings and PostgreSQL,
+scheduler-style no caller DB, synthetic source/limiters.
+
+| Routes | Python EPS | Rust combined EPS | EPS delta | Process CPU reduction | Batch p50 reduction |
+|---|---:|---:|---:|---:|---:|
+| 1 | 42.20 | 45.41 | +7.61% | 11.04% | 15.44% |
+| 2 | 37.88 | 40.46 | +6.81% | 11.23% | 20.20% |
+| 5 | 24.09 | 27.91 | +15.85% | 16.75% | 19.19% |
+
+Eight HTTP/1.1 scenarios (one pair each for 1/2 routes, two pairs for
+five routes), plus one HTTP/1.0 observation, all passed with corresponding
+identical full expected receiver payloads, canonical digests, delivery logs
+and checkpoints. HTTP/1.1 used exactly one connection per destination
+in these runs. Short synthetic samples are not operational capacity
+or statistically robust p99 evidence. Max batch time reduction in the
+five-route runs was 12.25%, RSS was essentially unchanged.
+
+Added real HTTP/1.1 regression for both single-object and batch-array
+payload modes: 503 retry, exact wire bytes and Idempotency-Key retention,
+401 terminal response, partial delivery count, original-event immutability,
+one reused TCP connection. Selected HTTP/format/pool/retry tests:
+19 passed, 38 deselected. Evidence:
+`evidence/cperf-http-keepalive-20261130.json`.
+
+Decision: keep optimized Python; the native candidates remain NOT ADOPTED
+under the proposed material-gain screen. No production runtime change
+in this step. Do not mistake this bounded re-screen for formal acceptance.
+Remaining: inspect exact-HEAD CI/review, assess any unresolved performance
+findings (including sustained representative workload and release gates),
+and reconcile the performance lane with the current owner roadmap.

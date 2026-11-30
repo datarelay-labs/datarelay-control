@@ -1,0 +1,514 @@
+{
+  "baseline_head": "f6b4ccd3f93e82b78496ffdf6773f422b7969e61",
+  "source_sha256": {
+    "tests/test_cperf_mapping_heavy_io.py": "539353fd170aa77ecd56616456d207051f6af3179ca40795eb87464aef5787c8",
+    "tests/test_cperf_http_keepalive.py": "20d639cd977bfa74e3b67c640560cda6987d6b3648969be3901a0eaf3b13f6aa",
+    "app/delivery/webhook_sender.py": "97db2cbc001f2410beb525017e9c03e4ae59d46bd3ce9d8b4cc486901229980a",
+    "app/delivery/connection_pool.py": "a32bf789b7a6f0d6225a14c8701b4b4132f7a56927bd134ac0f5a4b82c56dcbe",
+    "scripts/perf/rust_copy_poc/src/lib.rs": "6e9a73bd184ebae72df0e0e139413671207b1052e397bf42effd61ed076ca75d",
+    "scripts/perf/rust_copy_poc/probe.py": "93c1a41e922d745d4533ab9f7054b26c0f1895aa193124ff21016f73aeeace25"
+  },
+  "runs": [
+    {
+      "run": "http10-5",
+      "mode": "python",
+      "protocol": "HTTP/1.0",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.3812281250000016,
+          "errors": 0,
+          "http_connections": 25,
+          "http_keepalive": false,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 25,
+              "seconds": 0.03378397598862648
+            },
+            "pool_get": {
+              "calls": 25,
+              "seconds": 0.3677944946102798
+            },
+            "post": {
+              "calls": 25,
+              "seconds": 0.20730545977130532
+            },
+            "sender": {
+              "calls": 25,
+              "seconds": 0.57732327375561
+            }
+          },
+          "input_eps": 23.77325625500459,
+          "latencies_ms": [
+            1270.180364139378,
+            343.26337091624737,
+            331.0457244515419,
+            331.90386928617954,
+            300.4427282139659
+          ],
+          "p50_ms": 331.90386928617954,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 203948,
+          "scheduler_mode": true,
+          "wall_s": 3.365125885233283
+        }
+      ]
+    },
+    {
+      "run": "http11-5",
+      "mode": "python",
+      "protocol": "HTTP/1.1",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.4209271070000007,
+          "errors": 0,
+          "http_connections": 5,
+          "http_keepalive": true,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 25,
+              "seconds": 0.03226928785443306
+            },
+            "pool_get": {
+              "calls": 25,
+              "seconds": 0.3614236726425588
+            },
+            "post": {
+              "calls": 25,
+              "seconds": 0.19273557793349028
+            },
+            "sender": {
+              "calls": 25,
+              "seconds": 0.5566729963757098
+            }
+          },
+          "input_eps": 24.409073076982867,
+          "latencies_ms": [
+            1022.4843681789935,
+            639.8610551841557,
+            316.3280296139419,
+            295.69853795692325,
+            325.14049066230655
+          ],
+          "p50_ms": 325.14049066230655,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204648,
+          "scheduler_mode": true,
+          "wall_s": 3.277469805907458
+        }
+      ]
+    },
+    {
+      "run": "http11-rust-a",
+      "mode": "combined",
+      "protocol": "HTTP/1.1",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.950264657,
+          "errors": 0,
+          "http_connections": 5,
+          "http_keepalive": true,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 25,
+              "seconds": 0.029138642828911543
+            },
+            "pool_get": {
+              "calls": 25,
+              "seconds": 0.3156366157345474
+            },
+            "post": {
+              "calls": 25,
+              "seconds": 0.1671844683587551
+            },
+            "sender": {
+              "calls": 25,
+              "seconds": 0.4847983429208398
+            }
+          },
+          "input_eps": 28.62099967020344,
+          "latencies_ms": [
+            857.0231073535979,
+            497.2709412686527,
+            248.27476078644395,
+            262.98412028700113,
+            261.2558458931744
+          ],
+          "p50_ms": 262.98412028700113,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204736,
+          "scheduler_mode": true,
+          "wall_s": 2.795150446239859
+        }
+      ]
+    },
+    {
+      "run": "http11-rust-b",
+      "mode": "combined",
+      "protocol": "HTTP/1.1",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.0866527870000002,
+          "errors": 0,
+          "http_connections": 5,
+          "http_keepalive": true,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 25,
+              "seconds": 0.033890497870743275
+            },
+            "pool_get": {
+              "calls": 25,
+              "seconds": 0.3565527368336916
+            },
+            "post": {
+              "calls": 25,
+              "seconds": 0.18411842547357082
+            },
+            "sender": {
+              "calls": 25,
+              "seconds": 0.542673556599766
+            }
+          },
+          "input_eps": 27.196717206239335,
+          "latencies_ms": [
+            921.4685251936316,
+            513.7699390761554,
+            264.0912989154458,
+            281.38818591833115,
+            269.5352272130549
+          ],
+          "p50_ms": 281.38818591833115,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204720,
+          "scheduler_mode": true,
+          "wall_s": 2.9415314868092537
+        }
+      ]
+    },
+    {
+      "run": "http11-python-b",
+      "mode": "python",
+      "protocol": "HTTP/1.1",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 2.428327629,
+          "errors": 0,
+          "http_connections": 5,
+          "http_keepalive": true,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 25,
+              "seconds": 0.03280551126226783
+            },
+            "pool_get": {
+              "calls": 25,
+              "seconds": 0.3662455198355019
+            },
+            "post": {
+              "calls": 25,
+              "seconds": 0.17768224328756332
+            },
+            "sender": {
+              "calls": 25,
+              "seconds": 0.5461916122585535
+            }
+          },
+          "input_eps": 23.7698978674688,
+          "latencies_ms": [
+            1004.3308311142027,
+            641.8573595583439,
+            348.4725169837475,
+            339.1572539694607,
+            330.6347681209445
+          ],
+          "p50_ms": 348.4725169837475,
+          "receipt_sha256": "e1e087cb8dd0c595820922e21f3083366532a1a8618eae0bdd6794bd0e00ec65",
+          "receiver_events": 400,
+          "routes": 5,
+          "rss_kb": 204392,
+          "scheduler_mode": true,
+          "wall_s": 3.3656013351865113
+        }
+      ]
+    },
+    {
+      "run": "http11-python-12",
+      "mode": "python",
+      "protocol": "HTTP/1.1",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.1077682939999995,
+          "errors": 0,
+          "http_connections": 1,
+          "http_keepalive": true,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 5,
+              "seconds": 0.006367603316903114
+            },
+            "pool_get": {
+              "calls": 5,
+              "seconds": 0.13024761527776718
+            },
+            "post": {
+              "calls": 5,
+              "seconds": 0.03407434746623039
+            },
+            "sender": {
+              "calls": 5,
+              "seconds": 0.1648075762204826
+            }
+          },
+          "input_eps": 42.198432900234856,
+          "latencies_ms": [
+            544.2538391798735,
+            176.80130200460553,
+            172.60343628004193,
+            159.00213876739144,
+            175.49274628981948
+          ],
+          "p50_ms": 175.49274628981948,
+          "receipt_sha256": "2b9950e69ef04fcc4cb5dc89755d33dcdf99f30a0e89c49c640f2c893f84801b",
+          "receiver_events": 80,
+          "routes": 1,
+          "rss_kb": 188420,
+          "scheduler_mode": true,
+          "wall_s": 1.895804997999221
+        },
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.3376807030000002,
+          "errors": 0,
+          "http_connections": 2,
+          "http_keepalive": true,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 10,
+              "seconds": 0.011548557318747044
+            },
+            "pool_get": {
+              "calls": 10,
+              "seconds": 0.10585539834573865
+            },
+            "post": {
+              "calls": 10,
+              "seconds": 0.07677056081593037
+            },
+            "sender": {
+              "calls": 10,
+              "seconds": 0.18336082994937897
+            }
+          },
+          "input_eps": 37.88218293321598,
+          "latencies_ms": [
+            670.8250069059432,
+            187.2195447795093,
+            215.9442426636815,
+            228.56381488963962,
+            196.3027468882501
+          ],
+          "p50_ms": 215.9442426636815,
+          "receipt_sha256": "bb2f2c7a9ae43c0bfa87d40fcd8357f020d6ef45c359ade499a6b2f6283b07ae",
+          "receiver_events": 160,
+          "routes": 2,
+          "rss_kb": 193028,
+          "scheduler_mode": true,
+          "wall_s": 2.1118107195943594
+        }
+      ]
+    },
+    {
+      "run": "http11-rust-12",
+      "mode": "combined",
+      "protocol": "HTTP/1.1",
+      "rows": [
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 0.985444395,
+          "errors": 0,
+          "http_connections": 1,
+          "http_keepalive": true,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 5,
+              "seconds": 0.006144993007183075
+            },
+            "pool_get": {
+              "calls": 5,
+              "seconds": 0.11935714865103364
+            },
+            "post": {
+              "calls": 5,
+              "seconds": 0.0327418833039701
+            },
+            "sender": {
+              "calls": 5,
+              "seconds": 0.15253606252372265
+            }
+          },
+          "input_eps": 45.40964173961632,
+          "latencies_ms": [
+            508.63812770694494,
+            148.38814223185182,
+            146.04453928768635,
+            150.83841187879443,
+            140.3753450140357
+          ],
+          "p50_ms": 148.38814223185182,
+          "receipt_sha256": "2b9950e69ef04fcc4cb5dc89755d33dcdf99f30a0e89c49c640f2c893f84801b",
+          "receiver_events": 80,
+          "routes": 1,
+          "rss_kb": 188912,
+          "scheduler_mode": true,
+          "wall_s": 1.7617403911426663
+        },
+        {
+          "checkpoint": "b04-e15",
+          "cpu_s": 1.187431169,
+          "errors": 0,
+          "http_connections": 2,
+          "http_keepalive": true,
+          "http_metrics": {
+            "encode_json": {
+              "calls": 10,
+              "seconds": 0.01203186297789216
+            },
+            "pool_get": {
+              "calls": 10,
+              "seconds": 0.10507044894620776
+            },
+            "post": {
+              "calls": 10,
+              "seconds": 0.0791503731161356
+            },
+            "sender": {
+              "calls": 10,
+              "seconds": 0.18517773458734155
+            }
+          },
+          "input_eps": 40.461213384500695,
+          "latencies_ms": [
+            630.8417851105332,
+            167.70329931750894,
+            220.1276198029518,
+            172.3285592161119,
+            166.53978312388062
+          ],
+          "p50_ms": 172.3285592161119,
+          "receipt_sha256": "bb2f2c7a9ae43c0bfa87d40fcd8357f020d6ef45c359ade499a6b2f6283b07ae",
+          "receiver_events": 160,
+          "routes": 2,
+          "rss_kb": 193392,
+          "scheduler_mode": true,
+          "wall_s": 1.9772021970711648
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "routes": 1,
+      "median": {
+        "python": {
+          "input_eps": 42.198432900234856,
+          "cpu_s": 1.1077682939999995,
+          "p50_ms": 175.49274628981948,
+          "rss_kb": 188420,
+          "max_batch_ms": 544.2538391798735,
+          "trials": 1
+        },
+        "combined": {
+          "input_eps": 45.40964173961632,
+          "cpu_s": 0.985444395,
+          "p50_ms": 148.38814223185182,
+          "rss_kb": 188912,
+          "max_batch_ms": 508.63812770694494,
+          "trials": 1
+        }
+      },
+      "eps_delta_pct": 7.609782209148319,
+      "cpu_reduction_pct": 11.042372277897993,
+      "p50_reduction_pct": 15.444857198374152,
+      "max_batch_reduction_pct": 6.543952271718878
+    },
+    {
+      "routes": 2,
+      "median": {
+        "python": {
+          "input_eps": 37.88218293321598,
+          "cpu_s": 1.3376807030000002,
+          "p50_ms": 215.9442426636815,
+          "rss_kb": 193028,
+          "max_batch_ms": 670.8250069059432,
+          "trials": 1
+        },
+        "combined": {
+          "input_eps": 40.461213384500695,
+          "cpu_s": 1.187431169,
+          "p50_ms": 172.3285592161119,
+          "rss_kb": 193392,
+          "max_batch_ms": 630.8417851105332,
+          "trials": 1
+        }
+      },
+      "eps_delta_pct": 6.808030191479175,
+      "cpu_reduction_pct": 11.232092506308678,
+      "p50_reduction_pct": 20.19765977993592,
+      "max_batch_reduction_pct": 5.960305800140809
+    },
+    {
+      "routes": 5,
+      "median": {
+        "python": {
+          "input_eps": 24.08948547222583,
+          "cpu_s": 2.4246273680000003,
+          "p50_ms": 336.806503823027,
+          "rss_kb": 204520.0,
+          "max_batch_ms": 1013.4075996465981,
+          "trials": 2
+        },
+        "combined": {
+          "input_eps": 27.908858438221387,
+          "cpu_s": 2.018458722,
+          "p50_ms": 272.18615310266614,
+          "rss_kb": 204728.0,
+          "max_batch_ms": 889.2458162736148,
+          "trials": 2
+        }
+      },
+      "eps_delta_pct": 15.85493791637489,
+      "cpu_reduction_pct": 16.751796641437565,
+      "p50_reduction_pct": 19.186194443060767,
+      "max_batch_reduction_pct": 12.251909637966186
+    }
+  ],
+  "tests": {
+    "actual_scheduler_style_http_pg": 9,
+    "focused_http": 19,
+    "deselected_focused": 38
+  },
+  "scope": "synthetic distinct persisted mappings, scheduler-style runner with real HTTP/1.1 and isolated PostgreSQL; CPU and elapsed times include client creation; instrumentation overhead and cold/warm batches",
+  "limitations": [
+    "one pair for 1/2 routes, two pairs for 5 routes",
+    "five batches per trial; no statistically robust p99",
+    "one HTTP/1.0 observation, not a production capacity claim",
+    "native packaging/advisory/full acceptance not qualified",
+    "HTTPX serialization timing inclusive within post; pool_get includes client initialization",
+    "no network fault simulation in performance runs, separate real retry test"
+  ],
+  "decision": "retain optimized Python; native kernels NOT ADOPTED pending representative material benefit; no additional serializer or pool rewrite justified"
+}

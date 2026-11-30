@@ -15,6 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import httpx
 from sqlalchemy import event as sa_event
 from sqlalchemy.orm import Session
 from app.database import engine as runtime_engine
@@ -84,14 +85,19 @@ def digest(payload):
 def test_mapping_heavy_http_postgres(db_session: Session, monkeypatch, route_count):
     monkeypatch.setattr(settings, "GDC_ROUTE_PROCESSING_ENABLED", True)
     receipts = []
+    connections = set()
+    keepalive = os.environ.get("CPERF_HTTP_KEEPALIVE") == "1"
     class Receiver(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1" if keepalive else "HTTP/1.0"
         def do_POST(self):
+            connections.add(self.client_address)
             route = int(self.path.rsplit("/", 1)[-1])
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             receipts.append((route, payload))
             if route == 1:
                 time.sleep(0.003)
             self.send_response(200)
+            self.send_header("Content-Length", "2")
             self.end_headers()
             self.wfile.write(b"ok")
 
@@ -104,6 +110,7 @@ def test_mapping_heavy_http_postgres(db_session: Session, monkeypatch, route_cou
     urls = []
     db_metrics = {}
     stage_metrics = {}
+    http_metrics = {}
     attached = []
     def add_metric(target, key, elapsed):
         row = target.setdefault(key, {"calls": 0, "seconds": 0.0})
@@ -154,6 +161,22 @@ def test_mapping_heavy_http_postgres(db_session: Session, monkeypatch, route_cou
                 attached.append(engine)
             monkeypatch.setattr(runner, "_db_read", timed(runner._db_read, "read"))
             monkeypatch.setattr(runner, "_db_write", timed(runner._db_write, "write"))
+        if os.environ.get("CPERF_HTTP_PROFILE") == "1":
+            from app.delivery import webhook_sender
+            from httpx import _content
+            def http_timed(original, key):
+                def wrapped(*args, **kwargs):
+                    started = time.perf_counter()
+                    try:
+                        return original(*args, **kwargs)
+                    finally:
+                        add_metric(http_metrics, key, time.perf_counter()-started)
+                return wrapped
+            monkeypatch.setattr(WebhookSender, "send", http_timed(WebhookSender.send, "sender"))
+            monkeypatch.setattr(webhook_sender, "get_httpx_client",
+                                http_timed(webhook_sender.get_httpx_client, "pool_get"))
+            monkeypatch.setattr(httpx.Client, "post", http_timed(httpx.Client.post, "post"))
+            monkeypatch.setattr(_content, "encode_json", http_timed(_content.encode_json, "encode_json"))
         cpu_before = time.process_time()
         wall_before = time.perf_counter()
         latencies = []
@@ -196,6 +219,10 @@ def test_mapping_heavy_http_postgres(db_session: Session, monkeypatch, route_cou
                "p50_ms":statistics.median(latencies), "rss_kb":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                "receiver_events":BATCHES*EVENTS*route_count, "receipt_sha256":digest(sorted(hashes)),
                "checkpoint":"b04-e15", "errors":0}
+        out["http_keepalive"] = keepalive
+        out["http_connections"] = len(connections)
+        if http_metrics:
+            out["http_metrics"] = http_metrics
         if attached:
             out["sql_metrics"] = db_metrics
             out["db_stage_metrics"] = stage_metrics
