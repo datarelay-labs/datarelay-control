@@ -513,6 +513,17 @@ describe('RoutesOverviewPage snapshot loading', () => {
     expect(cells[headers.indexOf('Last Activity')]).toHaveTextContent(/^4h ago$/)
   })
 
+  it.each(['abc', '99999'])('makes an invalid stream filter %s explicit and recoverable', async (id) => {
+    const user = userEvent.setup()
+    render(<MemoryRouter initialEntries={[`/routes?stream_id=${id}`]}><RoutesOverviewPage /></MemoryRouter>)
+    const notice = await screen.findByRole('status', { name: 'Invalid stream filter' })
+    expect(notice).toHaveTextContent(id === 'abc' ? 'Invalid Stream ID ignored' : 'Stream #99999 is not present')
+    if (id === '99999') expect(screen.queryByTestId('routes-architecture-inspector')).not.toBeInTheDocument()
+    await user.click(within(notice).getByRole('button', { name: 'Show all streams' }))
+    expect(screen.queryByRole('status', { name: 'Invalid stream filter' })).not.toBeInTheDocument()
+    expect(await screen.findByTestId('routes-architecture-inspector')).toBeInTheDocument()
+  })
+
   it('restores the exact Stream and Route selection from a Data Flows investigation deep link', async () => {
     const snap = await import('../../api/operationalSnapshot')
     const deepLinkSnapshot: OperationalSnapshotResponse = {

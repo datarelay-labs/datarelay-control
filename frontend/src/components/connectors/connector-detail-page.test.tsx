@@ -22,6 +22,17 @@ vi.mock('../../api/gdcRuntimePreview', () => ({
   runConnectorAuthTest: runConnectorAuthTestMock,
 }))
 
+describe('ConnectorDetailPage missing resource recovery', () => {
+  it('gives an unavailable connector a link back to the catalog', async () => {
+    fetchConnectorByIdMock.mockResolvedValueOnce(null)
+    render(<MemoryRouter initialEntries={['/connectors/99999']}>
+      <Routes><Route path="/connectors/:connectorId" element={<ConnectorDetailPage />} /></Routes>
+    </MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: 'Connector not found' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Connectors' })).toHaveAttribute('href', '/connectors')
+  })
+})
+
 describe('ConnectorDetailPage auth test draft truth', () => {
   it('tests the visible unsaved bearer token instead of only the persisted connector id', async () => {
     fetchConnectorByIdMock.mockResolvedValue({

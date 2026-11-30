@@ -19,6 +19,7 @@ import { WebhookReceiverFields } from './webhook-receiver-fields'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { EntityNotFound, parseEntityIdParam } from '../layout/require-entity-route'
 import { FormErrorBanner } from '../ui/form-error-banner'
 
 type ConfiguredSecrets = Partial<
@@ -44,6 +45,13 @@ type ConfiguredSecrets = Partial<
 
 export function ConnectorDetailPage() {
   const { connectorId = '' } = useParams<{ connectorId: string }>()
+  if (parseEntityIdParam(connectorId) == null) {
+    return <EntityNotFound kind="connector" rawId={connectorId} malformed />
+  }
+  return <ConnectorDetailContent key={connectorId} connectorId={connectorId} />
+}
+
+function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
   const navigate = useNavigate()
   const caps = useSessionCapabilities()
   const canMutateConnectors = caps.workspace_mutations === true
@@ -228,7 +236,7 @@ export function ConnectorDetailPage() {
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev))
   }
   if (loading) return <p className={cn('text-sm', gdcUi.textMuted)}>Loading connector...</p>
-  if (!form) return <p className="text-sm text-red-600 dark:text-red-400">{error ?? 'Invalid connector'}</p>
+  if (!form) return <EntityNotFound kind="connector" rawId={connectorId} malformed={false} />
 
   const authType = (form.auth_type ?? 'no_auth') as AuthType
   const isS3 = ['S3_OBJECT_POLLING', 'S3'].includes(form.source_type ?? 'HTTP_API_POLLING')
