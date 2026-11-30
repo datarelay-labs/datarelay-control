@@ -16,6 +16,7 @@ from app.checkpoints.repository import get_checkpoint_by_stream_id
 from app.destinations.models import Destination
 from app.enrichments.models import Enrichment
 from app.mappings.models import Mapping
+from app.protection.models import StreamProtectionRule
 from app.routes.models import Route
 from app.runtime.copy_utils import copy_json_value
 from app.runtime.stream_context import StreamContext
@@ -142,11 +143,21 @@ def compute_stream_config_fingerprint(db: Session, stream_id: int) -> str | None
         .scalar()
     )
 
+    # Rules are independent rows: changing one does not update Stream.updated_at.
+    # Include their revision and cardinality so the next poll sees saved protection,
+    # even in another process, rather than waiting for the cache TTL.
+    protection_count, protection_ts = (
+        db.query(func.count(StreamProtectionRule.id), func.max(StreamProtectionRule.updated_at))
+        .filter(StreamProtectionRule.stream_id == stream_id)
+        .one()
+    )
+
     parts = [
         f"stream:{int(stream.id)}:{_iso_ts(stream.updated_at)}",
         f"enabled:{int(bool(stream.enabled))}",
         f"source:{int(stream.source_id)}:{_iso_ts(source_ts)}",
         f"mapping:{_iso_ts(mapping_ts)}",
+        f"protection:{int(protection_count)}:{_iso_ts(protection_ts)}",
         f"enrichment:{_iso_ts(enrichment_ts)}",
         f"routes:{_iso_ts(route_ts)}",
         f"destinations:{_iso_ts(destination_ts)}",
