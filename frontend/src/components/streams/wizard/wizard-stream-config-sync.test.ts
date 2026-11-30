@@ -88,6 +88,21 @@ describe('wizard-stream-config-sync', () => {
     expect(reloaded.checkpointFieldType).toBe('TIMESTAMP')
   })
 
+  it('normalizes a duplicate secondary cursor to single-field comparison on read and save', () => {
+    const original = { checkpoint: { mode: 'Event ID', cursor_path: '$.items[*].id', secondary_cursor_path: '$.items[*].id',
+      cursor_paths: ['$.items[*].id', '$.items[*].id'], comparator: 'lexicographical' } }
+    expect(readAdvancedStreamConfigFromPersisted(original, { event_array_path: '$.items' }).checkpointSecondaryPath).toBe('')
+    const patch = buildAdvancedStreamConfigJsonPatch({
+      checkpointMode: 'Event ID', checkpointSourcePath: '$.id', checkpointSecondaryPath: '$.id',
+      checkpointFieldType: 'EVENT_ID', eventArrayPath: '$.items', recordSelectionMode: 'basic',
+      schemaRootPath: '', initialDelaySec: 0, paginationType: 'None', paginationCursorParam: '',
+      paginationPageSize: 0, paginationMaxPages: 0,
+    })
+    const result = mergeStreamConfigJson(original, {}, patch)
+    expect(result.checkpoint).toMatchObject({ cursor_paths: ['$.items[*].id'], comparator: 'single_field' })
+    expect(result.checkpoint).not.toHaveProperty('secondary_cursor_path')
+  })
+
   it('removes a cleared secondary cursor and keeps the primary checkpoint', () => {
     const patch = buildAdvancedStreamConfigJsonPatch({
       checkpointMode: 'Cursor',
