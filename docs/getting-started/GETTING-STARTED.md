@@ -14,11 +14,11 @@ Data Relay connects **sources** to **destinations** through **streams** and **ro
 Connector  →  Stream Wizard  →  Deploy  →  Monitoring
 ```
 
-> **Note:** Connector creation is a **separate step** before the Stream Wizard. The wizard **selects** an existing connector — it does not create one inline.
+> **Note:** Select an existing Connector or create one from the Connect step using **Add Connector to this Data Flow**. You can also create Connectors separately before opening the Stream Wizard.
 
 ---
 
-## Step 1 — Connector 생성
+## Step 1 — Create a Connector
 
 A **Connector** defines how Data Relay reaches your source product (credentials, base URL, product group).
 
@@ -46,11 +46,11 @@ See [`samples/http/example-api.json`](../../samples/http/example-api.json) for a
 
 ---
 
-## Step 2 — Stream 생성 (Wizard: Connect)
+## Step 2 — Create a Stream (Wizard: Connect)
 
 1. Open **Streams** → **New Stream** (`/streams/new`).
 2. **Connect** step:
-   - Select the connector created in Step 1.
+   - Select the Connector created in Step 1, or add a Connector directly within the Data Flow.
    - Configure the HTTP source: method, endpoint path, polling interval.
    - Complete authentication if required.
 
@@ -59,7 +59,7 @@ See [`samples/http/example-api.json`](../../samples/http/example-api.json) for a
 ### Tips
 
 - You can advance to the next step only after basic connection fields are filled.
-- If no connector exists, the UI links to **Connectors → New**.
+- If no Connector exists, create one within the Connect step and return to the Data Flow.
 
 ---
 
@@ -89,7 +89,7 @@ Choose where events will be delivered. Each destination becomes a **route** on t
 
 ### Actions
 
-1. Select one or more **Destinations** (create under **Connections → Destinations** first if needed).
+1. Select one or more **Destinations**. Use **Create destination here** to create one without leaving the wizard, or create it under **Delivery → Destinations**. Select the new Destination explicitly to attach it to the Stream.
 2. Configure per-route delivery settings (enabled, failure policy, formatter).
 3. Review route drafts in the list.
 
@@ -118,7 +118,7 @@ Configure **Shared Processing** (applies to all routes unless overridden) and op
 3. **Data Protection** (optional) — protection, classification, policy intents.
 4. Per-route cards — set **Inherit Global** or **Override** per concern (Transform, Protection, Classification, Policy).
 
-> **Known limitation:** Route-level Protection / Classification / Policy override bundles marked **Intent only** at deploy are **not persisted automatically**. Complete Transform overrides persist at deploy. After deploy, use **Route Edit** for remaining Intent-only bundles. See [Known Limitations](../release/KNOWN-LIMITATIONS.md#route-bundle-persist).
+> **Persistence:** Complete route Transform, Protection, Classification, and Policy override bundles persist at deploy and are checked against their effective configuration. Empty overrides marked **Intent only** are not persisted. Treat a reported effective-configuration mismatch as a blocked deployment until corrected. See [Known Limitations](../release/KNOWN-LIMITATIONS.md#route-bundle-persist).
 
 **Screen to open:** Route Processing — shared mapping + route list.
 
@@ -198,7 +198,7 @@ Deleting active configuration is irreversible in the product UI. Review the impa
 
 | Entity | Before deleting | Effect |
 |---|---|---|
-| Connector | Delete dependent Streams first. Disabling a Stream alone does not remove the dependency. | Removes the connector and its source configuration. |
+| Connector | Delete dependent Streams first. Disabling a Stream alone does not remove the dependency. Type the exact saved Connector name. | Removes the connector and its source configuration. |
 | Stream | Stop the Stream and wait for runtime ownership to be released. Type its exact name. | Deletes its Routes, checkpoint, protection configuration, delivery logs, quarantine records (including decisions), replay jobs and backfill jobs. Connector, source and destination records remain. |
 | Destination | Disable it and remove or reassign every Route, failover and dynamic Route binding. Type its exact name. | Delivery logs remain with the Destination association removed; replay jobs targeting this Destination are deleted. |
 | Route / Data Flow | Disable before deleting directly, or review the Remove Route impact in Stream Edit and save the change. | Removes its delivery path and transform/policy configuration; delivery logs, quarantine events and replay jobs retain their records but lose the Route association. Route analytics are removed. |

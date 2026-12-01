@@ -16,7 +16,7 @@ import { S3ConnectorFields } from './s3-connector-fields'
 import { DatabaseConnectorFields } from './database-connector-fields'
 import { RemoteFileConnectorFields } from './remote-file-connector-fields'
 import { WebhookReceiverFields } from './webhook-receiver-fields'
-import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { ConnectorDeleteDialog } from './connector-delete-dialog'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
 import { EntityNotFound, parseEntityIdParam } from '../layout/require-entity-route'
@@ -192,7 +192,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         webhook_shared_secret: Boolean(row.webhook_shared_secret_configured),
         webhook_bearer_token: Boolean(row.webhook_bearer_token_configured),
       })
-      setConnectorSummary({ name: row.name, stream_count: row.stream_count ?? 0 })
+      setConnectorSummary({ name: row.name, stream_count: row.stream_count })
       setLoading(false)
     })()
     return () => {
@@ -361,6 +361,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
       setSuccess('Saved.')
       const refreshed = await fetchConnectorById(Number(connectorId))
       if (refreshed) {
+        setConnectorSummary({ name: refreshed.name, stream_count: refreshed.stream_count })
         if (isWebhook) {
           setForm((prev) => prev ? {
             ...prev, webhook_shared_secret: '', webhook_bearer_token: '',
@@ -596,34 +597,21 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         <button type="button" disabled={busy} onClick={() => void onSave()} className="h-9 rounded bg-violet-600 px-3 text-sm font-semibold text-white">
           {busy ? 'Saving...' : 'Save'}
         </button>
-        <button type="button" disabled={busy} onClick={() => setDeleteOpen(true)} className="h-9 rounded border border-red-300 px-3 text-sm text-red-700">
+        <button type="button" disabled={busy} onClick={() => { setError(null); setDeleteOpen(true) }} className="h-9 rounded border border-red-300 px-3 text-sm text-red-700">
           Delete
         </button>
       </div>
       ) : null}
-      <DangerousActionDialog
-        open={deleteOpen && canMutateConnectors}
-        onOpenChange={(open) => {
-          if (!open && !deleteBusy) setDeleteOpen(false)
-        }}
-        title="Delete connector permanently?"
-        targetName={connectorSummary?.name ?? form?.name}
-        impactBullets={[
-          'Removes this connector and its source configuration.',
-          'Delete fails while streams still reference this connector.',
-        ]}
-        dependencies={
-          (connectorSummary?.stream_count ?? 0) > 0
-            ? [{ label: 'Connected streams', count: connectorSummary?.stream_count }]
-            : []
-        }
-        reversibility="Active connector deletion is permanent. Audit records and any saved configuration revisions are retained under their retention rules. Stop or remove dependent streams first if needed."
-        primaryLabel="Delete connector"
-        busy={deleteBusy}
-        error={error ? formatApiErrorMessage(error) : error}
-        onConfirm={() => void executeDelete()}
-        dataTestId="connector-detail-delete-dialog"
-      />
+      {deleteOpen && canMutateConnectors && connectorSummary ? (
+        <ConnectorDeleteDialog
+          connector={{ id: Number(connectorId), ...connectorSummary }}
+          busy={deleteBusy}
+          error={error ? formatApiErrorMessage(error) : null}
+          onClose={() => setDeleteOpen(false)}
+          onConfirm={() => void executeDelete()}
+          dataTestId="connector-detail-delete-dialog"
+        />
+      ) : null}
     </div>
   )
 }

@@ -221,6 +221,27 @@ describe('ConnectorDetailPage effective role/capability view', () => {
     }
   })
 
+  it('confirms the persisted connector identity rather than the unsaved draft name', async () => {
+    persistTestSession('OPERATOR')
+    showConnector()
+    const user = userEvent.setup()
+    const name = await screen.findByDisplayValue('Observed connector')
+    await user.clear(name)
+    await user.type(name, 'Unsaved name')
+    await user.click(screen.getByRole('button', { name: 'Delete', exact: true }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete connector permanently?' })
+    expect(dialog).toHaveTextContent('Observed connector (Connector #7)')
+    const input = screen.getByTestId('connector-detail-delete-dialog-type-name')
+    const confirm = screen.getByTestId('connector-detail-delete-dialog-confirm')
+    await user.type(input, 'Unsaved name')
+    expect(confirm).toBeDisabled()
+    await user.clear(input)
+    await user.type(input, 'Observed connector')
+    expect(confirm).toBeEnabled()
+    await user.click(screen.getByTestId('connector-detail-delete-dialog-cancel'))
+    expect(screen.queryByRole('dialog', { name: 'Delete connector permanently?' })).not.toBeInTheDocument()
+  })
+
   it('announces a completed export and clone on the resulting page', async () => {
     persistTestSession('OPERATOR')
     const download = vi.spyOn(gdcBackup, 'downloadBackupUrl').mockResolvedValue({

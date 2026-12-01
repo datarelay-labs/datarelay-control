@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { newStreamPath } from '../../config/nav-paths'
+import { newStreamPath, streamEditWizardStepPath } from '../../config/nav-paths'
 import {
   createDestination,
   deleteDestination,
@@ -879,7 +879,15 @@ export function DestinationsManagementPage() {
     setDeleteImpact({ status: 'loading' })
     void fetchDestinationDeleteImpact(deleteModalId)
       .then((impact) => {
-        if (!cancelled) setDeleteImpact({ status: 'ready', impact })
+        if (cancelled) return
+        if (impact.destination_id !== deleteModalId || [
+          impact.routes, impact.streams, impact.delivery_logs_retained,
+          impact.pending_replay_jobs, impact.completed_replay_jobs,
+        ].some((count) => !Number.isInteger(count) || count < 0)) {
+          setDeleteImpact({ status: 'error', message: 'Delete impact does not match the selected destination or is incomplete.' })
+          return
+        }
+        setDeleteImpact({ status: 'ready', impact })
       })
       .catch((e: unknown) => {
         if (!cancelled) setDeleteImpact({ status: 'error', message: formatApiErrorMessage(e, 'request failed') })
@@ -1190,12 +1198,14 @@ export function DestinationsManagementPage() {
     if (row.enabled) {
       return `'${row.name}' is still enabled. Disable it before deleting.`
     }
-    const routeCount = row.routes?.length ?? 0
+    const freshImpact = deleteImpact.status === 'ready' && deleteImpact.impact.destination_id === row.id ? deleteImpact.impact : null
+    const routeCount = Math.max(row.routes?.length ?? 0, freshImpact?.routes ?? 0)
     if (routeCount > 0) {
-      const streams = row.streams_using_count ?? 0
+      const streams = Math.max(row.streams_using_count ?? 0, freshImpact?.streams ?? 0)
       return `'${row.name}' is used by ${routeCount} route${routeCount === 1 ? '' : 's'} on ${streams} stream${streams === 1 ? '' : 's'}. Remove those routes from their streams before deleting.`
     }
     if (deleteImpact.status === 'loading') return 'Checking delivery history and replay jobs before delete\u2026'
+    if (deleteImpact.status === 'ready' && !freshImpact) return 'Delete impact has not been verified for this destination. Reopen the dialog.'
     if (deleteImpact.status === 'error') {
       return `Could not check delivery history and replay jobs (${deleteImpact.message}). Close this dialog and try again.`
     }
@@ -1226,12 +1236,13 @@ export function DestinationsManagementPage() {
   function openDeleteFlow(row: DestinationListItem) {
     if (!canMutateDestinations) return
     setLocalError(null)
+    setDeleteImpact({ status: 'loading' })
     setDeleteModal({ row, confirm: '' })
   }
 
   async function executeDelete() {
     if (!canMutateDestinations || !deleteModal) return
-    if (deleteModal.confirm.trim() !== deleteModal.row.name.trim()) return
+    if (deleteModal.confirm.trim() !== deleteModal.row.name.trim() || deleteBlockReason(deleteModal.row) || deleteBusy) return
     setDeleteBusy(true)
     setLocalError(null)
     try {
@@ -2393,15 +2404,24 @@ export function DestinationsManagementPage() {
             if (!open && !deleteBusy) setDeleteModal(null)
           }}
           title="Delete destination permanently?"
-          targetName={deleteModal.row.name}
+          targetName={`${deleteModal.row.name} (Destination #${deleteModal.row.id})`}
           impactBullets={[
             'Removes this destination configuration permanently.',
             'Every route that uses this destination must be removed from its stream first.',
             ...deleteHistoryBullets(),
           ]}
           dependencies={[
-            { label: 'Connected routes', count: deleteModal.row.routes?.length ?? 0 },
-            { label: 'Streams using destination', count: deleteModal.row.streams_using_count ?? 0 },
+            { label: 'Connected routes', count: Math.max(deleteModal.row.routes?.length ?? 0, deleteImpact.status === 'ready' && deleteImpact.impact.destination_id === deleteModal.row.id ? deleteImpact.impact.routes : 0) },
+            { label: 'Streams using destination', count: Math.max(deleteModal.row.streams_using_count ?? 0, deleteImpact.status === 'ready' && deleteImpact.impact.destination_id === deleteModal.row.id ? deleteImpact.impact.streams : 0) },
+          ]}
+          recoveryLinks={[
+            ...(deleteModal.row.routes ?? []).slice(0, 10).map((route) => ({
+              label: `${route.stream_name} (Stream #${route.stream_id}, Route #${route.route_id})`,
+              to: streamEditWizardStepPath(String(route.stream_id), 'destinations'),
+            })),
+            ...((deleteModal.row.routes?.length ?? 0) > 0 || (deleteImpact.status === 'ready' && deleteImpact.impact.routes > 0)
+              ? [{ label: 'View current destination dependencies', to: destinationDetailPath(String(deleteModal.row.id)) }]
+              : []),
           ]}
           blockReason={deleteBlockReason(deleteModal.row)}
           reversibility="Active destination deletion is permanent. Saved configuration revisions and audit records are retained under their retention rules. Disable instead to stop delivery while keeping configuration."

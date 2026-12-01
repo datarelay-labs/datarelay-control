@@ -21,7 +21,8 @@ import { ConnectorRowActions } from './connector-row-actions'
 import { ConnectorRowExpand } from './connector-row-expand'
 import { ConnectorStreamsPopover } from './connector-streams-popover'
 import { CurlImportPanel, PostmanImportPanel } from './http-import-panel'
-import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { ConnectorDeleteDialog } from './connector-delete-dialog'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 import { formatOperationalCount, formatThroughputEps } from '../../lib/observability-format'
 import { isDevValidationLabUiEnabled } from '../../lib/feature-flags'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
@@ -122,7 +123,7 @@ export function ConnectorsOverviewPage() {
       setDeleteDialogRow(null)
       reload({ bustCache: true })
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : String(e))
+      setDeleteError(formatApiErrorMessage(e, 'Delete failed.'))
     } finally {
       setDeleteBusy(false)
     }
@@ -529,7 +530,7 @@ export function ConnectorsOverviewPage() {
                             onAuthCheckComplete={(connectorId, patch) => {
                               patchConnector(connectorId, patch)
                             }}
-                            onDelete={() => { if (getSessionCapabilities().workspace_mutations === true) setDeleteDialogRow(row) }}
+                            onDelete={() => { if (getSessionCapabilities().workspace_mutations === true) { setDeleteError(null); setDeleteDialogRow(row) } }}
                             onViewStreams={() => navigate(connectorStreamsFilterPath(row.id, row.name))}
                           />
                         </td>
@@ -555,27 +556,13 @@ export function ConnectorsOverviewPage() {
         )}
       </div>
       {deleteDialogRow && canMutateConnectors ? (
-        <DangerousActionDialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !deleteBusy) setDeleteDialogRow(null)
-          }}
-          title="Delete connector permanently?"
-          targetName={deleteDialogRow.name}
-          impactBullets={[
-            'Removes this connector and its source configuration.',
-            'Streams using this connector must be removed or reassigned before delete succeeds.',
-          ]}
-          dependencies={
-            (deleteDialogRow.stream_count ?? 0) > 0
-              ? [{ label: 'Connected streams', count: deleteDialogRow.stream_count }]
-              : []
-          }
-          reversibility="Active connector deletion is permanent. Audit records and any saved configuration revisions are retained under their retention rules. Disable streams first if you only need to stop processing."
-          confirmMode="click"
-          primaryLabel="Delete connector"
+        <ConnectorDeleteDialog
+          key={deleteDialogRow.id}
+          connector={deleteDialogRow}
+          streams={deleteDialogRow.operations?.streams}
           busy={deleteBusy}
           error={deleteError}
+          onClose={() => setDeleteDialogRow(null)}
           onConfirm={() => void executeDelete(deleteDialogRow)}
           dataTestId="connector-delete-dialog"
         />
