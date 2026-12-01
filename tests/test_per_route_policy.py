@@ -148,6 +148,21 @@ def test_resolve_route_policy_delivery_behavior_override() -> None:
     assert config.resolution.override_count == 1
 
 
+@pytest.mark.parametrize("behavior", ["quarantine", "require_review"])
+def test_route_delivery_behavior_is_not_schema_drift(behavior: str) -> None:
+    config = resolve_route_policy_config(
+        route_id=10,
+        stream_id=1,
+        route_overrides=[{"route_id": 10, "enabled": True, "delivery_behavior": behavior}],
+    )
+    assert not config.resolution.drift_quarantine_required
+    assert not config.resolution.drift_review_required
+    decision, reason = merge_route_policy_decision(PolicyBatchResult(duration_ms=0), config)
+    assert decision == behavior
+    assert "schema_drift" not in reason
+    assert "delivery_behavior" in reason
+
+
 def test_merge_decision_precedence_quarantine_wins() -> None:
     batch = PolicyBatchResult(
         evaluations=[],

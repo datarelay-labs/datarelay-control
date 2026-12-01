@@ -4,7 +4,7 @@ import { BookOpen, Eye, EyeOff, Globe, Lock, Mail, Rocket, ScrollText, User } fr
 import { postAuthLogin, postAuthMfaVerify, type TokenBundleDto, type MfaChallengeDto } from '../../api/gdcAdmin'
 import { accessTokenRequiresPasswordChange } from '../../auth/jwt-session-hints'
 import { markSessionRequiresPasswordChange } from '../../auth/password-change-gate'
-import { persistSession } from '../../auth/session'
+import { hasSessionEndNotice, persistSession } from '../../auth/session'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
 import { DataRelayLogoMark } from './datarelay-logo'
 
@@ -32,6 +32,7 @@ export function PlatformLoginPage({ onAuthenticated }: PlatformLoginPageProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
+  const sessionEnded = hasSessionEndNotice()
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeDto | null>(null)
   const [otp, setOtp] = useState('')
   const [recovery, setRecovery] = useState('')
@@ -210,6 +211,12 @@ export function PlatformLoginPage({ onAuthenticated }: PlatformLoginPageProps) {
             </button>
           </div>
         </div>
+
+        {!info && sessionEnded && (
+          <p role="status" className="rounded-md border border-amber-500/30 bg-amber-950/30 px-3 py-2 text-xs text-amber-100">
+            Your session ended. Sign in again to continue.
+          </p>
+        )}
 
         {info ? (
           <p className="rounded-md border border-emerald-500/30 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-100" role="status">

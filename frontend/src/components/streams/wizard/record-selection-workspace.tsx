@@ -431,16 +431,17 @@ export function RecordSelectionWorkspace({
     : null
 
   if (rawPayload == null || (t.status !== 'success' && t.status !== 'error' && t.status !== 'running')) {
-    if (t.unionSchema) {
+    if (t.unionSchema || state.stream.recordPathConfirmedForApiTestAt != null) {
       return (
         <section className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/40 p-4 dark:border-gdc-border dark:bg-gdc-card">
           <div>
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Record Selection</h3>
             <p className="mt-1 text-[12px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-              Persisted Union Schema from the last confirmed sample is available for review. Run Fetch Sample Data only when you need to refresh the sample.
+              Saved record selection is available for review. Fetch sample data to refresh the sample and generate the Union Schema if absent.
             </p>
           </div>
-          <UnionSchemaStatusCard state={state} extractedEventCount={t.unionSchema.total_events} />
+          <UnionSchemaStatusCard state={state} extractedEventCount={t.unionSchema?.total_events ?? 0} />
+          <p className="text-xs text-slate-700 dark:text-slate-200">Saved record path: {paths.eventArrayPath || '$ (entire response)'} · Event root: {paths.eventRootPath || 'Entire record'} · Sync position: {paths.checkpointSourcePath || 'Not configured'}</p>
           <div className="grid min-h-0 grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="rounded-lg border border-slate-200/80 bg-white p-3 text-[11px] leading-relaxed text-slate-600 dark:border-gdc-border dark:bg-gdc-card dark:text-gdc-mutedStrong">
               The saved record-selection and Union Schema state is available without a fresh sample. Re-run Fetch Sample Data only when you need to refresh record examples or re-test the incremental request against source data.
@@ -568,7 +569,12 @@ export function RecordSelectionWorkspace({
               >
                 Reset Event root
               </button>
-            ) : null}
+            ) : (
+              <button type="button" onClick={() => handleSelectEventRoot('')}
+                className="ml-2 mt-2 inline-flex rounded-md border border-slate-200/80 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-200">
+                Use entire record
+              </button>
+            )}
           </div>
           <SelectionStatusChips
             eventArrayPath={paths.eventArrayPath}
@@ -633,7 +639,7 @@ export function RecordSelectionWorkspace({
           ) : null}
           {fieldCoverage.fields.length ? (
             <div className="mt-2 max-h-56 max-w-full overflow-auto rounded border border-slate-200 dark:border-gdc-border">
-              <table className="w-full min-w-[320px] text-left text-[11px]">
+              <table className="w-full min-w-[320px] text-left text-[11px] text-slate-700 dark:text-slate-200">
                 <thead className="sticky top-0 bg-slate-50 dark:bg-gdc-section">
                   <tr>
                     <th scope="col" className="p-2">Sample field</th>

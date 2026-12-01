@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.database import get_db, get_db_read_bounded
@@ -40,10 +40,11 @@ async def get_stream_governance_endpoint(
 async def put_stream_governance_endpoint(
     stream_id: int,
     body: StreamGovernanceWrite,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> StreamGovernanceResponse:
     try:
-        doc = put_stream_governance(db, stream_id, body)
+        doc = put_stream_governance(db, stream_id, body, request=request)
     except StreamGovernanceValidationError as exc:
         db.rollback()
         raise HTTPException(

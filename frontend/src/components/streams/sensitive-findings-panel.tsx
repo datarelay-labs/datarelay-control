@@ -155,7 +155,7 @@ export function SensitiveFindingsPanel({
         protection_mode: applyMode,
         source_finding_id: finding.id,
       })
-      setMessage('Protection rule created (finding resolved).')
+      setMessage('Protection rule saved; finding resolved. It applies when the runtime loads the updated configuration. In-flight events may still use the previous rule set.')
       setApplyFindingId(null)
       await load()
       notifyStreamGovernanceChanged(streamId)

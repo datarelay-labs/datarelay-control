@@ -343,6 +343,9 @@ def _events_from_replay_row(
     correlation_id = _correlation_id_for_quarantine(int(quarantine_row.id))
     events: list[_InternalAuditEvent] = []
 
+    context = row.delivery_context_json if isinstance(row.delivery_context_json, dict) else {}
+    attempt = context.get(DELIVERY_ATTEMPT_CONTEXT_KEY)
+    actor = (attempt.get("actor_username") if isinstance(attempt, dict) else None) or "Unknown"
     started_at = _replay_started_at(row)
     if started_at is not None:
         events.append(
@@ -356,7 +359,7 @@ def _events_from_replay_row(
                 stream_id=stream_id,
                 stream_name=stream_name,
                 summary=_summary_for_event(AUDIT_EVENT_REPLAY_STARTED),
-                actor=quarantine_row.released_by or "Operator",
+                actor=actor,
                 quarantine_event_id=int(quarantine_row.id),
                 replay_event_id=int(row.id),
             )
@@ -374,7 +377,7 @@ def _events_from_replay_row(
                 stream_id=stream_id,
                 stream_name=stream_name,
                 summary=_summary_for_event(AUDIT_EVENT_REPLAY_COMPLETED),
-                actor=quarantine_row.released_by or "Operator",
+                actor=actor,
                 quarantine_event_id=int(quarantine_row.id),
                 replay_event_id=int(row.id),
             )
@@ -392,7 +395,7 @@ def _events_from_replay_row(
                 stream_id=stream_id,
                 stream_name=stream_name,
                 summary=_summary_for_event(AUDIT_EVENT_REPLAY_FAILED),
-                actor=quarantine_row.released_by or "Operator",
+                actor=actor,
                 quarantine_event_id=int(quarantine_row.id),
                 replay_event_id=int(row.id),
             )
@@ -629,7 +632,7 @@ def _events_from_delivery_logs(
                 stream_id=int(stream_id) if stream_id is not None else None,
                 stream_name=stream_name,
                 summary=_summary_for_event(event_type),
-                actor="System",
+                actor=str(payload.get("actor_username") or "Unknown") if replay_id is not None else "System",
                 quarantine_event_id=quarantine_id,
                 replay_event_id=replay_id,
             )

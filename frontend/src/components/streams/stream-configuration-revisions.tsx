@@ -8,6 +8,17 @@ import {
 } from '../../api/gdcAdmin'
 import type { StreamRuntimeStatus } from '../../api/streamRows'
 
+const RESTORE_BLOCKER_GUIDANCE: Record<string, string> = {
+  same_revision: 'The selected revision is already current. Review a different saved revision.',
+  unsupported: 'This revision or change is not supported by configuration restore.',
+  unauthorized: 'The current session is not authorized to restore this revision.',
+  mfa_required: 'Complete the required multi-factor authentication through the authorized workflow.',
+  backup_missing: 'A required recovery backup is missing. Contact the administrator.',
+  recovery_unavailable: 'Recovery capability is unavailable. Contact the administrator.',
+  out_of_band_required: 'An authorized out-of-band recovery procedure is required.',
+  audit_unavailable: 'Audit recording is unavailable. Restore must wait until it is restored.',
+}
+
 type Props = {
   streamId: number
   runtimeStatus: StreamRuntimeStatus
@@ -203,9 +214,14 @@ export function StreamConfigurationRevisions({
             </div>
           )}
           {preview.blockers.length > 0 ? (
-            <p role="status" className="text-amber-700 dark:text-amber-200">
-              Restore blocked: {preview.blockers.join(', ').replaceAll('_', ' ')}
-            </p>
+            <div role="status" className="text-amber-800 dark:text-amber-200">
+              <p className="font-semibold">Restore blocked by safety review</p>
+              <ul className="list-disc pl-5">
+                {preview.blockers.map((code) => (
+                  <li key={code}>{RESTORE_BLOCKER_GUIDANCE[code] ?? `Unrecognized safety condition (${code}). Contact the administrator.`}</li>
+                ))}
+              </ul>
+            </div>
           ) : null}
           {!canRestore ? (
             <p className="text-slate-500 dark:text-gdc-muted">Administrator permission is required to restore.</p>

@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import copy
-from typing import Any
+import logging
+from contextlib import contextmanager
+from typing import Any, Iterator
 
+from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.audit.service import record_audit_log
 from app.platform_admin.models import PlatformAuditEvent, PlatformConfigVersion
+
+logger = logging.getLogger(__name__)
 
 _CONFIG_VERSION_LOCK_KEY = "platform_config_version_allocator"
 
@@ -71,6 +76,49 @@ def record_audit_event(
         )
     )
     db.flush()
+
+
+@contextmanager
+def audit_delete_failure(
+    db: Session, *, entity_type: str, entity_id: int, request: Any
+) -> Iterator[None]:
+    """Record rejected/failed delete attempts in a fresh transaction.
+
+    The original mutation must be rolled back before recording the failure.
+    Do not persist raw database exceptions, request payloads or secret values.
+    If audit persistence itself fails, preserve the original response and log
+    the audit failure for the operator.
+    """
+    try:
+        yield
+    except Exception as exc:
+        try:
+            db.rollback()
+            code = "DELETE_INTERNAL_ERROR"
+            http_status = 500
+            if isinstance(exc, HTTPException):
+                http_status = int(exc.status_code)
+                detail = exc.detail
+                if isinstance(detail, dict):
+                    candidate = detail.get("error_code")
+                    if isinstance(candidate, str) and candidate.isascii() and candidate.replace("_", "").isalnum():
+                        code = candidate[:80]
+                elif http_status == 404:
+                    code = "NOT_FOUND"
+            record_audit_event(
+                db,
+                action=f"{entity_type}_DELETE_FAILED",
+                entity_type=entity_type,
+                entity_id=entity_id,
+                details={"error_code": code, "http_status": http_status},
+                result="failure",
+                request=request,
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("delete_failure_audit_unavailable entity_type=%s entity_id=%s", entity_type, entity_id)
+        raise
 
 
 def _allocate_next_config_version(db: Session) -> int:

@@ -245,6 +245,26 @@ def test_policy_quarantine_runtime_blocks_delivery_and_checkpoint(
     assert sample.get("quarantine_event_id") == row.id
     assert sample.get("quarantine_reason")
 
+    # Repeated polls of the same held source occurrence must retain the same
+    # open record and must not deliver or advance the checkpoint.
+    runner.run(load_stream_context(db_session, stream_id), db=db_session)
+    db_session.refresh(row)
+    assert db_session.query(StreamQuarantineEvent).filter_by(stream_id=stream_id).count() == 1
+    assert row.metadata_json["poll_occurrences"] == 2
+    assert not sender.calls
+    assert db_session.query(Checkpoint).filter_by(stream_id=stream_id).one().checkpoint_value_json == cp_before
+
+    # Different source occurrences can map to exactly the same protected payload.
+    poller.response["items"][0]["unmapped_sequence"] = 2
+    runner.run(load_stream_context(db_session, stream_id), db=db_session)
+    assert db_session.query(StreamQuarantineEvent).filter_by(stream_id=stream_id).count() == 2
+    # A non-persisting push has no held source window and must remain distinct.
+    for _ in range(2):
+        context = load_stream_context(db_session, stream_id)
+        context.persist_checkpoint = False
+        runner.run(context, db=db_session)
+    assert db_session.query(StreamQuarantineEvent).filter_by(stream_id=stream_id).count() == 4
+
 
 def test_preview_would_quarantine_no_persist(db_session: Session) -> None:
     fixture = _seed_stream_runtime(db_session)

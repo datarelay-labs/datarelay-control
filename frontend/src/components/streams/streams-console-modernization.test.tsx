@@ -227,6 +227,18 @@ describe('StreamsConsole SaaS modernization', () => {
     })
   })
 
+  it('keeps the overall health and stream count truthful when a search matches nothing', async () => {
+    const user = userEvent.setup()
+    render(<MemoryRouter><StreamsConsole /></MemoryRouter>)
+    await screen.findByTestId('stream-group-row-Office365')
+    await user.type(screen.getByTestId('streams-search-input'), 'zzz-nomatch')
+    expect(await screen.findByText('No streams match your filters.')).toBeInTheDocument()
+    const overview = screen.getByTestId('streams-health-overview')
+    expect(overview).toHaveTextContent('2 streams')
+    expect(overview).not.toHaveTextContent('No streams are configured yet')
+    expect(overview).not.toHaveTextContent('No active streams')
+  })
+
   it('uses operator empty-state copy without validation-lab instructions', async () => {
     vi.mocked(fetchStreamsListResult).mockResolvedValue({
       ok: true,

@@ -8,6 +8,7 @@ import {
   OperationalIssuesPanel,
   OverallHealthHero,
   TrafficOverviewPanel,
+  StreamHealthMatrix,
 } from './dashboard-visual-panels'
 import type {
   DashboardSummaryResponse,
@@ -16,6 +17,23 @@ import type {
   RetrySummaryResponse,
   RuntimeAlertSummaryResponse,
 } from '../../api/types/gdcApi'
+
+describe('Delivery health matrix accessibility', () => {
+  it('names every destination, group and delivery-state link and exposes a scroll region', () => {
+    render(<MemoryRouter><StreamHealthMatrix matrix={{
+      rows: [{ label: 'Source group', streamCount: 1, streamIds: [1], cells: [
+        { status: 'warning', routeCount: 1, problemStreamId: 1, problemRouteId: 2 },
+      ] }],
+      columns: [{ id: 3, name: 'Long destination name' }],
+      totalRows: 2, totalColumns: 1,
+    }} /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Open stream group Source group' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open destination Long destination name' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Source group to Long destination name: warning · Route #2' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View all stream groups' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Scrollable delivery health matrix' })).toBeInTheDocument()
+  })
+})
 
 const sampleDashboard = (): DashboardSummaryResponse => ({
   summary: {

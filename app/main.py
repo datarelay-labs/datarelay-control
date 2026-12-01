@@ -1,4 +1,4 @@
-"""FastAPI application entry — Generic Data Connector Platform API."""
+"""FastAPI application entry — Data Relay Control API."""
 
 from contextlib import asynccontextmanager
 import logging
@@ -38,7 +38,7 @@ from app.retention.scheduler import (
 from app.audit.router import router as audit_router
 from app.backup.router import router as backup_router
 from app.backfill.router import router as backfill_router
-from app.config import settings
+from app.config import API_IMPLEMENTATION_VERSION, settings
 from app.production_security import ensure_production_security_settings, is_production_app_env
 from app.security.log_redaction import install_http_client_log_redaction
 from app.connectors.router import router as connectors_router
@@ -236,8 +236,8 @@ _expose_openapi = (not is_production_app_env(settings.APP_ENV)) or bool(
 )
 
 app = FastAPI(
-    title="Generic Data Connector Platform API",
-    version="0.1.0",
+    title=settings.APP_NAME,
+    version=API_IMPLEMENTATION_VERSION,
     lifespan=lifespan,
     docs_url="/docs" if _expose_openapi else None,
     redoc_url="/redoc" if _expose_openapi else None,

@@ -620,6 +620,24 @@ describe('StreamEditWizardPage workspace capability visibility', () => {
     expect(screen.getByTestId('stream-run-control-switch')).toBeEnabled()
   })
 
+  it.each(['RUNNING', 'ERROR', 'RATE_LIMITED_SOURCE', 'STOPPING', 'STOP_FAILED', 'UNKNOWN'])(
+    'does not permit deletion until stream runtime is verified stopped (%s)',
+    async (status) => {
+      signIn('OPERATOR')
+      vi.mocked(fetchStreamById).mockResolvedValue({ id: 10, name: 'Viewer Stream', status })
+      renderStreamEdit()
+      await screen.findByTestId('edit-stream-wizard')
+      const expectedHint = status === 'STOPPING' || status === 'STOP_FAILED'
+        ? 'Wait until the stream has stopped and runtime ownership is released.'
+        : status === 'UNKNOWN'
+          ? 'Runtime state is not verified.'
+          : 'Stop the stream before deleting.'
+      await waitFor(() => expect(screen.getByTestId('stream-delete-running-hint')).toHaveTextContent(expectedHint))
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled()
+      expect(deleteStream).not.toHaveBeenCalled()
+    },
+  )
+
   it('keeps Stop available after an edit while the stream is running', async () => {
     const user = userEvent.setup()
     signIn('OPERATOR')

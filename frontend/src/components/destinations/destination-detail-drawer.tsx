@@ -247,7 +247,7 @@ function OverviewTab({
                 </div>
                 <div className="flex items-center gap-2 text-[12px]">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-400" />
-                  <span className="text-slate-400 dark:text-gdc-muted">
+                  <span className="text-slate-600 dark:text-gdc-muted">
                     Failed <span className="tabular-nums">{(100 - rt.successRatePct).toFixed(1)}%</span>
                   </span>
                 </div>
@@ -310,7 +310,7 @@ function OverviewTab({
                 <AlertTriangle className="h-4 w-4 text-red-400" />
               )}
               <span className={cn('text-[13px] font-semibold', lastTestResult.success ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300')}>
-                {lastTestResult.success ? 'Success' : 'Failed'}
+                {lastTestResult.success ? (row.destination_type === 'SYSLOG_UDP' ? 'Sent — receipt unconfirmed' : 'Success') : 'Failed'}
               </span>
               <span className="text-[11px] text-slate-500 dark:text-gdc-muted">{lastTestResult.time}</span>
             </div>
@@ -321,7 +321,7 @@ function OverviewTab({
               )}
             </div>
             {lastTestResult.message && (
-              <p className="text-[11px] text-slate-400 dark:text-gdc-muted">{lastTestResult.message}</p>
+              <p className="text-[11px] text-slate-600 dark:text-gdc-muted">{lastTestResult.message}</p>
             )}
           </div>
         ) : (
@@ -428,7 +428,7 @@ function StreamsTab({ row }: { row: DestinationOverviewRow }) {
                       'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-semibold',
                       s.enabled
                         ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                        : 'border-slate-600 bg-slate-700/30 text-slate-400 dark:text-gdc-muted'
+                        : 'border-slate-600 bg-slate-700/30 text-slate-600 dark:text-gdc-muted'
                     )}>
                       <span className={cn('h-1.5 w-1.5 rounded-full', s.enabled ? 'bg-emerald-400' : 'bg-slate-500')} />
                       {s.enabled ? 'Active' : 'Disabled'}
@@ -529,7 +529,7 @@ function RoutesTab({ row }: { row: DestinationOverviewRow }) {
 
                     {/* Delivery Status */}
                     <td className={TD}>
-                      <span className="text-[10px] text-slate-400 dark:text-gdc-muted">{r.route_status ?? '—'}</span>
+                      <span className="text-[10px] text-slate-600 dark:text-gdc-muted">{r.route_status ?? '—'}</span>
                     </td>
 
                     {/* Checkpoint — runtime API required */}
@@ -644,133 +644,37 @@ function PerformanceTab({ row }: { row: DestinationOverviewRow }) {
 
 // ─── Alerts Tab ───────────────────────────────────────────────────────────────
 
-type AlertEntry = {
-  severity: 'Critical' | 'Warning' | 'Info'
-  type: string
-  message: string
-  firstSeen: string
-  lastSeen: string
-  occurrences: number
-  affectedRouteId: number | null
-  affectedStream: string | null
-  status: 'Open' | 'Resolved'
-  streamId: number | null
-}
-
-function buildAlerts(row: DestinationOverviewRow): AlertEntry[] {
-  const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
-  const alerts: AlertEntry[] = []
-  const issues = row.runtime.recentIssues
-  const firstRoute = row.routes?.[0] ?? null
-
-  for (const issue of issues) {
-    const isFailure = issue.toLowerCase().includes('fail') || issue.toLowerCase().includes('error')
-    const isCapacity = issue.toLowerCase().includes('capacity') || issue.toLowerCase().includes('rate')
-
-    alerts.push({
-      severity: isFailure ? 'Critical' : isCapacity ? 'Warning' : 'Warning',
-      type: isFailure ? 'Delivery Failed'
-        : isCapacity ? 'Capacity Warning'
-        : issue.toLowerCase().includes('latency') ? 'Latency High'
-        : issue.toLowerCase().includes('retry') ? 'Retry Elevated'
-        : 'Connection Issue',
-      message: issue,
-      firstSeen: now,
-      lastSeen: now,
-      occurrences: 1,
-      affectedRouteId: firstRoute?.route_id ?? null,
-      affectedStream: firstRoute?.stream_name ?? null,
-      status: 'Open',
-      streamId: firstRoute?.stream_id ?? null,
-    })
-  }
-
-  return alerts
-}
-
 function AlertsTab({ row }: { row: DestinationOverviewRow }) {
-  const alerts = buildAlerts(row)
-
-  if (alerts.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center gap-3 py-16">
-        <CheckCircle2 className="h-10 w-10 text-emerald-400" />
-        <p className="text-[13px] font-semibold text-slate-700 dark:text-slate-300">No active alerts</p>
-        <p className="text-[12px] text-slate-500 dark:text-gdc-muted">This destination is operating normally.</p>
-      </div>
-    )
-  }
-
-  const SEV: Record<string, string> = {
-    Critical: 'border-red-500/30 bg-red-500/5',
-    Warning: 'border-amber-500/30 bg-amber-500/5',
-    Info: 'border-sky-500/30 bg-sky-500/5',
-  }
-  const SEV_TEXT: Record<string, string> = {
-    Critical: 'text-red-300',
-    Warning: 'text-amber-300',
-    Info: 'text-sky-300',
-  }
-
+  const rt = row.runtime
+  const issues = rt.recentIssues
   return (
-    <div className="space-y-3">
-      <p className="text-[11px] text-slate-500 dark:text-gdc-muted">{alerts.length} alert{alerts.length !== 1 ? 's' : ''} · {alerts.filter(a => a.status === 'Open').length} open</p>
-
-      {alerts.map((alert, i) => (
-        <div key={i} className={cn('rounded-xl border p-3', SEV[alert.severity])}>
-          {/* Top row: severity + type + status */}
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className={cn('text-[10px] font-bold uppercase tracking-wide', SEV_TEXT[alert.severity])}>
-                {alert.severity}
-              </span>
-              <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">{alert.type}</span>
-            </div>
-            <span className={cn(
-              'rounded border px-1.5 py-0.5 text-[9px] font-semibold',
-              alert.status === 'Open'
-                ? 'border-amber-500/40 text-amber-300'
-                : 'border-emerald-500/40 text-emerald-300'
-            )}>
-              {alert.status}
-            </span>
-          </div>
-
-          {/* Message */}
-          <p className="mt-1.5 text-[12px] text-slate-700 dark:text-slate-300">{alert.message}</p>
-
-          {/* Metadata grid */}
-          <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-500 dark:text-gdc-muted">
-            <span>First seen: <span className="text-slate-400 dark:text-gdc-muted">{alert.firstSeen}</span></span>
-            <span>Last seen: <span className="text-slate-400 dark:text-gdc-muted">{alert.lastSeen}</span></span>
-            <span>Occurrences: <span className="tabular-nums font-semibold text-slate-700 dark:text-slate-300">{alert.occurrences}</span></span>
-            <span>
-              Route:{' '}
-              {alert.affectedRouteId != null ? (
-                <Link
-                  to={alert.streamId != null ? streamEditWizardStepPath(String(alert.streamId), 'route_processing') : '#'}
-                  className="font-semibold text-sky-400 hover:underline"
-                >
-                  #{alert.affectedRouteId}
-                </Link>
-              ) : '—'}
-            </span>
-            {alert.affectedStream && (
-              <span className="col-span-2">
-                Stream:{' '}
-                {alert.streamId != null ? (
-                  <Link
-                    to={streamRuntimePath(String(alert.streamId))}
-                    className="font-semibold text-violet-400 hover:underline"
-                  >
-                    {alert.affectedStream}
-                  </Link>
-                ) : alert.affectedStream}
-              </span>
-            )}
-          </div>
-        </div>
-      ))}
+    <div className="space-y-3" data-testid="destination-health-observations">
+      <p className="text-[11px] text-slate-600 dark:text-gdc-muted">
+        These are destination-level health observations, not persisted alert records.
+        Alert occurrence times, counts and affected route IDs are not available from this summary.
+      </p>
+      <div className="flex items-center gap-2 text-[12px]">
+        <span className="text-slate-700 dark:text-slate-300">Current status</span>
+        <HealthBadge health={rt.health} />
+      </div>
+      {rt.recoveryNote ? <p className="text-[12px] text-slate-700 dark:text-slate-200">{rt.recoveryNote}</p> : null}
+      {issues.length === 0 ? (
+        <p className="py-8 text-center text-[12px] text-slate-600 dark:text-gdc-muted">
+          No issues reported in the available health summary.
+        </p>
+      ) : (
+        <ul className="space-y-2">
+          {issues.map((issue, index) => (
+            <li key={index} className="rounded-lg border border-slate-200 p-3 dark:border-gdc-border">
+              <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                {issue.startsWith('Historical window: ') || issue.startsWith('Previous connection test failed: ')
+                  ? 'Historical evidence' : 'Reported health observation'}
+              </p>
+              <p className="mt-1 text-[12px] text-slate-700 dark:text-slate-300">{issue}</p>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -870,7 +774,7 @@ export function DestinationDetailDrawer({
 
   const issueText = rt.recentIssues.length > 0 ? rt.recentIssues[0] : null
 
-  const alertCount = rt.recentIssues.length
+  const alertCount = rt.recentIssues.filter((issue) => !issue.startsWith('Historical window: ') && !issue.startsWith('Previous connection test failed: ')).length
 
   return (
     <>
@@ -895,9 +799,10 @@ export function DestinationDetailDrawer({
                 <h2 className="text-[16px] font-bold text-slate-900 dark:text-slate-50 truncate">{row.name}</h2>
                 <HealthBadge health={rt.health} />
               </div>
+              {rt.recoveryNote ? <p className="mt-1 text-[11px] text-slate-700 dark:text-slate-200">{rt.recoveryNote}</p> : null}
               <p className="mt-0.5 text-[11px] text-slate-500 dark:text-gdc-muted">{buildTargetSummary(row)}</p>
               {issueText && (
-                <p className="mt-0.5 text-[11px] text-amber-400">{issueText}</p>
+                <p className="mt-0.5 text-[11px] text-amber-800 dark:text-amber-300">{issueText}</p>
               )}
             </div>
             <button
@@ -912,18 +817,18 @@ export function DestinationDetailDrawer({
 
           {/* Info pills */}
           <div className="mt-2 flex flex-wrap gap-1.5">
-            <span className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-0.5 text-[10px] text-slate-400 dark:text-gdc-muted">
+            <span className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-0.5 text-[10px] text-slate-600 dark:text-gdc-muted">
               {typeLabel(row.destination_type)}
             </span>
             {capacityPct != null && (
-              <span className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-0.5 text-[10px] text-slate-400 dark:text-gdc-muted">
+              <span className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-0.5 text-[10px] text-slate-600 dark:text-gdc-muted">
                 Capacity {capacityPct}%
               </span>
             )}
-            <span className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-0.5 text-[10px] text-slate-400 dark:text-gdc-muted">
+            <span className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-0.5 text-[10px] text-slate-600 dark:text-gdc-muted">
               {rt.connectedStreams} stream{rt.connectedStreams !== 1 ? 's' : ''}
             </span>
-            <span className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-0.5 text-[10px] text-slate-400 dark:text-gdc-muted">
+            <span className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-0.5 text-[10px] text-slate-600 dark:text-gdc-muted">
               {row.routes?.length ?? 0} route{(row.routes?.length ?? 0) !== 1 ? 's' : ''}
             </span>
           </div>

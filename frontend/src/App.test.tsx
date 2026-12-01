@@ -984,8 +984,9 @@ describe('App shell (phase: sidebar, header, dashboard)', () => {
 
   it('shows an explicit 404 page for unknown URLs instead of redirecting to /streams', async () => {
     renderApp('/this-route-does-not-exist-xyz')
-    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Page not found' })).toBeInTheDocument()
+    const notFound = await screen.findByRole('region', { name: 'Page not found' })
+    expect(within(notFound).getByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
+    await waitFor(() => expect(document.title).toBe('Page not found · DataRelay'))
     expect(screen.getByRole('link', { name: 'Go to Streams' })).toHaveAttribute('href', '/streams')
     // Must not silently Navigate to the streams console route.
     expect(screen.queryByTestId('streams-console')).not.toBeInTheDocument()

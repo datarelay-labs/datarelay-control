@@ -131,6 +131,18 @@ describe('Logs Explorer receiving an actual Data Flows numeric-ID drilldown', ()
     expect(await screen.findByText('Actual Route 42 failed delivery')).toBeInTheDocument()
   })
 
+  it('retains a missing route ID and makes widening an explicit operator choice', async () => {
+    const user = userEvent.setup()
+    const { fetchPage } = setup([])
+    render(<MemoryRouter initialEntries={['/logs?route_id=19&stream_id=2']}><LogsExplorerPage /></MemoryRouter>)
+    expect(await screen.findByTestId('logs-route-catalog-warning')).toHaveTextContent('Route #19 is not in the current catalog')
+    await waitFor(() => expect(screen.getByLabelText('Route')).toHaveValue('Route #19 (not in current catalog)'))
+    expect(fetchPage.mock.calls.at(-1)?.[0]).toMatchObject({ route_id: 19, stream_id: 2 })
+    await user.click(screen.getByRole('button', { name: 'Remove route filter' }))
+    await waitFor(() => expect(fetchPage.mock.calls.at(-1)?.[0]?.route_id).toBeUndefined())
+    expect(screen.queryByTestId('logs-route-catalog-warning')).not.toBeInTheDocument()
+  })
+
   it('makes duplicate Stream and Route choices independently selectable by stable numeric identity', async () => {
     const user = userEvent.setup()
     setup([

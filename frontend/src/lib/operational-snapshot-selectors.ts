@@ -24,6 +24,7 @@ export type OperationalUiHealthLabel =
   | 'Paused'
   | 'Not observed yet'
   | 'Connectivity verified · No deliveries observed'
+  | 'UDP sent · Receipt unconfirmed'
   | 'Critical'
 
 export type OperationalHealthPresentation = {

@@ -26,6 +26,7 @@ type StreamDeleteConfirmDialogProps = {
   busy: boolean
   error: string | null
   running: boolean
+  runtimeBlockReason?: string | null
   /** Omit only where held data is known to be irrelevant; the edit page always passes it. */
   impact?: StreamDeleteImpactState
   onOpenChange: (open: boolean) => void
@@ -111,6 +112,7 @@ export function StreamDeleteConfirmDialog({
   busy,
   error,
   running,
+  runtimeBlockReason,
   impact,
   onOpenChange,
   onConfirm,
@@ -131,7 +133,7 @@ export function StreamDeleteConfirmDialog({
       primaryLabel="Delete stream"
       busy={busy}
       error={error}
-      blockReason={running ? 'Stop the stream before deleting.' : impactBlockReason(impact)}
+      blockReason={runtimeBlockReason ?? (running ? 'Stop the stream before deleting.' : impactBlockReason(impact))}
       onConfirm={onConfirm}
       dataTestId="stream-delete-dialog"
     />

@@ -457,7 +457,7 @@ export function SparklineBar({
   if (values.length === 0) {
     // No data — just show current value if available
     return (
-      <span className={cn('text-[11px] tabular-nums text-slate-400', className)}>
+      <span className={cn('text-[11px] tabular-nums text-slate-600 dark:text-slate-400', className)}>
         {currentValue != null ? currentValue : '—'}
       </span>
     )
@@ -526,7 +526,7 @@ export function CapacityCell({ currentEps, capacityLimitEps, thresholds = DEFAUL
     return (
       <div className="flex flex-col items-center gap-0.5">
         <SemiGauge pct={null} size={60} strokeWidth={6} thresholds={thresholds} />
-        <span className="text-[10px] text-slate-400">No limit</span>
+        <span className="text-[10px] text-slate-600 dark:text-slate-400">No limit</span>
       </div>
     )
   }
@@ -538,7 +538,7 @@ export function CapacityCell({ currentEps, capacityLimitEps, thresholds = DEFAUL
     <div className="flex flex-col items-center gap-0.5">
       <SemiGauge pct={pct} size={60} strokeWidth={6} thresholds={thresholds} />
       {currentEps == null ? (
-        <span className="text-[10px] text-slate-400">Current EPS unavailable</span>
+        <span className="text-[10px] text-slate-600 dark:text-slate-400">Current EPS unavailable</span>
       ) : null}
     </div>
   )
@@ -554,10 +554,10 @@ type QueueDepthCellProps = {
 
 export function QueueDepthCell({ depth, history, threshold = 100 }: QueueDepthCellProps) {
   const d = depth ?? 0
-  const color = queueDepthColor(d, threshold)
+  const valueClass = d === 0 ? 'text-emerald-800 dark:text-emerald-300' : d > threshold ? 'text-red-800 dark:text-red-300' : 'text-amber-800 dark:text-amber-300'
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="tabular-nums text-[12px] font-semibold" style={{ color }}>
+      <span className={cn("tabular-nums text-[12px] font-semibold", valueClass)}>
         {d.toLocaleString()}
       </span>
       {history && history.length > 0 ? (
@@ -575,16 +575,16 @@ type HealthBadgeProps = {
 }
 
 const HEALTH_BADGE: Record<string, string> = {
-  Healthy: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
-  Warning: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-  Critical: 'border-red-500/40 bg-red-500/10 text-red-300',
-  Disabled: 'border-slate-600 bg-slate-700/30 text-slate-400',
-  Idle: 'border-slate-600 bg-slate-700/30 text-slate-400',
-  Error: 'border-red-500/40 bg-red-500/10 text-red-300',
+  Healthy: 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300',
+  Warning: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300',
+  Critical: 'border-red-300 bg-red-50 text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300',
+  Disabled: 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-600 dark:bg-slate-700/30 dark:text-slate-400',
+  Idle: 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-600 dark:bg-slate-700/30 dark:text-slate-400',
+  Error: 'border-red-300 bg-red-50 text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300',
 }
 
 export function HealthBadge({ health, className }: HealthBadgeProps) {
-  const cls = HEALTH_BADGE[health] ?? 'border-slate-600 bg-slate-700/30 text-slate-400'
+  const cls = HEALTH_BADGE[health] ?? 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-600 dark:bg-slate-700/30 dark:text-slate-400'
   const dot: Record<string, string> = {
     Healthy: 'bg-emerald-400',
     Warning: 'bg-amber-400',

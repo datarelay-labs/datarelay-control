@@ -9,7 +9,7 @@ import { Sidebar } from './sidebar'
 
 vi.mock('../../api/gdcAdmin', () => ({
   postAuthLogout: vi.fn(() => Promise.resolve(undefined)),
-  getAdminSystemInfo: vi.fn(async () => ({ app_env: 'development' })),
+  getAdminSystemInfo: vi.fn(async () => ({ app_env: 'development', app_version: '0.1.0' })),
 }))
 
 function renderSidebar(opts?: { pathname?: string; mobileOpen?: boolean; collapsed?: boolean }) {
@@ -269,6 +269,8 @@ describe('Sidebar SaaS shell', () => {
     expect(screen.queryByRole('button', { name: /Environment/i })).not.toBeInTheDocument()
     await waitFor(() => expect(status).toHaveAttribute('aria-label', 'Environment: Development'))
     expect(within(status).getByText('Development')).toBeInTheDocument()
+    expect(screen.getByText('API version 0.1.0')).toBeInTheDocument()
+    expect(screen.queryByText('v1.0.0-rc')).not.toBeInTheDocument()
     expect(within(status).queryByText('Production')).not.toBeInTheDocument()
   })
 

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { fetchStreamWebhookIngestObservability, type MetricsWindow } from '../../api/gdcRuntime'
 import type { WebhookIngestObservabilityResponse } from '../../api/types/gdcApi'
 import { logsExplorerPath } from '../../config/nav-paths'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { cn } from '../../lib/utils'
 
 function formatAuthMode(mode: string): string {
@@ -23,7 +24,7 @@ function formatIngestOutcome(outcome: string): string {
 
 function formatTs(iso: string | null | undefined): string {
   if (!iso) return '—'
-  return iso.slice(0, 19).replace('T', ' ')
+  return formatTimestampWithResolvedTimezone(iso)
 }
 
 type WebhookReceiverRuntimePanelProps = {
@@ -39,6 +40,7 @@ export function WebhookReceiverRuntimePanel({ streamId, window = '1h' }: Webhook
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    setData(null)
     setError(null)
     void fetchStreamWebhookIngestObservability(streamId, window)
       .then((res) => {
@@ -73,7 +75,7 @@ export function WebhookReceiverRuntimePanel({ streamId, window = '1h' }: Webhook
             Webhook ingest health
           </h3>
           <p className="mt-0.5 text-[11px] text-slate-600 dark:text-gdc-muted">
-            Push ingest — metrics from committed delivery logs ({window} window). Pre-auth rejections appear only when logged to delivery logs.
+            Push ingest — committed pipeline and rejection logs ({window} window). Rejected requests do not enter the delivery pipeline.
           </p>
         </div>
         <Link
@@ -116,7 +118,7 @@ export function WebhookReceiverRuntimePanel({ streamId, window = '1h' }: Webhook
                 <Shield className="h-3 w-3" aria-hidden />
                 Auth mode
               </dt>
-              <dd>{loading ? '…' : formatAuthMode(data?.webhook_auth_mode ?? 'no_auth')}</dd>
+              <dd>{loading ? '…' : data ? formatAuthMode(data.webhook_auth_mode) : 'Unavailable'}</dd>
             </div>
             <div className="flex flex-wrap gap-x-2">
               <dt className="font-medium text-slate-600 dark:text-gdc-muted">Recent ingest</dt>
@@ -126,7 +128,7 @@ export function WebhookReceiverRuntimePanel({ streamId, window = '1h' }: Webhook
                 ) : (
                   <>
                     <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      {formatIngestOutcome(data?.recent_ingest?.outcome ?? 'none')}
+                      {data ? (data.recent_ingest?.stage?.startsWith('webhook_') ? 'Rejected before delivery' : formatIngestOutcome(data.recent_ingest?.outcome ?? 'none')) : 'Unavailable'}
                     </span>
                     {data?.recent_ingest?.at ? (
                       <span className="text-slate-500 dark:text-gdc-muted"> · {formatTs(data.recent_ingest.at)}</span>
@@ -144,7 +146,7 @@ export function WebhookReceiverRuntimePanel({ streamId, window = '1h' }: Webhook
           aria-busy={loading}
         >
           {[
-            { label: 'Ingest attempts', value: data?.ingest_attempts, testId: 'webhook-metric-ingest-attempts' },
+            { label: 'Pipeline entries', value: data?.ingest_attempts, testId: 'webhook-metric-ingest-attempts' },
             { label: 'Deliveries OK', value: data?.successful_deliveries, testId: 'webhook-metric-deliveries-ok' },
             { label: 'Deliveries failed', value: data?.failed_deliveries, testId: 'webhook-metric-deliveries-failed' },
             { label: 'Auth failures', value: data?.auth_failures, testId: 'webhook-metric-auth-failures' },
@@ -157,7 +159,7 @@ export function WebhookReceiverRuntimePanel({ streamId, window = '1h' }: Webhook
             >
               <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{m.label}</p>
               <p className="mt-0.5 text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-50">
-                {loading ? '—' : (m.value ?? 0).toLocaleString()}
+                {loading || m.value == null ? '—' : m.value.toLocaleString()}
               </p>
             </div>
           ))}
@@ -194,7 +196,7 @@ export function WebhookReceiverRuntimePanel({ streamId, window = '1h' }: Webhook
           </ul>
         ) : (
           <p className="mt-1 text-[11px] text-slate-600 dark:text-gdc-muted" data-testid="webhook-recent-logs-empty">
-            No delivery log rows in this window yet.
+            {data ? 'No delivery log rows in this window yet.' : 'Webhook logs unavailable.'}
           </p>
         )}
         <p className="mt-2 inline-flex items-center gap-1 text-[10px] text-slate-500 dark:text-gdc-muted">

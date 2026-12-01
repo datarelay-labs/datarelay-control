@@ -415,6 +415,10 @@ def parse_incremental_fetch_config(stream_config: dict[str, Any] | None) -> Incr
     if strategy in ("timestamp_watermark", "closed_window_watermark") and not watermark_field and cursor_field:
         watermark_field = cursor_field
 
+    primary_order_field = cursor_field if strategy == "cursor" else watermark_field
+    if tie_breaker_field and tie_breaker_field == primary_order_field:
+        tie_breaker_field = None
+
     stability = blob.get("stability_lag_seconds", blob.get("stability_lag"))
     if stability is None:
         connector_inc = cfg.get("connector_incremental")

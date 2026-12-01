@@ -205,16 +205,23 @@ export function Sidebar({
   offCanvas = false,
 }: SidebarProps) {
   const [environment, setEnvironment] = useState('Unknown')
+  const [apiVersion, setApiVersion] = useState<string | null>(null)
   const canCreateStream = useSyncExternalStore(onSessionChange, canCreateStreamForCurrentSession, () => false)
 
   useEffect(() => {
     let active = true
     getAdminSystemInfo()
       .then((info) => {
-        if (active) setEnvironment(environmentLabel(info.app_env))
+        if (active) {
+          setEnvironment(environmentLabel(info.app_env))
+          setApiVersion(info.app_version?.trim() || null)
+        }
       })
       .catch(() => {
-        if (active) setEnvironment('Unknown')
+        if (active) {
+          setEnvironment('Unknown')
+          setApiVersion(null)
+        }
       })
     return () => {
       active = false
@@ -338,8 +345,8 @@ export function Sidebar({
           <PersonaSwitcher persona={persona} collapsed={collapsed} onPersonaChange={onPersonaChange} />
         ) : null}
         {!collapsed ? (
-          <p className="px-2 text-[11px] text-slate-400 dark:text-gdc-muted">
-            {isInternalOperatorUiEnabled() ? 'v0.0.0' : 'v1.0.0-rc'}
+          <p className="px-2 text-[11px] text-slate-600 dark:text-gdc-muted">
+            {apiVersion ? `API version ${apiVersion}` : 'API version unavailable'}
           </p>
         ) : null}
 

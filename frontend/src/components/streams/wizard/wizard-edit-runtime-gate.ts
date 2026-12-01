@@ -38,6 +38,7 @@ const PERSISTED_STREAM_FIELDS = [
   'sqlQuery',
   'dbQueryParams',
   'dbCheckpointColumn',
+  'dbCheckpointOrderColumn',
   'dbCheckpointMode',
   'incrementalRequestPattern',
   'incrementalRequestDraft',

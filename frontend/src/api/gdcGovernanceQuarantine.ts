@@ -21,6 +21,8 @@ export type GovernanceQuarantineEntry = {
   status: QuarantineDisplayStatus
   quarantined_at: string
   violation_id: string | null
+  event_count?: number | null
+  poll_occurrences?: number | null
 }
 
 export type GovernanceQuarantineListResponse = {

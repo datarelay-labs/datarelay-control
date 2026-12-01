@@ -17,6 +17,7 @@ import { humanizeQuarantineReason } from '../../lib/humanize-quarantine-reason'
 import { isOssReleaseMode } from '../../lib/feature-flags'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
 
@@ -25,11 +26,7 @@ const STATUSES: readonly ViolationStatus[] = ['OPEN', 'QUARANTINED', 'RELEASED',
 const SEVERITIES: readonly ViolationSeverity[] = ['HIGH', 'MEDIUM', 'LOW'] as const
 
 function formatTime(iso: string) {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatTimestampWithResolvedTimezone(iso, { withTimezoneLabel: true })
 }
 
 function formatCount(value: number): string {

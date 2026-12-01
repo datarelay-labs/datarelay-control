@@ -9,6 +9,7 @@ from psycopg2.extras import RealDictCursor
 
 from app.runtime.errors import SourceFetchError
 from app.sources.database_query.execute import _ssl_mode_pg
+from app.sources.database_query.tls import connect_postgres, safe_connection_error
 
 MAX_DISCOVERY_SCHEMAS = 50
 MAX_DISCOVERY_TABLES = 100
@@ -44,7 +45,7 @@ def discover_postgres_catalog(source_config: dict[str, Any]) -> dict[str, Any]:
     )
     conn = None
     try:
-        conn = psycopg2.connect(
+        conn = connect_postgres(
             host=host,
             port=port,
             dbname=database,
@@ -52,6 +53,7 @@ def discover_postgres_catalog(source_config: dict[str, Any]) -> dict[str, Any]:
             password=password,
             connect_timeout=connect_timeout,
             sslmode=_ssl_mode_pg(ssl_mode),
+            ssl_ca_pem=source_config.get("ssl_ca_pem"),
             options="-c statement_timeout=5000 -c default_transaction_read_only=on",
         )
         conn.set_session(readonly=True, autocommit=True)
@@ -126,7 +128,7 @@ def discover_postgres_catalog(source_config: dict[str, Any]) -> dict[str, Any]:
         raise
     except Exception as exc:
         if conn is None:
-            raise SourceFetchError(f"PostgreSQL discovery connection failed: {exc}") from exc
+            raise SourceFetchError(f"PostgreSQL discovery connection failed: {safe_connection_error(exc)}") from exc
         raise SourceFetchError(f"PostgreSQL metadata discovery failed: {exc}") from exc
     finally:
         if conn is not None:

@@ -68,6 +68,10 @@ export function WebhookReceiverFields({
             <option value="bearer_token">Bearer token</option>
           </select>
         </label>
+        <p className={cn('text-xs md:col-span-2', gdcUi.textMuted)}>
+          Saving a different authentication mode replaces the previous mode and its stored credential.
+          If you switch back after saving, enter that mode’s credential again.
+        </p>
         {authMode === 'shared_secret_header' ? (
           <>
             <label className="space-y-1">
@@ -86,7 +90,7 @@ export function WebhookReceiverFields({
                 aria-label="Shared secret"
                 placeholder={sharedSecretConfigured ? 'Shared secret configured' : 'Shared secret *'}
                 type="password"
-                value={form.webhook_shared_secret ?? ''}
+                value={form.webhook_shared_secret === '********' ? '' : form.webhook_shared_secret ?? ''}
                 onChange={(e) => set('webhook_shared_secret', e.target.value)}
                 className={cn(gdcUi.input, 'h-9 w-full text-sm')}
               />
@@ -100,7 +104,7 @@ export function WebhookReceiverFields({
               aria-label="Bearer token"
               placeholder={bearerTokenConfigured ? 'Bearer token configured' : 'Bearer token *'}
               type="password"
-              value={form.webhook_bearer_token ?? ''}
+              value={form.webhook_bearer_token === '********' ? '' : form.webhook_bearer_token ?? ''}
               onChange={(e) => set('webhook_bearer_token', e.target.value)}
               className={cn(gdcUi.input, 'h-9 w-full text-sm')}
             />

@@ -48,7 +48,7 @@ export function StreamsOperationsToolbar({
         />
       </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick filters" data-testid="streams-quick-filters">
           {QUICK_FILTERS.map((f) => (
             <button
@@ -74,7 +74,7 @@ export function StreamsOperationsToolbar({
           <select
             value={groupFilter}
             onChange={(e) => onGroupFilterChange(e.target.value)}
-            className="min-w-[10rem] rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-800 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-100"
+            className="min-w-0 max-w-full flex-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-800 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-100"
             aria-label="Filter by source product group"
             data-testid="streams-group-filter"
           >

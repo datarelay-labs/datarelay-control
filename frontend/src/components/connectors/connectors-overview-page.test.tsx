@@ -587,6 +587,55 @@ describe('ConnectorsOverviewPage — server-effective action capabilities', () =
     expect(screen.queryByRole('menuitem', { name: 'Delete' })).not.toBeInTheDocument()
   })
 
+  it('blocks a dependent connector delete and links to the exact connector streams', async () => {
+    persistTestSession('OPERATOR')
+    const user = userEvent.setup()
+    render(<MemoryRouter><ConnectorsOverviewPage /></MemoryRouter>)
+    await screen.findByText('Production Okta')
+    await user.click(screen.getByLabelText(/^Actions for connector /))
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete connector permanently?' })
+    expect(dialog).toHaveTextContent('Connector #12')
+    expect(dialog).toHaveTextContent('Connected streams: 1')
+    expect(screen.getByTestId('connector-delete-dialog-block')).toHaveTextContent(/delete the dependent streams/i)
+    expect(screen.getByRole('link', { name: 'View connected streams' })).toHaveAttribute('href', '/streams?connector=12')
+    expect(screen.getByTestId('connector-delete-dialog-confirm')).toBeDisabled()
+    expect(deleteConnectorMock).not.toHaveBeenCalled()
+  })
+
+  it('requires the persisted connector name and resets confirmation on cancel', async () => {
+    persistTestSession('OPERATOR')
+    fetchConnectorsListResultMock.mockResolvedValue({
+      ok: true, status: 200, data: [fakeConnector(12, 'Production Okta', { stream_count: 0 })],
+    })
+    deleteConnectorMock.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    render(<MemoryRouter><ConnectorsOverviewPage /></MemoryRouter>)
+    await screen.findByText('Production Okta')
+    const open = async () => {
+      await user.click(screen.getByLabelText(/^Actions for connector /))
+      await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    }
+    await open()
+    const input = screen.getByTestId('connector-delete-dialog-type-name')
+    const confirm = screen.getByTestId('connector-delete-dialog-confirm')
+    expect(confirm).toBeDisabled()
+    await user.type(input, 'production okta')
+    expect(confirm).toBeDisabled()
+    await user.clear(input)
+    await user.type(input, 'Production Okta')
+    expect(confirm).toBeEnabled()
+    await user.click(screen.getByTestId('connector-delete-dialog-cancel'))
+    expect(deleteConnectorMock).not.toHaveBeenCalled()
+    await open()
+    expect(screen.getByTestId('connector-delete-dialog-type-name')).toHaveValue('')
+    expect(screen.getByTestId('connector-delete-dialog-confirm')).toBeDisabled()
+    await user.type(screen.getByTestId('connector-delete-dialog-type-name'), 'Production Okta')
+    await user.click(screen.getByTestId('connector-delete-dialog-confirm'))
+    await waitFor(() => expect(deleteConnectorMock).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('Connector deleted.')).toHaveAttribute('role', 'status')
+  })
+
   it('reacts to server capability downgrade while keeping read-only data available', async () => {
     persistTestSession('OPERATOR')
     const user = userEvent.setup()

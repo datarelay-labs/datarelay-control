@@ -1,4 +1,5 @@
 import { useId, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { cn } from '../../lib/utils'
 import { useModalA11y } from './use-modal-a11y'
 
@@ -26,6 +27,7 @@ export type DangerousActionDialogProps = {
   targetName?: string
   impactBullets?: string[]
   dependencies?: DangerousActionDependency[]
+  recoveryLinks?: { label: string; to: string }[]
   reversibility?: string
   risk?: DangerousActionRisk
   confirmMode?: DangerousActionConfirmMode
@@ -57,6 +59,7 @@ export function DangerousActionDialog({
   targetName,
   impactBullets = [],
   dependencies = [],
+  recoveryLinks = [],
   reversibility,
   risk = 'high',
   confirmMode = 'click',
@@ -100,7 +103,7 @@ export function DangerousActionDialog({
       aria-labelledby={titleId}
       data-testid={dataTestId}
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-gdc-border dark:bg-gdc-card">
+      <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-gdc-border dark:bg-gdc-card">
         <h3 id={titleId} className="text-sm font-semibold text-slate-900 dark:text-slate-50">
           {title}
         </h3>
@@ -136,6 +139,18 @@ export function DangerousActionDialog({
           </div>
         ) : null}
 
+        {recoveryLinks.length > 0 ? (
+          <ul aria-label="Dependency recovery links" className="mt-2 space-y-1 text-xs">
+            {recoveryLinks.map((link) => (
+              <li key={link.to + link.label}>
+                {busy ? <span>{link.label}</span> : (
+                  <Link to={link.to} onClick={() => onOpenChange(false)} className="inline-flex min-h-6 items-center font-semibold text-violet-700 underline dark:text-violet-300">{link.label}</Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
         {reversibility ? (
           <p className="mt-3 text-[11px] text-slate-500 dark:text-gdc-muted" data-testid={`${dataTestId}-reversibility`}>
             {reversibility}
@@ -149,6 +164,7 @@ export function DangerousActionDialog({
               <span className="font-semibold text-slate-800 dark:text-slate-200">{expectedTypeName}</span> to confirm.
             </p>
             <input
+              aria-label="Confirmation name"
               value={typeNameValue}
               onChange={(event) => onTypeNameChange?.(event.target.value)}
               placeholder={expectedTypeName}

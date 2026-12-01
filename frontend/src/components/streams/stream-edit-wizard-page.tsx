@@ -176,7 +176,8 @@ export function StreamEditWizardPage({
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
   const [localDraftStatus, setLocalDraftStatus] = useState<'clean' | 'saving' | 'saved' | 'restored' | 'stale' | 'failed'>('clean')
   const [exitNavigationBlocked, setExitNavigationBlocked] = useState(false)
-  const [runtimeStatus, setRuntimeStatus] = useState<StreamRuntimeStatus>('UNKNOWN')
+  const [runtimeStatusRaw, setRuntimeStatusRaw] = useState<string>('UNKNOWN')
+  const runtimeStatus: StreamRuntimeStatus = mapBackendStreamStatus(runtimeStatusRaw)
   const [controlBusy, setControlBusy] = useState(false)
   const [runOnceBusy, setRunOnceBusy] = useState(false)
   const [controlMessage, setControlMessage] = useState<string | null>(null)
@@ -254,7 +255,7 @@ export function StreamEditWizardPage({
       setLoading(false)
       const found = await fetchStreamById(backendStreamId)
       if (!cancelled && found?.status) {
-        setRuntimeStatus(mapBackendStreamStatus(found.status))
+        setRuntimeStatusRaw(found.status)
       }
     })()
     return () => {
@@ -295,7 +296,7 @@ export function StreamEditWizardPage({
     if (backendStreamId == null) return
     const bundle = await fetchStreamRuntimeStatsHealth(backendStreamId, 80, '1h')
     const status = bundle?.stats?.stream_status ?? bundle?.health?.stream_status
-    if (status) setRuntimeStatus(mapBackendStreamStatus(status))
+    if (status) setRuntimeStatusRaw(status)
   }, [backendStreamId])
 
   useEffect(() => {
@@ -946,7 +947,7 @@ export function StreamEditWizardPage({
           setControlMessage(res.message)
           await refreshRuntimeSnapshot()
           const found = await fetchStreamById(backendStreamId)
-          if (found?.status) setRuntimeStatus(mapBackendStreamStatus(found.status))
+          if (found?.status) setRuntimeStatusRaw(found.status)
           adoptServerStreamRevision(found?.updated_at)
         } else {
           setControlMessage('Runtime API unavailable · control action not applied.')
@@ -1000,13 +1001,18 @@ export function StreamEditWizardPage({
   }, [backendStreamId, canRuntimeControl, controlBusy, isStarting, refreshRuntimeSnapshot, runOnceBusy, runtimeVerificationBlockedNow])
 
   const handleStart = useCallback(async () => {
-    if (!canRuntimeControl || backendStreamId == null || isStarting || runOnceBusy || runtimeVerificationBlockedNow()) return
+    if (!canRuntimeControl || backendStreamId == null || isStarting || controlBusy || runOnceBusy || isStreamSchedulerActive(runtimeStatus) || runtimeVerificationBlockedNow()) return
     setIsStarting(true)
     setControlMessage(null)
     try {
       const result = await startRuntimeStream(backendStreamId)
       setControlMessage(result?.message ?? 'Runtime start result could not be verified.')
       await refreshRuntimeSnapshot()
+      if (result) {
+        const found = await fetchStreamById(backendStreamId)
+        if (found?.status) setRuntimeStatusRaw(found.status)
+        adoptServerStreamRevision(found?.updated_at)
+      }
     } catch (error) {
       setControlMessage(
         `Runtime start failed · ${error instanceof Error ? error.message : String(error)}`,
@@ -1014,7 +1020,7 @@ export function StreamEditWizardPage({
     } finally {
       setIsStarting(false)
     }
-  }, [backendStreamId, canRuntimeControl, isStarting, refreshRuntimeSnapshot, runOnceBusy, runtimeVerificationBlockedNow])
+  }, [adoptServerStreamRevision, backendStreamId, canRuntimeControl, controlBusy, isStarting, refreshRuntimeSnapshot, runOnceBusy, runtimeStatus, runtimeVerificationBlockedNow])
 
   const handleApplyAndStart = useCallback(async () => {
     if (
@@ -1050,7 +1056,7 @@ export function StreamEditWizardPage({
       )
       await refreshRuntimeSnapshot()
       const found = await fetchStreamById(backendStreamId)
-      if (found?.status) setRuntimeStatus(mapBackendStreamStatus(found.status))
+      if (found?.status) setRuntimeStatusRaw(found.status)
     } finally {
       setIsStarting(false)
     }
@@ -1073,6 +1079,14 @@ export function StreamEditWizardPage({
     void fetchStreamDeleteImpact(backendStreamId)
       .then((impact) => {
         if (cancelled) return
+        if (impact.stream_id !== backendStreamId || [
+          impact.quarantined_events, impact.pending_replay_jobs,
+          impact.resolved_quarantine_events, impact.completed_replay_jobs,
+          impact.backfill_jobs, impact.protection_rules, impact.routes, impact.delivery_logs,
+        ].some((count) => !Number.isInteger(count) || count < 0)) {
+          setStreamDeleteImpact({ status: 'error', message: 'Delete impact does not match the selected stream or is incomplete.' })
+          return
+        }
         setStreamDeleteImpact({
           status: 'ready',
           quarantinedEvents: impact.quarantined_events,
@@ -1094,10 +1108,24 @@ export function StreamEditWizardPage({
     }
   }, [backendStreamId, streamDeleteOpen])
 
+  // The display normalization maps STOPPING and STOP_FAILED to STOPPED.
+  // A destructive action must instead require a verified stopped raw state.
+  const deleteRuntimeState = runtimeStatusRaw.trim().toUpperCase()
+  const streamDeleteBlockReason =
+    controlBusy || runOnceBusy || isStarting || isSaving
+      ? 'Wait for the current operation to finish before deleting.'
+      : ['STOPPED', 'PAUSED', 'IDLE'].includes(deleteRuntimeState)
+        ? null
+        : deleteRuntimeState === 'STOPPING' || deleteRuntimeState === 'STOP_FAILED'
+          ? 'Wait until the stream has stopped and runtime ownership is released.'
+          : isStreamSchedulerActive(runtimeStatus)
+            ? 'Stop the stream before deleting.'
+            : 'Runtime state is not verified. Refresh and confirm the stream is stopped before deleting.'
+  const persistedStreamName = confirmedStateRef.current?.stream.name ?? ''
+
   const executeStreamDelete = useCallback(async () => {
-    if (!canMutateWorkspace || backendStreamId == null) return
-    const streamName = state?.stream.name ?? ''
-    if (streamDeleteConfirm.trim() !== streamName.trim()) return
+    if (!canMutateWorkspace || backendStreamId == null || streamDeleteBlockReason || streamDeleteBusy) return
+    if (!persistedStreamName.trim() || streamDeleteConfirm.trim() !== persistedStreamName.trim()) return
     if (streamDeleteImpact.status !== 'ready') return
     setStreamDeleteBusy(true)
     setStreamDeleteError(null)
@@ -1105,13 +1133,13 @@ export function StreamEditWizardPage({
       await deleteStream(backendStreamId)
       // The operator explicitly confirmed deletion; do not block its completed exit.
       allowedNextPathRef.current = NAV_PATH.streams
-      navigate(NAV_PATH.streams)
+      navigate(NAV_PATH.streams, { state: { operationNotice: 'Stream deleted.' } })
     } catch (e) {
       setStreamDeleteError(formatApiErrorMessage(e, 'Delete failed.'))
     } finally {
       setStreamDeleteBusy(false)
     }
-  }, [backendStreamId, canMutateWorkspace, navigate, state?.stream.name, streamDeleteConfirm, streamDeleteImpact.status])
+  }, [backendStreamId, canMutateWorkspace, navigate, persistedStreamName, streamDeleteBlockReason, streamDeleteBusy, streamDeleteConfirm, streamDeleteImpact.status])
 
   const headerStatus = runtimeStatus
   const headerStatusTone =
@@ -1363,22 +1391,24 @@ export function StreamEditWizardPage({
           {canMutateWorkspace && backendStreamId != null && !embedded ? (
             <button
               type="button"
-              disabled={runtimeStatus === 'RUNNING'}
+              disabled={Boolean(streamDeleteBlockReason) || !persistedStreamName.trim()}
+              aria-describedby={streamDeleteBlockReason ? 'stream-delete-runtime-hint' : undefined}
               onClick={() => {
+                setStreamDeleteImpact({ status: 'loading' })
                 setStreamDeleteOpen(true)
                 setStreamDeleteConfirm('')
                 setStreamDeleteError(null)
               }}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-300/90 bg-white px-3 text-sm font-semibold text-red-800 shadow-sm hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/40 dark:bg-gdc-section dark:text-red-200 dark:hover:bg-red-950/40"
-              title={runtimeStatus === 'RUNNING' ? 'Stop the stream before deleting' : 'Delete this stream'}
+              title={streamDeleteBlockReason ?? 'Delete this stream'}
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
               Delete
             </button>
           ) : null}
-          {canMutateWorkspace && backendStreamId != null && !embedded && runtimeStatus === 'RUNNING' ? (
-            <span className="text-xs text-slate-500 dark:text-gdc-muted" data-testid="stream-delete-running-hint">
-              Stop the stream to delete it.
+          {canMutateWorkspace && backendStreamId != null && !embedded && streamDeleteBlockReason ? (
+            <span id="stream-delete-runtime-hint" className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-delete-running-hint">
+              {streamDeleteBlockReason}
             </span>
           ) : null}
         </div>
@@ -1543,6 +1573,7 @@ export function StreamEditWizardPage({
             onStart={() => void handleStart()}
             onNavigateToLegacySubstep={navigateToLegacySubstep}
             runtimeVerificationBlocked={runtimeVerificationBlocked}
+            existingStreamSchedulerActive={isStreamSchedulerActive(runtimeStatus)}
             sharedRunOnce={{
               busy: runOnceBusy,
               proof: editDeliveryProof,
@@ -1639,12 +1670,13 @@ export function StreamEditWizardPage({
       </nav>
       {streamDeleteOpen && state ? (
         <StreamDeleteConfirmDialog
-          streamName={state.stream.name}
+          streamName={persistedStreamName}
           confirmValue={streamDeleteConfirm}
           onConfirmValueChange={setStreamDeleteConfirm}
           busy={streamDeleteBusy}
           error={streamDeleteError}
-          running={runtimeStatus === 'RUNNING'}
+          running={isStreamSchedulerActive(runtimeStatus)}
+          runtimeBlockReason={streamDeleteBlockReason}
           impact={streamDeleteImpact}
           onOpenChange={(open) => {
             if (!open && !streamDeleteBusy) {

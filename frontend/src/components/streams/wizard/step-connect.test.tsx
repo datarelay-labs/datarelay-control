@@ -179,6 +179,8 @@ describe('StepConnect UX simplification', () => {
       )
     })
     expect(screen.getByText('Receiver URL')).toBeInTheDocument()
+    expect(screen.getByText('Inbound authentication')).toBeInTheDocument()
+    expect(screen.getByText('Shared secret header')).toBeInTheDocument()
     expect(screen.getByTestId('wizard-saved-connector-endpoint')).not.toHaveTextContent('—')
   })
 

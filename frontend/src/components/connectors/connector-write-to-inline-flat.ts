@@ -28,6 +28,7 @@ export function connectorWritePayloadToInlineFlatSource(form: ConnectorWritePayl
       username: String(form.db_username ?? '').trim(),
       password: String(form.db_password ?? ''),
       ssl_mode: String(form.ssl_mode ?? 'PREFER').trim().toUpperCase(),
+      ssl_ca_pem: String(form.ssl_ca_pem ?? ''),
       connection_timeout_seconds:
         typeof form.connection_timeout_seconds === 'number' ? form.connection_timeout_seconds : 15,
       auth_type: 'no_auth',

@@ -156,15 +156,16 @@ function SelectField({
 }
 
 function safePositiveId(raw: string | null): number | null {
-  if (raw == null || raw.trim() === '') return null
+  if (raw == null || !/^[1-9]\d*$/.test(raw)) return null
   const value = Number(raw)
   return Number.isSafeInteger(value) && value > 0 ? value : null
 }
 
 export function RoutesOverviewPage() {
   const canCreateRoute = useSessionCapabilities().workspace_mutations === true
-  const [searchParams] = useSearchParams()
-  const initialStreamId = safePositiveId(searchParams.get('stream_id'))
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawStreamId = searchParams.get('stream_id')
+  const initialStreamId = safePositiveId(rawStreamId)
   const initialRouteId = safePositiveId(searchParams.get('route_id'))
   const [refreshTick, setRefreshTick] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -176,6 +177,19 @@ export function RoutesOverviewPage() {
   const [operationalSnapshot, setOperationalSnapshot] = useState<StabilizedOperationalSnapshot | null>(null)
   const [search, setSearch] = useState('')
   const [streamFilter, setStreamFilter] = useState(initialStreamId == null ? '__all__' : String(initialStreamId))
+  useEffect(() => {
+    setStreamFilter(initialStreamId == null ? '__all__' : String(initialStreamId))
+  }, [initialStreamId])
+  const invalidStreamQuery = rawStreamId !== null && initialStreamId === null
+  const missingStreamFilter = streamFilter !== '__all__' && !loading && operationalSnapshot !== null &&
+    !operationalSnapshot.streams.some((stream) => String(stream.stream_id) === streamFilter)
+  const clearStreamFilter = () => {
+    setStreamFilter('__all__')
+    const next = new URLSearchParams(searchParams)
+    next.delete('stream_id')
+    next.delete('route_id')
+    setSearchParams(next, { replace: true })
+  }
   const [destinationFilter, setDestinationFilter] = useState('__all__')
   const [statusFilter, setStatusFilter] = useState('__all__')
   const [policyFilter, setPolicyFilter] = useState('__all__')
@@ -543,7 +557,17 @@ export function RoutesOverviewPage() {
         </button>
       </div>
 
-      <RoutesArchitectureWorkspace
+      {(invalidStreamQuery || missingStreamFilter) && (
+        <div role="status" aria-label="Invalid stream filter" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+          <p>{invalidStreamQuery
+            ? 'Invalid Stream ID ignored. Use positive whole-number IDs.'
+            : `Stream #${streamFilter} is not present in the loaded runtime snapshot.`}</p>
+          <button type="button" className="mt-2 font-semibold underline" onClick={clearStreamFilter}>
+            Show all streams
+          </button>
+        </div>
+      )}
+      {!missingStreamFilter && <RoutesArchitectureWorkspace
         snapshot={operationalSnapshot}
         consoleRows={consoleRows}
         loading={loading}
@@ -555,7 +579,7 @@ export function RoutesOverviewPage() {
           clearOperationalSnapshotCache()
           setRefreshTick((x) => x + 1)
         }}
-      />
+      />}
 
       <section aria-label="Route KPI summary" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6 xl:gap-3">
         {evidenceState !== 'current' ? (

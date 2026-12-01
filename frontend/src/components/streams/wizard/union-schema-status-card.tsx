@@ -22,10 +22,10 @@ function pendingMessage(state: Pick<WizardState, 'stream' | 'apiTest'>): string 
   const recordReady = wizardRecordPathConfirmed(state)
   const eventRootReady = wizardEventRootConfirmed(state)
   if (!recordReady && !eventRootReady) {
-    return 'Union Schema not generated yet. Select Record Path and Event Root.'
+    return 'Union Schema not generated yet. Select Record Path; use the entire record or choose an Event Root.'
   }
   if (!recordReady) return 'Union Schema not generated yet. Select Record Path.'
-  if (!eventRootReady) return 'Union Schema not generated yet. Select Event Root.'
+  if (!eventRootReady) return 'Union Schema not generated yet. Confirm the entire record or choose an Event Root.'
   return 'Generating Union Schema…'
 }
 

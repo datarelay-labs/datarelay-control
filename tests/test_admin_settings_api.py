@@ -256,6 +256,10 @@ def test_system_info(client: TestClient, db_session: Session) -> None:
     body = r.json()
     assert body["database_reachable"] is True
     assert "python_version" in body
+    from app.config import API_IMPLEMENTATION_VERSION, settings
+    assert body["app_name"] == settings.APP_NAME == app.title
+    assert body["app_version"] == API_IMPLEMENTATION_VERSION == app.version
+    assert body["timezone"]
 
 
 def test_https_config_row_exists_after_schema_reset(db_session: Session) -> None:

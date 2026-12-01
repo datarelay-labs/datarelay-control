@@ -90,11 +90,7 @@ def resolve_route_policy_config(
         route_id=route_id,
         governance_rules=governance_rules,
     )
-    drift_review, drift_quarantine = derive_drift_gates(
-        schema_drift_policy_result,
-        route_id=route_id,
-        route_overrides=route_overrides,
-    )
+    drift_review, drift_quarantine = derive_drift_gates(schema_drift_policy_result)
 
     return RoutePolicyConfig(
         rules=tuple(persisted),

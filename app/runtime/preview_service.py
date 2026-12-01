@@ -30,7 +30,7 @@ from app.formatters.message_prefix import (
     resolve_message_prefix_template,
 )
 from app.formatters.syslog_formatter import format_syslog
-from app.pollers.http_query_params import httpx_body_kwargs
+from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
 from app.enrichers.rule_executor import execute_enrichment, execute_enrichment_trace
 from app.enrichers.rule_validation import validate_enrichment_json
 from app.mappers.full_event_mapping import (
@@ -1054,7 +1054,7 @@ def _vendor_jwt_connector_auth_test(
                 token_method_u,
                 resolved_token_url,
                 headers=tok_headers,
-                params=tok_query if tok_query else None,
+                params=merge_url_query_params(resolved_token_url, tok_query),
                 follow_redirects=False,
                 **body_kw,
             )
@@ -1163,7 +1163,7 @@ def _vendor_jwt_connector_auth_test(
                     method_u,
                     target_url,
                     headers=final_headers,
-                    params=final_params if final_params else None,
+                    params=merge_url_query_params(target_url, final_params),
                     follow_redirects=False,
                     **resource_json_kw(method_u, json_body, final_headers),
                 )
@@ -1336,6 +1336,7 @@ def _run_connector_auth_test(
             "username": str(source_config.get("username") or "").strip(),
             "password": str(source_config.get("password") or ""),
             "ssl_mode": str(source_config.get("ssl_mode") or "PREFER").strip().upper(),
+            "ssl_ca_pem": source_config.get("ssl_ca_pem"),
             "connection_timeout_seconds": int(source_config.get("connection_timeout_seconds") or 15),
         }
         probe = probe_database_connection(flat)
@@ -1466,7 +1467,7 @@ def _run_connector_auth_test(
                         method,
                         target_url,
                         headers=hdrs,
-                        params=query_params if query_params else None,
+                        params=merge_url_query_params(target_url, query_params),
                         follow_redirects=False,
                         **httpx_body_kwargs(json_body, hdrs),
                     )
@@ -1646,7 +1647,7 @@ def _run_connector_auth_test(
                 method,
                 target_url,
                 headers=headers,
-                params=params if params else None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **httpx_body_kwargs(json_body, headers),
             )

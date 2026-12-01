@@ -8,7 +8,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import type { StreamIssueContext } from '../../lib/stream-issue-context'
 import {
   buildIssueWhyChain,
@@ -100,6 +100,7 @@ import { buildStreamDiagnosis, deriveFailingRoutes, deriveSourceObserved, isChec
 import { StreamRuntimeDiagnosisOverview } from './stream-runtime-diagnosis-overview'
 import { formatRelativeShort } from '../../lib/stream-console-metrics'
 import { StreamDetailDeliveryPanel } from './stream-detail-delivery-panel'
+import { SchemaDriftPanel } from './schema-drift-panel'
 import { StreamDetailSettingsPanel } from './stream-detail-settings-panel'
 import { StreamIssueRail } from './stream-issue-rail'
 import { StreamRunControlSwitch } from './stream-run-control-switch'
@@ -178,8 +179,28 @@ function runtimeAuthorityRevision(
 
 export function StreamRuntimeDetailPage() {
   const { streamId = '' } = useParams<{ streamId: string }>()
+  const numericId = Number(streamId)
+  if (!/^\d+$/.test(streamId) || !Number.isSafeInteger(numericId) || numericId <= 0) {
+    return (
+      <section role="alert" data-testid="stream-runtime-load-error"
+        className="rounded-xl border border-red-200/90 bg-red-50/80 px-4 py-5 dark:border-red-500/35 dark:bg-red-500/10">
+        <h2 className="text-[15px] font-semibold text-red-950 dark:text-red-100">Stream unavailable</h2>
+        <p className="mt-1 text-[13px] text-red-900 dark:text-red-200">
+          Invalid stream id. Stream IDs are positive whole numbers.
+        </p>
+        <Link to={NAV_PATH.streams} className="mt-3 inline-flex text-[12px] font-semibold text-violet-700 hover:underline dark:text-violet-300">
+          Back to Streams
+        </Link>
+      </section>
+    )
+  }
+  return <StreamRuntimeDetailContent streamId={streamId} />
+}
+
+function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
   const activeTab = useStreamDetailTab()
   const navigate = useNavigate()
+  const location = useLocation()
   const { isGovernance } = usePersonaMode()
   const data = useMemo(() => emptyStreamRuntimeDetail(streamId), [streamId])
   // Preserve path diagnosis between compact Overview and full Events, but never
@@ -270,7 +291,7 @@ export function StreamRuntimeDetailPage() {
   // pending requests settle: it can create false Route-specific diagnostics.
   // Metrics are scoped to both the Stream and the requested time range.
   // Never display a previous range's counts under newly selected controls.
-  const runtimeMetrics = runtimeMetricsStored?.data.stream.id === backendStreamId &&
+  const runtimeMetrics = runtimeMetricsStored != null && runtimeMetricsStored.data.stream.id === backendStreamId &&
     runtimeMetricsStored.window === metricsWindow ? runtimeMetricsStored.data : null
   const timelineScopeValid = timelineSourceStreamId === backendStreamId
   const timelineLoadState = timelineScopeValid ? timelineLoadStateStored : null
@@ -741,7 +762,7 @@ export function StreamRuntimeDetailPage() {
     setBackupMsg(null)
     try {
       const r = await postCloneStream(backendStreamId)
-      navigate(r.redirect_path)
+      navigate(r.redirect_path, { state: { operationNotice: 'Stream cloned successfully. Review the copy before starting it.' } })
     } catch (e) {
       setBackupMsg(e instanceof Error ? e.message : String(e))
     } finally {
@@ -1249,6 +1270,11 @@ export function StreamRuntimeDetailPage() {
             </button>
           ) : null}
           </div>
+          {canRuntimeControl && displayStatus === 'STOPPED' && !streamStopping ? (
+            <p className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-runtime-manual-run-note">
+              Run Now executes the saved pipeline even while the scheduler is stopped. Successful delivery can advance the live checkpoint; the scheduler remains stopped.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2" aria-label="Secondary actions" data-testid="stream-runtime-secondary-actions">
           {canBackfill ? (
             <button
@@ -1335,13 +1361,16 @@ export function StreamRuntimeDetailPage() {
         </div>
       ) : null}
       {controlMessage ? <p className="text-[11px] font-medium text-slate-600 dark:text-gdc-mutedStrong">{controlMessage}</p> : null}
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
       {backupMsg ? (
         <p
           className={cn(
             'text-[11px] font-medium',
             backupMsg.startsWith('Export downloaded') ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300',
           )}
-          role={backupMsg.startsWith('Export downloaded') ? undefined : 'alert'}
+          role={backupMsg.startsWith('Export downloaded') ? 'status' : 'alert'}
         >
           {backupMsg}
         </p>
@@ -1630,6 +1659,14 @@ export function StreamRuntimeDetailPage() {
               </span>
             )}
           </div>
+          {backendStreamId != null && backendStreamId > 0 && (
+            <SchemaDriftPanel
+              key={backendStreamId}
+              streamId={backendStreamId}
+              canOperate={canRuntimeControl}
+              initialSummary={governanceSnapshot?.schemaDrift}
+            />
+          )}
           <StreamDetailDeliveryPanel
             streamId={streamId}
             canConfigure={canMutateWorkspace}
@@ -2021,7 +2058,7 @@ export function StreamRuntimeDetailPage() {
                 {bfError}
               </p>
             ) : null}
-            {bfResult?.delivery_summary_json ? (
+            {bfResult ? (
               <div
                 className="mt-3 rounded-lg border border-slate-200/80 bg-slate-50 p-3 text-[12px] dark:border-gdc-border dark:bg-gdc-section"
                 data-testid="stream-backfill-result"
@@ -2039,26 +2076,30 @@ export function StreamRuntimeDetailPage() {
                     </>
                   ) : null}
                 </p>
-                <ul className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-slate-800 dark:text-slate-100 dark:border-gdc-divider">
-                  <li className="flex justify-between gap-2">
-                    <span className="text-slate-600 dark:text-gdc-muted">Delivery outcome</span>
-                    <span className="font-mono font-semibold">{String((bfResult.delivery_summary_json as Record<string, unknown>).status ?? '—')}</span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Sent</span>
-                    <span>{String((bfResult.delivery_summary_json as Record<string, unknown>).sent ?? '—')}</span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Failed</span>
-                    <span className="text-red-700 dark:text-red-300">
-                      {String((bfResult.delivery_summary_json as Record<string, unknown>).failed ?? '—')}
-                    </span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Skipped</span>
-                    <span>{String((bfResult.delivery_summary_json as Record<string, unknown>).skipped ?? '—')}</span>
-                  </li>
-                </ul>
+                {bfResult.delivery_summary_json ? (
+                  <ul className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-slate-800 dark:text-slate-100 dark:border-gdc-divider">
+                    <li className="flex justify-between gap-2">
+                      <span className="text-slate-600 dark:text-gdc-muted">Delivery outcome</span>
+                      <span className="font-mono font-semibold">{String(bfResult.delivery_summary_json.status ?? '—')}</span>
+                    </li>
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">Sent</span>
+                      <span>{String(bfResult.delivery_summary_json.sent ?? '—')}</span>
+                    </li>
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">Failed</span>
+                      <span className="text-red-700 dark:text-red-300">
+                        {String(bfResult.delivery_summary_json.failed ?? '—')}
+                      </span>
+                    </li>
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">Skipped</span>
+                      <span>{String(bfResult.delivery_summary_json.skipped ?? '—')}</span>
+                    </li>
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-[11px] text-slate-600 dark:text-gdc-muted">Delivery summary unavailable.</p>
+                )}
                 {bfResult.error_summary ? (
                   <p className="mt-2 text-[11px] text-red-700 dark:text-red-300">Error: {bfResult.error_summary}</p>
                 ) : null}

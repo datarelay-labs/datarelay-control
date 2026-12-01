@@ -66,6 +66,8 @@ def test_stop_success(control_client: TestClient, db_session: Session) -> None:
     assert body["status"] == "STOPPED"
     assert body["action"] == "stop"
     assert body["terminal"] is True
+    assert "Previously sent requests may still arrive" in body["message"]
+    assert "locally" in body["message"]
 
     row = db_session.query(Stream).filter(Stream.id == sid).one()
     assert row.enabled is False
@@ -134,6 +136,7 @@ def test_stop_idempotent(control_client: TestClient, db_session: Session) -> Non
     r2 = control_client.post(f"/api/v1/runtime/streams/{sid}/stop")
     assert r2.status_code == 200
     assert r2.json()["status"] == "STOPPED"
+    assert "Previously sent requests may still arrive" in r2.json()["message"]
     row = db_session.query(Stream).filter(Stream.id == sid).one()
     assert row.enabled is False
     assert row.status == "STOPPED"

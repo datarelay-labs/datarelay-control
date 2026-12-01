@@ -158,6 +158,7 @@ function sourceSpecificStreamPatch(cfg: Record<string, unknown>): Partial<Wizard
     patch.dbQueryParams = { ...(cfg.query_params as Record<string, string | number | boolean | null>) }
   }
   if (typeof cfg.checkpoint_column === 'string') patch.dbCheckpointColumn = cfg.checkpoint_column
+  if (typeof cfg.checkpoint_order_column === 'string') patch.dbCheckpointOrderColumn = cfg.checkpoint_order_column
   if (typeof cfg.checkpoint_mode === 'string') patch.dbCheckpointMode = cfg.checkpoint_mode
   return patch
 }
