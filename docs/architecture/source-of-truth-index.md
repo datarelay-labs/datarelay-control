@@ -78,6 +78,7 @@ Version/header inconsistencies are documented in [`docs/source-of-truth/README.m
 | Delivery / routing contract | [`specs/004-delivery-routing/spec.md`](../../specs/004-delivery-routing/spec.md) | Implementation contract |
 | Route Processing architecture | [`specs/091-route-processing-architecture/spec.md`](../../specs/091-route-processing-architecture/spec.md) | Normative authority is only the Current contract section. Sections 1 through the appendices are historical M13.1 foundation design and non-normative, including staged implementation, future, no-op, and pre-split statements |
 | Route Processing UX | [`specs/097-route-processing-ux/spec.md`](../../specs/097-route-processing-ux/spec.md) | Current Route Processing UX contract |
+| Rust data plane | [`rust-data-plane.md`](rust-data-plane.md) | Derived explanation of the Python control plane / Rust data plane split; authority is the Master WBS C-PERF amendment (2026-11-27) |
 
 Route Processing is the only supported product runtime. An explicit `GDC_ROUTE_PROCESSING_ENABLED=false` is rejected; rollback uses a previous release image rather than a parallel in-process runtime.
 
@@ -104,6 +105,10 @@ The owner has now explicitly approved adding **all previously researched UI outc
 This bounded amendment supersedes prior Data-Flows-read-only/separate-editor-only UI restrictions, the five redundant goal cards and the old blanket NO new backend implementation restriction. Required five **logical** validation stages remain, as do Stream/Route/Destination identity/ownership, canonical processing order, RBAC, preserved URLs/data and Governance #362. Authorized contextual editing uses existing forms/APIs; bounded missing discovery/preview/revision/test-send support belongs to the same product and may be completed. No new DataFlow entity/runtime, auth relaxation, release permission or unrelated repository scope is inferred.
 
 The authoritative delivery inventory has 9 milestones, 61 leaf WBS (4 plan/57 product), 35 promise and 10 comparator crosswalk rows. #354 is still the complete product roadmap; #413 selects the current UX task under UX_EXCLUSIVE_LOCK=ACTIVE. No promised outcome is silently removed or replaced by small widgets. Prior history/source evidence remains preserved, not current instruction or broad completion. Documentary registration and source existence are not installed/browser/receiver acceptance.
+
+### Owner-directed Rust runtime data plane (#354/#466, 2026-11-27)
+
+The owner instructed that the CPU-heavy runtime data plane be migrated from Python to Rust as an actual migration rather than a conditional proof of concept or benchmark. Python remains the control plane (API, UI integration, configuration, RBAC, governance); every runtime stage that reads or rewrites event payloads runs in Rust with no dual Python/Rust path. One Stream → Many Routes → Many Destinations and Route Processing as the only runtime are unchanged. The Master WBS C-PERF entry carries a dated amendment recording this decision; it supersedes the earlier "conditional fast-anything/Rust" and "Native NOT ADOPTED, Python candidate retained" framing in the WBS and in issue text for #354/#466. Explanation: [`rust-data-plane.md`](rust-data-plane.md); build: [`native-dataplane-build.md`](../development/native-dataplane-build.md). Implementation on a branch is not merge, deployment or release approval; production deployment and release need separate owner approval.
 
 ### Owner-approved Governance navigation exception (#362, 2026-10-09)
 
