@@ -39,3 +39,12 @@ cleanly without mutating workspace configuration.
 
 All API messages, UI copy, and spec prose for shipped product remain English-only
 per constitution.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned Native MCP authorization boundary
+
+Native MCP must enforce the existing backend evaluator and capability contract for every action; tool exposure is not a grant. Protocol transport/client authentication design will be reviewed in MCP-01; no enterprise IAM/OIDC/SSO expansion or existing role change authorized by this document. Credential references only, structured audit, negative role and revocation tests. [Native MCP charter](../../docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

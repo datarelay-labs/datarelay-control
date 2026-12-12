@@ -1094,3 +1094,12 @@ Badge mapping unchanged: **Shared** / **Override** / **Mixed**.
 | Stream rules + disabled route rule rows | Mixed |
 
 Classification and Policy follow the same table with `classification_level` and `delivery_behavior` governance fields respectively.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned Native MCP interaction
+
+Authorized AI configures the same Global/Route inherited and overridden intent, effective payload preview and processing order. No new Route runtime or Stream duplication, no bypass of deploy gates. [Native MCP contract](../architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

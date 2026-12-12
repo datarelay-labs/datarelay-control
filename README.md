@@ -235,3 +235,12 @@ See [`LICENSE`](LICENSE) for the complete terms.
   <a href="docs/getting-started/GETTING-STARTED.md">Getting Started</a> ·
   <a href="docs/architecture/source-of-truth-index.md">Source of Truth</a>
 </p>
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned: AI-driven configuration via Native MCP
+
+The approved roadmap targets external AI clients configuring, validating and operating data flows through the existing Control runtime. Native MCP is not yet implemented or release-qualified. See the [Native MCP Charter](docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).
