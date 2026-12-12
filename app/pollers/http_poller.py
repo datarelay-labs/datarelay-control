@@ -12,6 +12,7 @@ from app.http.shared_request_builder import build_outbound_debug_detail, build_s
 from app.http_util.retry_after import parse_retry_after_seconds
 from app.pollers.http_query_params import httpx_body_kwargs
 from app.connectors.auth import apply_auth_to_http_request, normalize_connector_auth
+from app.runtime.dataplane import json_loads
 from app.runtime.errors import PreviewRequestError, SourceFetchError
 from app.runtime.preview_service import _target_suggests_login_redirect, perform_http_session_login
 
@@ -153,7 +154,8 @@ class HttpPoller:
                         )
 
                     try:
-                        return response.json()
+                        # ``response.json()`` semantics (``json.loads(response.content)``) in Rust.
+                        return json_loads(response.content)
                     except ValueError as exc:
                         raise SourceFetchError("HTTP response is not valid JSON") from exc
 
