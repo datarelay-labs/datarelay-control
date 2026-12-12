@@ -116,8 +116,10 @@ dependencies = [
 name = "drc-jsonata"
 version = "0.1.0"
 dependencies = [
+ "ahash",
  "drc-core",
  "drc-regex",
+ "indexmap",
  "thiserror",
 ]
 

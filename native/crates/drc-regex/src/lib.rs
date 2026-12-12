@@ -27,6 +27,9 @@ use thiserror::Error;
 /// Backtracking budget per search. Python has no limit; the data plane must not hang.
 pub const BACKTRACK_LIMIT: usize = 1_000_000;
 
+/// Byte spans of group 0 and every capture group (`None` when a group did not participate).
+pub type GroupSpans = Vec<Option<(usize, usize)>>;
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum RegexError {
     /// The pattern is not valid Python `re` syntax supported by the data plane.
@@ -130,6 +133,16 @@ impl PyRegex {
         self.groups
     }
 
+    /// Named groups with their group index (`re.Pattern.groupindex`).
+    #[must_use]
+    pub fn group_names(&self) -> Vec<(String, usize)> {
+        self.regex
+            .capture_names()
+            .enumerate()
+            .filter_map(|(i, n)| n.map(|n| (n.to_owned(), i)))
+            .collect()
+    }
+
     /// Python `pattern.search(text) is not None`.
     pub fn is_match(&self, text: &str) -> Result<bool, RegexError> {
         self.regex.is_match(text).map_err(runtime_err)
@@ -167,6 +180,25 @@ impl PyRegex {
         let anchored = Regex::new(&format!(r"\A(?:{})\z", self.regex.as_str()))
             .map_err(|e| RegexError::Invalid(e.to_string()))?;
         anchored.is_match(text).map_err(runtime_err)
+    }
+
+    /// Python `pattern.search(text, pos)`: byte spans of group 0 and every capture
+    /// group (`None` when a group did not participate) of the first match starting
+    /// at or after byte offset `pos`. Text before `pos` is still visible to
+    /// look-behind assertions and `^` does not match at `pos` unless it is a line start.
+    pub fn captures_at(&self, text: &str, pos: usize) -> Result<Option<GroupSpans>, RegexError> {
+        let Some(caps) = self
+            .regex
+            .captures_from_pos(text, pos)
+            .map_err(runtime_err)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            (0..caps.len())
+                .map(|i| caps.get(i).map(|m| (m.start(), m.end())))
+                .collect(),
+        ))
     }
 
     /// Python `pattern.findall(text)` for patterns without groups (whole matches).

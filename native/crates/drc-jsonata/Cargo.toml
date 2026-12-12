@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 drc-core.workspace = true
 drc-regex.workspace = true
+ahash.workspace = true
+indexmap.workspace = true
 thiserror.workspace = true
 
 [lints]
