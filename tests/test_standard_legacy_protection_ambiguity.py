@@ -115,9 +115,9 @@ def test_drop_helper_handles_explicit_numeric_index_and_literal_dot():
         "items": [{"a.b": "one"}, {"a.b": "two", "keep": "stay"}],
         "keep": "outer",
     }
-    assert apply_rule_to_event(
-        event, Rule("$['items'][1]['a.b']", PROTECTION_MODE_DROP_FIELD)
-    ) == (1, None)
+    rule = Rule("$['items'][1]['a.b']")
+    rule.protection_mode = PROTECTION_MODE_DROP_FIELD
+    assert apply_rule_to_event(event, rule) == (1, None)
     assert event == {
         "items": [{"a.b": "one"}, {"keep": "stay"}], "keep": "outer",
     }
@@ -127,9 +127,9 @@ def test_drop_helper_preserves_legacy_array_wildcard_behavior():
     from app.protection.engine import apply_rule_to_event
     from app.protection.models import PROTECTION_MODE_DROP_FIELD
     event = {"items": [{"token": "first"}, {"token": "second"}]}
-    assert apply_rule_to_event(
-        event, Rule("$.items[].token", PROTECTION_MODE_DROP_FIELD)
-    ) == (2, None)
+    rule = Rule("$.items[].token")
+    rule.protection_mode = PROTECTION_MODE_DROP_FIELD
+    assert apply_rule_to_event(event, rule) == (2, None)
     assert event == {"items": [{}, {}]}
 
 
