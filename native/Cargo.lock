@@ -166,6 +166,7 @@ dependencies = [
  "drc-jsonpath",
  "drc-plane",
  "drc-protect",
+ "drc-regex",
  "indexmap",
  "pyo3",
  "sha2",

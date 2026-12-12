@@ -73,6 +73,7 @@ parse_protection_path = _native.parse_protection_path
 partial_mask_value = _native.partial_mask_value
 pem_pattern_match = _native.pem_pattern_match
 protect_events = _native.protect_events
+regex_search = _native.regex_search
 resolve_message_prefix = _native.resolve_message_prefix
 rfc5424_messages = _native.rfc5424_messages
 sanitize_delivery_event = _native.sanitize_delivery_event
@@ -141,6 +142,7 @@ __all__ = [
     "partial_mask_value",
     "pem_pattern_match",
     "protect_events",
+    "regex_search",
     "resolve_message_prefix",
     "rfc5424_messages",
     "sanitize_delivery_event",
