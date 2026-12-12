@@ -176,6 +176,7 @@ name = "drc-regex"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "regex-syntax",
  "thiserror",
 ]
 

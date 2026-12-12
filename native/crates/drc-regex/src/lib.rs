@@ -16,10 +16,26 @@
 //! * Inside character classes `[`, `&&`, `--`, `~~` are literal, `\b` is backspace.
 //! * `\<` and `\>` are literal angle brackets (Rust treats them as word boundaries).
 //!
+//! Patterns that use IGNORECASE (the [`Flags::ignore_case`] flag, `(?i)` or a
+//! scoped `(?i:...)`) or the ASCII flag (`(?a)`, `(?a:...)`) go through a
+//! separate, Python-exact translator (`exact`): CPython's case-insensitive
+//! equality (simple lowercase mapping plus `re._casefix`, uppercase checks for
+//! some set ranges, `lower()`-equal back-references) differs from Unicode
+//! simple case folding, so every case-insensitive literal and set is expanded
+//! into the explicit code points CPython 3.12 accepts and `fancy_regex`'s own
+//! case-insensitive mode is not used. Patterns without either flag keep the
+//! translation below unchanged.
+//!
 //! Pathological patterns cannot hang the runtime: evaluation stops at a
 //! backtracking limit and reports [`RegexError::Limit`].
 
 #![forbid(unsafe_code)]
+
+mod exact;
+mod pycase;
+mod pycase_tables;
+
+use std::sync::Once;
 
 use fancy_regex::{Regex, RegexBuilder};
 use thiserror::Error;
@@ -92,23 +108,12 @@ impl Match {
 impl PyRegex {
     /// Compile a Python `re` pattern.
     pub fn compile(pattern: &str, flags: Flags) -> Result<Self, RegexError> {
-        let (inline, multiline) = leading_flags(pattern, flags)?;
-        let translated = translate(pattern, multiline)?;
-        let mut prefix = String::new();
-        if flags.ignore_case {
-            prefix.push_str("(?i)");
-        }
-        if flags.multiline {
-            prefix.push_str("(?m)");
-        }
-        if flags.dot_all {
-            prefix.push_str("(?s)");
-        }
-        if flags.verbose {
-            prefix.push_str("(?x)");
-        }
-        let _ = inline;
-        let full = format!("{prefix}{translated}");
+        install_backref_matcher();
+        let full = if exact::needed(pattern, flags) {
+            exact::translate(pattern, flags)?
+        } else {
+            legacy_translation(pattern, flags)?
+        };
         let regex = RegexBuilder::new(&full)
             .backtrack_limit(BACKTRACK_LIMIT)
             .build()
@@ -209,6 +214,61 @@ impl PyRegex {
         }
         Ok(out)
     }
+}
+
+/// Translation for patterns without IGNORECASE or ASCII (the original path).
+fn legacy_translation(pattern: &str, flags: Flags) -> Result<String, RegexError> {
+    let (inline, multiline) = leading_flags(pattern, flags)?;
+    let translated = translate(pattern, multiline)?;
+    let mut prefix = String::new();
+    if flags.ignore_case {
+        prefix.push_str("(?i)");
+    }
+    if flags.multiline {
+        prefix.push_str("(?m)");
+    }
+    if flags.dot_all {
+        prefix.push_str("(?s)");
+    }
+    if flags.verbose {
+        prefix.push_str("(?x)");
+    }
+    let _ = inline;
+    Ok(format!("{prefix}{translated}"))
+}
+
+/// Install CPython's `GROUPREF_UNI_IGNORE` comparison for case-insensitive
+/// back-references (`(?i:\k<n>)`, emitted only by the exact translator).
+fn install_backref_matcher() {
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        fancy_regex::set_casei_backref_matcher(python_casei_backref);
+    });
+}
+
+/// Match `reference` at `haystack[ix..]` comparing `lower()` of each character
+/// (same number of characters; byte lengths may differ). Returns the end offset.
+fn python_casei_backref(haystack: &[u8], ix: usize, reference: &[u8]) -> Option<usize> {
+    let reference = std::str::from_utf8(reference).ok()?;
+    let mut pos = ix;
+    for r in reference.chars() {
+        let len = match *haystack.get(pos)? {
+            0x00..=0x7F => 1,
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => return None,
+        };
+        let c = std::str::from_utf8(haystack.get(pos..pos + len)?)
+            .ok()?
+            .chars()
+            .next()?;
+        if pycase::lower(u32::from(c)) != pycase::lower(u32::from(r)) {
+            return None;
+        }
+        pos += len;
+    }
+    Some(pos)
 }
 
 fn runtime_err(err: fancy_regex::Error) -> RegexError {
@@ -524,5 +584,168 @@ mod tests {
         let r = PyRegex::compile(r"a|ab", Flags::default()).unwrap();
         assert!(r.is_full_match("ab").unwrap());
         assert!(!r.is_full_match("abc").unwrap());
+    }
+
+    fn ic() -> Flags {
+        Flags {
+            ignore_case: true,
+            ..Flags::default()
+        }
+    }
+
+    fn found(p: &str, t: &str, flags: Flags) -> bool {
+        PyRegex::compile(p, flags).unwrap().is_match(t).unwrap()
+    }
+
+    #[test]
+    fn ignore_case_follows_python_lower_and_casefix() {
+        // Simple lowercase mapping: KELVIN SIGN and İ lowercase to ASCII letters.
+        assert!(found("k", "\u{212A}", ic()));
+        assert!(found("\u{212A}", "K", ic()));
+        assert!(found("i", "\u{130}", ic()));
+        assert!(found("\u{130}", "I", ic()));
+        // re._casefix extra cases.
+        assert!(found("s", "\u{17F}", ic()));
+        assert!(found("\u{3C3}", "\u{3C2}", ic()));
+        assert!(found("\u{B5}", "\u{39C}", ic()));
+        assert!(found("\u{390}", "\u{1FD3}", ic()));
+        // sre's uppercase of ß is the first character of its full mapping ("S"),
+        // so ß is cased; ẞ lowercases to ß.
+        assert!(found("\u{DF}", "\u{1E9E}", ic()));
+        assert!(!found("\u{DF}", "s", ic()));
+        assert!(!found("x", "X", Flags::default()));
+    }
+
+    #[test]
+    fn ignore_case_sets_and_ranges() {
+        assert!(found("^[a-z]+$", "\u{212A}\u{17F}ABC", ic()));
+        assert!(!found("[^a-z]", "\u{212A}\u{17F}ABC", ic()));
+        assert!(found("[^a-z]", "1", ic()));
+        // RANGE_UNI_IGNORE (range beyond the BMP) also tests upper().
+        assert!(found("[\u{E0}-\u{10428}]", "\u{10400}", ic()));
+        // CPython 3.12 quirk: a non-BMP literal in a multi-item set never matches
+        // itself case-insensitively, while a single-item set does.
+        assert!(!found("[\u{10400}x]", "\u{10400}", ic()));
+        assert!(found("[\u{10400}]", "\u{10400}", ic()));
+    }
+
+    #[test]
+    fn ignore_case_backreferences_compare_lower() {
+        assert!(found(r"(.)\1", "k\u{212A}", ic()));
+        assert!(found(r"(.)\1", "\u{130}i", ic()));
+        assert!(found(r"(?P<c>.)(?P=c)", "kK", ic()));
+        // lower('ſ') == 'ſ' and lower('ς') == 'ς': back-references do not use _casefix.
+        assert!(!found(r"^(.)\1$", "s\u{17F}", ic()));
+        assert!(!found(r"^(.)\1$", "\u{3C3}\u{3C2}", ic()));
+        let r = PyRegex::compile(r"(\w+)=\1", ic()).unwrap();
+        let m = r.captures_at("x STRASSE=stra\u{17F}se", 0).unwrap();
+        assert_eq!(m, None);
+        let m = r.captures_at("x Kelvin=\u{212A}ELVIN", 0).unwrap().unwrap();
+        assert_eq!(m[0], Some((2, 17)));
+        assert_eq!(m[1], Some((2, 8)));
+    }
+
+    #[test]
+    fn scoped_and_global_inline_ignore_case() {
+        assert!(found("(?i:k)K", "\u{212A}K", Flags::default()));
+        assert!(!found("(?i:k)K", "\u{212A}k", Flags::default()));
+        assert!(!found("(?-i:k)", "K", ic()));
+        assert!(found("(?i)a(?-i:b)", "Ab", Flags::default()));
+        assert!(!found("(?i)a(?-i:b)", "AB", Flags::default()));
+        // Python 3.11+ rejects global flags that are not at the start.
+        assert!(PyRegex::compile("a(?i)b", Flags::default()).is_err());
+        assert!(PyRegex::compile("(?x) (?i) k", Flags::default()).is_ok());
+    }
+
+    #[test]
+    fn ascii_flag_is_honoured() {
+        assert!(!found("(?a)k", "\u{212A}", ic()));
+        assert!(found("(?a)k", "K", ic()));
+        assert!(!found(r"(?a)\w", "\u{E9}", Flags::default()));
+        assert!(found(r"\w", "\u{E9}", Flags::default()));
+        assert!(found(r"(?a)\bx\b", "\u{E9}x\u{E9}", Flags::default()));
+        assert!(found(r"(?a)(?u:\w)", "\u{E9}", Flags::default()));
+        assert!(PyRegex::compile("(?a)(?u)x", Flags::default()).is_err());
+        assert!(PyRegex::compile("(?-a:x)", Flags::default()).is_err());
+        // Explicitly unsupported rather than silently different.
+        assert!(PyRegex::compile(r"(?a)(.)\1", ic()).is_err());
+    }
+
+    #[test]
+    fn multiline_dotall_and_verbose_under_ignore_case() {
+        let ml = Flags {
+            multiline: true,
+            ..ic()
+        };
+        assert!(found("^k.$", "x\n\u{212A}\u{E9}\n", ml));
+        assert!(!found("^k.$", "x\n\u{212A}\u{E9}\ny", ic()));
+        let dot = Flags {
+            dot_all: true,
+            ..ic()
+        };
+        assert!(found("k.", "\u{212A}\n", dot));
+        assert!(!found("k.", "\u{212A}\n", ic()));
+        let verbose = Flags {
+            verbose: true,
+            ..ic()
+        };
+        assert!(found(r" k \  s # comment [", "K \u{17F}", verbose));
+        // Whitespace inside a set stays literal in VERBOSE mode.
+        assert!(found("[ k]", " ", verbose));
+    }
+
+    #[test]
+    fn exact_path_is_only_used_with_ignore_case_or_ascii() {
+        for p in [
+            r"abc",
+            r"(?m)^a$",
+            r"(?s)a.b",
+            r"[(?i)]",
+            r"\(?i\)",
+            r"(?P<n>x)(?P=n)",
+        ] {
+            assert!(!exact::needed(p, Flags::default()), "{p}");
+            let compiled = PyRegex::compile(p, Flags::default()).unwrap();
+            let legacy = legacy_translation(p, Flags::default()).unwrap();
+            assert_eq!(compiled.regex.as_str(), legacy, "{p}");
+        }
+        for p in [r"(?i)abc", r"(?i:a)", r"(?a)\w", r"(?ai)x", r"x(?-i:y)"] {
+            assert!(exact::needed(p, Flags::default()), "{p}");
+        }
+        assert!(exact::needed("abc", ic()));
+    }
+
+    #[test]
+    fn lookarounds_and_full_match_under_ignore_case() {
+        // Expanded sets mix UTF-8 widths (k / KELVIN SIGN) inside a look-behind.
+        assert!(found("(?<=k)x", "\u{212A}x", ic()));
+        assert!(!found("(?<!k)x", "\u{212A}x", ic()));
+        assert!(found("x(?=s)", "x\u{17F}", ic()));
+        let r = PyRegex::compile("[a-z]+|k", ic()).unwrap();
+        assert!(r.is_full_match("\u{212A}ELVIN").unwrap());
+        assert_eq!(
+            PyRegex::compile("(?i)stra(ss|\u{DF})e", Flags::default())
+                .unwrap()
+                .find_all("STRASSE stra\u{1E9E}e")
+                .unwrap(),
+            ["STRASSE", "stra\u{1E9E}e"]
+        );
+    }
+
+    #[test]
+    fn exact_path_keeps_backtracking_limit() {
+        let r = PyRegex::compile(r"^(a+)+(b)\1$", ic()).unwrap();
+        let text = format!("{}c", "A".repeat(40));
+        assert!(matches!(r.search(&text), Err(RegexError::Limit) | Ok(None)));
+    }
+
+    #[test]
+    fn exact_path_rejects_python_invalid_patterns() {
+        for p in [
+            "(a)\\2", "(a\\1)", "[b-a]", "[\\w-z]", "\\q", "a**", "*a", "^*", "\\777", "a{3,2}",
+            "(?P=x)", "(?<n>a)", "(a", "a)", "[a", "\\", "(?L)x", "(?i-i:x)",
+        ] {
+            assert!(PyRegex::compile(p, ic()).is_err(), "{p}");
+        }
     }
 }
