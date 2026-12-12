@@ -13,6 +13,7 @@ mod plane_api;
 mod protect_api;
 mod pyjson;
 mod pytext;
+mod regex_api;
 mod schema;
 
 use pyo3::prelude::*;
@@ -118,6 +119,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_function(wrap_pyfunction!(enrich_api::validate_regex, m)?)?;
+    m.add_function(wrap_pyfunction!(regex_api::regex_search, m)?)?;
     m.add_function(wrap_pyfunction!(enrich_api::validate_jsonata, m)?)?;
     m.add_function(wrap_pyfunction!(enrich_api::sanitize_delivery_event, m)?)?;
     m.add_function(wrap_pyfunction!(enrich_api::get_field_value, m)?)?;
