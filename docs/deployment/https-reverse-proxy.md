@@ -1,5 +1,7 @@
 # HTTPS reverse proxy deployment
 
+> **Production install path is changing (2026-12-12).** The Docker production install described here is frozen: it keeps working and stays compatible, but receives no new development (security fixes only). The native, systemd-managed install for Ubuntu 24.04 LTS is designed in [Native Linux Install](../architecture/native-linux-install.md) and is pending implementation. Docker remains the development and CI test infrastructure.
+
 This guide describes a **production-style** deployment path for the Generic Data Connector Platform using the **existing nginx reverse proxy** (see `docker/reverse-proxy/`, `docker-compose.platform.yml`, `deploy/docker-compose.https.yml`, and spec `specs/021-https-reverse-proxy/spec.md`). The FastAPI process stays on **plain HTTP** inside the Docker network; TLS is terminated at nginx.
 
 ## Host port policy

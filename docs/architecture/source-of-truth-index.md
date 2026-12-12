@@ -79,6 +79,7 @@ Version/header inconsistencies are documented in [`docs/source-of-truth/README.m
 | Route Processing architecture | [`specs/091-route-processing-architecture/spec.md`](../../specs/091-route-processing-architecture/spec.md) | Normative authority is only the Current contract section. Sections 1 through the appendices are historical M13.1 foundation design and non-normative, including staged implementation, future, no-op, and pre-split statements |
 | Route Processing UX | [`specs/097-route-processing-ux/spec.md`](../../specs/097-route-processing-ux/spec.md) | Current Route Processing UX contract |
 | Rust data plane | [`rust-data-plane.md`](rust-data-plane.md) | Derived explanation of the Python control plane / Rust data plane split; authority is the Master WBS C-PERF amendment (2026-11-27) |
+| Native Linux install | [`native-linux-install.md`](native-linux-install.md) | Derived design and implementation plan for the native, systemd-managed install; authority is the Master WBS C-NATIVE amendment (2026-12-12) |
 
 Route Processing is the only supported product runtime. An explicit `GDC_ROUTE_PROCESSING_ENABLED=false` is rejected; rollback uses a previous release image rather than a parallel in-process runtime.
 
@@ -109,6 +110,10 @@ The authoritative delivery inventory has 9 milestones, 61 leaf WBS (4 plan/57 pr
 ### Owner-directed Rust runtime data plane (#354/#466, 2026-11-27)
 
 The owner instructed that the CPU-heavy runtime data plane be migrated from Python to Rust as an actual migration rather than a conditional proof of concept or benchmark. Python remains the control plane (API, UI integration, configuration, RBAC, governance); every runtime stage that reads or rewrites event payloads runs in Rust with no dual Python/Rust path. One Stream → Many Routes → Many Destinations and Route Processing as the only runtime are unchanged. The Master WBS C-PERF entry carries a dated amendment recording this decision; it supersedes the earlier "conditional fast-anything/Rust" and "Native NOT ADOPTED, Python candidate retained" framing in the WBS and in issue text for #354/#466. Explanation: [`rust-data-plane.md`](rust-data-plane.md); build: [`native-dataplane-build.md`](../development/native-dataplane-build.md). Implementation on a branch is not merge, deployment or release approval; production deployment and release need separate owner approval.
+
+### Owner-directed native Linux install (2026-12-12)
+
+The owner instructed that production installs move from Docker to a native Linux install managed by systemd, first on Ubuntu 24.04 LTS x86_64 with Python 3.12 and PostgreSQL 16, with install, upgrade, rollback, backup, restore, uninstall and air-gapped install, without conflicting with an existing PostgreSQL or nginx on the host. Docker-coupled product code is removed or split by deployment mode; the PostgreSQL superuser dependency and the protection-salt defect are fixed. Production Docker images and the Docker offline package are frozen (no new development) but kept and still compatible; Docker remains the development and CI test infrastructure. The product feature set, One Stream → Many Routes → Many Destinations and the Python control plane / Rust data plane split are unchanged. The Master WBS carries the dated C-NATIVE block with the 21 items; design and acceptance criteria: [`native-linux-install.md`](native-linux-install.md). The design is not implementation, merge, deployment or release approval; production deployment and release need separate owner approval.
 
 ### Owner-approved Governance navigation exception (#362, 2026-10-09)
 

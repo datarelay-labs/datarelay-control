@@ -1,5 +1,7 @@
 # Fresh install (GA v1.0.2)
 
+> **Production install path is changing (2026-12-12).** The Docker production install described here is frozen: it keeps working and stays compatible, but receives no new development (security fixes only). The native, systemd-managed install for Ubuntu 24.04 LTS is designed in [Native Linux Install](../architecture/native-linux-install.md) and is pending implementation. Docker remains the development and CI test infrastructure.
+
 This guide covers installing the platform on a **clean Ubuntu 24.04** server using Docker Compose and `scripts/release/install.sh`. It complements `docs/deployment/https-reverse-proxy.md` and `docs/operator-runbook.md`.
 
 ## One-command local qualification install

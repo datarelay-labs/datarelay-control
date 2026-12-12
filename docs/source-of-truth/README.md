@@ -26,6 +26,10 @@ The owner approved the Flow-First navigation and New Data Flow creation directio
 
 On the owner's 2026-11-27 instruction, the Master WBS C-PERF entry (#354/#466) is amended in place with a dated amendment: the runtime data plane is migrated from Python to Rust as an actual migration (Python stays the control plane; no dual runtime path), superseding the earlier conditional proof-of-concept framing. Filename and internal version/header metadata remain **unchanged**. The amendment does not change the Product Charter, the delivery model or any release gate, and records implementation state only as implemented on branch, pending review and CI.
 
+## Owner-directed native install amendment (2026-12-12)
+
+On the owner's 2026-12-12 instruction, the Master WBS carries a new dated block, "OWNER-DIRECTED NATIVE LINUX INSTALL PROGRAM — 2026-12-12" (C-NATIVE-1 to C-NATIVE-21): production installs move from Docker to a native, systemd-managed install on Ubuntu 24.04 LTS x86_64 with Python 3.12 and PostgreSQL 16; production Docker images and the Docker offline package are frozen but kept; Docker stays the development and CI test infrastructure. Filename and internal version/header metadata remain **unchanged**. The amendment does not change the Product Charter, the product feature set or the delivery model, and records its state only as designed, pending implementation. Design: [`docs/architecture/native-linux-install.md`](../architecture/native-linux-install.md).
+
 ## Rules
 
 - The Product Charter is the top-level product authority.
