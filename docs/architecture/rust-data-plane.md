@@ -111,6 +111,7 @@ Intentional and documented; everything else is expected to match the replaced Py
 | Non-string dict keys in event payloads | Handled per stage by Python code | `TypeError` (`event keys must be strings`) at the boundary |
 | Regex Unicode classes | Python `re` Unicode tables | `\w`/`\s` differ for a few code points (for example U+0345); `\B` can match an empty string |
 | Regex with IGNORECASE or ASCII flags | `\N{name}` escapes accepted | `\N{name}` escapes are rejected (as are the Rust-only `\p{}`, `\k<>` and `(?<name>` forms); case folding follows CPython 3.12 tables |
+| Regex IGNORECASE character sets with characters outside the BMP | Depended on the CPython 3.12 patch release: 3.12.0-3.12.7 (Ubuntu 24.04 ships 3.12.3) never matched an upper-case non-BMP literal in a multi-item set (`[\U00010400x]` did not match U+10400) and, with the ASCII flag, matched ranges reaching past the BMP by Unicode upper case; 3.12.8+ (`python:3.12-bookworm`) and 3.13.1+ fixed both (gh-126505) | The corrected 3.12.8+/3.13.1+ semantics on every runtime |
 
 ## 8. Verification results
 

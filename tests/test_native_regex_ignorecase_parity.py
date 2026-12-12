@@ -1,7 +1,10 @@
 """Differential parity: data-plane regex IGNORECASE/ASCII semantics vs CPython ``re``.
 
 The oracle is the running interpreter's ``re`` module (CPython 3.12, the semantics
-the product exposed before the data plane moved to Rust). The native side is
+the product exposed before the data plane moved to Rust), with one documented,
+version-aware exception (see ``_oracle_compile``): case-insensitive character sets
+with items outside the BMP follow the corrected ``_optimize_charset`` of CPython
+3.12.8+ and 3.13.1+ (gh-126505), on every 3.12 release. The native side is
 ``app.runtime.dataplane.regex_search`` (``drc-regex`` through ``drc-py``).
 
 The corpus is every code point (BMP and beyond, surrogates excluded) that ``sre``
@@ -17,10 +20,14 @@ patterns they would affect and documented where they are filtered.
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import inspect
 import random
 import re
 import sys
+from collections.abc import Iterator
+from re import _compiler, _parser
 from re._casefix import _EXTRA_CASES
 
 import _sre
@@ -33,6 +40,107 @@ pytestmark = pytest.mark.skipif(
 )
 
 _FLAG_BITS = {"ignore_case": re.IGNORECASE, "multiline": re.MULTILINE, "dot_all": re.DOTALL, "verbose": re.VERBOSE}
+
+
+# ---------------------------------------------------------------------------
+# Oracle: CPython ``re`` with the gh-126505 character-set fix.
+#
+# CPython 3.12.8 and 3.13.1 (gh-126505, python/cpython#126557, Nov 2024) fixed
+# ``re._compiler._optimize_charset`` for case-insensitive character sets with
+# items outside the BMP:
+#
+# * a non-BMP literal is lowered like any other literal before it is stored
+#   (3.12.0-3.12.7 stored the original, so with IN_UNI_IGNORE an upper-case
+#   non-BMP literal in a multi-item set never matched, e.g. ``[\U00010400x]``
+#   did not match U+10400), and ``hascased`` follows the lowered literal;
+# * with the ASCII flag, a range reaching beyond the BMP stays a plain RANGE
+#   (3.12.0-3.12.7 made it RANGE_UNI_IGNORE, which tests the Unicode upper case).
+#
+# That function is the only ``re``/``_sre`` difference between Ubuntu 24.04's
+# CPython 3.12.3 and the latest 3.12.x of ``python:3.12-bookworm`` that these
+# tests exercise; the case tables are identical. The data plane implements the
+# corrected semantics on every runtime. Where the live ``re`` already has the
+# fix it is the oracle as is. On an older 3.12 the oracle applies the upstream
+# change to that interpreter's own ``_optimize_charset`` and uses the result only
+# for patterns whose compiled code it changes; every other pattern is compiled by
+# the live ``re`` unchanged. ``test_oracle_follows_gh126505`` pins the expected
+# results independently of the interpreter.
+# ---------------------------------------------------------------------------
+
+# (3.12.0-3.12.7 text, 3.12.8+ semantics); the comment-only upstream changes are
+# left out.
+_GH126505_HUNKS = (
+    (
+        "                        lo = fixup(av)\n"
+        "                        charmap[lo] = 1\n"
+        "                        if fixes and lo in fixes:\n"
+        "                            for k in fixes[lo]:\n",
+        "                        av = fixup(av)\n"
+        "                        charmap[av] = 1\n"
+        "                        if fixes and av in fixes:\n"
+        "                            for k in fixes[av]:\n",
+    ),
+    (
+        "                if fixup:\n"
+        "                    hascased = True\n",
+        "                if fixup:\n",
+    ),
+    (
+        "                    if op is RANGE:\n"
+        "                        op = RANGE_UNI_IGNORE\n",
+        "                    if op is RANGE:\n"
+        "                        if fixes:\n"
+        "                            op = RANGE_UNI_IGNORE\n"
+        "                        hascased = True\n"
+        "                    else:\n"
+        "                        assert op is LITERAL\n"
+        "                        if not hascased and iscased(av):\n"
+        "                            hascased = True\n",
+    ),
+)
+
+
+def _live_re_has_gh126505() -> bool:
+    unicode_fixed = re.fullmatch("[\U00010400x]", "\U00010400", re.IGNORECASE) is not None
+    ascii_fixed = re.fullmatch("[\ua7aa-\U00010000]", "\u0266", re.IGNORECASE | re.ASCII) is None
+    assert unicode_fixed == ascii_fixed, "re has only part of the gh-126505 fix"
+    return unicode_fixed
+
+
+LIVE_RE_HAS_GH126505 = _live_re_has_gh126505()
+
+
+@functools.cache
+def _gh126505_optimize_charset():
+    source = inspect.getsource(_compiler._optimize_charset)
+    for old, new in _GH126505_HUNKS:
+        assert source.count(old) == 1, f"unexpected _optimize_charset source: {old!r}"
+        source = source.replace(old, new)
+    namespace = dict(vars(_compiler))
+    exec(compile(source, "<_optimize_charset with gh-126505>", "exec"), namespace)
+    return namespace["_optimize_charset"]
+
+
+@contextlib.contextmanager
+def _gh126505_compiler() -> Iterator[None]:
+    stock = _compiler._optimize_charset
+    _compiler._optimize_charset = _gh126505_optimize_charset()
+    try:
+        yield
+    finally:
+        _compiler._optimize_charset = stock
+
+
+def _oracle_compile(pattern: str, bits: int) -> re.Pattern[str]:
+    compiled = re.compile(pattern, bits)
+    if LIVE_RE_HAS_GH126505:
+        return compiled
+    stock_code = _compiler._code(_parser.parse(pattern, bits), bits)
+    with _gh126505_compiler():
+        fixed_code = _compiler._code(_parser.parse(pattern, bits), bits)
+        if fixed_code == stock_code:
+            return compiled
+        return _compiler.compile(pattern, bits)
 
 
 def _corpus() -> list[str]:
@@ -60,7 +168,7 @@ def _python_spans(pattern: str, text: str, flags: dict[str, bool]) -> object:
         if on:
             bits |= _FLAG_BITS[name]
     try:
-        compiled = re.compile(pattern, bits)
+        compiled = _oracle_compile(pattern, bits)
     except (re.error, ValueError):
         return "error"
     out = []
@@ -351,10 +459,42 @@ def test_invalid_patterns_are_rejected_like_python(pattern: str, flags: dict[str
         ("\u0390", "\u1fd3", IC),  # _casefix entry whose key is cased only via full uppercase
         ("(.)\\1", "s\u017f", IC),  # back-references compare lower() only: no match
         ("(.)\\1", "\u212ak", IC),
-        ("[\U00010400x]", "\U00010400", IC),  # CPython 3.12 non-BMP set literal quirk: no match
+        ("[\U00010400x]", "\U00010400", IC),  # gh-126505: matches (3.12.3 did not)
         ("[\u00e0-\U00010428]", "\U00010400", IC),  # RANGE_UNI_IGNORE checks upper()
         ("ß", "\u1e9e", IC),  # ß is not cased in sre: no match
     ],
 )
 def test_documented_cases(pattern: str, text: str, flags: dict[str, bool]) -> None:
     assert _native_spans(pattern, text, flags) == _python_spans(pattern, text, flags)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "text", "flags", "expected"),
+    [
+        # Non-BMP literals in multi-item sets are lowered (3.12.3: [], then [((0, 3),)];
+        # a lower-case literal behaved the same before the fix).
+        ("[\U00010400x]", "\U00010400\U00010428\U00010401", IC, [((0, 1),), ((1, 2),)]),
+        ("[^\U00010400x]+", "\U00010400\U00010401\U00010428X", IC, [((1, 2),)]),
+        ("[\U00010428x]", "\U00010400\U00010428\U00010401", IC, [((0, 1),), ((1, 2),)]),
+        ("(?i:[\U00010400\\d])+", "\U000104289\U00010400", PLAIN, [((0, 3),)]),
+        # An uncased non-BMP literal matches only itself; x keeps the set case-insensitive.
+        ("[\U0001f600x]+", "\U0001f600X", IC, [((0, 2),)]),
+        # ASCII: a range past the BMP no longer tests the Unicode upper case (3.12.3: both match).
+        ("(?a)[\ua7aa-\U00010000]", "\u0266\ua7aa", IC, [((1, 2),)]),
+        ("(?a)[\U00010400x]", "\U00010400\U00010428X", IC, [((0, 1),), ((2, 3),)]),
+    ],
+)
+def test_oracle_follows_gh126505(pattern: str, text: str, flags: dict[str, bool], expected: list) -> None:
+    assert _python_spans(pattern, text, flags) == expected
+    assert _native_spans(pattern, text, flags) == expected
+
+
+def test_gh126505_oracle_patch_matches_interpreter() -> None:
+    source = inspect.getsource(_compiler._optimize_charset)
+    if LIVE_RE_HAS_GH126505:
+        # Nothing is patched; the live function is the corrected one.
+        assert "av = fixup(av)" in source and "assert op is LITERAL" in source
+    else:
+        # The patch applies to exactly this interpreter's function.
+        assert all(source.count(old) == 1 for old, _ in _GH126505_HUNKS)
+        assert _gh126505_optimize_charset() is not _compiler._optimize_charset
