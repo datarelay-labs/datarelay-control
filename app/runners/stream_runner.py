@@ -32,7 +32,7 @@ from app.sources.adapters.registry import SourceAdapterRegistry
 from app.formatters.message_prefix import MessagePrefixResolveContext, build_message_prefix_context
 from app.enrichers.enrichment_engine import apply_enrichments_batch
 from app.mappers.mapper import apply_mappings_with_results
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.pollers.http_poller import HttpPoller
 from app.rate_limit.destination_limiter import DestinationRateLimiter
 from app.rate_limit.udp_pacing_config import udp_paced_destination_config as _udp_paced_destination_config

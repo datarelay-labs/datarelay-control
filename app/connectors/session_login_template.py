@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from app.parsers.jsonpath_parser import extract_one
+from app.runtime.dataplane import extract_one
 from app.runtime.errors import ParserError
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.runtime.copy_utils import copy_json_value
+from app.runtime.dataplane import BasicMapping, copy_json_value, extract_events
 
 from app.mappers.full_event_mapping import (
     FieldTransformRuleResult,
@@ -18,11 +18,8 @@ from app.mappers.full_event_mapping import (
     is_full_event_mapping,
 )
 from app.mappers.mapping_results import MappingApplyResult, MappingEventError, MappingFieldError
-from app.mappers.pass_through import merge_unknown_field_pass_through
 from app.mappers.unmapped_policy import should_pass_through_unmapped
-from app.parsers.event_extractor import extract_events
-from app.parsers.jsonpath_parser import compile_jsonpath, extract_one_compiled
-from app.runtime.errors import MappingError, ParserError
+from app.runtime.errors import MappingError
 
 
 def apply_mapping_with_transform_results(
@@ -44,14 +41,7 @@ def apply_mapping_with_transform_results(
             raise MappingError(errors[0])
         return mapped, []
 
-    basic = extract_basic_jsonpath_mappings(fm)
-    compiled = compile_mappings(basic)
-    pass_unmapped = should_pass_through_unmapped(fm)
-    mapped = apply_compiled_mapping(
-        event,
-        compiled,
-        source_json_paths=tuple(basic.values()) if pass_unmapped else None,
-    )
+    mapped = compile_mappings(fm).apply(event)
     rules = extract_field_transform_rules(fm, "transform_rules")
     if not rules:
         return mapped, []
@@ -81,14 +71,7 @@ def apply_mappings(events: list[dict[str, Any]], field_mappings: dict[str, Any] 
     if is_full_event_mapping(fm) or extract_field_transform_rules(fm, "transform_rules"):
         return [apply_mapping(event, fm) for event in events]
 
-    basic = extract_basic_jsonpath_mappings(fm)
-    compiled = compile_mappings(basic)
-    pass_unmapped = should_pass_through_unmapped(fm)
-    return apply_compiled_mappings(
-        events,
-        compiled,
-        source_json_paths=tuple(basic.values()) if pass_unmapped else None,
-    )
+    return compile_mappings(fm).apply_many(events)
 
 
 def apply_mappings_with_results(
@@ -154,11 +137,10 @@ def apply_mappings_with_results(
                 )
         return results
 
-    basic = extract_basic_jsonpath_mappings(fm)
-    compiled = compile_mappings(basic)
-    pass_unmapped = should_pass_through_unmapped(fm)
-    source_paths = tuple(basic.values()) if pass_unmapped else None
+    mapping = compile_mappings(fm)
     advanced_rules = extract_field_transform_rules(fm, "transform_rules")
+    batch_events = [event for event in events if isinstance(event, dict)]
+    batch_mapped = iter(mapping.apply_many(batch_events))
     results = []
     for event in events:
         if not isinstance(event, dict):
@@ -174,11 +156,7 @@ def apply_mappings_with_results(
                 )
             )
             continue
-        mapped_event = apply_compiled_mapping(
-            event,
-            compiled,
-            source_json_paths=source_paths,
-        )
+        mapped_event = next(batch_mapped)
         transform_results: list[FieldTransformRuleResult] = []
         if advanced_rules:
             mapped_event, transform_results = apply_field_transform_rules(
@@ -205,60 +183,18 @@ def apply_mappings_with_results(
     return results
 
 
-def compile_mappings(field_mappings: dict[str, str]) -> dict[str, Any]:
-    """Compile mapping JSONPath expressions once for reuse across events."""
+def compile_mappings(field_mappings: dict[str, Any] | None) -> BasicMapping:
+    """Compile the persisted basic JSONPath mappings once for reuse across batches.
 
-    if not field_mappings:
-        return {}
+    Only plain JSONPath output->path entries take part (meta keys are skipped). The
+    unmapped-fields policy of ``field_mappings`` decides whether the unmapped source
+    structure is merged into each mapped event.
+    """
 
-    compiled: dict[str, Any] = {}
-    for out_field, jsonpath_expr in field_mappings.items():
-        try:
-            compiled[out_field] = compile_jsonpath(jsonpath_expr)
-        except ParserError as exc:
-            raise MappingError(
-                f"Invalid JSONPath for output field {out_field!r}: {jsonpath_expr!r}"
-            ) from exc
-    return compiled
-
-
-def apply_compiled_mapping(
-    event: dict[str, Any],
-    compiled_mappings: dict[str, Any],
-    *,
-    source_json_paths: tuple[str, ...] | None = None,
-) -> dict[str, Any]:
-    """Apply precompiled JSONPath expressions to a single event."""
-
-    if not isinstance(event, dict):
-        raise MappingError(f"apply_compiled_mapping expects dict event, got {type(event).__name__}")
-
-    if not compiled_mappings:
-        return copy_json_value(event)
-
-    output: dict[str, Any] = {}
-    for out_field, compiled_expr in compiled_mappings.items():
-        value = extract_one_compiled(compiled_expr, event, default=None)
-        output[out_field] = copy_json_value(value)
-
-    paths = source_json_paths if source_json_paths is not None else None
-    if paths is not None:
-        return merge_unknown_field_pass_through(event, output, paths)
-    return output
-
-
-def apply_compiled_mappings(
-    events: list[dict[str, Any]],
-    compiled_mappings: dict[str, Any],
-    *,
-    source_json_paths: tuple[str, ...] | None = None,
-) -> list[dict[str, Any]]:
-    """Apply compiled mappings to all events with one compile step."""
-
-    return [
-        apply_compiled_mapping(event, compiled_mappings, source_json_paths=source_json_paths)
-        for event in events
-    ]
+    return BasicMapping(
+        extract_basic_jsonpath_mappings(field_mappings),
+        should_pass_through_unmapped(field_mappings),
+    )
 
 
 def build_preview(

@@ -1068,7 +1068,7 @@ wizard:
       - frontend/src/components/streams/wizard/record-selection-workspace.test.tsx
     required_e2e: []
     evidence:
-      - file: app/parsers/event_extractor.py
+      - file: native/crates/drc-plane/src/extract.rs
         symbol: extract_events
         note: Uses event_array_path
       - file: frontend/src/components/streams/wizard/wizard-step-gates.ts
@@ -1092,7 +1092,7 @@ wizard:
       - file: frontend/src/components/streams/wizard/record-selection-workspace.tsx
         symbol: RecordSelectionWorkspace
         note: Optional Event Root
-      - file: app/parsers/event_extractor.py
+      - file: native/crates/drc-plane/src/extract.rs
         symbol: extract_events
         note: event_root_path
     limitations:
@@ -1562,7 +1562,7 @@ processing:
       - file: app/mappers/unmapped_policy.py
         symbol: should_pass_through_unmapped
         note: pass_through | drop_unmapped
-      - file: app/mappers/pass_through.py
+      - file: native/crates/drc-plane/src/pass_through.rs
         symbol: merge_unknown_field_pass_through
         note: Runtime merge
     limitations: []

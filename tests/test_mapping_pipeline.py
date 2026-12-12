@@ -11,15 +11,11 @@ from app.enrichers.enrichment_engine import (
     apply_enrichments,
 )
 from app.mappers.mapper import (
-    apply_compiled_mapping,
-    apply_compiled_mappings,
     apply_mapping,
     apply_mappings,
     build_preview,
-    compile_mappings,
 )
-from app.parsers.event_extractor import extract_events
-from app.parsers.jsonpath_parser import _compile, extract_all, extract_one, extract_one_compiled
+from app.runtime.dataplane import BasicMapping, extract_all, extract_events, extract_one
 from app.runtime.errors import EnrichmentError, MappingError, ParserError
 
 
@@ -31,9 +27,11 @@ def test_extract_one_simple_field() -> None:
 
 def test_extract_one_root_path_returns_dict() -> None:
     payload = {"a": 1}
-    assert extract_one(payload, "$") is payload
-    assert extract_one(payload, "  ") is payload
-    assert extract_one(payload, None) is payload
+    # The native data plane returns isolated copies, never aliases of the input.
+    for path in ("$", "  ", None):
+        result = extract_one(payload, path)
+        assert result == payload
+        assert result is not payload
 
 
 def test_extract_all_collects_matches() -> None:
@@ -47,13 +45,8 @@ def test_invalid_jsonpath_raises_parser_error() -> None:
         extract_one({"a": 1}, "$$$")
 
 
-def test_jsonpath_compile_cache_reuse() -> None:
-    before = _compile.cache_info().hits
-    extract_one({"a": 1}, "$.a")
-    extract_one({"a": 2}, "$.a")
-    extract_one({"a": 3}, "$.a")
-    after = _compile.cache_info().hits
-    assert after >= before + 2
+def test_jsonpath_repeated_extraction_is_consistent() -> None:
+    assert [extract_one({"a": i}, "$.a") for i in range(3)] == [0, 1, 2]
 
 
 def test_extract_events_with_array_path() -> None:
@@ -238,26 +231,25 @@ def test_extract_events_empty_array_path_result() -> None:
 
 
 def test_compile_mappings_and_apply_compiled_mapping() -> None:
-    compiled = compile_mappings({"event_id": "$.id", "severity": "$.severity"})
-    out = apply_compiled_mapping({"id": "abc", "severity": "high"}, compiled)
+    compiled = BasicMapping({"event_id": "$.id", "severity": "$.severity"})
+    out = compiled.apply({"id": "abc", "severity": "high"})
     assert out == {"event_id": "abc", "severity": "high"}
 
 
 def test_apply_compiled_mappings_batch() -> None:
-    compiled = compile_mappings({"event_id": "$.id"})
-    out = apply_compiled_mappings([{"id": "1"}, {"id": "2"}], compiled)
+    compiled = BasicMapping({"event_id": "$.id"})
+    out = compiled.apply_many([{"id": "1"}, {"id": "2"}])
     assert out == [{"event_id": "1"}, {"event_id": "2"}]
 
 
 def test_compile_mappings_invalid_jsonpath_raises_mapping_error() -> None:
     with pytest.raises(MappingError):
-        compile_mappings({"bad": "$$$"})
+        BasicMapping({"bad": "$$$"})
 
 
 def test_compiled_mapping_root_path_deepcopy() -> None:
     event = {"id": "1", "nested": {"a": 1}}
-    compiled = compile_mappings({"raw_event": "$"})
-    mapped = apply_compiled_mapping(event, compiled)
+    mapped = BasicMapping({"raw_event": "$"}).apply(event)
 
     assert mapped["raw_event"] == event
     assert mapped["raw_event"] is not event
@@ -266,6 +258,5 @@ def test_compiled_mapping_root_path_deepcopy() -> None:
 
 
 def test_extract_one_compiled_non_dict_input_raises() -> None:
-    compiled = compile_mappings({"x": "$.id"})["x"]
     with pytest.raises(MappingError):
-        extract_one_compiled(compiled, ["not", "a", "dict"])  # type: ignore[arg-type]
+        BasicMapping({"x": "$.id"}).apply(["not", "a", "dict"])  # type: ignore[arg-type]

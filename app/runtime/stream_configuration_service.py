@@ -58,7 +58,7 @@ from app.runtime.schemas import (
     StreamSampleDataResponse,
     StreamSampleDataSaveRequest,
 )
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.runners.stream_dedup import apply_stream_dedup, last_dedup_runtime_stats
 from app.runners.stream_loader import load_stream_context
 from app.runners.stream_runner import StreamRunner

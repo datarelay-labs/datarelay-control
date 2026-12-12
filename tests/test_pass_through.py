@@ -1,19 +1,11 @@
-"""Tests for unknown field pass-through helpers."""
+"""Tests for unknown field pass-through (native Rust data plane)."""
 
 from __future__ import annotations
 
-from app.mappers.pass_through import (
+from app.runtime.dataplane import (
     build_residual_after_mapping,
-    deep_merge_pass_through,
     merge_unknown_field_pass_through,
-    parse_jsonpath_segments,
-    remove_at_jsonpath,
 )
-
-
-def test_parse_jsonpath_segments() -> None:
-    assert parse_jsonpath_segments("$.user.name") == ["user", "name"]
-    assert parse_jsonpath_segments("$.items[0].tag") == ["items", 0, "tag"]
 
 
 def test_merge_unknown_field_pass_through_top_level() -> None:
@@ -40,20 +32,14 @@ def test_array_element_partial_pass_through() -> None:
     }
 
 
-def test_remove_at_jsonpath_nested() -> None:
-    root = {"user": {"name": "aaa", "department": "sales"}}
-    remove_at_jsonpath(root, "$.user.name")
-    assert root == {"user": {"department": "sales"}}
-
-
 def test_build_residual_after_mapping() -> None:
     event = {"user": {"name": "aaa", "department": "sales"}, "email": "e@test.com"}
     residual = build_residual_after_mapping(event, ("$.user.name", "$.email"))
     assert residual == {"user": {"department": "sales"}}
 
 
-def test_deep_merge_pass_through_preserves_output() -> None:
-    output = {"user_name": "aaa"}
-    residual = {"user": {"department": "sales"}}
-    merged = deep_merge_pass_through(output, residual)
-    assert merged == {"user_name": "aaa", "user": {"department": "sales"}}
+def test_merge_preserves_mapped_output_on_conflict() -> None:
+    event = {"user": {"name": "aaa", "department": "sales"}}
+    mapped = {"user": {"name": "mapped"}}
+    out = merge_unknown_field_pass_through(event, mapped, ("$.user.name",))
+    assert out == {"user": {"name": "mapped", "department": "sales"}}

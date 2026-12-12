@@ -13,7 +13,7 @@ from sqlalchemy.sql import text
 
 from app.checkpoints.repository import get_checkpoint_by_stream_id
 from app.logs.models import DeliveryLog
-from app.parsers.jsonpath_parser import extract_one
+from app.runtime.dataplane import extract_one
 from app.runtime.copy_utils import copy_event_dict
 
 logger = logging.getLogger(__name__)

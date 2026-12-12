@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.parsers.jsonpath_parser import extract_one
+from app.runtime.dataplane import extract_one
 from app.runtime.copy_utils import copy_json_value
 from app.runtime.errors import MappingError
 
