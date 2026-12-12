@@ -1,10 +1,48 @@
 # syntax=docker/dockerfile:1.7
+# Rust toolchain for the data-plane builder stage. Must equal the channel pinned in
+# native/rust-toolchain.toml (enforced by tests/test_native_dataplane_build_contract.py).
+ARG RUST_VERSION=1.100.0
+ARG MATURIN_VERSION=1.16.0
+
 FROM node:20-bookworm-slim AS fe
 WORKDIR /fe
 COPY frontend/package.json frontend/package-lock.json ./
+# package.json pins the Foundation packages as file:../.foundation/packs/*.tgz.
+COPY .foundation/packs /.foundation/packs
 RUN --mount=type=secret,id=npmrc,target=/root/.npmrc,required=true npm ci
 COPY frontend .
 RUN npm run build
+
+FROM rust:${RUST_VERSION}-slim-bookworm AS rust-toolchain
+
+# Builds the datarelay-dataplane wheel (Rust data plane + PyO3 bindings). Only the
+# wheel, its checksum and the third-party license inventory leave this stage; the
+# runtime image carries no Rust toolchain. Every crate under native/ is built
+# through native/crates/drc-py, so new workspace crates need no change here.
+FROM python:3.12-slim-bookworm AS dataplane
+ARG RUST_VERSION
+ARG MATURIN_VERSION
+# Optional cargo parallelism limit for shared build hosts (empty = all cores).
+ARG CARGO_BUILD_JOBS=
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    RUSTUP_TOOLCHAIN=${RUST_VERSION} \
+    PATH=/usr/local/cargo/bin:${PATH}
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
+COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
+RUN pip install --no-cache-dir "maturin==${MATURIN_VERSION}"
+WORKDIR /src
+COPY native ./native
+COPY scripts/native ./scripts/native
+RUN --mount=type=cache,id=drc-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drc-native-target,target=/src/native/target,sharing=locked \
+    if [ -z "${CARGO_BUILD_JOBS}" ]; then unset CARGO_BUILD_JOBS; fi \
+    && bash scripts/native/build-wheel.sh --out /out/dist \
+    && python3 scripts/native/license-inventory.py --check \
+      --output /out/THIRD_PARTY_RUST_CRATES.json
 
 FROM python:3.12-slim-bookworm
 WORKDIR /app
@@ -24,8 +62,19 @@ RUN apt-get update \
 COPY requirements.txt .
 # Reviewed PF-9 shared Python wheel: no mutable VCS reference or runtime fetch.
 COPY vendor/onprem-security ./vendor/onprem-security
+# Rust data plane: requirements.txt names the source tree (./native/crates/drc-py);
+# the runtime installs the wheel built by the dataplane stage instead and keeps its
+# checksum and license inventory under /opt/datarelay/dataplane for provenance.
+COPY --from=dataplane /out /opt/datarelay/dataplane
 RUN (cd vendor/onprem-security && sha256sum -c SHA256SUMS) \
-    && pip install --no-cache-dir -r requirements.txt
+    && (cd /opt/datarelay/dataplane/dist && sha256sum -c SHA256SUMS) \
+    && grep -vxF './native/crates/drc-py' requirements.txt > /tmp/requirements.runtime.txt \
+    && ! grep -q '^\./native/' /tmp/requirements.runtime.txt \
+    && pip install --no-cache-dir /opt/datarelay/dataplane/dist/datarelay_dataplane-*.whl \
+      -r /tmp/requirements.runtime.txt \
+    && mv /opt/datarelay/dataplane/dist/SHA256SUMS /opt/datarelay/dataplane/WHEEL.SHA256SUMS \
+    && rm -rf /opt/datarelay/dataplane/dist /tmp/requirements.runtime.txt \
+    && python -c "import datarelay_dataplane as d; print('datarelay_dataplane', d.__version__)"
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini .

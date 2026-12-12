@@ -17,8 +17,16 @@ offline_install/
 ├ README.md
 ├ images/
 ├ docker-debs/
+├ licenses/
 └ checksums/
 ```
+
+The API image contains the compiled Rust data plane (`datarelay-dataplane`
+wheel); no Rust toolchain or Python package download is needed on the
+operation server. `checksums/DATAPLANE-WHEEL.SHA256SUMS` records the wheel that
+was installed into the image and `licenses/THIRD_PARTY_RUST_CRATES.json` lists
+the third-party Rust crates compiled into it. Both are covered by
+`checksums/SHA256SUMS`.
 
 ## Operator Commands (only 3)
 
