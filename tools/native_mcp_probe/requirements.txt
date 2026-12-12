@@ -1,0 +1,4 @@
+# Isolated MCP-01 qualification; not part of the product image.
+mcp==2.3.0
+pytest
+uvicorn
