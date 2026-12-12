@@ -1,16 +1,34 @@
-"""Differential parity: Rust data-plane formatters and payload bookkeeping vs legacy Python.
+"""Parity: Rust data-plane formatters and payload bookkeeping vs the retired Python data plane.
 
-The oracle is ``tests/legacy_dataplane_reference.py`` (the Python implementations from
-0cdea717). Every comparison covers both the value and the raised exception (type and
-message), over fixtures plus generated events with unicode, emoji, lone surrogates, big
-integers, floats and nesting.
+``native_format_payload_parity_golden.json.xz`` holds the inputs and the outcomes the
+retired Python implementations (commit 0cdea717) produced for them, recorded once: the
+seeded generated events (unicode, emoji, lone surrogates, big integers, special floats,
+nesting), the fixed edge cases and, for every call, either the returned value or the
+raised exception (type name and message). The same calls run here against the current
+code (which goes through ``app.runtime.dataplane``) and must give identical results,
+compared by ``repr`` (types, key order and float signs included).
+
+Fixture value encoding (lossless; everything that JSON cannot carry exactly is tagged):
+``null``/``true``/``false``, strings without surrogates and integers within +-2**53 are
+plain JSON. Otherwise a value is a list whose first item is a tag:
+``["i", "<decimal>"]`` int, ``["f", "<repr>"]`` float (also ``nan``, ``inf``, ``-0.0``),
+``["su", "<unicode_escape>"]`` str containing surrogates, ``["y", "<base64>"]`` bytes,
+``["l", [...]]`` list, ``["t", [...]]`` tuple, ``["d", [k1, v1, k2, v2, ...]]`` dict
+(keys encoded too, order kept), ``["obj"]`` a fresh ``object()``,
+``["exc", "<builtin name>", [args]]`` an exception instance.
 """
 
 from __future__ import annotations
 
+import base64
 import copy
-import math
-import random
+import itertools
+import json
+import lzma
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -34,17 +52,46 @@ from app.runners.webhook_receiver import WebhookInvalidPayload, _parse_ndjson
 from app.runtime.dataplane import webhook_prefixed_body
 from app.schema_observation.occurrence_tracking import collect_occurrence_batch
 from app.schema_observation.path_walker import collect_paths_from_event, collect_paths_from_events
-from tests import legacy_dataplane_reference as ref
 
-SEED = 5425
-CTX = {
-    "stream_name": "Stream \u00e9 \U0001f600",
-    "stream_id": 7,
-    "destination_name": "dest\nname",
-    "destination_type": "SYSLOG_TCP",
-    "route_id": 2**70,
-    "timestamp_iso": " 2026-01-02T03:04:05Z ",
-}
+GOLDEN_PATH = Path(__file__).with_name("native_format_payload_parity_golden.json.xz")
+_EXC_TYPES = {"ValueError": ValueError}
+
+
+def decode(data: Any) -> Any:
+    if data is None or type(data) in (bool, int, str):
+        return data
+    tag = data[0]
+    if tag == "i":
+        return int(data[1])
+    if tag == "f":
+        return float(data[1])
+    if tag == "su":
+        return data[1].encode("ascii").decode("unicode_escape")
+    if tag == "y":
+        return base64.b64decode(data[1])
+    if tag == "l":
+        return [decode(item) for item in data[1]]
+    if tag == "t":
+        return tuple(decode(item) for item in data[1])
+    if tag == "d":
+        flat = data[1]
+        return {decode(flat[i]): decode(flat[i + 1]) for i in range(0, len(flat), 2)}
+    if tag == "obj":
+        return object()
+    if tag == "exc":
+        return _EXC_TYPES[data[1]](*[decode(arg) for arg in data[2]])
+    raise ValueError(f"unknown fixture tag {tag!r}")
+
+
+_GOLDEN: dict[str, Any] = json.loads(lzma.decompress(GOLDEN_PATH.read_bytes()).decode("utf-8"))
+
+
+def _events(spec: dict[str, Any]) -> list[Any]:
+    """Fresh decoded copy of ``pool[:count] + extra``."""
+
+    pool = _GOLDEN["pools"][spec["pool"]]
+    assert len(pool) >= spec["count"]
+    return [decode(e) for e in pool[: spec["count"]]] + [decode(e) for e in spec["extra"]]
 
 
 def _outcome(fn, *args, **kwargs):
@@ -58,244 +105,197 @@ def _same(a, b) -> bool:
     return repr(a) == repr(b)
 
 
-def _rand_text(rng: random.Random) -> str:
-    alphabet = [
-        "a", "Z", "_", "0", " ", "\t", "\n", "\r", "\x00", "\x1f", "\x7f", "\x85", "\u2028",
-        "\u2029", "\u00e9", "\u4e2d", "\U0001f600", "\ud800", "\udfff", "{", "}", ".", "'",
-        "\\", '"', "$", "[", "]", "\u3000", "\xa0",
-    ]
-    return "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 8)))
+def _short(value: Any, limit: int = 300) -> str:
+    text = repr(value)
+    return text if len(text) <= limit else text[:limit] + f"...<{len(text)} chars>"
 
 
-def _rand_scalar(rng: random.Random):
-    kind = rng.randrange(9)
-    if kind == 0:
-        return None
-    if kind == 1:
-        return rng.choice([True, False])
-    if kind == 2:
-        return rng.choice([0, -1, 2**53 + 1, -(2**63), 2**64 + 1, 10**40, rng.randint(-1000, 1000)])
-    if kind == 3:
-        return rng.choice([0.0, -0.0, 1.5, 1e300, -2.5e-308, 0.1 + 0.2, 1e16, 123456789.125])
-    if kind == 4:
-        return rng.choice(["", "  ", " x ", "1", "  2**64  "])
-    return _rand_text(rng)
+class _Mismatches:
+    def __init__(self) -> None:
+        self.checked = 0
+        self.items: list[str] = []
+
+    def check(self, label: str, got: Any, want: Any) -> None:
+        self.checked += 1
+        if not _same(got, want):
+            self.items.append(f"{label}: got {_short(got)} want {_short(want)}")
+
+    def assert_none(self, expected_checks: int) -> None:
+        assert self.checked == expected_checks
+        assert not self.items, f"{len(self.items)}/{self.checked} differ from the recorded oracle:\n" + "\n".join(
+            self.items[:10]
+        )
 
 
-def _rand_value(rng: random.Random, depth: int = 0):
-    if depth >= 4 or rng.random() < 0.45:
-        return _rand_scalar(rng)
-    if rng.random() < 0.4:
-        return [_rand_value(rng, depth + 1) for _ in range(rng.randint(0, 5))]
-    return {_rand_key(rng): _rand_value(rng, depth + 1) for _ in range(rng.randint(0, 5))}
-
-
-def _rand_key(rng: random.Random) -> str:
-    return rng.choice(["event_id", "id", "stellar_uuid", "stellarUuid", "a", "b.c", "__gdc_x", "x y"]) + (
-        _rand_text(rng) if rng.random() < 0.3 else ""
-    )
-
-
-def _rand_event(rng: random.Random) -> dict:
-    event = {_rand_key(rng): _rand_value(rng) for _ in range(rng.randint(0, 6))}
-    for key in ("event_id", "id", "stellar_uuid", "stellarUuid", "classification_level", "classification_level_gdc"):
-        if rng.random() < 0.3:
-            event[key] = _rand_scalar(rng)
-    if rng.random() < 0.2:
-        event["nested"] = {"key": _rand_scalar(rng), "deep": {"k": _rand_scalar(rng)}}
-    return event
-
-
-def _events(count: int, seed: int = SEED) -> list[dict]:
-    rng = random.Random(seed)
-    return [_rand_event(rng) for _ in range(count)]
+TEMPLATES = [decode(t) for t in _GOLDEN["templates"]]
+CTX = decode(_GOLDEN["context"])
 
 
 # --- message prefix ---------------------------------------------------------------------
 
-TEMPLATES = [
-    "<134> gdc generic-connector event:",
-    "{{timestamp}} {{stream.name}} {{stream.id}} {{destination.name}} {{destination.type}} {{route.id}}",
-    "{{ event.id }}|{{event.event_id}}|{{event.missing}}|{{event.}}|{{event. id }}|{{unknown}}",
-    "{{}} {{ }} {{{event.id}}} {{event.id}}}} {{{{event.id}} {{a}b}} {event.id} {{event.id}",
-    "{{\u3000event.id\u3000}} {{\tevent.nested\n}} {{event.classification_level}}  \t ",
-    "\U0001f600{{event.stellar_uuid}}\ud800{{stream.name}}\x00",
-    "",
-    "   ",
-]
 
-
-@pytest.mark.parametrize("template", TEMPLATES)
-def test_resolve_message_prefix_template_parity(template: str) -> None:
-    for event in _events(60):
-        for ctx in (CTX, {"timestamp_iso": "fixed"}, {"stream_id": None, "route_id": 0, "timestamp_iso": "t"}):
-            assert _same(
-                _outcome(resolve_message_prefix_template, template, event=event, context=ctx),
-                _outcome(ref.resolve_message_prefix_template, template, event=event, context=ctx),
-            )
+@pytest.mark.parametrize("index", range(len(TEMPLATES)), ids=[f"template{i}" for i in range(len(TEMPLATES))])
+def test_resolve_message_prefix_template_parity(index: int) -> None:
+    data = _GOLDEN["resolve_template"]
+    template = TEMPLATES[index]
+    events = _events(data["events"])
+    contexts = [decode(c) for c in data["contexts"]]
+    expected = data["expected"][index]
+    assert len(expected) == len(events) == 60
+    m = _Mismatches()
+    for ev_i, (event, per_ctx) in enumerate(zip(events, expected)):
+        assert len(per_ctx) == len(contexts)
+        for ctx_i, (ctx, want) in enumerate(zip(contexts, per_ctx)):
+            got = _outcome(resolve_message_prefix_template, template, event=event, context=ctx)
+            m.check(f"event {ev_i} ctx {ctx_i}", got, decode(want))
+    m.assert_none(len(events) * len(contexts))
 
 
 def test_generated_templates_parity() -> None:
-    rng = random.Random(SEED)
-    pieces = ["{", "}", "{{", "}}", " ", "event.", "id", "a", "stream.id", "timestamp", "\n", "\U0001f600"]
-    events = _events(20)
-    for _ in range(400):
-        template = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
-        event = rng.choice(events)
-        assert _same(
-            _outcome(resolve_message_prefix_template, template, event=event, context=CTX),
-            _outcome(ref.resolve_message_prefix_template, template, event=event, context=CTX),
-        ), template
+    data = _GOLDEN["generated_templates"]
+    events = _events(data["events"])
+    m = _Mismatches()
+    for template_enc, event_index, want in data["cases"]:
+        template = decode(template_enc)
+        got = _outcome(resolve_message_prefix_template, template, event=events[event_index], context=CTX)
+        m.check(repr(template), got, decode(want))
+    m.assert_none(400)
 
 
-@pytest.mark.parametrize("destination_type", ["SYSLOG_TCP", "syslog_udp", "WEBHOOK_POST", "", None])
-@pytest.mark.parametrize(
-    "route_formatter",
-    [
-        None,
-        {},
-        {"message_prefix_enabled": True, "message_prefix_template": TEMPLATES[1]},
-        {"message_prefix_enabled": True, "message_prefix_template": TEMPLATES[2] + "\n\x85\u2028"},
-        {"message_prefix_enabled": False},
-    ],
-)
-def test_delivery_lines_parity(destination_type, route_formatter) -> None:
-    events = _events(40)
-    expected = [
-        _outcome(ref.format_single_delivery_line, ev, route_formatter, destination_type, prefix_context=CTX)
-        for ev in events
-    ]
-    for ev, want in zip(events, expected):
-        assert _same(
-            _outcome(format_single_delivery_line, ev, route_formatter, destination_type, prefix_context=CTX), want
-        )
+_DL = _GOLDEN["delivery_lines"]
+_DL_PARAMS = list(itertools.product(range(len(_DL["destination_types"])), range(len(_DL["route_formatters"]))))
+
+
+@pytest.mark.parametrize("dt_index,rf_index", _DL_PARAMS, ids=[f"dest{d}-rf{r}" for d, r in _DL_PARAMS])
+def test_delivery_lines_parity(dt_index: int, rf_index: int) -> None:
+    destination_type = decode(_DL["destination_types"][dt_index])
+    route_formatter = decode(_DL["route_formatters"][rf_index])
+    events = _events(_DL["events"])
+    expected = [decode(w) for w in _DL["expected"][dt_index][rf_index]]
+    assert len(expected) == len(events) == 40
+    m = _Mismatches()
+    for ev_i, (ev, want) in enumerate(zip(events, expected)):
+        got = _outcome(format_single_delivery_line, ev, route_formatter, destination_type, prefix_context=CTX)
+        m.check(f"event {ev_i}", got, want)
+    m.assert_none(len(events))
     if all(item[0] == "ok" for item in expected):
         lines = format_delivery_lines_syslog(events, route_formatter, destination_type, prefix_context=CTX)
         assert lines == [item[1] for item in expected]
 
 
 def test_compact_event_json_parity() -> None:
-    cases = _events(200) + [{"nan": math.nan, "inf": -math.inf}, {1: "int key", None: 1, 2.5: True}]
-    for event in cases:
-        assert _same(_outcome(compact_event_json, event), _outcome(ref.compact_event_json, event))
-    assert _same(_outcome(compact_event_json, {"x": object()}), _outcome(ref.compact_event_json, {"x": object()}))
+    data = _GOLDEN["compact_event_json"]
+    cases = _events(data["events"])  # 200 generated + nan/inf, non-str keys, unserialisable object()
+    assert len(cases) == len(data["expected"]) == 203
+    m = _Mismatches()
+    for i, (event, want) in enumerate(zip(cases, data["expected"])):
+        m.check(f"case {i}", _outcome(compact_event_json, event), decode(want))
+    m.assert_none(203)
 
 
 def test_webhook_prefixed_body_parity() -> None:
-    events = _events(50)
-    for template in TEMPLATES:
-        for batch in (events, events[:1], []):
-            assert _same(
-                _outcome(webhook_prefixed_body, batch, template, CTX),
-                _outcome(ref.webhook_prefixed_body, batch, template, CTX),
-            )
+    data = _GOLDEN["webhook_prefixed_body"]
+    events = _events(data["events"])
+    m = _Mismatches()
+    for t_i, (template, per_batch) in enumerate(zip(TEMPLATES, data["expected"])):
+        for b_i, (batch, want) in enumerate(zip((events, events[:1], []), per_batch)):
+            m.check(f"template {t_i} batch {b_i}", _outcome(webhook_prefixed_body, batch, template, CTX), decode(want))
+    m.assert_none(len(TEMPLATES) * 3)
 
 
 # --- RFC 5424 ---------------------------------------------------------------------------
 
-RFC_CONFIGS = [
-    {},
-    {"facility": "local7", "severity": "warning", "hostname": "h", "app_name": "a", "procid": "9", "tag": "m"},
-    {"syslog": {"facility": 3, "severity": 0}},
-    {"facility": 99},
-    {"hostname": "bad host"},
-    {"syslog": "not a dict"},
-]
+_RFC = _GOLDEN["rfc5424"]
+_RFC_PARAMS = list(itertools.product(range(len(_RFC["configs"])), range(len(_RFC["stamps"]))))
 
 
-@pytest.mark.parametrize("config", RFC_CONFIGS)
-@pytest.mark.parametrize("stamp", ["2026-03-04T05:06:07.123456+09:00", "2026-03-04T05:06:07Z", "-", "bad", "2026-01-01T00:00:00"])
-def test_rfc5424_parity(config, stamp) -> None:
-    events = _events(30) + [{"nan": math.nan}, {"big": "x" * (1024 * 1024)}]
-    for event in events:
-        assert _same(
-            _outcome(rfc5424_json, event, config, timestamp_iso=stamp),
-            _outcome(ref.rfc5424_json, event, config, timestamp_iso=stamp),
-        )
-    for batch in (events[:30], [], ["not a dict"], [{"a": 1}, "not a dict"]):
-        want = []
-        for event in batch:
-            item = _outcome(ref.rfc5424_json, event, config, timestamp_iso=stamp)
-            want.append(item)
-            if item[0] == "err":
-                break
-        got = _outcome(rfc5424_messages, batch, config, timestamp_iso=stamp)
-        if want and want[-1][0] == "err":
-            assert _same(got, want[-1])
-        else:
-            assert _same(got, ("ok", [item[1] for item in want]))
+@pytest.mark.parametrize("config_index,stamp_index", _RFC_PARAMS, ids=[f"config{c}-stamp{s}" for c, s in _RFC_PARAMS])
+def test_rfc5424_parity(config_index: int, stamp_index: int) -> None:
+    config = decode(_RFC["configs"][config_index])
+    stamp = decode(_RFC["stamps"][stamp_index])
+    expected = _RFC["expected"][config_index][stamp_index]
+    events = _events(_RFC["events"])  # 30 generated + {"nan": nan} + a 1 MiB string event
+    assert len(events) == len(expected["events"]) == 32
+    m = _Mismatches()
+    for ev_i, (event, want) in enumerate(zip(events, expected["events"])):
+        m.check(f"event {ev_i}", _outcome(rfc5424_json, event, config, timestamp_iso=stamp), decode(want))
+    batches = [events[:30]] + [decode(b) for b in _RFC["batches"]]
+    for b_i, (batch, want) in enumerate(zip(batches, expected["batches"])):
+        m.check(f"batch {b_i}", _outcome(rfc5424_messages, batch, config, timestamp_iso=stamp), decode(want))
+    m.assert_none(len(events) + 4)
 
 
 def test_rfc5424_now_timestamp_shape() -> None:
-    message = rfc5424_json({"a": 1}, {})
-    reference = ref.rfc5424_json({"a": 1}, {})
-    assert message.split(b" ", 2)[0] == reference.split(b" ", 2)[0]
-    assert message.split(b" ", 2)[2] == reference.split(b" ", 2)[2]
-    stamp = message.split(b" ", 2)[1].decode()
-    assert stamp.endswith("Z") and stamp[:19] == ref._timestamp(stamp)[:19]
+    data = _GOLDEN["rfc5424_now"]
+    message = rfc5424_json(decode(data["event"]), decode(data["config"]))
+    head, stamp, tail = message.split(b" ", 2)
+    assert head == decode(data["head"])
+    assert tail == decode(data["tail"])
+    text = stamp.decode()
+    # The reference emitted ``datetime.isoformat()`` of the current UTC time with ``Z``.
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{6})?Z", text), text
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    assert abs((datetime.now(timezone.utc) - parsed).total_seconds()) < 300
 
 
 # --- checkpoint fingerprints --------------------------------------------------------------
 
 
 def test_event_fingerprints_and_anchor_parity() -> None:
-    events = _events(300)
-    events += [events[0], dict(events[1]), {"__gdc_dedup_key": "k", "a": 1}, {"a": 1}, "scalar", 5, None]
-    events += [{"nan": math.nan, "inf": math.inf}, {"obj": ValueError("v")}, {1: "a"}, {"x": {2: 1, "b": 2}}]
-    assert _same(_outcome(event_fingerprints, events), _outcome(ref.event_fingerprints, events))
-    assert _same(_outcome(event_fingerprints, [{"a": 1, 2: 3}]), _outcome(ref.event_fingerprints, [{"a": 1, 2: 3}]))
-    for base in (None, {}, [], "", 0, {"cursor": 2**64, "t": "\u00e9\ud800"}, {"a": [1.5, None]}, events[3]):
-        assert _same(_outcome(checkpoint_anchor, base), _outcome(ref.checkpoint_anchor, base))
+    data = _GOLDEN["fingerprints"]
+    events = _events(data["events"])
+    assert len(events) == 311
+    m = _Mismatches()
+    m.check("events", _outcome(event_fingerprints, events), decode(data["expected"]))
+    int_key_input, int_key_want = data["int_key_case"]
+    m.check("int key", _outcome(event_fingerprints, decode(int_key_input)), decode(int_key_want))
+    for i, (base, want) in enumerate(data["anchors"]):
+        m.check(f"anchor {i}", _outcome(checkpoint_anchor, decode(base)), decode(want))
+    m.assert_none(2 + 8)
 
 
 # --- classification -----------------------------------------------------------------------
 
 
 def test_classification_read_and_stamp_parity() -> None:
-    events = _events(200) + [{"classification_level": None, "classification_level_gdc": 3}, {}]
-    assert read_classification_levels(events) == [ref.read_classification_level(ev) for ev in events]
-    for ev in events:
-        assert read_classification_level(ev) == ref.read_classification_level(ev)
+    data = _GOLDEN["classification"]
+    events = _events(data["events"])
+    levels = decode(data["levels"])
+    assert len(events) == len(levels) == 202
+    assert read_classification_levels(events) == levels
+    for ev, want in zip(events, levels):
+        assert read_classification_level(ev) == want
 
     ours = copy.deepcopy(events)
-    theirs = copy.deepcopy(events)
-    assert stamp_classification_levels(ours, "restricted") == len(theirs)
-    for ev in theirs:
-        ref.stamp_classification_level(ev, "restricted")
-    assert repr(ours) == repr(theirs)
+    assert stamp_classification_levels(ours, data["stamp_level"]) == len(events)
+    assert repr(ours) == repr(decode(data["stamped"]))
 
-    single, legacy = {"classification_level": "x"}, {"classification_level": "x"}
-    stamp_classification_level(single, "public")
-    ref.stamp_classification_level(legacy, "public")
-    assert list(single.items()) == list(legacy.items())
+    single = decode(data["single"]["input"])
+    stamp_classification_level(single, data["single"]["level"])
+    assert list(single.items()) == list(decode(data["single"]["expected"]).items())
 
 
 # --- stream dedup -------------------------------------------------------------------------
 
-DEDUP_CONFIGS = [
-    StreamDedupConfig(enabled=True, key_field="event_id"),
-    StreamDedupConfig(enabled=True, key_field=" stellar_uuid ", duplicate_handling="keep_latest"),
-    StreamDedupConfig(enabled=True, key_field="id", duplicate_handling="keep_latest"),
-    StreamDedupConfig(enabled=True, key_field="nested.key"),
-    StreamDedupConfig(enabled=True, key_field="$.nested.deep.k", duplicate_handling="keep_latest"),
-    StreamDedupConfig(enabled=True, key_field="custom_jsonpath", custom_jsonpath="$.nested.key"),
-    StreamDedupConfig(enabled=True, key_field="custom_jsonpath", custom_jsonpath=""),
-    StreamDedupConfig(enabled=True, key_field="custom_jsonpath", custom_jsonpath="$[bad"),
-    StreamDedupConfig(enabled=True, key_field="a"),
-]
+_DEDUP = _GOLDEN["dedup"]
 
 
-@pytest.mark.parametrize("config", DEDUP_CONFIGS)
-def test_dedup_keys_and_queue_parity(config: StreamDedupConfig) -> None:
-    events = _events(250, seed=SEED + 1)
-    events += [events[0], copy.deepcopy(events[5]), {"event_id": 2**64, "id": 1.0, "stellarUuid": " u "}]
-    assert extract_dedup_keys_for_batch(events, config) == [ref.extract_dedup_key(ev, config) for ev in events]
+@pytest.mark.parametrize(
+    "index", range(len(_DEDUP["configs"])), ids=[f"config{i}" for i in range(len(_DEDUP["configs"]))]
+)
+def test_dedup_keys_and_queue_parity(index: int) -> None:
+    config = StreamDedupConfig(**decode(_DEDUP["configs"][index]))
+    expected = _DEDUP["expected"][index]
+    events = _events(_DEDUP["events"])
+    keys = decode(expected["keys"])
+    assert len(events) == len(keys) == 253
+    assert extract_dedup_keys_for_batch(events, config) == keys
 
-    seeds = {"1", "True"}
+    seeds = set(decode(_DEDUP["seeds"]))
     originals = copy.deepcopy(events)
     queue = StreamDedupQueue(config=config, seed_keys=seeds)
     got = queue.ingest(events)
-    assert repr(got) == repr(ref.dedup_ingest(originals, config, seeds))
+    assert repr(got) == repr(decode(expected["ingest"]))
     assert repr(events) == repr(originals)  # input events are never mutated
     for out in got:
         assert all(out is not ev for ev in events)
@@ -305,47 +305,48 @@ def test_dedup_keys_and_queue_parity(config: StreamDedupConfig) -> None:
 
 
 def test_copy_transport_metadata_parity() -> None:
-    rng = random.Random(SEED)
-    keys = ["s3_key", "s3_etag", "gdc_db_watermark", "remote_path", "gdc_remote_host", "__gdc_dedup_key",
-            "__gdc_dedup_queue_id", "other"]
-    raw = [{k: _rand_scalar(rng) for k in keys if rng.random() < 0.5} for _ in range(100)] + ["x", {"s3_key": 1}]
-    transformed = [{k: "t" for k in keys if rng.random() < 0.3} for _ in range(100)] + [{"a": 1}, "y"]
-    ours, theirs = copy.deepcopy(transformed), copy.deepcopy(transformed)
+    data = _GOLDEN["transport_metadata"]
+    raw = decode(data["raw"])
+    transformed = decode(data["transformed"])
+    assert len(raw) == len(transformed) == 102
+    ours = copy.deepcopy(transformed)
     _copy_transport_metadata(raw, ours)
-    ref.copy_transport_metadata(raw, theirs)
-    assert repr(ours) == repr(theirs)
+    assert repr(ours) == repr(decode(data["expected"]))
     shorter = copy.deepcopy(transformed[:-1])
     _copy_transport_metadata(raw, shorter)
+    assert repr(shorter) == repr(decode(data["shorter_expected"]))
     assert repr(shorter) == repr(transformed[:-1])
 
 
 # --- schema observation -------------------------------------------------------------------
 
+_SCHEMA = _GOLDEN["schema_paths"]
 
-@pytest.mark.parametrize("max_depth,max_paths", [(8, 500), (2, 500), (8, 7), (0, 3), (3, 1)])
-def test_schema_paths_parity(max_depth: int, max_paths: int) -> None:
-    events = _events(120, seed=SEED + 2) + [
-        {"list": [1, [2, [3]], {"k": None}, {"k": 1.5}, 4], "x": {1: "int key"}},
-        {"we'ird\\key\n\x01": {"\u00e9": [{"a": True}, {"a": 1}]}},
-        [1, 2],
-        "scalar",
-    ]
-    for event in events:
-        assert _same(
-            _outcome(collect_paths_from_event, event, max_depth=max_depth, max_paths=max_paths),
-            _outcome(ref.collect_paths_from_event, event, max_depth=max_depth, max_paths=max_paths),
-        )
-    for max_events in (0, 5, len(events), -3):
-        assert _same(
-            _outcome(collect_paths_from_events, events, max_depth=max_depth, max_paths=max_paths, max_events=max_events),
-            _outcome(
-                ref.collect_paths_from_events, events, max_depth=max_depth, max_paths=max_paths, max_events=max_events
-            ),
-        )
 
-    permitted = ref.collect_paths_from_events(events, max_depth=max_depth, max_paths=10_000, max_events=len(events))
+@pytest.mark.parametrize(
+    "index",
+    range(len(_SCHEMA["expected"])),
+    ids=[f"depth{c['max_depth']}-paths{c['max_paths']}" for c in _SCHEMA["expected"]],
+)
+def test_schema_paths_parity(index: int) -> None:
+    case = _SCHEMA["expected"][index]
+    max_depth, max_paths = case["max_depth"], case["max_paths"]
+    events = _events(_SCHEMA["events"])
+    assert len(events) == len(case["per_event"]) == 124
+    m = _Mismatches()
+    for ev_i, (event, want) in enumerate(zip(events, case["per_event"])):
+        got = _outcome(collect_paths_from_event, event, max_depth=max_depth, max_paths=max_paths)
+        m.check(f"event {ev_i}", got, decode(want))
+    for max_events, want in case["per_max_events"]:
+        got = _outcome(
+            collect_paths_from_events, events, max_depth=max_depth, max_paths=max_paths, max_events=max_events
+        )
+        m.check(f"max_events {max_events}", got, decode(want))
+    m.assert_none(len(events) + 4)
+
+    permitted = decode(case["permitted"])
     batch = collect_occurrence_batch(events, batch_paths=permitted, max_depth=max_depth, max_paths=max_paths)
-    counts, warnings = ref.occurrence_counts(events, set(permitted), max_depth=max_depth, max_paths=max_paths)
+    counts, warnings = decode(case["counts"]), decode(case["warnings"])
     if len(permitted) >= max_paths:
         warnings = sorted({*warnings, "union_path_limit"})
     assert batch.present_by_path == counts
@@ -355,22 +356,15 @@ def test_schema_paths_parity(max_depth: int, max_paths: int) -> None:
 
 # --- NDJSON ---------------------------------------------------------------------------------
 
-NDJSON_BODIES = [
-    b'{"a":1}\n{"b":2}\n',
-    b'\n  {"a":1}  \r\n\r\n{"big":18446744073709551617,"f":1e400}\n',
-    b'{"a":1}\n[1]\n{bad\n',
-    b'{"a":1}\n{bad\n[1]\n',
-    '{"e":"\U0001f600"}\u2028{"x":"\\ud800"}\x1c{"y":1}'.encode(),
-    b'{"a":NaN}\n{"a":-Infinity}',
-    b"",
-    b'{"a":1}\n' + b"[" * 20000 + b"]" * 20000,
-]
+_NDJSON = _GOLDEN["ndjson"]
 
 
-@pytest.mark.parametrize("body", NDJSON_BODIES)
-def test_parse_ndjson_parity(body: bytes) -> None:
+@pytest.mark.parametrize("index", range(len(_NDJSON)), ids=[f"body{i}" for i in range(len(_NDJSON))])
+def test_parse_ndjson_parity(index: int) -> None:
+    body_enc, want_enc = _NDJSON[index]
+    body = decode(body_enc)
     got = _outcome(_parse_ndjson, body)
-    want = _outcome(ref.parse_ndjson, body)
+    want = decode(want_enc)
     if want[0] == "err" and want[1] == "InvalidNdjson":
         assert got[0] == "err" and got[1] == WebhookInvalidPayload.__name__ and got[2] == want[2]
     else:
