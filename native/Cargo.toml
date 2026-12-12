@@ -2,8 +2,10 @@
 resolver = "3"
 members = [
     "crates/drc-core",
+    "crates/drc-jsonata",
     "crates/drc-jsonpath",
     "crates/drc-plane",
+    "crates/drc-regex",
     "crates/drc-py",
 ]
 
