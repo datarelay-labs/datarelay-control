@@ -11,10 +11,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod enrich;
 pub mod error;
 pub mod extract;
 pub mod mapping;
 pub mod pass_through;
 pub mod paths;
+pub mod transform;
 
 pub use error::{ErrorKind, PlaneError};

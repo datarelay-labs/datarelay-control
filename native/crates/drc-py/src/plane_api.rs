@@ -143,7 +143,7 @@ fn collect_paths(paths: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
 /// each result (mapped output always wins).
 #[pyclass(name = "BasicMapping", frozen, module = "datarelay_dataplane")]
 pub struct PyBasicMapping {
-    inner: BasicMapping,
+    pub(crate) inner: BasicMapping,
 }
 
 #[pymethods]

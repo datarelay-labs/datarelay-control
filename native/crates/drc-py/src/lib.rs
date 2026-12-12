@@ -5,14 +5,15 @@
 //! executed here, one batch per boundary crossing.
 
 mod convert;
+mod enrich_api;
 mod errors;
 mod formatters;
 mod payload;
 mod plane_api;
+mod protect_api;
 mod pyjson;
 mod pytext;
 mod schema;
-mod protect_api;
 
 use pyo3::prelude::*;
 
@@ -54,7 +55,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(schema::collect_field_paths, m)?)?;
     m.add_function(wrap_pyfunction!(schema::field_occurrences, m)?)?;
     m.add_function(wrap_pyfunction!(protect_api::protect_events, m)?)?;
-    m.add_function(wrap_pyfunction!(protect_api::collect_tokenization_targets, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        protect_api::collect_tokenization_targets,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(protect_api::parse_protection_path, m)?)?;
     m.add_function(wrap_pyfunction!(protect_api::full_mask_value, m)?)?;
     m.add_function(wrap_pyfunction!(protect_api::partial_mask_value, m)?)?;
@@ -63,8 +67,64 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(protect_api::evaluate_pattern_rules, m)?)?;
     m.add_function(wrap_pyfunction!(protect_api::pem_pattern_match, m)?)?;
     m.add_function(wrap_pyfunction!(protect_api::email_pattern_match, m)?)?;
-    m.add_function(wrap_pyfunction!(protect_api::match_ai_policy_conditions, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        protect_api::match_ai_policy_conditions,
+        m
+    )?)?;
     m.add_class::<protect_api::PySensitiveDetector>()?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::evaluate_field_transform_rule,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::apply_field_transform_rules,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::apply_full_event_mapping, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::apply_full_event_regex_mapping,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::apply_full_event_jsonata_mapping,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_event_with_transforms, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_batch_with_results, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::map_batch_full_with_results,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_batch_full_strict, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_batch_transform_strict, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::enrich_event, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::enrich_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::enrich_trace, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::evaluate_calculated_expression,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::evaluate_operator_expression,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::evaluate_condition_expression,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::expression_syntax_error, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        enrich_api::expression_field_references,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::validate_regex, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::validate_jsonata, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::sanitize_delivery_event, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::get_field_value, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::has_field_value, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::is_valid_field_path, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::lookup_value, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::lookup_table_exists, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

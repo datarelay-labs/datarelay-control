@@ -2397,10 +2397,7 @@ def _run_mapping_draft_core(
     missing_fields: list[MappingDraftPreviewMissingFieldItem] = []
     for idx, event in enumerate(preview_events):
         for output_field, json_path in basic_mappings.items():
-            compiled_expr = compiled.get(output_field)
-            if compiled_expr is None:
-                continue
-            if not compiled_expr.find(event):
+            if not find_values(event, json_path):
                 missing_fields.append(
                     MappingDraftPreviewMissingFieldItem(
                         output_field=output_field,

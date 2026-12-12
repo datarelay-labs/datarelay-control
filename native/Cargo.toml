@@ -26,6 +26,9 @@ rayon = "1"
 proptest = "1"
 hmac = "0.12"
 sha2 = "0.10"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
 
 drc-core = { path = "crates/drc-core" }
 drc-jsonpath = { path = "crates/drc-jsonpath" }
