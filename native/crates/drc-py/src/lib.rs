@@ -7,6 +7,7 @@
 mod convert;
 mod errors;
 mod plane_api;
+mod protect_api;
 
 use pyo3::prelude::*;
 
@@ -22,6 +23,18 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plane_api::build_residual_after_mapping, m)?)?;
     m.add_function(wrap_pyfunction!(plane_api::merge_unknown_field_pass_through, m)?)?;
     m.add_function(wrap_pyfunction!(plane_api::copy_json_value, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::protect_events, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::collect_tokenization_targets, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::parse_protection_path, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::full_mask_value, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::partial_mask_value, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::hash_mask_value, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::leaf_segment, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::evaluate_pattern_rules, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::pem_pattern_match, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::email_pattern_match, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::match_ai_policy_conditions, m)?)?;
+    m.add_class::<protect_api::PySensitiveDetector>()?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

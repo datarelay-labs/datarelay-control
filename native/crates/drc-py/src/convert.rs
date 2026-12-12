@@ -32,7 +32,19 @@ impl Boundary {
         Ok(Value::Opaque(Arc::new(Opaque { id, type_name: Arc::from(type_name) })))
     }
 
+    /// Opaque objects referenced by [`Value::Opaque`] handles (handle id = index).
+    #[must_use]
+    pub fn opaque_objects(&self) -> &[Py<PyAny>] {
+        &self.opaque
+    }
+
+    /// Register an object produced by the data plane and return its opaque handle.
+    pub fn push_object(&mut self, obj: &Bound<'_, PyAny>) -> PyResult<Value> {
+        self.push_opaque(obj)
+    }
+
     /// Convert a Python object into a [`Value`].
+    #[allow(clippy::wrong_self_convention)] // records opaque objects in the boundary table
     pub fn to_value(&mut self, obj: &Bound<'_, PyAny>) -> PyResult<Value> {
         self.convert(obj, 0)
     }
