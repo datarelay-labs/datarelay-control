@@ -1,5 +1,7 @@
 # Data Relay OSS v1.0 GA — Release Notes
 
+> Historical release record, not a current installation guide. The current installation and validation contract is [native Linux deployment](../deployment/native-linux-contract.md); historical qualification does not transfer to it.
+
 **Release:** OSS v1.0 GA  
 **Branch:** `feature/sensitive-detection-m5-clean`  
 **Date:** 2026-06-20  
@@ -86,17 +88,11 @@ GA는 **추가 기능 개발 없이** RC 기능을 문서화·온�oarding·운
 
 ### Fresh install
 
-```bash
-./scripts/release/install.sh
-# or
-docker compose -f docker-compose.platform.yml up -d
-```
+The retired installation example is available in this document’s pre-transition Git revision. Use the current native contract instead.
 
 ### Upgrade from v1.0.0 / v1.0.1 / v1.0.2
 
-```bash
-./scripts/release/upgrade.sh
-```
+The historical execution command is retained in the pre-transition Git revision; refer to the current native upgrade or installation contract.
 
 - Operator-created connectors, streams, routes, mappings **preserved**
 - Review [production checklist](./production-checklist.md) before production traffic
@@ -119,7 +115,6 @@ docker compose -f docker-compose.platform.yml up -d
 | Backend full suite | `./scripts/test/run-backend-full.sh` |
 | Frontend tests | `cd frontend && npm test` |
 | Frontend build | `cd frontend && npm run build` |
-| Docker build | `docker compose -f docker-compose.platform.yml build frontend api` |
 | GA checklist | [`OSS-v1.0-GA-CHECKLIST.md`](./OSS-v1.0-GA-CHECKLIST.md) |
 
 ---

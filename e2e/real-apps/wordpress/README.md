@@ -1,18 +1,13 @@
 # WordPress Basic Auth lab (TEST-ONLY)
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 Lightweight WP REST-compatible Basic Auth harness.
 
-## Why not full WordPress+MySQL?
+## Scope
 
-Full WordPress Apache + MySQL adds significant Docker memory. Under host
-pressure this phase uses a WP REST-shaped service (~128MiB) that validates
-real Data Relay `basic` auth against `/wp-json/wp/v2/*` (posts, pages, users,
-comments, categories). WireMock Basic stubs remain protocol regression only.
+Use the existing protocol-shaped test fixture as a native process. Full external application qualification is separate.
 
-## Start
+## Start (native orchestration pending)
 
-```bash
-docker compose -f e2e/real-apps/wordpress/docker-compose.yml up -d
-```
-
-Defaults: `wp-e2e-user` / `wp-e2e-pass` on `127.0.0.1:8088`.
+Provision the fixture on an isolated native Linux test host and verify its endpoint before running scenarios.

@@ -64,7 +64,7 @@ These are **“demo seed”** in **origin** only — they are not a separate exe
 
 | Lab area | Typical `source_type` | Runtime? |
 |----------|----------------------|----------|
-| HTTP WireMock streams | `HTTP_API_POLLING` | Supported; depends on lab network (e.g. WireMock container). |
+| HTTP WireMock streams | `HTTP_API_POLLING` | Supported; depends on lab network (e.g. native WireMock fixture). |
 | S3 / MinIO (if enabled) | `S3_OBJECT_POLLING` | Supported when `ENABLE_DEV_VALIDATION_S3` + credentials; extended adapter. |
 | DB query (if enabled) | `DATABASE_QUERY` | Supported when `ENABLE_DEV_VALIDATION_DATABASE_QUERY` + DB config; extended adapter. |
 | Remote file (if enabled) | `REMOTE_FILE_POLLING` | Supported when `ENABLE_DEV_VALIDATION_REMOTE_FILE` + SSH; extended adapter. |
@@ -98,7 +98,7 @@ Seeded when `ENABLE_DEV_VALIDATION_LAB` is on (see `app/dev_validation_lab/seede
 | `Stream OAuth2 token-exchange-failure` | `HTTP_API_POLLING` | Yes — fetch fails | Token URL returns 401; mapping/delivery not reached. |
 | `Stream s3-basic` | `S3_OBJECT_POLLING` | Yes — when `ENABLE_DEV_VALIDATION_S3` + MinIO | Static access keys in fixture config (not OAuth2). |
 | `Stream db-query-basic` | `DATABASE_QUERY` | Yes — when DB flag + PostgreSQL fixture DB is up | DB user/password auth. |
-| `Stream remote-file-basic` / `Stream remote-file-scp-json` | `REMOTE_FILE_POLLING` | Yes — when remote flag + SSH/SFTP fixture is up | Password auth to fixture containers. |
+| `Stream remote-file-basic` / `Stream remote-file-scp-json` | `REMOTE_FILE_POLLING` | Yes — when remote flag + SSH/SFTP fixture is up | Password auth to fixture processes. |
 
 **OAuth2 RFC `refresh_token` rotation:** not implemented for HTTP polling auth in this codebase; lab does **not** claim validation of that grant.
 

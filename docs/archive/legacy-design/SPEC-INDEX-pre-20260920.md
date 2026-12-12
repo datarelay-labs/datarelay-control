@@ -1,5 +1,7 @@
 # Spec Index
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 ## 001 Core Architecture
 Path: `specs/001-core-architecture/spec.md`
 

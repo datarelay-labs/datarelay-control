@@ -1,5 +1,7 @@
 # Control PF-12C — Signed Offline Bundle Verification Preflight
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 **Status:** source-only verification, not an installer or release authorization.
 The existing product offline builder still emits unsigned SHA256 integrity
 receipts; a checksum alone never authenticates a publisher. This new optional

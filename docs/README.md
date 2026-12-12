@@ -93,7 +93,7 @@
 | [Upgrade Guide](./deployment/upgrade-guide.md) | Version upgrade procedure |
 | [HTTPS Reverse Proxy](./deployment/https-reverse-proxy.md) | TLS termination |
 | [Backup & Restore (deployment)](./deployment/backup-restore.md) | Deployment-level backup |
-| [Docker Platform](./docker-platform.md) | Compose topology |
+| [Native Linux deployment contract](./deployment/native-linux-contract.md) | Native installation, development, CI and validation requirements |
 
 ---
 

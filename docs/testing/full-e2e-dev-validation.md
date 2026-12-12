@@ -1,5 +1,7 @@
 # Full E2E dev validation lab
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 This guide covers the **development-environment** workflow that exercises
 **every currently supported source/destination combination** plus a small
 **performance smoke** suite. It is **additive** to the existing dev validation
@@ -48,95 +50,18 @@ Constitution rules respected (see `.specify/memory/constitution.md`):
 - Database is **PostgreSQL only** (`gdc` or `gdc_e2e_test` for the lab).
 - `StreamRunner` transaction and checkpoint semantics are **not** modified.
 
-## Scripts
+## Native lab provisioning (pending)
 
-Primary operator entrypoints under `scripts/validation-lab/` wrap the same building
-blocks as `scripts/dev-validation/`:
-
-| Script | Purpose |
-| --- | --- |
-| `scripts/validation-lab/start.sh` | Operator entrypoint: lab Docker profile + migrations + admin seed + source fixtures + **default** `[DEV E2E]` UI catalog seed + backend + Vite. |
-| `scripts/validation-lab/reset-db.sh` | Interactive **gdc dev-validation DB only** schema reset (wraps `reset-dev-validation-db.sh`). |
-| `start-full-e2e-lab.sh` | Bring up the isolated test stack, apply alembic migrations, seed source fixtures. |
-| `run-full-e2e-validation.sh` | Run the E2E coverage matrix across all source/destination buckets. |
-| `run-performance-smoke.sh` | Run the performance smoke suite (delivery_logs insert, query latency, retention, backfill, EXPLAIN ANALYZE). |
-| `stop-full-e2e-lab.sh` | Stop the lab (containers + named volumes preserved by default). |
-
-Each script wraps existing, already-tested building blocks:
-
-- `docker-compose.test.yml` (profiles `test` and/or `dev-validation` via `docker-compose.dev-validation.yml`) for fixtures.
-- `scripts/testing/source-e2e/seed-fixtures.sh` for MinIO / fixture PG / SFTP seed data.
-- `scripts/seed_delivery_logs_perf_data.py` for bulk insert seeding.
-- `scripts/profile_query_plan.py` for EXPLAIN ANALYZE.
-- Existing pytest markers/files: `source_e2e`, `e2e_smoke`,
-  `e2e_delivery and e2e_regression`, and the syslog TLS suite (`tests/test_syslog_tls_destination.py`).
-
-The `source_e2e` file also runs direct **S3 / DATABASE_QUERY / REMOTE_FILE_POLLING → SYSLOG** (UDP, TCP, TLS) matrix cases; the shell script is still an operator-facing wrapper over those pytest targets.
-
-## How to start the lab
-
-### Option A — Validation lab (UI + default `[DEV E2E]` seed)
-
-Use this when you want the **Vite UI**, **FastAPI backend**, and **visible `[DEV E2E]`**
-connectors/streams/destinations/routes in one step:
-
-```bash
-./scripts/validation-lab/reset-db.sh   # optional; interactive gdc dev-validation reset
-./scripts/validation-lab/start.sh
-```
-
-`start.sh` brings up the `dev-validation` Docker profile (same core fixtures as the
-full E2E stack: Postgres catalog, WireMock, webhook echo, syslog, MinIO, fixture
-PostgreSQL, SFTP), applies migrations, seeds `scripts/testing/source-e2e/seed-fixtures.sh`,
-then runs `scripts/dev-validation/seed-visible-e2e-fixtures.sh` **unless**
-`SKIP_VISIBLE_E2E_SEED=1`.
-
-See also: `docs/testing/visible-dev-e2e-fixtures.md`.
-
-### Option B — Full E2E lab script (containers + migrations, optional UI seed)
-
-```bash
-./scripts/dev-validation/start-full-e2e-lab.sh
-```
-
-What it does:
-
-1. Validates the safety gate (loopback PostgreSQL, `gdc` or
-   `gdc_e2e_test`, local dev/test port, user `gdc`, `APP_ENV` not production).
-2. Brings up the isolated Docker stack with project name
-   `gdc-platform-test` and profile `test`:
-   - `postgres-test` (platform catalog DB, `127.0.0.1:55432`)
-   - `wiremock-test` (`127.0.0.1:28080`)
-   - `webhook-receiver-test` (`127.0.0.1:18091`)
-   - `syslog-test` (`127.0.0.1:15514` UDP+TCP)
-   - `minio-test` (`127.0.0.1:59000`)
-   - `postgres-query-test` (`127.0.0.1:55433`)
-   - `sftp-test` (`127.0.0.1:22222`)
-3. Waits for each fixture to be reachable.
-4. Runs `alembic upgrade head` against `TEST_DATABASE_URL`.
-5. Seeds MinIO objects, fixture rows in `gdc_query_fixture`, and SFTP files
-   via `scripts/testing/source-e2e/seed-fixtures.sh`.
-
-Optional flags for **Option B** (`start-full-e2e-lab.sh`):
-
-- `--no-seed` — skip fixture seeding (use existing seeded data).
-- `--no-migrate` — skip `alembic upgrade head`.
-- `--with-perf-seed` — also bulk-insert `delivery_logs` for the perf smoke
-  (default 10000 rows; override with `PERF_SEED_ROWS`).
-- `--seed-visible-fixtures` — also run `seed-visible-e2e-fixtures.sh` (same catalog seed as validation-lab `start.sh` when `SKIP_VISIBLE_E2E_SEED` is unset).
+Provision isolated native services: PostgreSQL, WireMock, webhook receiver, syslog sink, MinIO, query database targets, and SFTP/SCP. Configure the existing fixture endpoints and isolated database explicitly. Run the backend and Vite directly on Linux. Preserve the default UI-visible seed and actual delivery evidence. The existing lab startup and fixture provisioning scripts require conversion; do not execute the retired path or count its results as native qualification.
 
 ## How to run E2E validation
 
 ```bash
-# After the lab stack is up (e.g. ./scripts/validation-lab/start.sh or start-full-e2e-lab.sh):
+# After the native lab and all required endpoints have been verified:
 ./scripts/dev-validation/run-full-e2e-validation.sh
 ```
 
-The E2E runner only needs the **fixture stack** reachable; it does not require the
-backend from `start.sh` to stay running (pytest exercises the pipeline in-process).
-If you used `start.sh`, you can leave backend/frontend up or stop them with
-`scripts/dev-validation/stop-dev-validation-lab.sh` — Docker services remain until
-you tear them down.
+The E2E runner requires reachable native fixtures; pytest exercises the pipeline in-process. Stop only explicitly identified test-owned processes and preserve test data.
 
 It executes the following buckets and aggregates pass/fail per bucket:
 
@@ -224,16 +149,7 @@ Fixture entities:
 
 ## How to stop the lab
 
-```bash
-./scripts/dev-validation/stop-full-e2e-lab.sh           # stop containers; keep them around
-./scripts/dev-validation/stop-full-e2e-lab.sh --down    # docker compose down; volumes preserved
-CONFIRM=1 ./scripts/dev-validation/stop-full-e2e-lab.sh --down --with-volumes
-                                                        # also wipe named volumes (test data ONLY)
-```
-
-The lab never targets the production stack (`docker-compose.platform.yml`).
-Volumes are preserved by default so that `gdc` lab data, MinIO objects,
-the fixture PostgreSQL DB, and SFTP files survive between sessions.
+Stop only the explicitly identified lab-owned processes and preserve their persistent data unless the owner authorizes an isolated test-only reset. Never target the operator environment.
 
 ## Expected pass output
 
@@ -300,7 +216,7 @@ http://127.0.0.1:28080/__admin/mappings` returns 200.
 Run the fixture seed again:
 
 ```bash
-./scripts/testing/source-e2e/seed-fixtures.sh
+ # Seed fixtures through verified native endpoints; legacy seed wrapper requires conversion.
 ```
 
 Or restart the lab — `start-full-e2e-lab.sh` is idempotent.
@@ -339,16 +255,15 @@ The notes column shows the parsed maximum `actual time` and whether a
 - **Dev/test DB names only.** `gdc` or `gdc_e2e_test` (matches
   `tests/conftest.py` allow-list).
 - **No production targets.** The lab runs only against local dev/test
-  compose projects and refuses production-looking hosts.
+  isolated test service identities and refuses production-looking hosts.
 - **No real credentials.** All fixture credentials are baked into the
-  compose file and seed scripts (`gdc/gdc`, `gdc_fixture/gdc_fixture_pw`,
+  fixture configuration and seed scripts (`gdc/gdc`, `gdc_fixture/gdc_fixture_pw`,
   `gdc/devlab123`, `gdcminioaccess/gdcminioaccesssecret12`).
 - **No external internet.** Every fixture is local (WireMock, MinIO,
   fixture Postgres, atmoz/sftp).
 - **No deletion of user-created data.** Performance smoke entities use a
   `[PERF SMOKE]` name prefix and the bulk insert scopes `--delete-existing`
-  to the perf-smoke tuple. The stop script preserves named volumes by
-  default; volume removal requires explicit `--with-volumes` plus
+  to the perf-smoke tuple. Preserve test data by default; destructive reset requires explicit test-only authorization plus
   `CONFIRM=1`.
 - **No StreamRunner / checkpoint semantic changes.** Every bucket and the
   perf smoke reuse the existing runtime; nothing in this workflow alters

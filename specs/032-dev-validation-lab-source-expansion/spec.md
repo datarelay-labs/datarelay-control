@@ -1,12 +1,14 @@
 # 032 Dev Validation Lab — S3 / DATABASE_QUERY / REMOTE_FILE expansion
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 ## Purpose
 
-Document **optional**, **isolated** development validation lab additions that continuously exercise `S3_OBJECT_POLLING`, `DATABASE_QUERY`, and `REMOTE_FILE_POLLING` without changing production compose, platform startup defaults, or StreamRunner checkpoint semantics.
+Document **optional**, **isolated** development validation lab additions that continuously exercise `S3_OBJECT_POLLING`, `DATABASE_QUERY`, and `REMOTE_FILE_POLLING` without changing production deployment, platform startup defaults, or StreamRunner checkpoint semantics.
 
 ## Rules
 
-- `ENABLE_DEV_VALIDATION_LAB` remains **`false`** in `docker-compose.platform.yml`.
+- `ENABLE_DEV_VALIDATION_LAB` remains **`false`** in production configuration.
 - Fixture databases and SSH endpoints are **not** the platform catalog (`gdc` for the main API).
 - Checkpoint updates remain **only after successful destination delivery** (no StreamRunner semantic changes).
 
@@ -23,8 +25,8 @@ Document **optional**, **isolated** development validation lab additions that co
 
 ## Infrastructure
 
-See `docker-compose.test.yml` services behind profile **`dev-validation`**: `minio-test`, `postgres-query-test`, `mysql-query-test`, `mariadb-query-test`, `sftp-test`, `ssh-scp-test`.
+Provision isolated native fixture services: `minio-test`, `postgres-query-test`, `mysql-query-test`, `mariadb-query-test`, `sftp-test`, `ssh-scp-test`.
 
 ## Seeds
 
-`scripts/testing/source-expansion/seed-*.sh` populate external fixtures; run after containers are healthy.
+`scripts/testing/source-expansion/seed-*.sh` populate external fixtures; run after native services are healthy.

@@ -1,22 +1,13 @@
 # Frappe / ERPNext session_login lab (TEST-ONLY)
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 Lightweight Frappe API-compatible harness for Continuous / Real-App E2E.
 
-## Why not full ERPNext Docker?
+## Scope
 
-Host memory/swap was already saturated during this phase. Full `frappe_docker`
-(ERPNext + MariaDB/Postgres + Redis + workers) typically needs multiple GB.
-This harness stays under ~128MiB and still exercises the real Data Relay
-`session_login` path against Frappe's login contract:
+Use the existing protocol-shaped test fixture as a native process. Full external application qualification is separate.
 
-- `POST /api/method/login` with `usr`/`pwd` (form) → `Set-Cookie: sid=...`
-- Authenticated `GET /api/resource/<Doctype>`
-- Wrong password, expired sid, empty result, checkpoint-style `modified_after`
+## Start (native orchestration pending)
 
-## Start
-
-```bash
-docker compose -f e2e/real-apps/frappe/docker-compose.yml up -d
-```
-
-Defaults: `Administrator` / `frappe-e2e-pass` on `127.0.0.1:8087`.
+Provision the fixture on an isolated native Linux test host and verify its endpoint before running scenarios.

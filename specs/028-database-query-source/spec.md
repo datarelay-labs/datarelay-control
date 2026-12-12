@@ -96,7 +96,7 @@ For `NONE` mode, checkpoint advancement may still record **last_success_event** 
 ## Testing strategy
 
 - **Unit tests** (per adapter): SQL classifier (reject non-SELECT), parameter binding, row-to-event typing, `max_rows_per_run` cap, timeout behavior with mocked driver.
-- **Integration tests**: containerized PostgreSQL / MySQL / MariaDB with seed tables; incremental modes with duplicate watermark and order tie scenarios; verify no checkpoint persistence on simulated destination failure (reuse existing StreamRunner contract tests pattern).
+- **Integration tests**: isolated native PostgreSQL / MySQL / MariaDB with seed tables; incremental modes with duplicate watermark and order tie scenarios; verify no checkpoint persistence on simulated destination failure (reuse existing StreamRunner contract tests pattern).
 - **Security tests**: injection attempts in `query` / `query_params`; verify no multi-statement escape.
 
 ## Documentation

@@ -102,7 +102,7 @@ Product constraints confirmed in code:
 | Preview vs runtime sensitive | suggestion heuristic | findings API | detector | Different implementations — not comparable 1:1 |
 | Playwright browser E2E | local scripts | — | — | **Not in CI** (frontend-tests runs Vitest + build only) |
 | WireMock port defaults | — | — | — | Some scripts default `:18080`; helpers/CI use `:28080` |
-| MySQL/MariaDB | lab compose only | rejected by product | N | Lab fixtures ≠ product `db_type` support |
+| MySQL/MariaDB | isolated test fixture only | rejected by product | N | Lab fixtures ≠ product `db_type` support |
 
 ---
 
@@ -146,18 +146,18 @@ Product constraints confirmed in code:
 
 Priority-ordered inputs for the next phase:
 
-1. **Unified browser E2E stack** — compose profile joining API + UI + WireMock + webhook-receiver + syslog + MinIO + PG query + SFTP; single env contract for Playwright (`REQUIRE_AUTH`, ports, credentials).
+1. **Unified browser E2E stack** — isolated native fixture processes joining API + UI + WireMock + webhook-receiver + syslog + MinIO + PG query + SFTP; single env contract for Playwright (`REQUIRE_AUTH`, ports, credentials).
 2. **Auth emulators (WireMock)** — already strong for HTTP auth; add missing **403** source fault; keep 401/429/500/retry scenarios.
 3. **Destination auth fixture** — webhook with required Authorization header; optional Syslog TLS mTLS receiver already partially present via `syslog-test`.
 4. **Per-source Playwright fixtures** — seeded or API-created connectors for S3 (MinIO), PostgreSQL query, SFTP; reuse `scripts/testing/source-e2e/seed-fixtures.sh`.
 5. **Route Processing runtime** — test env uses the canonical ON path. Explicit false is rejected and is not a supported matrix axis.
 6. **Governance fixtures** — quarantine events, replayable deliveries, policy packages for ops-page Playwright.
 7. **CI Playwright job** — smoke subset first (record-selection + operator-auth + one deploy path); keep backend WireMock CI as-is.
-8. **Do not** treat MySQL/MariaDB lab containers as product DB types unless product `db_type` is implemented.
+8. **Do not** treat MySQL/MariaDB fixture services as product DB types unless product `db_type` is implemented.
 
 Reusable today (do not rebuild):
 
-- `docker-compose.test.yml` services
+- native fixture services
 - `tests/wiremock/mappings/**`
 - `tests/e2e_wiremock_helpers.py`, `tests/e2e_runtime_helpers.py`, `tests/e2e_syslog_helpers.py`
 - Dev Validation Lab + `[DEV E2E]` visible seed (preserve 5–20 EPS)
@@ -312,4 +312,3 @@ npm run release-gate:build-baseline -- --run-id <pass-run-id>
 ```
 
 Gate statuses: `PASS` | `FAIL` | `STALE` | `INCOMPLETE`.
-

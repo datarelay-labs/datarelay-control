@@ -1,6 +1,6 @@
 # Uvicorn / Gunicorn production guidance
 
-This document complements `docs/deployment/https-reverse-proxy.md`, `docs/docker-platform.md`, and `docs/deployment/install-guide.md`. The API is a **FastAPI (ASGI)** application (`app.main:app`).
+This document complements `docs/deployment/https-reverse-proxy.md`, and `docs/deployment/install-guide.md`. The API is a **FastAPI (ASGI)** application (`app.main:app`).
 
 ## Process model
 
@@ -46,14 +46,14 @@ Align timeouts from the browser/proxy through the app to the database so clients
 3. Set **worker process timeout** ≥ proxy timeout (or accept that the proxy may close first).
 4. Ensure **health checks** (`GET /health`) stay well below all of the above so orchestrators do not flap.
 
-Nginx variables of interest are documented in `docs/deployment/https-reverse-proxy.md` and `docker/reverse-proxy/nginx.conf`.
+Nginx variables of interest are documented in `docs/deployment/https-reverse-proxy.md`.
 
 ## Example commands (illustrative)
 
 **Uvicorn (single worker, behind a proxy terminating TLS):**
 
 ```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --timeout-keep-alive 5
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --timeout-keep-alive 5
 ```
 
 **Gunicorn with Uvicorn workers (adjust paths and venv):**
@@ -61,7 +61,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --timeout-keep-alive
 ```bash
 gunicorn app.main:app \
   --worker-class uvicorn.workers.UvicornWorker \
-  --bind 0.0.0.0:8000 \
+  --bind 127.0.0.1:8000 \
   --workers 4 \
   --timeout 90 \
   --graceful-timeout 30 \

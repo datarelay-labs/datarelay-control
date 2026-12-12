@@ -1,5 +1,7 @@
 # Session Recovery Snapshot — 2026-05-21 15:01 UTC
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 Pre-reboot recovery snapshot for host memory expansion / shutdown. Captures repository state, runtime topology, validation results, and resume commands.
 
 ## Git identity
@@ -160,27 +162,7 @@ Host memory at last check: **9.7 GiB total**, ~6.5 GiB used, **2.6 GiB swap used
 
 ## Exact commands to continue after reboot
 
-```bash
-cd /home/aella/gdc-platform
-git checkout feature/next-work
-git pull origin feature/next-work
-git status
-
-# Rebuild runtime with latest code + migrations
-docker compose build api frontend
-docker compose up -d api frontend
-docker compose exec api alembic upgrade head
-
-# Verify migration + routes
-docker compose exec postgres psql -U gdc -d gdc -c "SELECT version_num FROM alembic_version;"
-docker compose exec postgres psql -U gdc -d gdc -c "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'audit_logs');"
-
-# Backend tests
-python3 -m pytest tests/test_audit_logs.py -q
-
-# Frontend
-cd frontend && npm run build && npm test -- --run runtime-topology audit-logs pipeline-debugger
-```
+Historical execution transcript: retained in the pre-transition Git revision; not a current procedure.
 
 See `recovery-commands.sh` for the full scripted sequence.
 

@@ -1,8 +1,10 @@
 # WireMock E2E regression
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 PostgreSQL-backed end-to-end checks that exercise **StreamRunner**, HTTP sources, connector auth strategies, mapping, enrichment, route fan-out, **WEBHOOK_POST** delivery, `delivery_logs`, checkpoints, analytics, and health. Tests live under `tests/` and opt in via pytest markers.
 
-For an isolated Docker test stack (alternate ports, dedicated volume) and watch-mode scripts, see `docs/testing/continuous-test-environment.md`.
+For an isolated native test environment (alternate ports, dedicated data directory) and watch-mode scripts, see `docs/testing/continuous-test-environment.md`.
 
 ## When to run
 
@@ -30,23 +32,23 @@ pytest -m e2e_regression -v
 ## Required services
 
 1. **PostgreSQL** — set `TEST_DATABASE_URL` to a **dedicated** test database (recommended). `tests/conftest.py` resets the `public` schema per test function; never point this at production data.
-2. **WireMock** — `docker compose --profile test up -d wiremock` (default admin URL `http://127.0.0.1:18080`, override with `WIREMOCK_BASE_URL`). Required for HTTP source stubs in both WireMock matrix tests and Syslog delivery E2E.
+2. **WireMock** — start the native WireMock service (default admin URL `http://127.0.0.1:18080`, override with `WIREMOCK_BASE_URL`). Required for HTTP source stubs in both WireMock matrix tests and Syslog delivery E2E.
 
-Scripts **do not** run `docker compose down -v` or remove named volumes.
+Tests must not delete persistent state or reset operator databases.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
-| Tests skipped (`WireMock not reachable`) | `docker compose --profile test ps` and port `18080` |
+| Tests skipped (`WireMock not reachable`) | native WireMock service status and configured port |
 | DB connection errors | `TEST_DATABASE_URL` / `pg_isready`; schema tests use `reset_db` (PostgreSQL metadata sync per `tests/conftest.py`), migrated tests use `migrated_db_session` |
 | Mapping upsert failures on WireMock | Ensure `tests/wiremock/mappings/template-*.json` each include a stable string `id` (UUID) |
-| Flaky HTTP | Increase WireMock container resources; avoid sharing the test DB with a running API server |
+| Flaky HTTP | Increase WireMock service resources; avoid sharing the test DB with a running API server |
 
 ## Adding a vendor / auth / data scenario
 
 1. Add or extend **WireMock** JSON under `tests/wiremock/mappings/` (`template-*.json` with a unique `id`).
-2. At runtime, tests call `ensure_template_wiremock_mappings` (see `tests/e2e_wiremock_helpers.py`) so Docker picks up new stubs without restarting the container.
+2. At runtime, tests call `ensure_template_wiremock_mappings` (see `tests/e2e_wiremock_helpers.py`) so WireMock picks up new stubs without restarting the service.
 3. Prefer **template instantiate** (`POST /api/v1/templates/{id}/instantiate`) or existing CRUD APIs so StreamRunner stays the execution path.
 4. Assert **masked** secrets in connector reads and HTTP error payloads; never commit live credentials.
 5. Register pytest markers on new tests (`e2e_regression` plus the narrow markers that apply).

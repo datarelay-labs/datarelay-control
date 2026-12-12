@@ -10,7 +10,7 @@ Operational checklist for confirming Alembic/`alembic_version` alignment with th
 
 The seed CLI can **create** `admin` when missing, **reconcile** stale hashes to `GDC_SEED_ADMIN_PASSWORD`, or **reset the password hash** for the existing platform admin when explicitly requested.
 
-| Goal | Command (inside `api` container or equivalent env) |
+| Goal | Command (in the installed application virtualenv) |
 |------|------------------------------------------------------|
 | Create `admin` only if absent | `python -m app.db.seed --platform-admin-only` |
 | Reconcile stale `admin` hash to the canonical password | `GDC_SEED_ADMIN_PASSWORD='…'` (8+ characters) + `GDC_RECONCILE_ADMIN_PASSWORD=true` + `python -m app.db.seed --platform-admin-only` (or `--reconcile-admin-password`) |
@@ -26,51 +26,36 @@ Rules:
 - Only the **`admin`** platform user row is touched; no full DB seed, no demo connector data, no truncation.
 - Successful reconciliation or reset bumps **`token_version`** on that user (outstanding JWTs for that account are invalidated).
 
-Example (platform Compose):
+Example (native application environment; explicit authorized recovery only):
 
 ```bash
-docker compose -f docker-compose.platform.yml exec \
-  -e GDC_SEED_ADMIN_PASSWORD='YourSecurePw1!' \
-  -e GDC_RECONCILE_ADMIN_PASSWORD=true \
-  api \
-  python -m app.db.seed --platform-admin-only
+GDC_SEED_ADMIN_PASSWORD='YourSecurePw1!' GDC_RECONCILE_ADMIN_PASSWORD=true python -m app.db.seed --platform-admin-only
 ```
 
 See also: `docs/deployment/install-guide.md` (bootstrap admin), `app/db/seed.py` module docstring.
 
 ---
 
-## 2. Rebuild the API image when `app/db/seed.py` changes
+## 2. Verify installed revision before running recovery
 
-The **`api` image bakes application code** (`COPY app ./app` in `docker/Dockerfile.api`). The running container does **not** bind-mount the repo’s `app/` tree by default.
-
-After changing **`app/db/seed.py`** (or any module the seed uses), operators must **rebuild and redeploy** `api` so `python -m app.db.seed` inside the container sees the new flags and logic:
-
-```bash
-docker compose -f docker-compose.platform.yml build api
-docker compose -f docker-compose.platform.yml up -d api
-```
-
-Until then, `docker compose … exec api python -m app.db.seed …` may report **unknown arguments** or behave like the old image.
+The installed application virtualenv and source revision must match the candidate whose seed flags and migration logic are being used. Do not assume a source checkout changed an installed service. Stage and verify the versioned native release before restarting any service. Native release orchestration remains pending qualification.
 
 ---
 
 ## 3. Alembic `upgrade head`
 
-Apply the migration chain to the **same** database URL the API uses (see Compose `DATABASE_URL` and `docs/operations/migration-recovery-runbook.md` for catalog naming).
+Apply the migration chain to the **same** database URL the API uses (see the installed service `DATABASE_URL` and `docs/operations/migration-recovery-runbook.md` for catalog naming).
 
 **One-off (typical):**
 
 ```bash
-docker compose -f docker-compose.platform.yml run --rm api alembic upgrade head
-# or, if the api container is already running and has the repo revision baked in:
-docker compose -f docker-compose.platform.yml exec api alembic upgrade head
+python -m alembic upgrade head
 ```
 
 **Pre-check (recommended):**
 
 ```bash
-./scripts/ops/validate-migrations.sh --pre-upgrade
+python -m app.db.validate_migrations --pre-upgrade
 ```
 
 Do **not** skip a failing orphan/unknown revision without following `migration-recovery-runbook.md`.
@@ -88,13 +73,9 @@ If you:
 
 the live database is updated **immediately**, but the **in-memory snapshot may still show the old state** (`db_revision: null`, stale errors) until the process restarts.
 
-**After migration or stamp operations, restart `api`:**
+**After an approved migration or stamp, restart the intended native API service using its installed systemd unit.**
 
-```bash
-docker compose -f docker-compose.platform.yml restart api
-```
-
-Wait for `/health` (and container health) before re-checking `migration_integrity`.
+Wait for `/health` and native service readiness before re-checking `migration_integrity`.
 
 ---
 
@@ -141,7 +122,7 @@ Optional: `PLAYWRIGHT_API_BASE_URL` (defaults to `http://127.0.0.1:8000`). The s
 Unless explicitly approved for a **dedicated disposable** environment, **do not**:
 
 - Reset or drop the database (`db reset`, wipe volume data, etc.).
-- Run **`docker compose down -v`** (destroys named volumes and data).
+- Delete database data directories or other persistent state.
 - **Truncate** `delivery_logs` (or other production tables) as a “quick fix” for migration or auth issues.
 - Run **`git reset`** or delete migration files to silence Alembic errors.
 

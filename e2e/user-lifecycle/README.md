@@ -1,5 +1,7 @@
 # Real Browser Operator E2E (User Lifecycle)
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 Reusable package for **browser-first** Data Relay operator journeys.
 
 ```text
@@ -30,7 +32,7 @@ Reuses `e2e/framework/` (ui-helpers, fixture-client redaction patterns) and exis
 
 ## Prerequisites
 
-- Docker fixtures already used by Full E2E Lab (or `./e2e/run-full-e2e-lab.sh up --route-processing=on` once)
+- Verified isolated native fixtures required by Full E2E Lab
 - Node deps: `cd e2e && npm ci`
 - Playwright browsers: `cd e2e && npx playwright install chromium`
 - Host tools: `psql`, `alembic`, Python app importable from repo root

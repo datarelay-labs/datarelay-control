@@ -1,5 +1,7 @@
 # Changelog
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 All notable changes to Data Relay are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).

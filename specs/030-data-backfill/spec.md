@@ -70,7 +70,7 @@ Backfill execution may **reuse** destination send and route failure policy **sem
 ## Testing strategy
 
 - **Unit tests**: range builder per source type; checkpoint isolation (mock persistence); admin-gated merge flag.
-- **Integration tests**: end-to-end backfill against test containers (DB / SFTP / MinIO) with webhook sink; assert runtime checkpoint unchanged when merge disabled; assert merge path only after confirmation.
+- **Integration tests**: end-to-end backfill against native test services (DB / SFTP / MinIO) with webhook sink; assert runtime checkpoint unchanged when merge disabled; assert merge path only after confirmation.
 - **Regression**: existing StreamRunner and checkpoint tests remain untouched by this roadmap task.
 
 ## Future implementation note

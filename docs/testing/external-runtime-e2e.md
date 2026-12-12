@@ -1,5 +1,7 @@
 # External runtime E2E
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 Continuous validation that the **StreamRunner** pipeline works end-to-end against real external fixtures (not mock-only adapter unit paths):
 
 `Source → Mapping → Enrichment → Route fan-out → Destination delivery → delivery_logs → checkpoint update`
@@ -18,26 +20,11 @@ Polling sources use `POST /api/v1/runtime/streams/{id}/run-once`. **WEBHOOK_RECE
 | `postgres-query-test` | `DATABASE_QUERY` fixture DB | `55433` |
 | `sftp-test` | `REMOTE_FILE_POLLING` (user `gdc` / `devlab123`) | `22222` |
 
-Compose file: `docker-compose.test.yml` (profiles `test`, `e2e`, `dev-validation`).
+Use isolated native fixture services on the listed ports.
 
-## Quick start
+## Quick start (native qualification pending)
 
-```bash
-./scripts/testing/start-external-runtime-e2e-stack.sh
-./scripts/test/run-external-runtime-e2e-tests.sh
-```
-
-Or pytest only (stack already up):
-
-```bash
-export TEST_DATABASE_URL="postgresql://gdc:gdc@127.0.0.1:55441/gdc_pytest"
-export DATABASE_URL="$TEST_DATABASE_URL"
-export WIREMOCK_BASE_URL="http://127.0.0.1:28080"
-./scripts/testing/source-e2e/seed-fixtures.sh
-python3 scripts/test/ensure_gdc_pytest_catalog.py
-alembic upgrade head
-python3 -m pytest -m e2e_runtime tests/test_external_runtime_e2e.py -v
-```
+Provision the listed native test services and verify their endpoints, seed fixtures in their isolated data directories, configure the allowlisted test database, and run the selected pytest suite from the host virtualenv. The previous orchestration scripts are not qualified for native execution.
 
 ## Pytest markers
 
@@ -93,7 +80,7 @@ Default CI/local runner targets **~20 tests** in `test_external_runtime_e2e.py` 
 
 - **All tests skipped**: run `./scripts/testing/start-external-runtime-e2e-stack.sh` and `./scripts/testing/wait-external-services.sh`.
 - **WireMock 404**: tests register `POST /source-e2e/*` and use `/wiremock-integration/receiver-fail` for failure routes (see `tests/wiremock/mappings/template-receiver-fail.json`).
-- **Stale MinIO/SFTP data**: `docker compose -f docker-compose.test.yml --profile test down -v` (test volumes only).
+- **Stale MinIO/SFTP data**: explicitly reset only the verified disposable fixture data directory, never operator state.
 - **pytest refuses `gdc` catalog**: host pytest must use `gdc_pytest` (see `tests/conftest.py`).
 
 ## Related docs

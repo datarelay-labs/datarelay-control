@@ -313,7 +313,7 @@ Postman:
 ## 7. Runtime / Logs Operational Checklist
 
 Operators must be able to answer "what is happening and why" without
-shelling into the container. Verify on the release candidate:
+accessing the installed application environment. Verify on the release candidate:
 
 - [ ] Stream status transitions are visible:
       `STOPPED → RUNNING → ERROR → RUNNING`, plus

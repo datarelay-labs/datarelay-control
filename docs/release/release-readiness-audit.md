@@ -1,5 +1,7 @@
 # Release Readiness Audit — Enterprise Data Control Gateway OSS v1.0 RC
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 **Audit date:** 2026-06-06  
 **Scope:** M20.4 Open Source Release Readiness (cleanup, validation, documentation — no new engine features)
 
@@ -153,4 +155,4 @@ The stream wizard uses a unified step model (`connect → mapping → destinatio
 
 1. Remove deprecated `SIDEBAR_STRUCTURE` after test migration completes.
 2. Wire `SMTP_ENABLED` to a real SMTP backend when operators require email delivery beyond mock.
-3. Add E2E install smoke in CI using `docker compose up` (optional automation).
+Historical execution detail: see pre-transition Git revision (retired method).

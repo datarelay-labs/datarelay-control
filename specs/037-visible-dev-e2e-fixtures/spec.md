@@ -11,8 +11,8 @@ chains in the product UI for all supported source kinds, using **only local lab 
 ## Scope
 
 - **In scope**: PostgreSQL catalog rows with the `[DEV E2E] ` name prefix; loopback
-  WireMock, MinIO, fixture PostgreSQL, SFTP test container, local webhook echo, and
-  local syslog listeners (UDP/TCP/plain and TLS on the lab syslog container).
+  WireMock, MinIO, fixture PostgreSQL, native SFTP test service, local webhook echo, and
+  local syslog listeners (UDP/TCP/plain and TLS on the native lab syslog listener).
 - **Out of scope**: Changing `StreamRunner`, checkpoint semantics, automatic DB reset,
   deleting or modifying user-created entities without the lab prefix, production
   databases, or any dependency on the public internet.

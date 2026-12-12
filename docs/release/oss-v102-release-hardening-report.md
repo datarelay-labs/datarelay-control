@@ -1,5 +1,7 @@
 # OSS v1.0.2 Release Hardening Report
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 **Date:** 2026-06-09  
 **Scope:** RH-01 ~ RH-06 (operational validation unblock; no new product features)
 
@@ -34,21 +36,9 @@ OSS v1.0.2 READY
 | Running API image | `20260605_0041_governance_policies` |
 | Production DB | `20260608_0048_ai_audit` |
 
-### After (`docker compose build api frontend && up -d --force-recreate`)
+Historical execution detail: see pre-transition Git revision (retired method).
 
-```bash
-docker compose exec api alembic heads
-# 20260609_0052_replay_idx (head)
-
-docker compose exec api alembic current
-# 20260609_0052_replay_idx (head)
-
-docker compose exec api python -c "..."  # alembic_version table
-# db_version 20260609_0052_replay_idx
-
-docker inspect gdc-platform-api --format '{{.Created}}'
-# 2026-06-09T01:56:18Z (image rebuild)
-```
+Historical execution transcript: retained in the pre-transition Git revision; not a current procedure.
 
 **Alignment:** ✅ Repo = API container = DB = `20260609_0052_replay_idx`
 

@@ -28,9 +28,9 @@ domains:
 - documentation
 platforms:
 - linux
-- docker
 - github-actions
 operations:
+  # Native-only owner decision: legacy automation commands below remain implementation drift until converted and qualified; do not treat them as compliant execution paths.
   production_oriented: true
   runbook_required: true
   incident_response_required: true

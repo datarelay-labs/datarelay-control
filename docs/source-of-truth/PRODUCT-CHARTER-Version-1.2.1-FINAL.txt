@@ -602,3 +602,12 @@ Marketplace V1 packages are declarative. They must not execute arbitrary package
 Packages must not store credentials, tokens, or secrets. Connected Credential and existing runtime authentication remain authoritative.
 
 Source Pack from specs/049 remains the canonical source-integration content model. Connector Pack may be used as a UX synonym only; it is not a new runtime entity.
+
+
+==================================================
+Owner-approved Native Linux Execution — 2026-12-12
+==================================================
+
+All product, customer, development, offline, CI and test execution must use native Linux processes and services. Docker/Compose, container images and container daemons are not supported, including PostgreSQL and test fixtures.
+
+The deployment contract is docs/deployment/native-linux-contract.md. Existing deployment automation must be reconciled and qualified; this decision is not implementation or release evidence.

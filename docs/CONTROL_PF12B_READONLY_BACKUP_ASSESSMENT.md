@@ -1,5 +1,7 @@
 # Control PF-12B — Read-only archive byte evidence and recovery blockers
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 **Status:** Source-only operator-selected offline archive inspection.
 Not a scheduled backup, certified disaster recovery, archive encryption, host
 restore, signed receipt, customer backup scan or release approval.

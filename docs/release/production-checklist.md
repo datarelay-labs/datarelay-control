@@ -1,5 +1,7 @@
 # Production Checklist — Data Relay OSS v1.0.2 GA
 
+> Native installation, offline, upgrade and recovery gates are pending; see [native deployment contract](../deployment/native-linux-contract.md).
+
 Use this checklist before exposing Data Relay to production traffic.
 
 ---
@@ -14,9 +16,9 @@ Use this checklist before exposing Data Relay to production traffic.
 - [ ] **POSTGRES_PASSWORD** set explicitly (never ship default `gdc`)
 - [ ] **GDC_PROXY_RELOAD_TOKEN** set to a unique value (never ship `devtoken`)
 - [ ] **REQUIRE_AUTH=true** and **AUTH_DEV_HEADER_TRUST=false** (`APP_ENV=production` fail-closes otherwise)
-- [ ] Production compose (`deploy/docker-compose.https.yml` / offline) requires the secrets above via `${VAR:?...}` — no silent insecure defaults
+- [ ] Native installation validates all required secrets and fails closed — no insecure defaults
 
-Required production env (HTTPS / offline compose interpolation):
+Required production environment:
 
 | Variable | Notes |
 |----------|--------|
@@ -26,13 +28,13 @@ Required production env (HTTPS / offline compose interpolation):
 | `ENCRYPTION_KEY` | Credential encryption material |
 | `GDC_PROXY_RELOAD_TOKEN` | Shared by API and nginx reload hook |
 
-`install.sh` / offline install replace known placeholders (`change-me-in-production`, `devtoken`, `gdc`, …) with generated secrets.
+The native installer must reject insecure defaults and generate or require strong unique secrets. Native installer qualification is pending.
 ---
 
 ## Database
 
-- [ ] **PostgreSQL recommended** — bundled compose Postgres is suitable for evaluation; use managed PostgreSQL for production
-- [ ] **Backup schedule** defined (`scripts/release/backup.sh`, `docs/deployment/backup-restore.md`)
+- [ ] **PostgreSQL required** — native service or explicitly configured managed PostgreSQL
+- [ ] **Backup schedule** defined (`scripts/ops/backup-postgres.sh`, `docs/deployment/backup-restore.md`)
 - [ ] **Restore tested** on a non-production instance
 - [ ] Host pytest catalog **`gdc_pytest`** never used as production `DATABASE_URL`
 
@@ -76,7 +78,7 @@ Required production env (HTTPS / offline compose interpolation):
 
 ## OSS release surface
 
-- [ ] Frontend built with **VITE_OSS_RELEASE_MODE=true** (default in `docker-compose.platform.yml`)
+- [ ] Frontend built with **VITE_OSS_RELEASE_MODE=true**
 - [ ] Internal validation lab and connector catalog URLs not linked from operator docs
 
 ---

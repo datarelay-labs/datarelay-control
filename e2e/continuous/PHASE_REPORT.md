@@ -1,5 +1,7 @@
 # PHASE=DATA_RELAY_LOCAL_E2E_FINAL_CLOSURE
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 Branch: `test/e2e-continuous-lab`  
 Worktree: `/home/aella/gdc-platform-worktrees/e2e-continuous-lab`  
 

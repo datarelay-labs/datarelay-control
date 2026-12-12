@@ -1,5 +1,7 @@
 # Platform admin password reset (official recovery)
 
+> Native-only execution is required. Existing infrastructure wrappers require conversion and verification before use; previous execution results are not native qualification.
+
 This document defines the **only supported operator workflow** for resetting the platform `admin` password without losing operational data.
 
 Policy implementation: `app/platform_admin/admin_password_policy.py`  
@@ -25,25 +27,11 @@ Operational data is never modified by admin password recovery:
 GDC_SEED_ADMIN_PASSWORD='YourNewPwd1!' ./scripts/admin/reset-admin-password.sh
 ```
 
-The script runs inside the `api` container, sets `GDC_RECONCILE_ADMIN_PASSWORD=true`, and calls `python -m app.db.seed --platform-admin-only`.
+The existing wrapper requires native conversion. The native procedure uses the installed application virtualenv, sets `GDC_RECONCILE_ADMIN_PASSWORD=true`, and calls `python -m app.db.seed --platform-admin-only` only for explicitly authorized recovery.
 
-## Equivalent API container command
+## Equivalent native application command
 
-```bash
-docker compose -f docker-compose.platform.yml exec \
-  -e GDC_SEED_ADMIN_PASSWORD='YourNewPwd1!' \
-  -e GDC_RECONCILE_ADMIN_PASSWORD=true \
-  api \
-  python -m app.db.seed --platform-admin-only
-```
-
-Expected JSON fields when an existing admin is updated:
-
-```python
-{'password_reconcile': True, 'password_reconcile_reason': 'explicit_reset'}
-```
-
-CLI also prints an `[admin-reset]` summary block.
+With the application virtualenv and verified database configuration, use the existing explicit reconciliation flags for the platform administrator only. See the official reset policy above. The reset wrapper requires native qualification before use.
 
 ## What does **not** reset the password
 

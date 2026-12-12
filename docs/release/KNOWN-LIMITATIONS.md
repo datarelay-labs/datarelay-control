@@ -162,7 +162,7 @@ GDC_ROUTE_PROCESSING_ENABLED: bool = True  # app/config.py
 - Per-route pipeline: Transform → Protection → Classification → Policy → Delivery
 - Shared StreamRunner delivery primitive (adapter send, failure policy, Failover, Replay recording)
 - Stream checkpoint after successful / absorbed delivery
-- OSS install / docker-compose inherit this default when the env var is unset
+- The application inherits this default when the environment variable is unset
 
 ### When false (retired)
 
@@ -218,3 +218,7 @@ If behavior differs from this document, check:
 ---
 
 *Data Relay OSS v1.0 GA — Known limitations reference.*
+
+## Native installation qualification
+
+The owner requires native-only installation and validation. Native installers, offline packaging, test fixture orchestration and CI still require conversion and qualification. This is a release blocker for native delivery; see [the native contract](../deployment/native-linux-contract.md).

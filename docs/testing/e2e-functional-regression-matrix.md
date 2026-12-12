@@ -1,5 +1,7 @@
 # Functional regression matrix (DataRelay / GDC)
 
+> Native-only execution is required. Existing infrastructure wrappers require conversion and verification before use; previous execution results are not native qualification.
+
 Automated validation that core product behavior works end-to-end without manual UI clicking. Visual UI/UX review remains manual.
 
 **Entry point:** `./scripts/testing/run-functional-regression.sh`
@@ -108,7 +110,7 @@ Test ignored
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `API unreachable` in preflight | API container is not running | `./scripts/dev/bootstrap-dev-platform.sh` |
+| `API unreachable` in preflight | API process is not running | Check the isolated native API process and its configuration |
 | `API does not require auth (… → 200)` | API started with `REQUIRE_AUTH=false` | Restart with `REQUIRE_AUTH=true` |
 | `login OK … but must_change_password=true` | Fresh install, bootstrap password not yet changed | Export `PLAYWRIGHT_E2E_PASSWORD=<steady>`; smoke spec will perform the change |
 | `API rejected login for username "admin" (HTTP 400)` | Admin password was changed and `PLAYWRIGHT_E2E_PASSWORD` does not match | `./scripts/admin/reset-admin-password.sh --username admin --password '<current>'` or export the correct password |
@@ -182,7 +184,7 @@ WireMock fixtures for this suite:
 
 - Uses **isolated** `TEST_DATABASE_URL` only (`tests/conftest.py` truncates per test).
 - Does **not** drop/truncate production or developer platform catalogs.
-- Does **not** run `docker compose down -v` or destroy named volumes.
+- Must **not** delete persistent state or reset an operator database.
 - StreamRunner remains the runtime transaction owner; tests call existing control APIs only.
 
 ---

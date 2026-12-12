@@ -4,36 +4,13 @@
 
 This runbook describes how to run the backend and frontend locally as separate processes.
 
-## Docker: platform stack vs development validation lab
+## Native deployment and development
 
-These are **different** workflows (different Postgres databases and different seeding):
+See [Native Linux deployment and validation contract](deployment/native-linux-contract.md). Installed services use native PostgreSQL, an isolated application environment, systemd and Nginx. Source development runs the backend and Vite as local processes. Native release and full-lab automation are pending conversion and qualification.
 
-| Goal | Start with |
-| --- | --- |
-| Production-style stack (nginx + API + `gdc` DB) | `docs/docker-platform.md` |
-| `[DEV VALIDATION]` lab entities + `gdc` + WireMock | `./scripts/dev/start-platform.sh` — see `docs/testing/dev-validation-lab.md` for the older standalone lab |
+## Reverse proxy and ports
 
-Canonical side-by-side table and troubleshooting: **`docs/local-docker-workflow.md`**.
-
-## Release candidate installs and upgrades
-
-English operator guides for scripted installs, upgrades, backups, TLS, and RC verification live under **`docs/deployment/`** (for example `install-guide.md`, `upgrade-guide.md`, `backup-restore.md`, `release-checklist.md`, `https-reverse-proxy.md`, **`uvicorn-gunicorn-production.md`**). Operational retention guidance: **`docs/operations/retention-policies.md`**. Release automation scripts are under `scripts/release/` (see `specs/038-release-candidate-deployment/spec.md`). Non-destructive retention helpers: **`scripts/ops/`**.
-
-## Platform Reverse-Proxy Ports
-
-For the Docker platform stack, browser ports are configured in `.env`:
-
-```env
-GDC_HTTP_PORT=18080
-GDC_HTTPS_PORT=18443
-GDC_PUBLIC_HTTPS_PORT=18443
-```
-
-Change the values directly in `.env` or through the Administrator-only `PUT /api/v1/admin/network-settings` API. The API persists the values and returns `restart_required=true`; it does not restart containers. Apply the Docker port binding change with:
-
-```bash
-docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy
-```
+Configure Nginx listeners and API upstream explicitly, using the approved TLS settings. Validate configuration before reloading the native service. Preserve the existing Admin network-settings contract; persistence is not proof that a listener has changed.
 
 ## Architecture Reminder
 
@@ -60,7 +37,7 @@ Backend requires PostgreSQL. SQLite fallback is not supported.
 Use the backend startup command already documented in the repository root README:
 
 ```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 If your team uses a different wrapper command, keep the same app target and environment config.

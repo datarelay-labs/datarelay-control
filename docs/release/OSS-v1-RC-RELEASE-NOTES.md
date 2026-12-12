@@ -1,5 +1,7 @@
 # Data Relay OSS v1 RC — Release Notes
 
+> Historical release record, not a current installation guide. The current installation and validation contract is [native Linux deployment](../deployment/native-linux-contract.md); historical qualification does not transfer to it.
+
 **Release candidate:** OSS v1 RC  
 **Validation commit:** `7623d94` — Fix frontend tests for Governance sidebar IA and route effective mocks.  
 **Date:** 2026-06-19
@@ -72,7 +74,6 @@
 
 ## 배포 참고
 
-- 플랫폼 이미지: `gdc-platform-frontend`, `gdc-platform-api` (`docker-compose.platform.yml`)
 - 설치·업그레이드: `scripts/release/install.sh`, `scripts/release/upgrade.sh`
 - 프로덕션 체크리스트: `docs/release/production-checklist.md`
 
@@ -85,7 +86,6 @@
 | Backend Full | `scripts/test/run-backend-full.sh` |
 | Frontend Tests | `cd frontend && npm test` |
 | Frontend Build | `cd frontend && npm run build` |
-| Docker Build | `docker compose -f docker-compose.platform.yml build frontend api` |
 
 ---
 

@@ -97,7 +97,7 @@ Exact JSON keys in `checkpoint_value` follow the checkpoint service conventions 
 ## Testing strategy
 
 - **Unit tests**: parser matrix, pattern matching, `max_files_per_run`, size limit, mutation detection logic with mocked file metadata.
-- **Integration tests**: OpenSSH test container or fixture SFTP server; overwrite and rotation scenarios; checkpoint does not move on failed delivery (reuse patterns from `tests/test_s3_stream_runner_checkpoint.py` philosophy).
+- **Integration tests**: isolated native OpenSSH/SFTP fixture server; overwrite and rotation scenarios; checkpoint does not move on failed delivery (reuse patterns from `tests/test_s3_stream_runner_checkpoint.py` philosophy).
 - **Security tests**: known_hosts strict mode; verify no secrets in structured logs.
 
 ## Documentation

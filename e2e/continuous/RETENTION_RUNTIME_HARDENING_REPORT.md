@@ -1,5 +1,7 @@
 # DATA_RELAY retention runtime hardening and controlled cleanup
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 Phase: `DATA_RELAY_RETENTION_RUNTIME_HARDENING_AND_CONTROLLED_CLEANUP`  
 Date: 2026-09-13  
 Host: `datarelay`  

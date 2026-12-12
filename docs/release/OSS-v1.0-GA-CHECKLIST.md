@@ -1,4 +1,6 @@
 <!-- SUPERSEDED historical GA checklist — see source-of-truth-index.md and KNOWN-LIMITATIONS.md -->
+
+> Historical GA checklist. The installation/packaging entries are superseded by the native deployment contract; this checklist is not current native qualification evidence.
 # OSS v1.0 GA Checklist
 
 **Release:** Data Relay OSS v1.0 GA  
@@ -16,10 +18,10 @@
 | 2 | **Frontend tests** | `cd frontend && npm test` — all pass | ☐ |
 | 3 | **Frontend validate** | `cd frontend && npm run validate` (tsc + test) | ☐ |
 | 4 | **Backend full suite** | `./scripts/test/run-backend-full.sh` — exit 0 | ☐ |
-| 5 | **Docker build (API)** | `docker compose -f docker-compose.platform.yml build api` | ☐ |
-| 6 | **Docker build (Frontend)** | `docker compose -f docker-compose.platform.yml build frontend` | ☐ |
+| 5 | **Native API artifact** | Exact candidate build/install/import and service verification (pending) | ☐ |
+| 6 | **Native frontend build** | Build and verify deployed static assets (pending) | ☐ |
 | 7 | **Fresh install validation** | `./scripts/release/validate-clean-install.sh` (if available) | ☐ |
-| 8 | **Alembic head aligned** | Container and host migration revision match | ☐ |
+| 8 | **Alembic head aligned** | Installed application and database migration revision match | ☐ |
 
 ---
 

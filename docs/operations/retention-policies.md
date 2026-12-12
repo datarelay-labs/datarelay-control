@@ -37,7 +37,7 @@ The platform does **not** ship automatic archival to S3; wire your organisation�
 
 ## Cleanup schedule
 
-- **Primary scheduler:** `OperationalRetentionScheduler` (`app/retention/scheduler.py`) — default tick on the order of **minutes** in production compose; see spec 034 for lifecycle.
+- **Primary scheduler:** `OperationalRetentionScheduler` (`app/retention/scheduler.py`) — default tick on the order of **minutes** in production; see spec 034 for lifecycle.
 - **Supplement bundle:** validation snapshot trim + backfill-related housekeeping — interval `GDC_OPERATIONAL_RETENTION_INTERVAL_SEC` (default **86400s** / daily).
 - **Manual / CI-safe checks:** `GET /api/v1/retention/preview` (counts only) and `POST /api/v1/retention/run` with `dry_run: true`.
 

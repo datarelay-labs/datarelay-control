@@ -88,11 +88,11 @@ export MINIO_BUCKET='gdc-test-logs'
 bash scripts/testing/minio/run-s3-e2e-validation.sh
 ```
 
-Adjust host, port, and credentials to match your compose or local services.
+Adjust host, port, and credentials to match your native services.
 
 ## MinIO local testing
 
-1. Start MinIO (for example via your platform compose or a standalone MinIO container) and create an access key.
+1. Start MinIO (as an isolated native test service) and create an access key.
 2. Export credentials and run the seed script from the repository root:
 
    ```bash
@@ -123,11 +123,11 @@ pytest tests/test_s3_stream_runner_checkpoint.py -m minio -v
 
 - **403 / Access denied** on probe: check bucket policy and that `s3:ListBucket` / `s3:GetObject` are allowed.
 - **NoSuchBucket**: wrong bucket name or wrong endpoint/region pairing.
-- **Connection errors**: verify `endpoint_url`, `use_ssl`, and network reachability from the API container/host.
+- **Connection errors**: verify `endpoint_url`, `use_ssl`, and network reachability from the API host.
 
 ### E2E script and pytest
 
-- **PostgreSQL connection refused** (`could not connect to server`, `Connection refused`): PostgreSQL is not listening on the host/port in `TEST_DATABASE_URL`, or a firewall/container network blocks the client. Confirm `pg_isready` or `psql "$TEST_DATABASE_URL" -c 'SELECT 1'`. For Docker, use the published port (for example `55432` on the host, not only the internal `5432` service name unless you run the script inside the same compose network).
+- **PostgreSQL connection refused** (`could not connect to server`, `Connection refused`): PostgreSQL is not listening on the host/port in `TEST_DATABASE_URL`, or network/firewall rules block the client. Confirm `pg_isready` or `psql "$TEST_DATABASE_URL" -c 'SELECT 1'`. For Docker, use the published port (for example `55432` on the host, not only the internal `5432` service name unless you run the script inside the same compose network).
 - **MinIO auth failure** (`InvalidAccessKeyId`, `SignatureDoesNotMatch`, `AccessDenied` on `ListBuckets`): wrong `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`, or clock skew if using TLS with strict validators. Re-check the user created in MinIO and that the endpoint matches the server you configured (no accidental `https` on plain HTTP).
 - **Bucket not found** during tests after a successful `ListBuckets`: `MINIO_BUCKET` must match the bucket seeded by `seed-minio-s3-fixtures.sh`. If the seed step failed (policy denies `CreateBucket` / `PutObject`), fix IAM/policy and re-run the E2E script. Wrong bucket name also surfaces as missing keys or empty listings in adapter tests.
 - **Pytest marker skip** (`SKIPPED` for `@pytest.mark.minio`): the MinIO integration test skips when `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` are unset inside the test process. The E2E script exports them for subprocesses; if you run pytest manually, export both variables in the same shell. If **no tests** match `-m minio`, register the `minio` marker in `pytest` configuration (see `pyproject.toml` / `pytest.ini`) so collection does not warn or error.

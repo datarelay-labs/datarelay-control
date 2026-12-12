@@ -1,8 +1,10 @@
 # Runtime Observability Performance Evidence
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 Collected on 2026-05-18 against the local Docker platform stack:
 
-- API: `docker compose -f docker-compose.platform.yml up -d --build api frontend`
+Historical execution detail: see pre-transition Git revision (retired method).
 - Database: PostgreSQL container `gdc-platform-postgres`
 - `delivery_logs` volume: 43,994 rows, newest row `2026-05-18 00:32:01.972013+00`
 
@@ -90,4 +92,4 @@ Browser request grouping for Dashboard followed by Logs:
 
 - Frontend focused tests: `npm test -- --run src/api/observabilitySummary.test.ts src/components/dashboard/dashboard-overview.test.tsx src/components/logs/logs-explorer-status-filters.test.tsx src/lib/observability-format.test.ts src/components/runtime/runtime-monitoring-aggregates.test.ts` passed, 23 tests.
 - Backend focused tests: `pytest tests/test_observability_metric_contract.py tests/test_runtime_dashboard_summary_endpoint.py tests/test_runtime_snapshot_materialization.py tests/test_runtime_metrics.py tests/test_runtime_logs_page_endpoint.py tests/test_throughput_normalization.py` passed, 64 tests.
-- Docker platform build/start: `docker compose -f docker-compose.platform.yml up -d --build api frontend` completed successfully.
+Historical execution detail: see pre-transition Git revision (retired method).

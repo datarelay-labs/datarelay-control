@@ -1,5 +1,7 @@
 # Continuous E2E Lab
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 Long-lived, curated operational profile for Dashboard / Streams / Routes /
 Destinations visibility. **Not** a substitute for the 332 scenario matrix or
 the Full Cross-Product suite.
@@ -105,8 +107,8 @@ See `profile.yaml` → `resource_limits` and `retention.yaml`.
 
 ## Related
 
-- Lab compose: `e2e/lab/docker-compose.full-e2e.yml`
-- Toxiproxy: `e2e/lab/docker-compose.toxiproxy.yml`
+- Native lab fixture orchestration (pending conversion)
+- Native Toxiproxy process for fault injection (pending conversion)
 - Business data: `e2e/lab/business-data/README.md`
 - Keycloak: `e2e/real-apps/keycloak/README.md`
 - PocketBase decision: `e2e/lab/POCKETBASE_DECISION.md` → **REJECT_REDUNDANT**

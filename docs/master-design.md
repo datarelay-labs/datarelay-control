@@ -72,7 +72,7 @@ Syslog 또는 Webhook으로 안정적으로 전달하는
 ```text
 ✔ 비전문가도 사용할 수 있는 UI
 ✔ 쉬운 배포
-✔ Docker 기반 경량 운영
+✔ Linux 네이티브 운영
 ✔ 단일 관리자 구조
 ✔ API → Syslog/Webhook 빠른 연동
 ✔ 수집 데이터 유실 방지
@@ -1590,18 +1590,13 @@ AES 또는 Fernet 기반 대칭키 암호화
 
 # 22. 배포 설계
 
-## 22.1 Docker Compose
+## 22.1 Native Linux
 
-```text
-docker-compose
-  ├─ frontend: React
-  ├─ backend: FastAPI
-  └─ db: SQLite 또는 PostgreSQL
-```
+- Frontend: React static build served by Nginx
+- Backend: FastAPI in a Python virtual environment, managed by systemd
+- Database: native PostgreSQL only
 
-초기 개발은 SQLite로 가능하다.
-
-운영 확장 시 PostgreSQL을 권장한다.
+See docs/deployment/native-linux-contract.md; installation implementation and validation remain pending.
 
 ---
 
@@ -1611,15 +1606,11 @@ docker-compose
 ✔ healthcheck endpoint
 ✔ restart policy
 ✔ log rotation
-✔ persistent volume
+✔ persistent data directory
 ✔ environment variable 기반 설정
 ```
 
-실행:
-
-```bash
-docker compose up -d
-```
+실행: 네이티브 서비스 설치 및 검증 절차를 따른다.
 
 ---
 
@@ -1820,14 +1811,11 @@ Destination/Route UI
 Logs UI
 ```
 
-## Phase 8: Docker
+## Phase 8: Native Linux deployment
 
-```text
-Dockerfile
-Docker Compose
-healthcheck
-persistent volume
-```
+- Native installer and service definitions
+- Health checks and persistent data
+- Native validation and release artifacts
 
 ---
 
@@ -1852,7 +1840,7 @@ Cursor에게는 이 설계서를 한 번에 구현하라고 시키지 않는다.
 10. Syslog/Webhook Sender 구현
 11. Checkpoint/Logs 구현
 12. React UI 구현
-13. Docker Compose 구성
+13. Linux 네이티브 설치 구성
 14. End-to-End 테스트
 ```
 
@@ -2198,4 +2186,3 @@ All project code, UI screens, labels, menus, buttons, placeholders, validation m
 Korean or other non-English text is allowed only in external user communication, temporary Cursor prompts, or archived conversation notes. It MUST NOT be committed into product code, runtime UI, API schema, database seed data, tests, screenshots, or official project specifications.
 
 Any new feature, refactor, UI change, or test must verify that user-facing and developer-facing product text remains English-only.
-

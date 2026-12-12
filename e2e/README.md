@@ -1,5 +1,7 @@
 # Full E2E Lab (Phase 2 Smoke + Phase 3 Matrix + Phase 4 Release Gate)
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 Unified lab + Playwright framework for connector → runtime → collector delivery.
 
 ## Purpose separation
@@ -165,7 +167,7 @@ npm run release-gate:build-baseline -- --run-id <latest-pass-run>
 
 | Path | Role |
 | ---- | ---- |
-| `e2e/lab/` | Compose, fixtures, collectors, reset, fault-inject |
+| `e2e/lab/` | Native fixture orchestration, fixtures, collectors, reset, fault-inject |
 | `e2e/framework/` | Driver, fixtures, evidence, resource registry/cleanup, matrix executor, merge |
 | `e2e/scenarios/` | Matrix generator + coverage / execution validation |
 | `e2e/release-gate/` | Phase 4 gate evaluation, baseline, flake, checksums |
@@ -186,7 +188,7 @@ Actual workflows under `.github/workflows/` (there are **no** `full-e2e-*.yml` f
 | `e2e-regression.yml` | Push `main`/`main-v2` + nightly cron + dispatch | WireMock pytest full regression |
 | `source-adapter-e2e.yml` | PR (path-filtered) + dispatch | Optional S3/DB/remote-file adapter E2E |
 | `external-runtime-e2e.yml` | PR (path-filtered) + dispatch | Optional StreamRunner external runtime E2E |
-| `docker-validate.yml` | PR/push (compose/script paths) + dispatch | Compose config, ShellCheck, lightweight secret scan |
+| Native infrastructure validation (pending conversion) | PR/push + dispatch | Native installation/build contract, ShellCheck and secret scan |
 | `backend-focused.yml` / `frontend-focused.yml` | PR (narrow paths) | Focused pytest / frontend build |
 
 **Not automated by normal PR CI** (available as explicit/manual E2E tooling):

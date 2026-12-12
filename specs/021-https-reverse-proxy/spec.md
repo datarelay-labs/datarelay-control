@@ -24,6 +24,4 @@ Deliver real browser HTTP/HTTPS behavior controlled from **Admin Settings → HT
 
 ## Deployment
 
-See `docker-compose.platform.yml` and `docker/reverse-proxy/`.
-
-Operator bind-mounted TLS and no public DB/API ports: `deploy/docker-compose.https.yml` and `docs/deployment/https-reverse-proxy.md`.
+Use native Nginx, protected TLS files and private API/database listeners. See `docs/deployment/https-reverse-proxy.md` and the native deployment contract. Native integration requires qualification.

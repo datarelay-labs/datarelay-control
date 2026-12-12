@@ -15,7 +15,6 @@
 <p align="center">
   <img src="https://img.shields.io/badge/release-GA%20v1.0.2-16A34A?style=flat-square" alt="GA v1.0.2">
   <img src="https://img.shields.io/badge/license-Source%20Available-111827?style=flat-square" alt="Source Available">
-  <img src="https://img.shields.io/badge/deployment-Docker-2563EB?style=flat-square&logo=docker&logoColor=white" alt="Docker">
   <img src="https://img.shields.io/badge/model-One%20Stream%20%E2%86%92%20Many%20Routes-7C3AED?style=flat-square" alt="One Stream to Many Routes">
 </p>
 
@@ -73,47 +72,11 @@ The supported runtime model is route-based processing. Destination-specific diff
 
 ## Quick start
 
-### Requirements
+Data Relay Control targets native Linux installation: Python virtual environment, PostgreSQL, systemd-managed application processes and Nginx. See the [native deployment contract](docs/deployment/native-linux-contract.md) and [installation guide](docs/deployment/install-guide.md).
 
-- Docker Engine 24+
-- Docker Compose v2
-- TCP **18080** for HTTP
-- TCP **18443** for HTTPS
+The native customer installer and offline artifacts are not yet qualified. Do not treat a development startup as a production installation. For source development, use the host-based development instructions below and an isolated PostgreSQL database.
 
-### Install the production-style HTTPS stack
-
-```bash
-git clone https://github.com/datarelay-labs/datarelay-control.git
-cd datarelay-control
-git checkout main-v2
-cp .env.example .env
-
-export GDC_RELEASE_COMPOSE_FILE=deploy/docker-compose.https.yml
-export GDC_INSTALL_GENERATE_TLS=1
-export GDC_ENTRY_HTTP_PORT=18080
-export GDC_ENTRY_HTTPS_PORT=18443
-export GDC_PUBLIC_HTTPS_PORT=18443
-./scripts/release/install.sh
-```
-
-Verify:
-
-```bash
-docker compose -f deploy/docker-compose.https.yml ps
-curl -k https://localhost:18443/health
-```
-
-Open:
-
-```text
-https://SERVER:18443/
-```
-
-For a fresh bootstrap with no `GDC_SEED_ADMIN_PASSWORD`, use `admin / admin` and change the password on first login.
-
-> `docker-compose.platform.yml` contains development-validation defaults and is not the documented production path. Use `deploy/docker-compose.https.yml` through the release installer for the production-style deployment flow.
-
-For the complete first-pipeline walkthrough, see [Getting Started](docs/getting-started/GETTING-STARTED.md).
+For the first-pipeline walkthrough, see [Getting Started](docs/getting-started/GETTING-STARTED.md).
 
 ## First Stream
 
@@ -179,7 +142,8 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+# Configure DATABASE_URL for the intended native PostgreSQL catalog before startup.
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Frontend:
@@ -193,7 +157,8 @@ npm run dev
 Validation:
 
 ```bash
-./scripts/test/run-backend-full.sh
+# Run only after configuring the isolated pytest catalog and all required fixtures.
+python -m pytest tests/ -q
 cd frontend && npm run validate
 ```
 

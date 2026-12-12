@@ -1,5 +1,7 @@
 # Regression testing policy
 
+> Native-only execution is required. Existing infrastructure wrappers require conversion and verification before use; previous execution results are not native qualification.
+
 ## Goals
 
 - Catch regressions in **StreamRunner-backed** HTTP, auth, delivery, checkpoint, and mapping flows without changing product runtime semantics.
@@ -31,14 +33,14 @@ Align local runs with `docs/testing/cursor-development-workflow.md`:
 
 - **PostgreSQL only** for E2E and CI services; no SQLite fallback.
 - **Dedicated test database** via `TEST_DATABASE_URL` (see `tests/conftest.py`).
-- **WireMock** required for HTTP source and webhook assertions; default local test stack uses port **28080** (`docker-compose.test.yml`).
-- **Syslog E2E** uses in-process listeners inside pytest (see `docs/testing/e2e-regression.md`); the `syslog-test` compose service is a lightweight TCP/UDP sink for manual or network isolation checks only.
+- **WireMock** required for HTTP source and webhook assertions; default local test stack uses port **28080** (configure the native service endpoint).
+- **Syslog E2E** uses in-process listeners inside pytest (see `docs/testing/e2e-regression.md`); the `syslog-test` native fixture service is a lightweight TCP/UDP sink for manual or network isolation checks only.
 
 ## Artifacts
 
 - Local scripts write junit summaries and log tails under `.test-history/` (see `docs/testing/continuous-test-environment.md`).
 - Failure-only artifact dirs: `run-smoke-tests.sh` and `watch-e2e.sh` populate `.test-history/artifacts/smoke/<timestamp>/` only when pytest exits non-zero.
-- CI jobs print WireMock container logs on failure.
+- CI jobs print WireMock service logs on failure.
 
 ## Flaky signals
 

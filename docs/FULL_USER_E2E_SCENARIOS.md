@@ -309,7 +309,7 @@ The lock record must include RUN_ID, CANDIDATE_HEAD, OWNER_PID, START_UTC, WORKT
 Before creating user state:
 
 1. list active qualification/browser/reconciliation/E2E processes;
-2. identify shared fixture containers and ports;
+2. identify shared fixture processes and ports;
 3. allocate unique API/UI ports;
 4. allocate unique PID/log directories;
 5. allocate a disposable test DB;

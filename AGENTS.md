@@ -36,6 +36,10 @@ If two current normative artifacts conflict, fail closed and surface the conflic
 
 Historical or explicitly retired behavior is not protected by no-regression policy. If an old test conflicts with current authority, verify whether the test is stale before changing implementation.
 
+## Deployment and validation authority
+
+The owner requires native Linux execution for production, customer installations, development, offline releases and all CI/test fixtures. Docker/Compose and container-based build or runtime paths are not supported going forward. Follow `docs/deployment/native-linux-contract.md`. Legacy automation is implementation drift, not permission to use it or waive any required validation. Preserve existing data and active worktrees.
+
 ## Data Relay Control invariants
 
 - Delivery architecture: **One Stream → Many Routes → Many Destinations**.

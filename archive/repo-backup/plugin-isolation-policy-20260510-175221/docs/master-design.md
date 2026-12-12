@@ -1,5 +1,7 @@
 # Generic Data Connector Platform Master Design
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 ## 0. 문서 목적
 
 이 문서는 **Generic Data Connector Platform** 프로젝트의 마스터 설계서이다.

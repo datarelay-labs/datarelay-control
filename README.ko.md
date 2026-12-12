@@ -15,7 +15,6 @@
 <p align="center">
   <img src="https://img.shields.io/badge/release-GA%20v1.0.2-16A34A?style=flat-square" alt="GA v1.0.2">
   <img src="https://img.shields.io/badge/license-Source%20Available-111827?style=flat-square" alt="Source Available">
-  <img src="https://img.shields.io/badge/deployment-Docker-2563EB?style=flat-square&logo=docker&logoColor=white" alt="Docker">
   <img src="https://img.shields.io/badge/model-One%20Stream%20%E2%86%92%20Many%20Routes-7C3AED?style=flat-square" alt="One Stream to Many Routes">
 </p>
 
@@ -73,42 +72,11 @@ flowchart LR
 
 ## 빠른 시작
 
-### 요구사항
+Data Relay Control은 Linux 네이티브 설치를 기준으로 합니다. Python 가상환경, PostgreSQL, systemd 서비스 및 Nginx를 사용합니다. [네이티브 배포 계약](docs/deployment/native-linux-contract.md)과 [설치 가이드](docs/deployment/install-guide.md)를 참조하세요.
 
-- Docker Engine 24+
-- Docker Compose v2
-- TCP **18080** — HTTP
-- TCP **18443** — HTTPS
+고객용 네이티브 설치 프로그램과 폐쇄망 패키지는 아직 검증되지 않았습니다. 개발 환경 실행을 운영 설치 검증으로 간주하지 않습니다.
 
-### 설치 및 실행
-
-```bash
-git clone https://github.com/datarelay-labs/datarelay-control.git datarelay-control
-cd datarelay-control
-cp .env.example .env
-
-# Production에서는 JWT_SECRET_KEY, SECRET_KEY,
-# ENCRYPTION_KEY, POSTGRES_PASSWORD를 설정합니다.
-
-docker compose -f docker-compose.platform.yml up -d
-```
-
-또는 release installer를 사용합니다.
-
-```bash
-./scripts/release/install.sh
-```
-
-접속:
-
-```text
-https://localhost:18443/
-http://localhost:18080/
-```
-
-기본 bootstrap 로그인은 `admin / admin`이며 첫 로그인에서 비밀번호 변경이 필요합니다. `.env`의 `GDC_SEED_ADMIN_PASSWORD`로 초기 비밀번호를 변경할 수 있습니다.
-
-처음부터 전체 흐름을 따라가려면 [Getting Started](docs/getting-started/GETTING-STARTED.md)를 참고합니다.
+첫 데이터 파이프라인 구성은 [Getting Started](docs/getting-started/GETTING-STARTED.md)를 참조하세요.
 
 ## 첫 Stream
 
@@ -174,7 +142,8 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+# Configure DATABASE_URL for the intended native PostgreSQL catalog before startup.
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Frontend:
@@ -188,7 +157,8 @@ npm run dev
 Validation:
 
 ```bash
-./scripts/test/run-backend-full.sh
+# Run only after configuring the isolated pytest catalog and all required fixtures.
+python -m pytest tests/ -q
 cd frontend && npm run validate
 ```
 

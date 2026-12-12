@@ -20,6 +20,10 @@ Data Relay Control v1 current product scope includes:
 
 **Post-v1 deferred:** Phase G / M29 Connector Marketplace & Ecosystem. Existing Marketplace foundations may remain when runtime-safe, but M29 does not contribute to Control v1 completion percentage or block release. Further Marketplace work requires an explicitly approved future final specification.
 
+## Owner-approved native Linux execution (2026-12-12)
+
+[Native Linux deployment and validation contract](../deployment/native-linux-contract.md) is the current deployment and test-infrastructure authority. It supersedes previous packaging, lab and CI execution instructions without changing runtime semantics or required acceptance coverage. Implementation and qualification remain pending.
+
 ## Authority model
 
 Data Relay Control separates **intended behavior** from **observed implementation state**.
@@ -79,7 +83,7 @@ Version/header inconsistencies are documented in [`docs/source-of-truth/README.m
 | Route Processing architecture | [`specs/091-route-processing-architecture/spec.md`](../../specs/091-route-processing-architecture/spec.md) | Normative authority is only the Current contract section. Sections 1 through the appendices are historical M13.1 foundation design and non-normative, including staged implementation, future, no-op, and pre-split statements |
 | Route Processing UX | [`specs/097-route-processing-ux/spec.md`](../../specs/097-route-processing-ux/spec.md) | Current Route Processing UX contract |
 
-Route Processing is the only supported product runtime. An explicit `GDC_ROUTE_PROCESSING_ENABLED=false` is rejected; rollback uses a previous release image rather than a parallel in-process runtime.
+Route Processing is the only supported product runtime. An explicit `GDC_ROUTE_PROCESSING_ENABLED=false` is rejected; rollback uses a previous verified release artifact rather than a parallel in-process runtime.
 
 ## Conflict-resolution rule
 

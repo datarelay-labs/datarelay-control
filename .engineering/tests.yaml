@@ -1,3 +1,4 @@
+# Native-only owner decision (2026-12-12): current executable legacy entries remain evidence of implementation drift, not authorization to run them. Preserve required gates; migrate and qualify native equivalents before release.
 version: 1
 
 paths:

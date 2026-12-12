@@ -36,7 +36,7 @@ curl -s http://127.0.0.1:8088/health
 - Frappe lab: `e2e/real-apps/frappe/` — exercises Data Relay `session_login` (`usr`/`pwd` → `sid` cookie).
 - WordPress lab: `e2e/real-apps/wordpress/` — exercises Data Relay `basic` against WP REST shapes.
 
-Full ERPNext `frappe_docker` and full WordPress+MySQL are deferred when host memory/swap cannot absorb them; these harnesses remain real-application-shaped references (not WireMock protocol stubs).
+Full native ERPNext and WordPress+MySQL fixtures require independent resource qualification; these harnesses remain real-application-shaped references (not WireMock protocol stubs).
 
 ## Status when credentials missing
 

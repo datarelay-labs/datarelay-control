@@ -1,5 +1,7 @@
 # OSS v1.0 RC Validation Report — M20.4.1 / M20.4.1.1 / M20.4.2
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 **Initial validation date:** 2026-06-07 (M20.4.1)  
 **Stabilization date:** 2026-06-07 (M20.4.1.1)  
 **Tagging validation date:** 2026-06-08 (M20.4.2)  

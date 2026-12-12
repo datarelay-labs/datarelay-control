@@ -1,5 +1,7 @@
 # Runtime API Stability Report
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 **Date:** 2026-06-22  
 **Branch:** `feature/sensitive-detection-m5-clean`  
 **Scope:** Runtime API memory pressure, `delivery_logs` aggregation hardening, Streams Console read-path stabilization

@@ -1,5 +1,7 @@
 # Backfill Phase 2 — PostgreSQL test environment
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 This project uses **PostgreSQL only** for the application database (no SQLite). Backend pytest, Alembic migrations, and the Data Backfill Phase 2 tests must target the **isolated pytest catalog** (`gdc_pytest`) unless you explicitly override the URL with another **allow-listed** pytest database (see `tests/db_test_policy.py`).
 
 ## Standard connection string
@@ -10,20 +12,9 @@ postgresql://gdc:gdc@127.0.0.1:55432/gdc_pytest
 
 Set as `TEST_DATABASE_URL` and/or `DATABASE_URL` when running migrations or pytest against the test stack. Do **not** use `gdc` for host pytest — that catalog is for the running API / validation lab.
 
-## Docker test stack
+## Native test PostgreSQL
 
-Start the test-profile PostgreSQL service (published to the host as **55432**):
-
-```bash
-docker compose -f docker-compose.test.yml --profile test up -d postgres-test
-```
-
-Wait until `pg_isready` succeeds on `127.0.0.1:55432` (the compose file includes a container healthcheck). Then ensure the pytest catalog exists:
-
-```bash
-export TEST_DATABASE_URL=postgresql://gdc:gdc@127.0.0.1:55432/gdc_pytest
-python3 scripts/test/ensure_gdc_pytest_catalog.py
-```
+Provision a dedicated local PostgreSQL service on the test port, using an independent data directory and credentials. Wait for `pg_isready` and verify the allowlisted pytest catalog before running tests. Never use the platform catalog.
 
 ## Helper script
 

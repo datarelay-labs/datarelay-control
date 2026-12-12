@@ -1,29 +1,31 @@
 # 릴리스 준비·업그레이드 운영 체크리스트
 
+> 네이티브 설치·업그레이드 자동화와 실제 검증은 아직 완료되지 않았다. 현재 배포 기준은 [Native Linux deployment contract](../deployment/native-linux-contract.md)이다.
+
 프로덕션 또는 스테이징에서 **GDC Platform** 이미지·스키마를 올릴 때의 표준 절차입니다.  
 (코드 변경 없이 검증만 할 때도 동일한 순서로 “드라이런”할 수 있습니다.)
 
 **관련 문서**
 
-- `docs/deployment/backup-restore.md` — Compose 백업/복원 스크립트
+- `docs/deployment/backup-restore.md` — 네이티브 PostgreSQL 백업/복원 절차
 - `docs/operations/migration-recovery-runbook.md` — 고아 리비전, `alembic stamp`, 복구
 - `docs/operations/migration-integrity-validation.md` — `migration_integrity`, API 재시작, 시드
 - `docs/operations/auth-session-operations.md` — JWT, `token_version`, 로그인 검증
 - `docs/testing/backend-full-test.md` — 호스트 `pytest`와 **`gdc_pytest`** 분리
 
 **금지(정책과 동일)**  
-`StreamRunner` 변경, `delivery_logs` 스키마 임의 변경, Alembic 마이그레이션 파일 수정, DB 리셋/`docker compose down -v`, 라이브 DB `TRUNCATE`, `git reset` 없이 이력 맞추기 시도 등은 하지 않습니다.
+`StreamRunner` 변경, `delivery_logs` 스키마 임의 변경, Alembic 마이그레이션 파일 수정, DB 리셋/영구 데이터 삭제, 라이브 DB `TRUNCATE`, `git reset` 없이 이력 맞추기 시도 등은 하지 않습니다.
 
 ---
 
-## 0. 환경 변수·Compose 정렬
+## 0. 환경 변수 및 네이티브 서비스 정렬
 
 | 항목 | 확인 |
 |------|------|
-| `GDC_RELEASE_COMPOSE_FILE` | 사용 중인 스택과 일치 (`docker-compose.platform.yml` vs `deploy/docker-compose.https.yml` 등) |
-| 카탈로그 이름 | `docker-compose.platform.yml` → **`gdc`**. `deploy/docker-compose.https.yml` → 일반적으로 **`gdc`** (`migration-recovery-runbook.md` 표 참고) |
-| 백업·복원 DB 이름 | `backup-before-upgrade.sh` / `restore.sh`는 **`GDC_RELEASE_COMPOSE_FILE`에 맞춰 `POSTGRES_DB`를 자동 추론**합니다(`docker compose … config`). **`GDC_BACKUP_DB_NAME` / `GDC_RESTORE_DB_NAME`는 선택**이며, Compose와 다르면 경고가 출력됩니다. |
-| 호스트 `.env`의 `DATABASE_URL` | 호스트에서 Alembic/스크립트를 돌릴 때는 Compose가 주입하는 DB와 **동일 카탈로그**를 가리키는지 확인 (`install.sh`의 lab 경고 참고). |
+| 설치 환경 | 네이티브 서비스 계정, 실행 경로, 버전, 설정 일치 |
+| 카탈로그 이름 | 실제 서비스의 `DATABASE_URL` 확인 |
+| 백업·복원 DB 이름 | 승인된 대상 카탈로그와 백업 증적 일치 |
+| 서비스 환경의 `DATABASE_URL` | 설치된 API와 Alembic 및 백업 도구가 승인된 동일 카탈로그를 사용하는지 확인. |
 
 ---
 
@@ -39,25 +41,25 @@
 
   종료 코드: `0` 정상, `1` 오류(업그레이드 중단), `2` 경고만(`--strict` 시 실패).
 - [ ] **백업 경로** `deploy/backups/` (또는 `GDC_BACKUP_DIR`, **저장소 루트 하위**만 허용) 여유 디스크 확인.
-- [ ] (선택) 호스트 `pg_dump` 경로: `scripts/ops/backup-postgres.sh`는 `DATABASE_URL` 기반 **custom format** 백업용(Compose 백업과 별개).
+- [ ] (선택) 호스트 `pg_dump` 경로: `scripts/ops/backup-postgres.sh`는 `DATABASE_URL` 기반 **custom format** 백업용.
 
 ---
 
 ## 2. 업그레이드 실행 (Upgrade)
 
-표준 경로: `scripts/release/upgrade.sh`
+표준 요구사항: [네이티브 업그레이드](../deployment/upgrade-guide.md). 기존 자동화는 전환 및 검증 완료 전 실행하지 않는다.
 
 단계 요약(스크립트 내장):
 
 1. 필수 백업 — `backup-before-upgrade.sh`
-2. `docker compose build --pull`
-3. `python -m app.db.validate_migrations --pre-upgrade` (컨테이너)
+2. 검증된 네이티브 릴리즈 아티팩트 준비
+3. `python -m app.db.validate_migrations --pre-upgrade` (설치된 Python 가상환경)
 4. `alembic upgrade head` (일회성 `api` run)
 5. `postgres` → `api` → (있으면) `reverse-proxy` 순 재기동 후 전체 `up -d --no-build`
 
 체크:
 
-- [ ] `GDC_RELEASE_COMPOSE_FILE`이 실제 스택과 일치하는지 확인한 뒤 `upgrade.sh` 실행(백업 단계에서 **실제 `pg_dump` 대상 DB 이름**이 로그에 기록됨).
+- [ ] 설치된 서비스의 실제 설정과 데이터베이스를 확인하고 네이티브 업그레이드 절차를 검증한다. 기존 자동화는 전환 완료 전 실행하지 않는다.
 - [ ] 업그레이드 로그: `deploy/backups/upgrade_<UTC>.log` 보관.
 - [ ] `alembic current` 출력이 스크립트 끝에 기록되는지 확인(실패 시 로그에 원인).
 
@@ -71,10 +73,10 @@
 ## 3. 업그레이드 직후 검증 (Post-upgrade)
 
 - [ ] **API 프로세스 재시작 여부**  
-  마이그레이션/`stamp` 직후 `migration_integrity` 등이 **기동 시점 스냅샷**일 수 있음 → 스크립트가 `api`를 올리지만, 수동으로 `alembic`을 돌렸다면 **`docker compose … restart api`** 한 번 더 권장 (`migration-integrity-validation.md` §4).
+  마이그레이션/`stamp` 직후 `migration_integrity` 등이 **기동 시점 스냅샷**일 수 있음 → 스크립트가 `api`를 올리지만, 수동으로 `alembic`을 돌렸다면 **설치된 API 서비스 재시작** 한 번 더 권장 (`migration-integrity-validation.md` §4).
 - [ ] **헬스**
 
-  - 컨테이너: `docker compose … ps` (api / postgres / reverse-proxy healthy).
+  - 네이티브 API / PostgreSQL / Nginx 서비스 상태 및 health 확인.
   - `GET /health` (비인증).
 
 - [ ] **`migration_integrity`** (인증 필요)
@@ -98,13 +100,13 @@
 
 **애플리케이션 롤백(이전 이미지/태그)**
 
-- [ ] `docker compose -f <compose> down` (**`-v` 없이** — 볼륨 유지).
+- [ ] 해당 네이티브 서비스만 중지하고 영구 데이터 보존.
 - [ ] 이전 Git 태그/이미지 digest로 checkout·빌드 후 `up -d`.
 - [ ] DB를 이전 덤프로 되돌린 경우 **`validate-migrations.sh`** 통과 후 `alembic upgrade head` 여부는 **덤프 시점 스키마**에 따름 (`restore.sh` / 문서 참고).
 
 **DB 복원 (파괴적)**
 
-- [ ] `scripts/release/restore.sh` — `RESTORE_CONFIRM=YES_I_UNDERSTAND`, 덤프 경로, 프롬프트에 입력하는 DB 이름이 **복원 대상 카탈로그**와 일치하는지 재확인(기본값은 Compose `POSTGRES_DB`와 동일).
+- [ ] 승인된 네이티브 복원 절차 — `CONFIRM_RESTORE=yes`, 덤프 경로, 프롬프트에 입력하는 DB 이름이 **복원 대상 카탈로그**와 일치하는지 재확인(기본값은 검증한 서비스의 실제 데이터베이스 이름과 동일).
 - [ ] 복원 후: `alembic upgrade head` 검토, `/health`, `migration_integrity`, 샘플 API.
 
 **마이그레이션만 깨진 경우(고아 리비전 등)**
@@ -193,10 +195,10 @@ Machine Full Regression 또는 operational E2E PASS는 위 두 전수 사용자 
 
 | 경로 | 용도 |
 |------|------|
-| `scripts/release/install.sh` | 신규 설치(사전 마이그레이션 검사, `alembic upgrade head`, 시드, 전체 up). `--no-build`는 마이그레이션 생략. |
-| `scripts/release/upgrade.sh` | 백업 → 빌드 → 사전 검증 → 마이그레이션 → 롤링식 재기동. `-v` 없음. |
-| `scripts/release/backup-before-upgrade.sh` | Compose `postgres`에서 `pg_dump` → gzip. |
-| `scripts/release/restore.sh` | gzip SQL 복원(DROP/CREATE DB). |
+| 네이티브 설치 | 전환 및 실제 검증 필요. |
+| 네이티브 업그레이드 | 전환 및 실제 검증 필요. |
+| `scripts/ops/backup-postgres.sh` | 지정된 네이티브 PostgreSQL 카탈로그의 읽기 전용 백업. |
+| 네이티브 복구 | 전환 및 실제 검증 필요. |
 | `scripts/ops/validate-migrations.sh` | `validate_migrations` + Alembic heads 출력 래퍼. |
 | `scripts/ops/backup-postgres.sh` / `restore-postgres.sh` | 호스트 `DATABASE_URL` 기준 custom dump 복원(사전 백업 내장). |
 | `scripts/ops/validate-backup-restore-ops.sh` | 위 ops 스크립트 **비파괴** 스모크(문법·가드). |

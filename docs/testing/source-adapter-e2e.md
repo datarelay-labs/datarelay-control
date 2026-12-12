@@ -1,6 +1,8 @@
 # Source adapter E2E (S3, DATABASE_QUERY, REMOTE_FILE_POLLING)
 
-This suite exercises non-HTTP sources against **local Docker fixtures** only (MinIO-compatible S3, isolated PostgreSQL for SQL queries, SFTP). It does not use AWS, external SFTP, or the operator production database.
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
+This suite exercises non-HTTP sources against **local native fixtures** only (MinIO-compatible S3, isolated PostgreSQL for SQL queries, SFTP). It does not use AWS, external SFTP, or the operator production database.
 
 For StreamRunner pipeline coverage including **WEBHOOK_RECEIVER**, multi-route fan-out, observability APIs, and focused pytest markers (`e2e_runtime`), see [External runtime E2E](./external-runtime-e2e.md).
 
@@ -13,31 +15,13 @@ For StreamRunner pipeline coverage including **WEBHOOK_RECEIVER**, multi-route f
 | `webhook-receiver-test` | Optional echo server | `127.0.0.1:18091` |
 | `minio-test` | S3-compatible object store | `127.0.0.1:59000` (API), `127.0.0.1:59001` (console) |
 | `postgres-query-test` | Fixture DB `gdc_query_fixture` for `DATABASE_QUERY` | `127.0.0.1:55433` |
-| `sftp-test` | atmoz/sftp (`gdc` / `devlab123`, chroot `upload`) | `127.0.0.1:22222` |
+| `sftp-test` | native OpenSSH/SFTP (`gdc` / `devlab123`, chroot `upload`) | `127.0.0.1:22222` |
 
-Ports are bound to **loopback** in `docker-compose.test.yml` to avoid unintended exposure on the LAN.
+Bind fixture ports to **loopback** to avoid unintended exposure on the LAN.
 
 ## How to run locally
 
-1. Ensure Docker is running.
-2. From the repository root:
-
-```bash
-./scripts/test/run-source-e2e-tests.sh
-```
-
-Or manually:
-
-```bash
-source scripts/testing/_env.sh
-docker compose -f docker-compose.test.yml up -d postgres-test wiremock-test webhook-receiver-test syslog-test minio-test postgres-query-test sftp-test
-./scripts/testing/source-e2e/seed-fixtures.sh
-export TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgresql://gdc:gdc@127.0.0.1:55432/gdc_pytest}"
-export DATABASE_URL="$TEST_DATABASE_URL"
-python3 scripts/test/ensure_gdc_pytest_catalog.py
-alembic upgrade head
-pytest -m source_e2e tests/test_source_adapter_e2e.py -v
-```
+In a host virtualenv, provision the native fixture processes listed above, using dedicated loopback endpoints, fixture credentials and a test-only PostgreSQL catalog. Seed deterministic sample objects, query rows and remote files; confirm each endpoint is ready before running `python -m pytest -m source_e2e`. Missing required fixtures are a qualification failure, not a successful skip. Existing fixture provisioning and cleanup scripts require native conversion.
 
 ## Environment overrides
 
@@ -51,22 +35,12 @@ pytest -m source_e2e tests/test_source_adapter_e2e.py -v
 
 ## Troubleshooting
 
-- **All tests skipped**: start the compose stack and wait until `postgres-test` is healthy; confirm `curl -sf "$WIREMOCK_BASE_URL/__admin/mappings"` works.
-- **MinIO / SFTP / fixture DB skips**: run `./scripts/testing/source-e2e/seed-fixtures.sh` after containers are up; verify ports with `ss -lntp | grep -E '59000|55433|22222'`.
-- **Connection errors from pytest to databases**: keep `host` as `127.0.0.1` when running pytest on the host (not inside the `pytest-runner` container unless you switch hosts to service DNS names).
-- **Stale MinIO data**: remove the `gdc_minio_test_data` volume (see cleanup below).
-- **WireMock 404 on webhook delivery**: the pytest module registers a permissive `POST /source-e2e/*` stub via `ensure_source_e2e_webhook_stub` before each run. For manual runs against WireMock, add the same mapping or send webhooks to `http://127.0.0.1:18091/...` (mendhak echo) which returns HTTP 200.
+- **All tests skipped**: start the native fixture processes and verify the test PostgreSQL service; confirm `curl -sf "$WIREMOCK_BASE_URL/__admin/mappings"` works.
+- **MinIO / SFTP / fixture DB skips**: seed fixtures through the verified native endpoints after services are ready; verify ports with `ss -lntp | grep -E '59000|55433|22222'`.
+- **Connection errors from pytest to databases**: keep `host` as `127.0.0.1` when running pytest on the host.
+- **Stale MinIO data**: reset only an explicitly authorized disposable MinIO fixture data directory (see cleanup below).
+- **WireMock 404 on webhook delivery**: the pytest module registers a permissive `POST /source-e2e/*` stub via `ensure_source_e2e_webhook_stub` before each run. For manual runs against WireMock, add the same mapping or send webhooks to `http://127.0.0.1:18091/...` (native HTTP echo) which returns HTTP 200.
 
 ## Cleanup
 
-Stop test stack (data volumes persist until removed):
-
-```bash
-docker compose -f docker-compose.test.yml --profile test down
-```
-
-Remove named volumes used by the test stack (destructive; **test data only**):
-
-```bash
-docker compose -f docker-compose.test.yml --profile test down -v
-```
+Stop only test-owned fixture processes. Preserve fixture data by default; reset only explicitly authorized disposable test state.

@@ -11,13 +11,13 @@ Read-only Alembic / `alembic_version` consistency check (orphan revisions, head 
 ./scripts/ops/validate-migrations.sh --json --strict
 ```
 
-Wraps `python -m app.db.validate_migrations` in the api container when Docker compose is available.
+Use `python -m app.db.validate_migrations` in the installed application virtualenv with verified database configuration; the legacy wrapper requires native conversion.
 
 See `docs/operations/migration-recovery-runbook.md`.
 
 ## `audit-database-urls.sh`
 
-Static grep of `DATABASE_URL` references and compose `POSTGRES_DB` values (no database connection).
+Static grep of `DATABASE_URL` references and configured PostgreSQL catalog values (no database connection).
 
 ## `retention_operator_helpers.sh`
 

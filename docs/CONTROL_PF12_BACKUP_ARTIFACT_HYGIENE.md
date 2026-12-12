@@ -1,5 +1,7 @@
 # Control PF-12B — PostgreSQL backup artifact hygiene
 
+> Historical evidence only. Execution methods and results in this record are not current deployment or test instructions and do not qualify the owner-approved native Linux execution model. See the current native deployment contract.
+
 **Status:** bounded B5 source-only improvement under Control roadmap #91.
 Source reference: Foundation PF-12B `docs/ONPREM_BACKUP_RESTORE_EVIDENCE.md`.
 This is **not** backup encryption, immutable DR evidence, verified restore or

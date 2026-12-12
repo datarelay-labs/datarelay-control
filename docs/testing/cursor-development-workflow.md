@@ -1,10 +1,12 @@
 # Cursor development workflow (testing)
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 This document defines how to validate changes during GDC development. It applies to Cursor-assisted work and human contributors alike.
 
 ## Principles
 
-- Use the **isolated test stack** (`docker-compose.test.yml`) for WireMock E2E so the developer platform PostgreSQL is never targeted by `TEST_DATABASE_URL`. Host pytest uses **`127.0.0.1:55441/gdc_pytest`** (see `tests/db_test_policy.py`); **`gdc`** on that server is for the API / validation lab.
+- Use the **isolated native test environment** for WireMock E2E so the developer platform PostgreSQL is never targeted by `TEST_DATABASE_URL`. Host pytest uses **`127.0.0.1:55441/gdc_pytest`** (see `tests/db_test_policy.py`); **`gdc`** on that server is for the API / validation lab.
 - **Never** point `TEST_DATABASE_URL` at production or shared operator databases.
 - Prefer **fail-fast** local runs (`-x`) while iterating; use full runs before large merges.
 

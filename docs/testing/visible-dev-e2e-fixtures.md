@@ -1,29 +1,14 @@
 # Visible dev E2E UI fixtures
 
+> Native-only execution is required; the existing automation must be migrated and qualified before this workflow is supported. See the native deployment contract. No scenario may be skipped or weakened.
+
 This workflow seeds **idempotent**, **UI-visible** catalog rows (names prefixed with
 `[DEV E2E] `) so you can open the product UI and run **Run Once** for each supported
 source type against **local lab services only** (no public internet).
 
-## Recommended path: validation lab (`scripts/validation-lab/`)
+## Native lab path (pending)
 
-From the repository root, after a fresh or drifted `gdc` lab schema you may reset (interactive, **test DB only**):
-
-```bash
-./scripts/validation-lab/reset-db.sh
-```
-
-Then start the lab (Docker stack, migrations, platform admin seed, **source fixtures**, and **visible `[DEV E2E]` catalog seed** by default):
-
-```bash
-./scripts/validation-lab/start.sh
-```
-
-- **UI:** http://127.0.0.1:5173 — sign in as `admin` (default password `admin` unless `GDC_SEED_ADMIN_PASSWORD` was explicitly set; see lab start output).
-- **Skip catalog + source fixture scripts only:** set `SKIP_VISIBLE_E2E_SEED=1` when invoking `start.sh`. That skips both `scripts/testing/source-e2e/seed-fixtures.sh` and `scripts/dev-validation/seed-visible-e2e-fixtures.sh` (MinIO keys, fixture DB rows, SFTP files, and `[DEV E2E]` rows are not refreshed for that run).
-
-`start.sh` is idempotent for `[DEV E2E]` entities: re-running does not create duplicate connectors/streams/destinations/routes with the same names (upsert by name in `app/dev_validation_lab/visible_e2e_seed.py`).
-
-The **development platform** (`docker compose -f docker-compose.platform.yml up`) also runs the same idempotent seed on API startup when `ENABLE_DEV_VALIDATION_LAB=true` and `APP_ENV` is not production (see `run_visible_e2e_fixtures_startup` in `app/dev_validation_lab/runtime.py`). Set `SKIP_VISIBLE_E2E_SEED=1` to disable. Source-expansion fixtures (MinIO, fixture PostgreSQL, SFTP) still require `./scripts/dev-validation/bootstrap-platform-dev-validation.sh` once so container DNS resolves `gdc-minio-test`, `gdc-postgres-query-test`, and `gdc-sftp-test`.
+Provision the native services and isolated catalog described in [the lab contract](dev-validation-lab.md). Configure and verify all fixture endpoints, apply migrations and the first-install admin seed, then create the existing UI-visible fixtures. Preserve actual delivery evidence and 5–20 EPS. The legacy bootstrap scripts require native conversion before execution.
 
 ### Where entities appear in the UI
 
@@ -48,19 +33,9 @@ Ensure **source fixtures** exist: `start.sh` runs `scripts/testing/source-e2e/se
 ./scripts/dev-validation/seed-visible-e2e-fixtures.sh
 ```
 
-## Alternative: full E2E lab script only
+## Isolated native validation
 
-If you only need containers + migrations without the Vite/backend foreground processes:
-
-```bash
-./scripts/dev-validation/start-full-e2e-lab.sh
-```
-
-Optional UI catalog in the same invocation:
-
-```bash
-./scripts/dev-validation/start-full-e2e-lab.sh --seed-visible-fixtures
-```
+Use the same fixture inventory and delivery checks in a verified isolated native environment. No alternative deployment runtime is supported.
 
 ## Seed UI-visible fixtures alone
 
@@ -143,7 +118,7 @@ acceptance separate from these native runtime checks.
 
 The `syslog-test` image exposes:
 
-- **15514** — plaintext TCP and UDP (same host port for both protocols inside the container map).
+- **15514** — plaintext TCP and UDP (same host port for both protocols on the native test listener).
 - **16514** — TCP with TLS (self-signed certificate generated at **image build** time).
 
 The `[DEV E2E] Syslog TLS Destination` uses `tls_verify_mode=insecure_skip_verify` for
@@ -171,7 +146,7 @@ Until then, use a disposable catalog (`gdc` or `gdc_e2e_test`) or manual SQL in 
 - **No production reset:** `reset-db.sh` wraps `reset-dev-validation-db.sh`, which refuses anything other than the local `gdc` dev-validation database.
 - **No deletes of non-lab rows** in the visible seed: only creates/updates rows whose names are under `[DEV E2E] ` (and routes tied to those streams/destinations).
 - **No external internet:** URLs must resolve to loopback for WireMock, webhook, MinIO, syslog, fixture DB, SFTP.
-- **No real credentials:** lab defaults only (see compose + seed scripts).
+- **No real credentials:** fixture-only credentials and seed scripts.
 - **StreamRunner / checkpoint semantics** unchanged (seed uses the same checkpoint-after-delivery model as production; see `specs/002-runtime-pipeline/spec.md`).
 
 ## Verification commands
@@ -184,9 +159,7 @@ bash -n scripts/dev-validation/seed-visible-e2e-fixtures.sh
 
 Rebuilding the syslog test image after TLS support was added:
 
-```bash
-docker compose -p gdc-platform-test -f docker-compose.test.yml --profile test build syslog-test
-```
+Verify that the native syslog fixture supports the required TLS listener before running this test.
 
 
 ## Isolated HTTPS development preview (UX M1-01 / M1-02)
@@ -202,8 +175,8 @@ The preview opt-in requires all of the following: `APP_ENV=development`,
 `--local-dev-mode`, a loopback PostgreSQL host, port `55441`, user `gdc`, and
 `--preview-database` exactly matching a catalog named
 `datarelay_rue2e_preview_<8-to-32 lowercase hex characters>`. URI options,
-fragments, additional path segments, compose aliases and any other database name
-are refused even when legacy compose support is enabled. Missing opt-in keeps the
+fragments, additional path segments, ambiguous host aliases and any other database name
+are refused even when legacy compatibility support is enabled. Missing opt-in keeps the
 existing allowlist unchanged. No production environment is accepted.
 
 ```bash
