@@ -26,7 +26,10 @@ pub fn compile(path: Option<&str>) -> Result<JsonPath> {
         }
     }
     let compiled = JsonPath::compile(normalized).map_err(|e| {
-        PlaneError::parser(format!("Invalid JSONPath expression: {} ({e})", pystr::repr(normalized)))
+        PlaneError::parser(format!(
+            "Invalid JSONPath expression: {} ({e})",
+            pystr::repr(normalized)
+        ))
     })?;
     let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     let cache = guard.get_or_insert_with(HashMap::new);
@@ -61,18 +64,28 @@ fn require_object(root: &Value, what: &str) -> Result<()> {
     if root.as_object().is_some() {
         Ok(())
     } else {
-        Err(PlaneError::mapping(format!("{what} requires root data to be a dict")))
+        Err(PlaneError::mapping(format!(
+            "{what} requires root data to be a dict"
+        )))
     }
 }
 
 /// First value matched by `path`, or `default` when nothing matches.
-pub fn extract_one(root: &Value, path: Option<&str>, default: Option<Value>) -> Result<Option<Value>> {
+pub fn extract_one(
+    root: &Value,
+    path: Option<&str>,
+    default: Option<Value>,
+) -> Result<Option<Value>> {
     require_object(root, "extract_one")?;
     let expr = compile(path)?;
     if expr.is_root() {
         return Ok(Some(root.clone()));
     }
-    Ok(expr.find_first(root).map_err(|e| eval_error(&e))?.map(|m| m.value).or(default))
+    Ok(expr
+        .find_first(root)
+        .map_err(|e| eval_error(&e))?
+        .map(|m| m.value)
+        .or(default))
 }
 
 /// Every value matched by `path`; the root path yields `[root]`.
@@ -98,19 +111,36 @@ mod tests {
     #[test]
     fn extract_one_returns_first_match_or_default() {
         let event = doc(r#"{"a": {"b": [1, 2]}, "n": null}"#);
-        assert_eq!(extract_one(&event, Some("$.a.b[*]"), None).unwrap(), Some(Value::Int(1)));
-        assert_eq!(extract_one(&event, Some("$.missing"), Some(Value::Int(7))).unwrap(), Some(Value::Int(7)));
+        assert_eq!(
+            extract_one(&event, Some("$.a.b[*]"), None).unwrap(),
+            Some(Value::Int(1))
+        );
+        assert_eq!(
+            extract_one(&event, Some("$.missing"), Some(Value::Int(7))).unwrap(),
+            Some(Value::Int(7))
+        );
         assert_eq!(extract_one(&event, Some("$.missing"), None).unwrap(), None);
         // A matched null is a match, not "missing".
-        assert_eq!(extract_one(&event, Some("$.n"), Some(Value::Int(7))).unwrap(), Some(Value::Null));
-        assert_eq!(extract_one(&event, Some("  "), None).unwrap(), Some(event.clone()));
+        assert_eq!(
+            extract_one(&event, Some("$.n"), Some(Value::Int(7))).unwrap(),
+            Some(Value::Null)
+        );
+        assert_eq!(
+            extract_one(&event, Some("  "), None).unwrap(),
+            Some(event.clone())
+        );
     }
 
     #[test]
     fn invalid_path_reports_python_style_message() {
         let err = compile(Some("a b")).unwrap_err();
         assert_eq!(err.kind, crate::ErrorKind::Parser);
-        assert!(err.message.starts_with("Invalid JSONPath expression: 'a b' ("), "{}", err.message);
+        assert!(
+            err.message
+                .starts_with("Invalid JSONPath expression: 'a b' ("),
+            "{}",
+            err.message
+        );
     }
 
     #[test]

@@ -22,9 +22,19 @@ static REGISTRY: RwLock<Option<Registry>> = RwLock::new(None);
 
 /// Register the exception classes raised for parser, mapping and enrichment failures.
 #[pyfunction]
-pub fn configure_errors(parser: Bound<'_, PyType>, mapping: Bound<'_, PyType>, enrichment: Bound<'_, PyType>) {
-    let mut guard = REGISTRY.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *guard = Some(Registry { parser: parser.unbind(), mapping: mapping.unbind(), enrichment: enrichment.unbind() });
+pub fn configure_errors(
+    parser: Bound<'_, PyType>,
+    mapping: Bound<'_, PyType>,
+    enrichment: Bound<'_, PyType>,
+) {
+    let mut guard = REGISTRY
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = Some(Registry {
+        parser: parser.unbind(),
+        mapping: mapping.unbind(),
+        enrichment: enrichment.unbind(),
+    });
 }
 
 /// Build the Python exception for a data-plane failure.
@@ -32,7 +42,9 @@ pub fn plane_err(err: PlaneError) -> PyErr {
     if err.kind == ErrorKind::Value {
         return PyValueError::new_err(err.message);
     }
-    let guard = REGISTRY.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = REGISTRY
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(reg) = guard.as_ref() else {
         return PyRuntimeError::new_err(format!(
             "datarelay_dataplane.configure_errors() was not called ({:?}): {}",

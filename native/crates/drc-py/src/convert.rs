@@ -29,7 +29,10 @@ impl Boundary {
         let id = u32::try_from(self.opaque.len())
             .map_err(|_| PyTypeError::new_err("too many opaque values in one batch"))?;
         self.opaque.push(obj.clone().unbind());
-        Ok(Value::Opaque(Arc::new(Opaque { id, type_name: Arc::from(type_name) })))
+        Ok(Value::Opaque(Arc::new(Opaque {
+            id,
+            type_name: Arc::from(type_name),
+        })))
     }
 
     /// Convert a Python object into a [`Value`].
@@ -63,14 +66,18 @@ impl Boundary {
         }
         if let Ok(dict) = obj.cast::<PyDict>() {
             if depth >= MAX_DEPTH {
-                return Err(PyRecursionError::new_err("maximum recursion depth exceeded while converting a dict"));
+                return Err(PyRecursionError::new_err(
+                    "maximum recursion depth exceeded while converting a dict",
+                ));
             }
             let mut map = new_map();
             for (key, value) in dict.iter() {
                 let key = key.cast::<PyString>().map_err(|_| {
                     PyTypeError::new_err(format!(
                         "event keys must be strings, got {}",
-                        key.get_type().name().map_or_else(|_| "object".to_owned(), |n| n.to_string())
+                        key.get_type()
+                            .name()
+                            .map_or_else(|_| "object".to_owned(), |n| n.to_string())
                     ))
                 })?;
                 let key: Arc<str> = Arc::from(key.to_str()?);
@@ -80,7 +87,9 @@ impl Boundary {
         }
         if let Ok(list) = obj.cast::<PyList>() {
             if depth >= MAX_DEPTH {
-                return Err(PyRecursionError::new_err("maximum recursion depth exceeded while converting a list"));
+                return Err(PyRecursionError::new_err(
+                    "maximum recursion depth exceeded while converting a list",
+                ));
             }
             let mut items = Vec::with_capacity(list.len());
             for item in list.iter() {

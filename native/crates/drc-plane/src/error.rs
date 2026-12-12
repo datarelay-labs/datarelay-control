@@ -28,22 +28,34 @@ pub struct PlaneError {
 impl PlaneError {
     #[must_use]
     pub fn parser(message: impl Into<String>) -> Self {
-        Self { kind: ErrorKind::Parser, message: message.into() }
+        Self {
+            kind: ErrorKind::Parser,
+            message: message.into(),
+        }
     }
 
     #[must_use]
     pub fn mapping(message: impl Into<String>) -> Self {
-        Self { kind: ErrorKind::Mapping, message: message.into() }
+        Self {
+            kind: ErrorKind::Mapping,
+            message: message.into(),
+        }
     }
 
     #[must_use]
     pub fn enrichment(message: impl Into<String>) -> Self {
-        Self { kind: ErrorKind::Enrichment, message: message.into() }
+        Self {
+            kind: ErrorKind::Enrichment,
+            message: message.into(),
+        }
     }
 
     #[must_use]
     pub fn value(message: impl Into<String>) -> Self {
-        Self { kind: ErrorKind::Value, message: message.into() }
+        Self {
+            kind: ErrorKind::Value,
+            message: message.into(),
+        }
     }
 }
 

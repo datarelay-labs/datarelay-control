@@ -19,8 +19,14 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plane_api::extract_one, m)?)?;
     m.add_function(wrap_pyfunction!(plane_api::extract_all, m)?)?;
     m.add_class::<plane_api::PyBasicMapping>()?;
-    m.add_function(wrap_pyfunction!(plane_api::build_residual_after_mapping, m)?)?;
-    m.add_function(wrap_pyfunction!(plane_api::merge_unknown_field_pass_through, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        plane_api::build_residual_after_mapping,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        plane_api::merge_unknown_field_pass_through,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(plane_api::copy_json_value, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())

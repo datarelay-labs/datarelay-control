@@ -40,7 +40,12 @@ impl<'a> Parser<'a> {
             Some(i) => prefix[i + 1..].chars().count() + 1,
             None => pos + 1,
         };
-        JsonError { msg: msg.to_owned(), pos, line, column }
+        JsonError {
+            msg: msg.to_owned(),
+            pos,
+            line,
+            column,
+        }
     }
 
     fn skip_ws(&mut self) {
@@ -133,7 +138,10 @@ impl<'a> Parser<'a> {
         let text = &self.src[start..i];
         self.pos = i;
         if is_float {
-            Ok(Value::Float(text.parse::<f64>().map_err(|_| self.err("Expecting value", start))?))
+            Ok(Value::Float(
+                text.parse::<f64>()
+                    .map_err(|_| self.err("Expecting value", start))?,
+            ))
         } else {
             Ok(int_from_digits(text))
         }
@@ -230,7 +238,10 @@ impl<'a> Parser<'a> {
 
     fn object(&mut self, depth: usize) -> Result<Value, JsonError> {
         if depth >= MAX_DEPTH {
-            return Err(self.err("maximum recursion depth exceeded while decoding a JSON object", self.pos));
+            return Err(self.err(
+                "maximum recursion depth exceeded while decoding a JSON object",
+                self.pos,
+            ));
         }
         self.pos += 1;
         let mut map = new_map();
@@ -242,7 +253,10 @@ impl<'a> Parser<'a> {
             }
             Some(b'"') => {}
             _ => {
-                return Err(self.err("Expecting property name enclosed in double quotes", self.pos));
+                return Err(self.err(
+                    "Expecting property name enclosed in double quotes",
+                    self.pos,
+                ));
             }
         }
         loop {
@@ -280,7 +294,10 @@ impl<'a> Parser<'a> {
 
     fn array(&mut self, depth: usize) -> Result<Value, JsonError> {
         if depth >= MAX_DEPTH {
-            return Err(self.err("maximum recursion depth exceeded while decoding a JSON array", self.pos));
+            return Err(self.err(
+                "maximum recursion depth exceeded while decoding a JSON array",
+                self.pos,
+            ));
         }
         self.pos += 1;
         let mut items = Vec::new();
@@ -315,7 +332,11 @@ fn int_from_digits(text: &str) -> Value {
 
 /// Parse JSON text (Python `json.loads` semantics).
 pub fn parse(src: &str) -> Result<Value, JsonError> {
-    let mut p = Parser { src, bytes: src.as_bytes(), pos: 0 };
+    let mut p = Parser {
+        src,
+        bytes: src.as_bytes(),
+        pos: 0,
+    };
     p.skip_ws();
     let v = p.value(0)?;
     p.skip_ws();
@@ -389,7 +410,10 @@ pub struct RejectOpaque;
 
 impl OpaqueEncoder for RejectOpaque {
     fn encode_opaque(&mut self, opaque: &Opaque, _out: &mut String) -> Result<(), String> {
-        Err(format!("Object of type {} is not JSON serializable", opaque.type_name))
+        Err(format!(
+            "Object of type {} is not JSON serializable",
+            opaque.type_name
+        ))
     }
 }
 
@@ -417,7 +441,9 @@ fn write_value(
     level: usize,
 ) -> Result<(), DumpError> {
     if level > MAX_DEPTH {
-        return Err(DumpError("maximum recursion depth exceeded while encoding a JSON object".into()));
+        return Err(DumpError(
+            "maximum recursion depth exceeded while encoding a JSON object".into(),
+        ));
     }
     match value {
         Value::Null => out.push_str("null"),
@@ -462,16 +488,17 @@ fn write_value(
                 return Ok(());
             }
             out.push('{');
-            let mut write_entry = |out: &mut String, i: usize, k: &str, v: &Value| -> Result<(), DumpError> {
-                if i > 0 {
-                    separator(out, opts, level + 1, false);
-                } else if let Some(n) = opts.indent {
-                    newline_indent(out, n, level + 1);
-                }
-                write_string(out, k, opts.ensure_ascii);
-                out.push_str(opts.key_separator);
-                write_value(out, v, opts, enc, level + 1)
-            };
+            let mut write_entry =
+                |out: &mut String, i: usize, k: &str, v: &Value| -> Result<(), DumpError> {
+                    if i > 0 {
+                        separator(out, opts, level + 1, false);
+                    } else if let Some(n) = opts.indent {
+                        newline_indent(out, n, level + 1);
+                    }
+                    write_string(out, k, opts.ensure_ascii);
+                    out.push_str(opts.key_separator);
+                    write_value(out, v, opts, enc, level + 1)
+                };
             if opts.sort_keys {
                 let mut entries: Vec<(&Arc<str>, &Value)> = map.iter().collect();
                 entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -530,7 +557,12 @@ pub fn write_string(out: &mut String, s: &str, ensure_ascii: bool) {
                 let cp = c as u32;
                 if cp > 0xFFFF {
                     let v = cp - 0x10000;
-                    let _ = write!(out, "\\u{:04x}\\u{:04x}", 0xD800 | (v >> 10), 0xDC00 | (v & 0x3FF));
+                    let _ = write!(
+                        out,
+                        "\\u{:04x}\\u{:04x}",
+                        0xD800 | (v >> 10),
+                        0xDC00 | (v & 0x3FF)
+                    );
                 } else {
                     let _ = write!(out, "\\u{cp:04x}");
                 }
@@ -572,7 +604,10 @@ mod tests {
     fn parses_scalars_and_big_ints_exactly() {
         assert_eq!(parse("null").unwrap(), Value::Null);
         assert_eq!(parse("-0").unwrap(), Value::Int(0));
-        assert_eq!(parse("9007199254740993").unwrap(), Value::Int(9_007_199_254_740_993));
+        assert_eq!(
+            parse("9007199254740993").unwrap(),
+            Value::Int(9_007_199_254_740_993)
+        );
         assert_eq!(
             parse("123456789012345678901234567890").unwrap(),
             Value::BigInt(Arc::from("123456789012345678901234567890"))
@@ -584,7 +619,19 @@ mod tests {
 
     #[test]
     fn rejects_what_python_rejects() {
-        for bad in ["", "01", "[1,]", "{\"a\":1,}", "{'a':1}", "[1 2]", "\"\t\"", "1.", "nul", "[1] x", "\"\\x\""] {
+        for bad in [
+            "",
+            "01",
+            "[1,]",
+            "{\"a\":1,}",
+            "{'a':1}",
+            "[1 2]",
+            "\"\t\"",
+            "1.",
+            "nul",
+            "[1] x",
+            "\"\\x\"",
+        ] {
             assert!(parse(bad).is_err(), "{bad:?} should fail");
         }
     }
@@ -600,7 +647,12 @@ mod tests {
     #[test]
     fn duplicate_keys_keep_first_position_last_value() {
         let v = parse(r#"{"a":1,"b":2,"a":3}"#).unwrap();
-        let keys: Vec<_> = v.as_object().unwrap().keys().map(|k| k.to_string()).collect();
+        let keys: Vec<_> = v
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| k.to_string())
+            .collect();
         assert_eq!(keys, ["a", "b"]);
         assert_eq!(v.get("a"), Some(&Value::Int(3)));
     }
@@ -614,22 +666,39 @@ mod tests {
     #[test]
     fn dumps_matches_python_defaults() {
         let v = parse(r#"{"a":[1,2.5,"é😀"],"b":null,"c":{}}"#).unwrap();
-        assert_eq!(dumps_default(&v), r#"{"a": [1, 2.5, "\u00e9\ud83d\ude00"], "b": null, "c": {}}"#);
-        assert_eq!(dumps_compact(&v).unwrap(), r#"{"a":[1,2.5,"é😀"],"b":null,"c":{}}"#);
+        assert_eq!(
+            dumps_default(&v),
+            r#"{"a": [1, 2.5, "\u00e9\ud83d\ude00"], "b": null, "c": {}}"#
+        );
+        assert_eq!(
+            dumps_compact(&v).unwrap(),
+            r#"{"a":[1,2.5,"é😀"],"b":null,"c":{}}"#
+        );
     }
 
     #[test]
     fn dumps_floats_and_nan_like_python() {
-        let v = Value::array(vec![Value::Float(1e16), Value::Float(f64::NAN), Value::Float(0.1)]);
+        let v = Value::array(vec![
+            Value::Float(1e16),
+            Value::Float(f64::NAN),
+            Value::Float(0.1),
+        ]);
         assert_eq!(dumps_default(&v), "[1e+16, NaN, 0.1]");
-        let strict = DumpOptions { allow_nan: false, ..DumpOptions::python_default() };
+        let strict = DumpOptions {
+            allow_nan: false,
+            ..DumpOptions::python_default()
+        };
         assert!(dumps(&v, &strict, &mut RejectOpaque).is_err());
     }
 
     #[test]
     fn indent_and_sort_keys() {
         let v = parse(r#"{"b":1,"a":[1,2]}"#).unwrap();
-        let o = DumpOptions { sort_keys: true, indent: Some(2), ..DumpOptions::python_default() };
+        let o = DumpOptions {
+            sort_keys: true,
+            indent: Some(2),
+            ..DumpOptions::python_default()
+        };
         assert_eq!(
             dumps(&v, &o, &mut RejectOpaque).unwrap(),
             "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 1\n}"

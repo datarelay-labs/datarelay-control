@@ -49,7 +49,11 @@ type Item = Option<Rc<Datum>>;
 type Items = Vec<Item>;
 
 fn child(value: Value, seg: Seg, context: &Rc<Datum>) -> Item {
-    Some(Rc::new(Datum { value, seg: Some(seg), context: Some(Rc::clone(context)) }))
+    Some(Rc::new(Datum {
+        value,
+        seg: Some(seg),
+        context: Some(Rc::clone(context)),
+    }))
 }
 
 fn path_of(datum: &Rc<Datum>) -> Vec<Seg> {
@@ -67,7 +71,10 @@ fn path_of(datum: &Rc<Datum>) -> Vec<Seg> {
 
 fn to_match(item: &Item) -> Result<Match, EvalError> {
     match item {
-        Some(d) => Ok(Match { value: d.value.clone(), path: path_of(d) }),
+        Some(d) => Ok(Match {
+            value: d.value.clone(),
+            path: path_of(d),
+        }),
         None => Err(EvalError::NoParent),
     }
 }
@@ -76,17 +83,28 @@ fn to_match(item: &Item) -> Result<Match, EvalError> {
 fn datum_of(item: &Item) -> Rc<Datum> {
     match item {
         Some(d) => Rc::clone(d),
-        None => Rc::new(Datum { value: Value::Null, seg: None, context: None }),
+        None => Rc::new(Datum {
+            value: Value::Null,
+            seg: None,
+            context: None,
+        }),
     }
 }
 
 fn start_datum(root: &Value) -> Rc<Datum> {
-    Rc::new(Datum { value: root.clone(), seg: None, context: None })
+    Rc::new(Datum {
+        value: root.clone(),
+        seg: None,
+        context: None,
+    })
 }
 
 /// Evaluate `path` against `root` and return every match in jsonpath-ng order.
 pub fn find(path: &Path, root: &Value) -> Result<Vec<Match>, EvalError> {
-    eval(path, &Some(start_datum(root)))?.iter().map(to_match).collect()
+    eval(path, &Some(start_datum(root)))?
+        .iter()
+        .map(to_match)
+        .collect()
 }
 
 /// The first match only; later items are not inspected (like `matches[0]`).
@@ -145,7 +163,11 @@ fn root_of(item: &Item) -> Rc<Datum> {
     while let Some(ctx) = &cur.context {
         cur = ctx;
     }
-    Rc::new(Datum { value: cur.value.clone(), seg: None, context: None })
+    Rc::new(Datum {
+        value: cur.value.clone(),
+        seg: None,
+        context: None,
+    })
 }
 
 fn descendants(left: &Path, right: &Path, item: &Item) -> Result<Items, EvalError> {
@@ -154,7 +176,9 @@ fn descendants(left: &Path, right: &Path, item: &Item) -> Result<Items, EvalErro
     let mut matches = Vec::new();
     while let Some(entry) = stack.pop() {
         // A `None` left match has no `.value`: jsonpath-ng raises here.
-        let Some(node) = entry else { return Err(EvalError::NoParent) };
+        let Some(node) = entry else {
+            return Err(EvalError::NoParent);
+        };
         matches.extend(eval(right, &Some(Rc::clone(&node)))?);
         match &node.value {
             Value::Array(items) => {
@@ -174,9 +198,14 @@ fn descendants(left: &Path, right: &Path, item: &Item) -> Result<Items, EvalErro
 }
 
 fn fields(names: &[String], datum: &Rc<Datum>) -> Items {
-    let Value::Object(map) = &datum.value else { return Vec::new() };
+    let Value::Object(map) = &datum.value else {
+        return Vec::new();
+    };
     if names.iter().any(|n| n == "*") {
-        return map.iter().map(|(k, v)| child(v.clone(), Seg::Field(Arc::clone(k)), datum)).collect();
+        return map
+            .iter()
+            .map(|(k, v)| child(v.clone(), Seg::Field(Arc::clone(k)), datum))
+            .collect();
     }
     names
         .iter()
@@ -216,7 +245,12 @@ fn index(indices: &[i64], datum: &Rc<Datum>) -> Items {
     }
 }
 
-fn slice(start: Option<i64>, end: Option<i64>, step: Option<i64>, datum: &Rc<Datum>) -> Result<Items, EvalError> {
+fn slice(
+    start: Option<i64>,
+    end: Option<i64>,
+    step: Option<i64>,
+    datum: &Rc<Datum>,
+) -> Result<Items, EvalError> {
     if step == Some(0) {
         return Err(EvalError::SliceStepZero);
     }
@@ -337,7 +371,10 @@ mod tests {
     #[test]
     fn slice_step_zero_is_an_error() {
         let value = json::parse("[1,2]").unwrap();
-        assert_eq!(find(&parse("$[::0]").unwrap(), &value).unwrap_err(), EvalError::SliceStepZero);
+        assert_eq!(
+            find(&parse("$[::0]").unwrap(), &value).unwrap_err(),
+            EvalError::SliceStepZero
+        );
     }
 
     #[test]

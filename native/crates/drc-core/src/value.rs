@@ -86,7 +86,12 @@ impl Value {
     pub fn is_primitive(&self) -> bool {
         matches!(
             self,
-            Self::Null | Self::Bool(_) | Self::Int(_) | Self::BigInt(_) | Self::Float(_) | Self::Str(_)
+            Self::Null
+                | Self::Bool(_)
+                | Self::Int(_)
+                | Self::BigInt(_)
+                | Self::Float(_)
+                | Self::Str(_)
         )
     }
 
@@ -202,14 +207,15 @@ impl Value {
             (Self::Int(a), Self::Float(b)) | (Self::Float(b), Self::Int(a)) => {
                 (*a as f64) == *b && (*b as i64) == *a
             }
-            (Self::Bool(_) | Self::Float(_), Self::Bool(_) | Self::Float(_)) => num(self) == num(other),
+            (Self::Bool(_) | Self::Float(_), Self::Bool(_) | Self::Float(_)) => {
+                num(self) == num(other)
+            }
             (Self::BigInt(a), Self::BigInt(b)) => a == b,
             (Self::Array(a), Self::Array(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.py_eq(y))
             }
             (Self::Object(a), Self::Object(b)) => {
-                a.len() == b.len()
-                    && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| v.py_eq(w)))
+                a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| v.py_eq(w)))
             }
             (Self::Null, Self::Null) => true,
             (Self::Str(a), Self::Str(b)) => a == b,
@@ -230,7 +236,9 @@ mod tests {
         let original = Value::object(m);
         let mut copy = original.clone();
         assert!(copy.ptr_eq(&original));
-        copy.object_mut().unwrap().insert(Arc::from("b"), Value::Int(2));
+        copy.object_mut()
+            .unwrap()
+            .insert(Arc::from("b"), Value::Int(2));
         assert!(!copy.ptr_eq(&original));
         assert_eq!(original.as_object().unwrap().len(), 1);
         assert_eq!(copy.as_object().unwrap().len(), 2);

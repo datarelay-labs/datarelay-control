@@ -20,7 +20,11 @@ pub enum Path {
     /// Field names; a literal `*` selects every field of an object.
     Fields(Vec<String>),
     Index(Vec<i64>),
-    Slice { start: Option<i64>, end: Option<i64>, step: Option<i64> },
+    Slice {
+        start: Option<i64>,
+        end: Option<i64>,
+        step: Option<i64>,
+    },
     Child(Box<Path>, Box<Path>),
     Descendants(Box<Path>, Box<Path>),
     Where(Box<Path>, Box<Path>),
@@ -113,7 +117,9 @@ impl P {
                 operands.push(Path::Child(Box::new(target), Box::new(selector)));
                 continue;
             }
-            let Some((prec, op)) = self.binop_precedence() else { break };
+            let Some((prec, op)) = self.binop_precedence() else {
+                break;
+            };
             while ops.last().is_some_and(|(top, _)| *top >= prec) {
                 let (_, top_op) = ops.pop().expect("operator");
                 Self::reduce(&mut operands, top_op);
@@ -196,7 +202,11 @@ impl P {
         let node = if self.next_is_lit('*') {
             // `[*]` is the all-items slice.
             self.pos += 1;
-            Path::Slice { start: None, end: None, step: None }
+            Path::Slice {
+                start: None,
+                end: None,
+                step: None,
+            }
         } else if matches!(self.peek().map(|t| &t.tok), Some(Tok::Id { .. })) {
             let mut names = Vec::new();
             loop {
@@ -225,9 +235,15 @@ impl P {
                 } else {
                     None
                 };
-                Path::Slice { start: first, end, step }
+                Path::Slice {
+                    start: first,
+                    end,
+                    step,
+                }
             } else {
-                let Some(first) = first else { return Err(self.error_here()) };
+                let Some(first) = first else {
+                    return Err(self.error_here());
+                };
                 let mut indices = vec![first];
                 while self.next_is_lit(',') {
                     self.pos += 1;
@@ -244,7 +260,11 @@ impl P {
     }
 
     fn maybe_int(&mut self) -> Option<i64> {
-        if let Some(Token { tok: Tok::Number { value, .. }, .. }) = self.peek() {
+        if let Some(Token {
+            tok: Tok::Number { value, .. },
+            ..
+        }) = self.peek()
+        {
             let v = *value;
             self.pos += 1;
             Some(v)
@@ -303,7 +323,10 @@ mod tests {
         assert_eq!(
             p("$..b[0]"),
             Path::Child(
-                Box::new(Path::Descendants(Box::new(Path::Root), Box::new(fields(&["b"])))),
+                Box::new(Path::Descendants(
+                    Box::new(Path::Root),
+                    Box::new(fields(&["b"]))
+                )),
                 Box::new(Path::Index(vec![0]))
             )
         );
@@ -311,7 +334,10 @@ mod tests {
         assert_eq!(
             p("a|b[0]"),
             Path::Child(
-                Box::new(Path::Union(Box::new(fields(&["a"])), Box::new(fields(&["b"])))),
+                Box::new(Path::Union(
+                    Box::new(fields(&["a"])),
+                    Box::new(fields(&["b"]))
+                )),
                 Box::new(Path::Index(vec![0]))
             )
         );
@@ -328,7 +354,10 @@ mod tests {
             p("a.b|c"),
             Path::Child(
                 Box::new(fields(&["a"])),
-                Box::new(Path::Union(Box::new(fields(&["b"])), Box::new(fields(&["c"]))))
+                Box::new(Path::Union(
+                    Box::new(fields(&["b"])),
+                    Box::new(fields(&["c"]))
+                ))
             )
         );
     }
@@ -337,24 +366,57 @@ mod tests {
     fn selectors() {
         assert_eq!(
             p("$[*]"),
-            Path::Child(Box::new(Path::Root), Box::new(Path::Slice { start: None, end: None, step: None }))
+            Path::Child(
+                Box::new(Path::Root),
+                Box::new(Path::Slice {
+                    start: None,
+                    end: None,
+                    step: None
+                })
+            )
         );
-        assert_eq!(p("$.*"), Path::Child(Box::new(Path::Root), Box::new(fields(&["*"]))));
+        assert_eq!(
+            p("$.*"),
+            Path::Child(Box::new(Path::Root), Box::new(fields(&["*"])))
+        );
         assert_eq!(
             p("$[1:5:2]"),
             Path::Child(
                 Box::new(Path::Root),
-                Box::new(Path::Slice { start: Some(1), end: Some(5), step: Some(2) })
+                Box::new(Path::Slice {
+                    start: Some(1),
+                    end: Some(5),
+                    step: Some(2)
+                })
             )
         );
-        assert_eq!(p("a.0"), Path::Child(Box::new(fields(&["a"])), Box::new(fields(&["0"]))));
-        assert_eq!(p("$['a','b']"), Path::Child(Box::new(Path::Root), Box::new(fields(&["a", "b"]))));
+        assert_eq!(
+            p("a.0"),
+            Path::Child(Box::new(fields(&["a"])), Box::new(fields(&["0"])))
+        );
+        assert_eq!(
+            p("$['a','b']"),
+            Path::Child(Box::new(Path::Root), Box::new(fields(&["a", "b"])))
+        );
         assert_eq!(p("`this`"), Path::This);
     }
 
     #[test]
     fn rejects_invalid_expressions() {
-        for bad in ["", "$.", ".a", "a b", "$[", "$[]", "$['a',0]", "$.where", "`foo`", "$[a:b]", "a..", "$.a[?(@.b==1)]"] {
+        for bad in [
+            "",
+            "$.",
+            ".a",
+            "a b",
+            "$[",
+            "$[]",
+            "$['a',0]",
+            "$.where",
+            "`foo`",
+            "$[a:b]",
+            "a..",
+            "$.a[?(@.b==1)]",
+        ] {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
     }

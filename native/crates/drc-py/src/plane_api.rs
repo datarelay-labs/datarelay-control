@@ -16,8 +16,15 @@ use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use crate::convert::Boundary;
 use crate::errors::plane_err;
 
-fn to_py_list<'py>(py: Python<'py>, boundary: &Boundary, values: &[Value]) -> PyResult<Bound<'py, PyList>> {
-    let items = values.iter().map(|v| boundary.to_py(py, v)).collect::<PyResult<Vec<_>>>()?;
+fn to_py_list<'py>(
+    py: Python<'py>,
+    boundary: &Boundary,
+    values: &[Value],
+) -> PyResult<Bound<'py, PyList>> {
+    let items = values
+        .iter()
+        .map(|v| boundary.to_py(py, v))
+        .collect::<PyResult<Vec<_>>>()?;
     PyList::new(py, items)
 }
 
@@ -32,14 +39,19 @@ pub fn extract_events<'py>(
 ) -> PyResult<Bound<'py, PyList>> {
     let mut boundary = Boundary::new();
     let root = boundary.to_value(raw)?;
-    let events = extract::extract_events(&root, event_array_path, event_root_path).map_err(plane_err)?;
+    let events =
+        extract::extract_events(&root, event_array_path, event_root_path).map_err(plane_err)?;
     to_py_list(py, &boundary, &events)
 }
 
 /// Every value matched by `path` (any JSON root).
 #[pyfunction]
 #[pyo3(signature = (root, path=None))]
-pub fn find_values<'py>(py: Python<'py>, root: &Bound<'py, PyAny>, path: Option<&str>) -> PyResult<Bound<'py, PyList>> {
+pub fn find_values<'py>(
+    py: Python<'py>,
+    root: &Bound<'py, PyAny>,
+    path: Option<&str>,
+) -> PyResult<Bound<'py, PyList>> {
     let mut boundary = Boundary::new();
     let value = boundary.to_value(root)?;
     let values = paths::find_values(&value, path).map_err(plane_err)?;
@@ -68,7 +80,11 @@ pub fn find_with_paths<'py>(
     matches
         .iter()
         .map(|m| {
-            let segs = m.path.iter().map(|s| seg_to_py(py, s)).collect::<PyResult<Vec<_>>>()?;
+            let segs = m
+                .path
+                .iter()
+                .map(|s| seg_to_py(py, s))
+                .collect::<PyResult<Vec<_>>>()?;
             Ok((boundary.to_py(py, &m.value)?, PyTuple::new(py, segs)?))
         })
         .collect()
@@ -94,7 +110,11 @@ pub fn extract_one<'py>(
 /// Every value matched by `path`; the root path yields `[data]`.
 #[pyfunction]
 #[pyo3(signature = (data, path=None))]
-pub fn extract_all<'py>(py: Python<'py>, data: &Bound<'py, PyAny>, path: Option<&str>) -> PyResult<Bound<'py, PyList>> {
+pub fn extract_all<'py>(
+    py: Python<'py>,
+    data: &Bound<'py, PyAny>,
+    path: Option<&str>,
+) -> PyResult<Bound<'py, PyList>> {
     let mut boundary = Boundary::new();
     let root = boundary.to_value(data)?;
     let values = paths::extract_all(&root, path).map_err(plane_err)?;
@@ -110,7 +130,10 @@ fn compile_basic(rules: &Bound<'_, PyDict>, pass_through: bool) -> PyResult<Basi
 }
 
 fn collect_paths(paths: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
-    paths.try_iter()?.map(|item| item?.extract::<String>()).collect()
+    paths
+        .try_iter()?
+        .map(|item| item?.extract::<String>())
+        .collect()
 }
 
 /// A compiled basic JSONPath mapping (output field -> source path).
@@ -128,11 +151,17 @@ impl PyBasicMapping {
     #[new]
     #[pyo3(signature = (rules, pass_through=false))]
     fn new(rules: &Bound<'_, PyDict>, pass_through: bool) -> PyResult<Self> {
-        Ok(Self { inner: compile_basic(rules, pass_through)? })
+        Ok(Self {
+            inner: compile_basic(rules, pass_through)?,
+        })
     }
 
     /// Map one event.
-    fn apply<'py>(&self, py: Python<'py>, event: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    fn apply<'py>(
+        &self,
+        py: Python<'py>,
+        event: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let mut boundary = Boundary::new();
         let value = boundary.to_value(event)?;
         let mapped = self.inner.apply(&value).map_err(plane_err)?;
@@ -140,7 +169,11 @@ impl PyBasicMapping {
     }
 
     /// Map a batch of events (one boundary crossing for the whole batch).
-    fn apply_many<'py>(&self, py: Python<'py>, events: &Bound<'py, PyList>) -> PyResult<Bound<'py, PyList>> {
+    fn apply_many<'py>(
+        &self,
+        py: Python<'py>,
+        events: &Bound<'py, PyList>,
+    ) -> PyResult<Bound<'py, PyList>> {
         let mut boundary = Boundary::new();
         let mut mapped = Vec::with_capacity(events.len());
         for event in events.iter() {
@@ -158,7 +191,8 @@ pub fn build_residual_after_mapping<'py>(
     event: &Bound<'py, PyAny>,
     paths: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let pass_through = PassThrough::compile(collect_paths(paths)?.iter().map(String::as_str)).map_err(plane_err)?;
+    let pass_through = PassThrough::compile(collect_paths(paths)?.iter().map(String::as_str))
+        .map_err(plane_err)?;
     let mut boundary = Boundary::new();
     let value = boundary.to_value(event)?;
     let residual = pass_through.residual(&value).map_err(plane_err)?;
@@ -173,7 +207,8 @@ pub fn merge_unknown_field_pass_through<'py>(
     mapped: &Bound<'py, PyAny>,
     paths: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let pass_through = PassThrough::compile(collect_paths(paths)?.iter().map(String::as_str)).map_err(plane_err)?;
+    let pass_through = PassThrough::compile(collect_paths(paths)?.iter().map(String::as_str))
+        .map_err(plane_err)?;
     let mut boundary = Boundary::new();
     let value = boundary.to_value(event)?;
     let output = boundary.to_value(mapped)?;
@@ -181,10 +216,16 @@ pub fn merge_unknown_field_pass_through<'py>(
     boundary.to_py(py, &merged)
 }
 
-fn copy_node<'py>(py: Python<'py>, value: &Bound<'py, PyAny>, depth: usize) -> PyResult<Bound<'py, PyAny>> {
+fn copy_node<'py>(
+    py: Python<'py>,
+    value: &Bound<'py, PyAny>,
+    depth: usize,
+) -> PyResult<Bound<'py, PyAny>> {
     if let Ok(dict) = value.cast::<PyDict>() {
         if depth >= MAX_DEPTH {
-            return Err(PyRecursionError::new_err("maximum recursion depth exceeded while copying a dict"));
+            return Err(PyRecursionError::new_err(
+                "maximum recursion depth exceeded while copying a dict",
+            ));
         }
         let out = PyDict::new(py);
         for (key, item) in dict.iter() {
@@ -194,7 +235,9 @@ fn copy_node<'py>(py: Python<'py>, value: &Bound<'py, PyAny>, depth: usize) -> P
     }
     if let Ok(list) = value.cast::<PyList>() {
         if depth >= MAX_DEPTH {
-            return Err(PyRecursionError::new_err("maximum recursion depth exceeded while copying a list"));
+            return Err(PyRecursionError::new_err(
+                "maximum recursion depth exceeded while copying a list",
+            ));
         }
         let out = PyList::empty(py);
         for item in list.iter() {
@@ -207,6 +250,9 @@ fn copy_node<'py>(py: Python<'py>, value: &Bound<'py, PyAny>, depth: usize) -> P
 
 /// Deep-copy nested dict/list containers; every other object is shared.
 #[pyfunction]
-pub fn copy_json_value<'py>(py: Python<'py>, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+pub fn copy_json_value<'py>(
+    py: Python<'py>,
+    value: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
     copy_node(py, value, 0)
 }

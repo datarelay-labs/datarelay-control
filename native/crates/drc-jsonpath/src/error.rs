@@ -18,12 +18,18 @@ pub struct ParseError {
 impl ParseError {
     #[must_use]
     pub fn lexer(message: String) -> Self {
-        Self { kind: ParseErrorKind::Lexer, message }
+        Self {
+            kind: ParseErrorKind::Lexer,
+            message,
+        }
     }
 
     #[must_use]
     pub fn parser(message: String) -> Self {
-        Self { kind: ParseErrorKind::Parser, message }
+        Self {
+            kind: ParseErrorKind::Parser,
+            message,
+        }
     }
 }
 
