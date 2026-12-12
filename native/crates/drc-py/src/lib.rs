@@ -5,6 +5,7 @@
 //! executed here, one batch per boundary crossing.
 
 mod convert;
+mod enrich_api;
 mod errors;
 mod plane_api;
 
@@ -22,6 +23,32 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plane_api::build_residual_after_mapping, m)?)?;
     m.add_function(wrap_pyfunction!(plane_api::merge_unknown_field_pass_through, m)?)?;
     m.add_function(wrap_pyfunction!(plane_api::copy_json_value, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::evaluate_field_transform_rule, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::apply_field_transform_rules, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::apply_full_event_mapping, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::apply_full_event_regex_mapping, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::apply_full_event_jsonata_mapping, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_event_with_transforms, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_batch_with_results, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_batch_full_with_results, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_batch_full_strict, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::map_batch_transform_strict, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::enrich_event, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::enrich_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::enrich_trace, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::evaluate_calculated_expression, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::evaluate_operator_expression, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::evaluate_condition_expression, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::expression_syntax_error, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::expression_field_references, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::validate_regex, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::validate_jsonata, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::sanitize_delivery_event, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::get_field_value, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::has_field_value, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::is_valid_field_path, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::lookup_value, m)?)?;
+    m.add_function(wrap_pyfunction!(enrich_api::lookup_table_exists, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

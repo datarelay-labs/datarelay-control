@@ -23,6 +23,9 @@ fancy-regex = "0.20"
 pyo3 = { version = "0.30", features = ["abi3-py312", "extension-module"] }
 rayon = "1"
 proptest = "1"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
 
 drc-core = { path = "crates/drc-core" }
 drc-jsonpath = { path = "crates/drc-jsonpath" }

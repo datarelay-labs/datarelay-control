@@ -91,6 +91,16 @@ impl Boundary {
         self.push_opaque(obj)
     }
 
+    /// The Python object behind an opaque handle.
+    pub fn opaque_object<'py>(&self, py: Python<'py>, id: u32) -> PyResult<Bound<'py, PyAny>> {
+        Ok(self
+            .opaque
+            .get(id as usize)
+            .ok_or_else(|| PyTypeError::new_err("opaque handle does not belong to this call"))?
+            .bind(py)
+            .clone())
+    }
+
     /// Convert a [`Value`] back into a fresh Python object tree.
     pub fn to_py<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
         Ok(match value {
