@@ -602,3 +602,11 @@ Marketplace V1 packages are declarative. They must not execute arbitrary package
 Packages must not store credentials, tokens, or secrets. Connected Credential and existing runtime authentication remain authoritative.
 
 Source Pack from specs/049 remains the canonical source-integration content model. Connector Pack may be used as a UX synonym only; it is not a new runtime entity.
+
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Product Scope Extension — Native MCP Management Interface
+Owner-approved subsequent required workstream; NOT_STARTED. Authorized external AI clients shall discover, configure, test, deploy and operate existing Connector/Source/Stream/Destination/Route and processing/governance capabilities without manual Wizard operation when sufficient authorized inputs exist. UI and MCP share existing services, RBAC, credentials, validation, audit, persisted configuration and deterministic runtime. No new runtime, AI Gateway, agent hosting, enterprise IAM or Marketplace restart. Preserve explicit activation, governance, checkpoint and delivery invariants. Existing exclusive UX/BFS/FUE and v1 release gates unchanged. See docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md and roadmap #354.
