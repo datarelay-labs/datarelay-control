@@ -11,8 +11,12 @@ use std::sync::Arc;
 use drc_core::{Map, Value, pystr};
 
 use super::expression::{self, Fail};
-use super::fields::{get_field_value, has_field_value, is_valid_field_path, resolve_field, set_field_value};
-use super::pyobj::{self, as_scalar, as_text, first_text, first_truthy, py_eq_snapshot, py_repr, py_str, truthy};
+use super::fields::{
+    get_field_value, has_field_value, is_valid_field_path, resolve_field, set_field_value,
+};
+use super::pyobj::{
+    self, as_scalar, as_text, first_text, first_truthy, py_eq_snapshot, py_repr, py_str, truthy,
+};
 use super::safety::sanitize_delivery_event;
 use super::{Host, RResult, Raise, RaiseKind, datetime, lookup};
 use crate::error::ErrorKind;
@@ -23,8 +27,15 @@ pub const OVERRIDE: &str = "OVERRIDE";
 pub const ERROR_ON_CONFLICT: &str = "ERROR_ON_CONFLICT";
 
 const RESERVED_KEYS: [&str; 3] = ["__rules", "__computed", "advanced_fields"];
-const RULE_TYPES: [&str; 7] =
-    ["static", "calculated", "lookup", "conditional", "normalize", "jsonata", "regex_extract"];
+const RULE_TYPES: [&str; 7] = [
+    "static",
+    "calculated",
+    "lookup",
+    "conditional",
+    "normalize",
+    "jsonata",
+    "regex_extract",
+];
 
 /// A rule-level problem that does not stop the stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,18 +127,25 @@ pub struct TraceResult {
 }
 
 fn map_of(event: &Value) -> &Map {
-    event.as_object().unwrap_or_else(|| unreachable!("enrichment events are objects"))
+    event
+        .as_object()
+        .unwrap_or_else(|| unreachable!("enrichment events are objects"))
 }
 
 fn map_of_mut(event: &mut Value) -> &mut Map {
-    event.object_mut().unwrap_or_else(|| unreachable!("enrichment events are objects"))
+    event
+        .object_mut()
+        .unwrap_or_else(|| unreachable!("enrichment events are objects"))
 }
 
 /// `_validate_policy`: the policy name, or the `EnrichmentError` /
 /// `TypeError` Python raised.
 pub fn validate_policy(policy: &Value, host: &dyn Host) -> RResult<&'static str> {
     if matches!(policy, Value::Array(_) | Value::Object(_)) {
-        return Err(Raise::type_error(format!("unhashable type: '{}'", policy.type_name())));
+        return Err(Raise::type_error(format!(
+            "unhashable type: '{}'",
+            policy.type_name()
+        )));
     }
     if let Some(text) = as_text(policy, host) {
         for known in [KEEP_EXISTING, OVERRIDE, ERROR_ON_CONFLICT] {
@@ -162,26 +180,38 @@ fn resolve_static_template(value: &Value, host: &dyn Host) -> Value {
 }
 
 fn enrichment_items(enrichment: &Value) -> RResult<&Map> {
-    enrichment.as_object().ok_or_else(|| Raise::no_items(enrichment))
+    enrichment
+        .as_object()
+        .ok_or_else(|| Raise::no_items(enrichment))
 }
 
 fn split_static_fields(enrichment: &Map, host: &dyn Host) -> Vec<(Arc<str>, Value)> {
     enrichment
         .iter()
         .filter(|(key, value)| {
-            !RESERVED_KEYS.contains(&key.as_ref()) && !value.as_object().is_some_and(|m| m.contains_key("type"))
+            !RESERVED_KEYS.contains(&key.as_ref())
+                && !value.as_object().is_some_and(|m| m.contains_key("type"))
         })
         .map(|(key, value)| (key.clone(), resolve_static_template(value, host)))
         .collect()
 }
 
-fn normalize_rule(rule: &Map, default_target: Option<&str>, host: &dyn Host) -> RResult<Option<Value>> {
+fn normalize_rule(
+    rule: &Map,
+    default_target: Option<&str>,
+    host: &dyn Host,
+) -> RResult<Option<Value>> {
     let rule_type = pyobj::lower(&first_text(rule, &["type", "mode"], host)?);
     if !RULE_TYPES.contains(&rule_type.as_str()) {
         return Ok(None);
     }
     let fallback = Value::str(default_target.unwrap_or(""));
-    let target_value = first_truthy(rule, &["target_field", "fieldName", "field_name"], fallback, host)?;
+    let target_value = first_truthy(
+        rule,
+        &["target_field", "fieldName", "field_name"],
+        fallback,
+        host,
+    )?;
     let target = pystr::strip(&py_str(&target_value, host)?).to_owned();
     if target.is_empty() {
         return Ok(None);
@@ -280,7 +310,12 @@ fn should_apply(target: &str, event: &Map, policy: &str) -> RResult<bool> {
     Ok(true)
 }
 
-fn apply_static_fields(event: &mut Value, fields: &[(Arc<str>, Value)], policy: &str, host: &dyn Host) -> RResult<()> {
+fn apply_static_fields(
+    event: &mut Value,
+    fields: &[(Arc<str>, Value)],
+    policy: &str,
+    host: &dyn Host,
+) -> RResult<()> {
     for (key, value) in fields {
         let target = pystr::strip(key);
         if target.is_empty() {
@@ -320,7 +355,11 @@ fn parse_condition(when: &str) -> Option<(&'static str, String, String)> {
     if lower.contains(" contains ") {
         let (field, operand) = text.split_once(" contains ").unwrap_or((text, ""));
         let operand = pystr::strip(operand).trim_matches(['\'', '"']);
-        return Some(("contains", pystr::strip(field).to_owned(), operand.to_owned()));
+        return Some((
+            "contains",
+            pystr::strip(field).to_owned(),
+            operand.to_owned(),
+        ));
     }
     None
 }
@@ -344,7 +383,11 @@ fn evaluate_condition(when: &str, event: &Map, host: &dyn Host) -> RResult<bool>
     if op == "exists" {
         return Ok(!value.is_null() && !py_str(&value, host)?.is_empty());
     }
-    let text = if truthy(&value, host)? { py_str(&value, host)? } else { String::new() };
+    let text = if truthy(&value, host)? {
+        py_str(&value, host)?
+    } else {
+        String::new()
+    };
     Ok(text.contains(&operand))
 }
 
@@ -356,14 +399,22 @@ fn apply_calculated(
     host: &dyn Host,
 ) -> RResult<()> {
     let target = py_str(rule.get("target_field").unwrap_or(&Value::Null), host)?;
-    let expression = py_str(&first_truthy(rule, &["expression"], Value::str(""), host)?, host)?;
+    let expression = py_str(
+        &first_truthy(rule, &["expression"], Value::str(""), host)?,
+        host,
+    )?;
     if !should_apply(&target, map_of(event), policy)? {
         return Ok(());
     }
     let value = match expression::evaluate_calculated_expression(&expression, map_of(event), host) {
         Ok(v) => v,
         Err(Fail::Expr(message)) => {
-            warnings.push(Warning::new("calculated_expression_failed", message, "calculated", &target));
+            warnings.push(Warning::new(
+                "calculated_expression_failed",
+                message,
+                "calculated",
+                &target,
+            ));
             return Ok(());
         }
         Err(Fail::Raise(err)) => return Err(err),
@@ -387,8 +438,15 @@ fn apply_lookup(
     host: &dyn Host,
 ) -> RResult<()> {
     let target = py_str(rule.get("target_field").unwrap_or(&Value::Null), host)?;
-    let table = py_str(&first_truthy(rule, &["lookup_table", "lookupTable"], Value::str(""), host)?, host)?;
-    let key_field = first_text(rule, &["key_field", "lookup_key_field", "lookupKeyField"], host)?;
+    let table = py_str(
+        &first_truthy(rule, &["lookup_table", "lookupTable"], Value::str(""), host)?,
+        host,
+    )?;
+    let key_field = first_text(
+        rule,
+        &["key_field", "lookup_key_field", "lookupKeyField"],
+        host,
+    )?;
     if table.is_empty() || key_field.is_empty() {
         warnings.push(Warning::new(
             "invalid_rule_definition",
@@ -402,11 +460,18 @@ fn apply_lookup(
         return Ok(());
     }
     let raw_key = resolve_field(map_of(event), &key_field);
-    let key_text = if raw_key.is_null() { None } else { Some(py_str(&raw_key, host)?) };
+    let key_text = if raw_key.is_null() {
+        None
+    } else {
+        Some(py_str(&raw_key, host)?)
+    };
     let Some(key_text) = key_text.filter(|k| !pystr::is_blank(k)) else {
         warnings.push(Warning::new(
             "lookup_key_missing",
-            format!("Lookup key field {} is missing on event", pystr::repr(&key_field)),
+            format!(
+                "Lookup key field {} is missing on event",
+                pystr::repr(&key_field)
+            ),
             "lookup",
             &target,
         ));
@@ -418,7 +483,11 @@ fn apply_lookup(
         }
         None => warnings.push(Warning::new(
             "lookup_miss",
-            format!("No lookup value for key {} in table {}", py_repr(&raw_key, host)?, pystr::repr(&table)),
+            format!(
+                "No lookup value for key {} in table {}",
+                py_repr(&raw_key, host)?,
+                pystr::repr(&table)
+            ),
             "lookup",
             &target,
         )),
@@ -446,7 +515,12 @@ fn apply_conditional(
         ));
         return Ok(());
     };
-    let mut value = first_truthy(rule, &["default", "conditionalDefault"], Value::str(""), host)?;
+    let mut value = first_truthy(
+        rule,
+        &["default", "conditionalDefault"],
+        Value::str(""),
+        host,
+    )?;
     let mut matched = false;
     for item in conditions.iter() {
         let Some(item) = item.as_object() else {
@@ -464,7 +538,10 @@ fn apply_conditional(
         if let Some(err) = condition_error(&when)? {
             warnings.push(Warning::new(
                 "conditional_invalid",
-                format!("Unrecognized condition syntax: {} ({err})", pystr::repr(&when)),
+                format!(
+                    "Unrecognized condition syntax: {} ({err})",
+                    pystr::repr(&when)
+                ),
                 "conditional",
                 &target,
             ));
@@ -484,7 +561,11 @@ fn apply_conditional(
 
 /// `_normalize_value`.
 pub fn normalize_value(raw: &Value, fmt: &str, host: &dyn Host) -> RResult<Value> {
-    let text = if raw.is_null() { String::new() } else { py_str(raw, host)? };
+    let text = if raw.is_null() {
+        String::new()
+    } else {
+        py_str(raw, host)?
+    };
     match pyobj::lower(pystr::strip(fmt)).as_str() {
         "lowercase" => Ok(Value::str(pyobj::lower(&text))),
         "uppercase" => Ok(Value::str(pyobj::upper(&text))),
@@ -499,7 +580,10 @@ pub fn normalize_value(raw: &Value, fmt: &str, host: &dyn Host) -> RResult<Value
             };
             Ok(Value::str(iso))
         }
-        _ => Err(Raise::value(format!("Unsupported normalize format {}", pystr::repr(fmt)))),
+        _ => Err(Raise::value(format!(
+            "Unsupported normalize format {}",
+            pystr::repr(fmt)
+        ))),
     }
 }
 
@@ -511,8 +595,20 @@ fn apply_normalize(
     host: &dyn Host,
 ) -> RResult<()> {
     let target = py_str(rule.get("target_field").unwrap_or(&Value::Null), host)?;
-    let source = first_text(rule, &["source_field", "normalizeSourceField", "sourceField"], host)?;
-    let fmt = py_str(&first_truthy(rule, &["format", "normalizeFormat"], Value::str("iso8601"), host)?, host)?;
+    let source = first_text(
+        rule,
+        &["source_field", "normalizeSourceField", "sourceField"],
+        host,
+    )?;
+    let fmt = py_str(
+        &first_truthy(
+            rule,
+            &["format", "normalizeFormat"],
+            Value::str("iso8601"),
+            host,
+        )?,
+        host,
+    )?;
     if source.is_empty() {
         warnings.push(Warning::new(
             "invalid_rule_definition",
@@ -529,7 +625,12 @@ fn apply_normalize(
     let value = match normalize_value(&raw, &fmt, host) {
         Ok(v) => v,
         Err(err) if matches!(err.kind, RaiseKind::Value | RaiseKind::Type) => {
-            warnings.push(Warning::new("normalize_failed", err.message, "normalize", &target));
+            warnings.push(Warning::new(
+                "normalize_failed",
+                err.message,
+                "normalize",
+                &target,
+            ));
             return Ok(());
         }
         Err(err) => return Err(err),
@@ -581,8 +682,11 @@ fn apply_advanced_transform(
         return Ok(());
     }
     if !should_apply(&target, map_of(event), policy)? {
-        let existing =
-            if has_field_value(map_of(event), &target) { get_field_value(map_of(event), &target) } else { Value::Null };
+        let existing = if has_field_value(map_of(event), &target) {
+            get_field_value(map_of(event), &target)
+        } else {
+            Value::Null
+        };
         sinks.transform_results.push(FieldTransformResult {
             output_field: target.clone(),
             mode: rule_type.to_owned(),
@@ -618,7 +722,10 @@ fn apply_advanced_transform(
         return Ok(());
     }
     if !set_field_value(map_of_mut(event), &target, result.value.clone()) {
-        let message = format!("Could not write advanced transform field {}", pystr::repr(&target));
+        let message = format!(
+            "Could not write advanced transform field {}",
+            pystr::repr(&target)
+        );
         sinks.field_errors.push(FieldError {
             rule_id: result.rule_id.clone(),
             output_field: target.clone(),
@@ -642,7 +749,12 @@ fn apply_advanced_transform(
             .clone()
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| format!("{target}: used default value"));
-        sinks.warnings.push(Warning::new("transform_default_used", message, rule_type, &target));
+        sinks.warnings.push(Warning::new(
+            "transform_default_used",
+            message,
+            rule_type,
+            &target,
+        ));
     }
     sinks.transform_results.push(result);
     Ok(())
@@ -657,7 +769,10 @@ fn apply_advanced_rule(
     host: &dyn Host,
 ) -> RResult<()> {
     let rule = map_of(rule_value);
-    let rule_type = py_str(&first_truthy(rule, &["type", "mode"], Value::str(""), host)?, host)?;
+    let rule_type = py_str(
+        &first_truthy(rule, &["type", "mode"], Value::str(""), host)?,
+        host,
+    )?;
     match rule_type.as_str() {
         "calculated" => apply_calculated(event, rule, policy, sinks.warnings, host),
         "lookup" => apply_lookup(event, rule, policy, sinks.warnings, host),
@@ -667,7 +782,10 @@ fn apply_advanced_rule(
             apply_advanced_transform(event, rule_value, &rule_type, policy, sinks, engines, host)
         }
         _ => {
-            let target = py_str(&first_truthy(rule, &["target_field"], Value::str(""), host)?, host)?;
+            let target = py_str(
+                &first_truthy(rule, &["target_field"], Value::str(""), host)?,
+                host,
+            )?;
             sinks.warnings.push(Warning::new(
                 "invalid_rule_definition",
                 format!("Unsupported rule type {}", pystr::repr(&rule_type)),
@@ -681,7 +799,10 @@ fn apply_advanced_rule(
 
 fn require_event(event: &Value) -> RResult<()> {
     if event.as_object().is_none() {
-        return Err(Raise::enrichment(format!("execute_enrichment expects dict event, got {}", event.type_name())));
+        return Err(Raise::enrichment(format!(
+            "execute_enrichment expects dict event, got {}",
+            event.type_name()
+        )));
     }
     Ok(())
 }
@@ -731,8 +852,11 @@ pub fn execute_enrichments_batch(
     engines: &Engines,
     host: &dyn Host,
 ) -> RResult<BatchResult> {
-    let mut batch =
-        BatchResult { events: Vec::with_capacity(events.len()), warnings: Vec::new(), field_errors: Vec::new() };
+    let mut batch = BatchResult {
+        events: Vec::with_capacity(events.len()),
+        warnings: Vec::new(),
+        field_errors: Vec::new(),
+    };
     let mut seen: HashSet<(String, Option<String>, String)> = HashSet::new();
     for event in events {
         let result = execute_enrichment(event, enrichment, policy, engines, host)?;
@@ -750,7 +874,14 @@ pub fn execute_enrichments_batch(
 fn trace_value(event: &Value, target: &str) -> (bool, Value) {
     let map = map_of(event);
     let present = has_field_value(map, target);
-    (present, if present { get_field_value(map, target) } else { Value::Null })
+    (
+        present,
+        if present {
+            get_field_value(map, target)
+        } else {
+            Value::Null
+        },
+    )
 }
 
 enum PlanStep {
@@ -772,12 +903,19 @@ pub fn execute_enrichment_trace(
     let items = enrichment_items(enrichment)?;
     let mut plan: Vec<(String, String, PlanStep)> = Vec::new();
     for (key, value) in split_static_fields(items, host) {
-        plan.push(("static".to_owned(), key.to_string(), PlanStep::Static(key, value)));
+        plan.push((
+            "static".to_owned(),
+            key.to_string(),
+            PlanStep::Static(key, value),
+        ));
     }
     for rule in iter_advanced_rules(items, host)? {
         let map = map_of(&rule);
         let rule_type = py_str(&first_truthy(map, &["type"], Value::str(""), host)?, host)?;
-        let target = py_str(&first_truthy(map, &["target_field"], Value::str(""), host)?, host)?;
+        let target = py_str(
+            &first_truthy(map, &["target_field"], Value::str(""), host)?,
+            host,
+        )?;
         plan.push((rule_type, target, PlanStep::Rule(rule)));
     }
 
@@ -854,7 +992,10 @@ pub fn execute_enrichment_trace(
             error_message,
         });
     }
-    Ok(TraceResult { event: sanitize_delivery_event(&current), steps })
+    Ok(TraceResult {
+        event: sanitize_delivery_event(&current),
+        steps,
+    })
 }
 
 #[cfg(test)]
@@ -868,7 +1009,13 @@ mod tests {
     }
 
     fn run(event: &str, enrichment: &str, policy: &str) -> RResult<ExecResult> {
-        execute_enrichment(&v(event), &v(enrichment), &Value::str(policy), &Engines::new(), &PlainHost)
+        execute_enrichment(
+            &v(event),
+            &v(enrichment),
+            &Value::str(policy),
+            &Engines::new(),
+            &PlainHost,
+        )
     }
 
     #[test]
@@ -882,7 +1029,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             out.event,
-            v(r#"{"a": 2, "b": 3, "keep": "x", "vendor": "acme", "meta": {"src": "api"}, "sum": 5, "prod": 6}"#)
+            v(
+                r#"{"a": 2, "b": 3, "keep": "x", "vendor": "acme", "meta": {"src": "api"}, "sum": 5, "prod": 6}"#
+            )
         );
         assert!(out.warnings.is_empty());
         let err = run(r#"{"keep": 1}"#, r#"{"keep": 2}"#, ERROR_ON_CONFLICT).unwrap_err();
@@ -910,19 +1059,29 @@ mod tests {
             "normalize": [{"target_field": "ts", "source_field": "when"},
                           {"target_field": "up", "source_field": "region", "format": "uppercase"},
                           {"target_field": "bad", "source_field": "region"}]}}"#;
-        let out =
-            run(r#"{"region": "us-east-1", "score": 50, "when": "2024-01-02T03:04:05Z"}"#, enrichment, KEEP_EXISTING)
-                .unwrap();
+        let out = run(
+            r#"{"region": "us-east-1", "score": 50, "when": "2024-01-02T03:04:05Z"}"#,
+            enrichment,
+            KEEP_EXISTING,
+        )
+        .unwrap();
         let ev = out.event.as_object().unwrap();
         assert_eq!(ev["region_name"], Value::str("US East (N. Virginia)"));
         assert_eq!(ev["tier"], Value::str("std"));
         assert_eq!(ev["ts"], Value::str("2024-01-02T03:04:05Z"));
         assert_eq!(ev["up"], Value::str("US-EAST-1"));
-        let codes: Vec<_> = out.warnings.iter().map(|w| (w.code.as_str(), w.message.as_str())).collect();
+        let codes: Vec<_> = out
+            .warnings
+            .iter()
+            .map(|w| (w.code.as_str(), w.message.as_str()))
+            .collect();
         assert_eq!(
             codes,
             [
-                ("lookup_key_missing", "Lookup key field 'nokey' is missing on event"),
+                (
+                    "lookup_key_missing",
+                    "Lookup key field 'nokey' is missing on event"
+                ),
                 (
                     "conditional_invalid",
                     "Unrecognized condition syntax: 'score >' (Malformed expression: unexpected end)"
@@ -952,9 +1111,18 @@ mod tests {
             {"mode": "regex_extract", "output_field": "gone", "source_path": "$.nope", "pattern": "x"},
             {"mode": "regex_extract", "output_field": "after", "source_path": "$.msg", "pattern": "(u)"}]}"#);
         let event = v(r#"{"msg": "u=bob", "tag": "old"}"#);
-        let out =
-            execute_enrichment(&event, &enrichment, &Value::str(KEEP_EXISTING), &Engines::new(), &PlainHost).unwrap();
-        assert_eq!(out.event, v(r#"{"msg": "u=bob", "tag": "old", "user": "bob", "port": "0", "after": "u"}"#));
+        let out = execute_enrichment(
+            &event,
+            &enrichment,
+            &Value::str(KEEP_EXISTING),
+            &Engines::new(),
+            &PlainHost,
+        )
+        .unwrap();
+        assert_eq!(
+            out.event,
+            v(r#"{"msg": "u=bob", "tag": "old", "user": "bob", "port": "0", "after": "u"}"#)
+        );
         assert_eq!(out.field_errors[0].error_code, "REGEX_SOURCE_MISSING");
         assert_eq!(out.warnings[0].code, "transform_default_used");
 
@@ -967,8 +1135,11 @@ mod tests {
             &PlainHost,
         )
         .unwrap();
-        let summary: Vec<_> =
-            trace.steps.iter().map(|s| (s.rule_type.as_str(), s.executed, s.blocked, s.changed)).collect();
+        let summary: Vec<_> = trace
+            .steps
+            .iter()
+            .map(|s| (s.rule_type.as_str(), s.executed, s.blocked, s.changed))
+            .collect();
         assert_eq!(
             summary,
             [
@@ -979,10 +1150,19 @@ mod tests {
                 ("regex_extract", false, true, false),
             ]
         );
-        assert_eq!(trace.steps[3].error_message.as_deref(), Some("gone: source at $.nope is missing."));
-        let partial =
-            execute_enrichment_trace(&event, &enrichment, &Value::str(OVERRIDE), Some(0), &Engines::new(), &PlainHost)
-                .unwrap();
+        assert_eq!(
+            trace.steps[3].error_message.as_deref(),
+            Some("gone: source at $.nope is missing.")
+        );
+        let partial = execute_enrichment_trace(
+            &event,
+            &enrichment,
+            &Value::str(OVERRIDE),
+            Some(0),
+            &Engines::new(),
+            &PlainHost,
+        )
+        .unwrap();
         assert_eq!(partial.steps.len(), 1);
         assert!(partial.steps[0].changed);
     }
@@ -991,8 +1171,14 @@ mod tests {
     fn batch_dedupes_warnings() {
         let events = [v(r#"{"a": 1}"#), v(r#"{"a": 2}"#)];
         let enrichment = v(r#"{"__rules": {"x": {"type": "calculated", "expression": "a +"}}}"#);
-        let out = execute_enrichments_batch(&events, &enrichment, &Value::str(OVERRIDE), &Engines::new(), &PlainHost)
-            .unwrap();
+        let out = execute_enrichments_batch(
+            &events,
+            &enrichment,
+            &Value::str(OVERRIDE),
+            &Engines::new(),
+            &PlainHost,
+        )
+        .unwrap();
         assert_eq!(out.events.len(), 2);
         assert_eq!(out.warnings.len(), 1);
     }

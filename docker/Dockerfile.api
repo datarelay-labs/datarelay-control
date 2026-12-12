@@ -78,6 +78,9 @@ RUN (cd vendor/onprem-security && sha256sum -c SHA256SUMS) \
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini .
+# Rust data-plane sources are part of the build source digest (the compiled wheel
+# is already installed above); keep them in the image so the live digest matches.
+COPY native ./native
 COPY docker/Dockerfile.api ./docker/Dockerfile.api
 COPY tests/wiremock/mappings ./tests/wiremock/mappings
 COPY tests/wiremock/__files ./tests/wiremock/__files
@@ -102,12 +105,13 @@ import json
 import os
 
 repo = Path("/app")
-skip_dirs = {"__pycache__", ".git", "node_modules", "cache", "logs"}
+skip_dirs = {"__pycache__", ".git", "node_modules", "cache", "logs", "target"}
 inputs = [
     repo / "app",
     repo / "alembic",
     repo / "alembic.ini",
     repo / "requirements.txt",
+    repo / "native",
     repo / "docker" / "Dockerfile.api",
 ]
 hasher = hashlib.sha256()
@@ -121,7 +125,7 @@ for target in inputs:
                 continue
             if any(part in skip_dirs for part in path.parts):
                 continue
-            if path.name == "BUILD_IDENTITY.json" or path.suffix == ".pyc":
+            if path.name == "BUILD_IDENTITY.json" or path.suffix in {".pyc", ".so"}:
                 continue
             files.append(path)
 for path in sorted(set(files)):

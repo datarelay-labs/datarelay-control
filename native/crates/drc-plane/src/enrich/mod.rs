@@ -60,7 +60,10 @@ pub struct Raise {
 impl Raise {
     #[must_use]
     pub fn new(kind: RaiseKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
 
     #[must_use]
@@ -96,13 +99,19 @@ impl Raise {
     /// `AttributeError` raised when a non-dict configuration is used as a dict.
     #[must_use]
     pub fn no_items(value: &Value) -> Self {
-        Self::new(RaiseKind::Attribute, format!("'{}' object has no attribute 'items'", value.type_name()))
+        Self::new(
+            RaiseKind::Attribute,
+            format!("'{}' object has no attribute 'items'", value.type_name()),
+        )
     }
 }
 
 impl From<PlaneError> for Raise {
     fn from(err: PlaneError) -> Self {
-        Self { kind: RaiseKind::Plane(err.kind), message: err.message }
+        Self {
+            kind: RaiseKind::Plane(err.kind),
+            message: err.message,
+        }
     }
 }
 

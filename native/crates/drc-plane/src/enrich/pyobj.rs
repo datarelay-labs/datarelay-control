@@ -14,11 +14,12 @@ use super::{Host, RResult, Raise, RaiseKind};
 /// First code point of each run of ten Unicode decimal digits (category Nd)
 /// in Unicode 15.0, the database of CPython 3.12.
 const DECIMAL_ZEROS: [u32; 68] = [
-    0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0,
-    0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620,
-    0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10, 0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0,
-    0x112f0, 0x11450, 0x114d0, 0x11650, 0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50,
-    0x16a60, 0x16ac0, 0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
+    0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
+    0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+    0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
+    0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650,
+    0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16a60, 0x16ac0,
+    0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
     0x1fbf0,
 ];
 
@@ -127,7 +128,11 @@ pub fn truthy(value: &Value, host: &dyn Host) -> RResult<bool> {
 /// `str(value)` where `None` becomes the empty string (the `_coerce_str`
 /// helper of the expression language).
 pub fn coerce_str(value: &Value, host: &dyn Host) -> RResult<String> {
-    if value.is_null() { Ok(String::new()) } else { py_str(value, host) }
+    if value.is_null() {
+        Ok(String::new())
+    } else {
+        py_str(value, host)
+    }
 }
 
 /// The value seen through `isinstance` checks: scalar subclasses behave as
@@ -170,7 +175,8 @@ fn eq_inner(a: &Value, b: &Value, host: &dyn Host, snapshot: bool, nested: bool)
         return host.opaque_eq(a, b);
     }
     if let (Some(x), Some(y)) = (number(a), number(b)) {
-        let both_nan = matches!((&x, &y), (Num::Float(fx), Num::Float(fy)) if fx.is_nan() && fy.is_nan());
+        let both_nan =
+            matches!((&x, &y), (Num::Float(fx), Num::Float(fy)) if fx.is_nan() && fy.is_nan());
         if snapshot && nested && both_nan {
             return Ok(true);
         }
@@ -301,7 +307,10 @@ pub fn parse_int(text: &str) -> RResult<BigInt> {
 }
 
 fn invalid_float_literal(original: &str) -> Raise {
-    Raise::value(format!("could not convert string to float: {}", pystr::repr(original)))
+    Raise::value(format!(
+        "could not convert string to float: {}",
+        pystr::repr(original)
+    ))
 }
 
 /// `float(text)`.
@@ -464,7 +473,13 @@ pub fn first_text(map: &Map, keys: &[&str], host: &dyn Host) -> RResult<String> 
 /// against small bounds such as group counts).
 #[must_use]
 pub fn saturating_i64(value: &BigInt) -> i64 {
-    value.to_i64().unwrap_or(if value.sign() == num_bigint::Sign::Minus { i64::MIN } else { i64::MAX })
+    value
+        .to_i64()
+        .unwrap_or(if value.sign() == num_bigint::Sign::Minus {
+            i64::MIN
+        } else {
+            i64::MAX
+        })
 }
 
 #[cfg(test)]
@@ -483,21 +498,32 @@ mod tests {
 
     #[test]
     fn int_parsing_matches_python() {
-        assert_eq!(parse_int(" \u{0663}\u{0664}_5 ").unwrap(), BigInt::from(345));
+        assert_eq!(
+            parse_int(" \u{0663}\u{0664}_5 ").unwrap(),
+            BigInt::from(345)
+        );
         assert_eq!(parse_int("-007").unwrap(), BigInt::from(-7));
         assert!(parse_int("1__0").is_err());
         assert!(parse_int("_1").is_err());
         assert!(parse_int("1_").is_err());
         assert!(parse_int("").is_err());
         assert!(parse_int("1.0").is_err());
-        assert_eq!(parse_int("abc").unwrap_err().message, "invalid literal for int() with base 10: 'abc'");
+        assert_eq!(
+            parse_int("abc").unwrap_err().message,
+            "invalid literal for int() with base 10: 'abc'"
+        );
         let big = "1".repeat(5000);
         assert_eq!(
             parse_int(&big).unwrap_err().message,
             "Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; \
              use sys.set_int_max_str_digits() to increase the limit"
         );
-        assert_eq!(parse_int("123456789012345678901234567890").unwrap().to_string(), "123456789012345678901234567890");
+        assert_eq!(
+            parse_int("123456789012345678901234567890")
+                .unwrap()
+                .to_string(),
+            "123456789012345678901234567890"
+        );
     }
 
     #[test]
@@ -519,8 +545,12 @@ mod tests {
     #[test]
     fn str_and_repr() {
         let host = PlainHost;
-        let v = drc_core::json::parse(r#"{"a": [1, 2.0, "x'y", null, true], "b": {"c": 1e20}}"#).unwrap();
-        assert_eq!(py_str(&v, &host).unwrap(), r#"{'a': [1, 2.0, "x'y", None, True], 'b': {'c': 1e+20}}"#);
+        let v = drc_core::json::parse(r#"{"a": [1, 2.0, "x'y", null, true], "b": {"c": 1e20}}"#)
+            .unwrap();
+        assert_eq!(
+            py_str(&v, &host).unwrap(),
+            r#"{'a': [1, 2.0, "x'y", None, True], 'b': {'c': 1e+20}}"#
+        );
         assert_eq!(py_str(&Value::Float(-0.0), &host).unwrap(), "-0.0");
         assert_eq!(py_repr(&Value::str("a"), &host).unwrap(), "'a'");
     }
@@ -542,8 +572,19 @@ mod tests {
         let host = PlainHost;
         assert_eq!(py_int(&Value::Float(2.9), &host).unwrap(), BigInt::from(2));
         assert_eq!(py_int(&Value::Bool(true), &host).unwrap(), BigInt::from(1));
-        assert_eq!(py_int(&Value::Float(f64::INFINITY), &host).unwrap_err().kind, RaiseKind::Overflow);
-        assert_eq!(py_int(&Value::Null, &host).unwrap_err().kind, RaiseKind::Type);
-        assert_eq!(py_int(&Value::str("2.0"), &host).unwrap_err().kind, RaiseKind::Value);
+        assert_eq!(
+            py_int(&Value::Float(f64::INFINITY), &host)
+                .unwrap_err()
+                .kind,
+            RaiseKind::Overflow
+        );
+        assert_eq!(
+            py_int(&Value::Null, &host).unwrap_err().kind,
+            RaiseKind::Type
+        );
+        assert_eq!(
+            py_int(&Value::str("2.0"), &host).unwrap_err().kind,
+            RaiseKind::Value
+        );
     }
 }

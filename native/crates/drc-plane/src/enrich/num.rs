@@ -65,7 +65,11 @@ pub fn float_to_int(f: f64) -> BigInt {
 }
 
 fn pow2(k: i64) -> f64 {
-    if k >= -1022 { f64::from_bits(((k + 1023) as u64) << 52) } else { f64::from_bits(1u64 << (k + 1074)) }
+    if k >= -1022 {
+        f64::from_bits(((k + 1023) as u64) << 52)
+    } else {
+        f64::from_bits(1u64 << (k + 1074))
+    }
 }
 
 /// `x * 2**k`, exact whenever the result is representable.
@@ -121,9 +125,13 @@ fn round_to_f64(q: &BigUint, sticky: bool, exp2: i64) -> Option<f64> {
 
 /// `float(i)`: round half to even, `OverflowError` when out of range.
 pub fn int_to_f64(i: &BigInt) -> RResult<f64> {
-    let magnitude =
-        round_to_f64(i.magnitude(), false, 0).ok_or_else(|| Raise::overflow("int too large to convert to float"))?;
-    Ok(if i.is_negative() { -magnitude } else { magnitude })
+    let magnitude = round_to_f64(i.magnitude(), false, 0)
+        .ok_or_else(|| Raise::overflow("int too large to convert to float"))?;
+    Ok(if i.is_negative() {
+        -magnitude
+    } else {
+        magnitude
+    })
 }
 
 fn to_f64(n: &Num) -> RResult<f64> {
@@ -224,7 +232,11 @@ fn cmp_int_float(i: &BigInt, f: f64) -> Option<Ordering> {
         return None;
     }
     if f.is_infinite() {
-        return Some(if f > 0.0 { Ordering::Less } else { Ordering::Greater });
+        return Some(if f > 0.0 {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        });
     }
     let floor = f.floor();
     let fl = float_to_int(floor);
@@ -281,11 +293,20 @@ mod tests {
 
     #[test]
     fn int_to_float_rounds_half_even() {
-        assert_eq!(int_to_f64(&BigInt::from_str("9007199254740993").unwrap()).unwrap(), 9_007_199_254_740_992.0);
-        assert_eq!(int_to_f64(&BigInt::from_str("9007199254740995").unwrap()).unwrap(), 9_007_199_254_740_996.0);
+        assert_eq!(
+            int_to_f64(&BigInt::from_str("9007199254740993").unwrap()).unwrap(),
+            9_007_199_254_740_992.0
+        );
+        assert_eq!(
+            int_to_f64(&BigInt::from_str("9007199254740995").unwrap()).unwrap(),
+            9_007_199_254_740_996.0
+        );
         assert_eq!(int_to_f64(&BigInt::from(-3)).unwrap(), -3.0);
         let huge = BigInt::from(10).pow(400);
-        assert_eq!(int_to_f64(&huge).unwrap_err().message, "int too large to convert to float");
+        assert_eq!(
+            int_to_f64(&huge).unwrap_err().message,
+            "int too large to convert to float"
+        );
         let max = float_to_int(f64::MAX);
         assert_eq!(int_to_f64(&max).unwrap(), f64::MAX);
     }
@@ -293,12 +314,18 @@ mod tests {
     #[test]
     fn true_division_is_correctly_rounded() {
         assert_eq!(float(&true_div(&int("1"), &int("3")).unwrap()), 1.0 / 3.0);
-        assert_eq!(float(&true_div(&int("0"), &int("-5")).unwrap()).to_bits(), (-0.0f64).to_bits());
+        assert_eq!(
+            float(&true_div(&int("0"), &int("-5")).unwrap()).to_bits(),
+            (-0.0f64).to_bits()
+        );
         let a = int("123456789012345678901234567890");
         let b = int("987654321987654321");
         assert_eq!(float(&true_div(&a, &b).unwrap()), 124_999_998_748.437_5);
         let big = Num::Int(BigInt::from(10).pow(400));
-        assert_eq!(true_div(&big, &int("1")).unwrap_err().message, "integer division result too large for a float");
+        assert_eq!(
+            true_div(&big, &int("1")).unwrap_err().message,
+            "integer division result too large for a float"
+        );
         let tiny = true_div(&int("1"), &Num::Int(BigInt::from(10).pow(320))).unwrap();
         assert_eq!(float(&tiny), 1e-320);
         let zero = true_div(&int("1"), &Num::Int(BigInt::from(10).pow(400))).unwrap();
@@ -310,24 +337,42 @@ mod tests {
         assert_eq!(modulo(&int("-7"), &int("3")).unwrap(), int("2"));
         assert_eq!(modulo(&int("7"), &int("-3")).unwrap(), int("-2"));
         assert_eq!(float(&modulo(&Num::Float(-7.5), &int("2")).unwrap()), 0.5);
-        assert_eq!(float(&modulo(&Num::Float(6.0), &Num::Float(-3.0)).unwrap()).to_bits(), (-0.0f64).to_bits());
+        assert_eq!(
+            float(&modulo(&Num::Float(6.0), &Num::Float(-3.0)).unwrap()).to_bits(),
+            (-0.0f64).to_bits()
+        );
     }
 
     #[test]
     fn comparisons_are_exact() {
         let big = int("9007199254740993");
-        assert_eq!(cmp(&big, &Num::Float(9_007_199_254_740_992.0)), Some(Ordering::Greater));
+        assert_eq!(
+            cmp(&big, &Num::Float(9_007_199_254_740_992.0)),
+            Some(Ordering::Greater)
+        );
         assert_eq!(cmp(&int("2"), &Num::Float(2.5)), Some(Ordering::Less));
         assert_eq!(cmp(&int("-3"), &Num::Float(-2.5)), Some(Ordering::Less));
         assert_eq!(cmp(&int("3"), &Num::Float(f64::NAN)), None);
-        assert_eq!(cmp(&Num::Float(f64::INFINITY), &Num::Int(BigInt::from(10).pow(400))), Some(Ordering::Greater));
+        assert_eq!(
+            cmp(
+                &Num::Float(f64::INFINITY),
+                &Num::Int(BigInt::from(10).pow(400))
+            ),
+            Some(Ordering::Greater)
+        );
         assert!(eq(&int("1"), &Num::Float(1.0)));
     }
 
     #[test]
     fn values_round_trip() {
-        assert_eq!(int("18446744073709551616").into_value(), Value::BigInt("18446744073709551616".into()));
+        assert_eq!(
+            int("18446744073709551616").into_value(),
+            Value::BigInt("18446744073709551616".into())
+        );
         assert_eq!(int("-5").into_value(), Value::Int(-5));
-        assert_eq!(Num::from_value(&Value::BigInt("-99999999999999999999".into())), Some(int("-99999999999999999999")));
+        assert_eq!(
+            Num::from_value(&Value::BigInt("-99999999999999999999".into())),
+            Some(int("-99999999999999999999"))
+        );
     }
 }

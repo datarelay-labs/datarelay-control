@@ -33,7 +33,11 @@ pub fn get_field_value(event: &Map, path: &str) -> Value {
 #[must_use]
 pub fn resolve_field(event: &Map, path: &str) -> Value {
     let value = get_field_value(event, path);
-    if value.is_null() { event.get(path).cloned().unwrap_or(Value::Null) } else { value }
+    if value.is_null() {
+        event.get(path).cloned().unwrap_or(Value::Null)
+    } else {
+        value
+    }
 }
 
 /// True when `path` resolves to a present value (a `None` leaf counts).
@@ -147,6 +151,9 @@ mod tests {
         assert!(!set_field_value(&mut ev, "b..c", Value::Int(2)));
         let keys: Vec<&str> = ev.keys().map(|k| k.as_ref()).collect();
         assert_eq!(keys, ["a", "b", "c"]);
-        assert_eq!(json::dumps_compact(&Value::object(ev)).unwrap(), r#"{"a":9,"b":{"c":2},"c":3}"#);
+        assert_eq!(
+            json::dumps_compact(&Value::object(ev)).unwrap(),
+            r#"{"a":9,"b":{"c":2},"c":3}"#
+        );
     }
 }

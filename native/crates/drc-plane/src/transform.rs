@@ -60,7 +60,13 @@ impl FieldTransformResult {
         }
     }
 
-    fn recovered(output_field: &str, mode: &str, rule_id: Option<String>, value: Value, warning: String) -> Self {
+    fn recovered(
+        output_field: &str,
+        mode: &str,
+        rule_id: Option<String>,
+        value: Value,
+        warning: String,
+    ) -> Self {
         Self {
             recovered_via_default: true,
             warning_message: Some(warning),
@@ -68,7 +74,13 @@ impl FieldTransformResult {
         }
     }
 
-    pub(crate) fn error(output_field: &str, mode: &str, rule_id: Option<String>, code: &str, message: String) -> Self {
+    pub(crate) fn error(
+        output_field: &str,
+        mode: &str,
+        rule_id: Option<String>,
+        code: &str,
+        message: String,
+    ) -> Self {
         Self {
             success: false,
             error_code: Some(code.to_owned()),
@@ -81,13 +93,17 @@ impl FieldTransformResult {
 /// Why `pattern` does not compile as a regex, or `None` when it does.
 #[must_use]
 pub fn regex_compile_error(pattern: &str) -> Option<String> {
-    PyRegex::compile(pattern, Flags::default()).err().map(|e| e.to_string())
+    PyRegex::compile(pattern, Flags::default())
+        .err()
+        .map(|e| e.to_string())
 }
 
 /// Why `expression` does not compile as JSONata, or `None` when it does.
 #[must_use]
 pub fn jsonata_compile_error(expression: &str) -> Option<String> {
-    Expression::compile(expression).err().map(|e| format!("{}: {}", e.code, e.message))
+    Expression::compile(expression)
+        .err()
+        .map(|e| format!("{}: {}", e.code, e.message))
 }
 
 /// Compiled regex and JSONata expressions, shared by every event of a batch.
@@ -108,8 +124,12 @@ impl Engines {
         if let Some(hit) = self.regexes.borrow().get(pattern) {
             return hit.clone();
         }
-        let compiled = PyRegex::compile(pattern, Flags::default()).map(Rc::new).map_err(|e| e.to_string());
-        self.regexes.borrow_mut().insert(pattern.to_owned(), compiled.clone());
+        let compiled = PyRegex::compile(pattern, Flags::default())
+            .map(Rc::new)
+            .map_err(|e| e.to_string());
+        self.regexes
+            .borrow_mut()
+            .insert(pattern.to_owned(), compiled.clone());
         compiled
     }
 
@@ -119,12 +139,18 @@ impl Engines {
             return hit.clone();
         }
         let compiled = Expression::compile(source).map(Rc::new);
-        self.jsonata.borrow_mut().insert(source.to_owned(), compiled.clone());
+        self.jsonata
+            .borrow_mut()
+            .insert(source.to_owned(), compiled.clone());
         compiled
     }
 
     /// Compile and evaluate; `Ok(None)` is JSONata undefined.
-    pub fn evaluate_jsonata(&self, source: &str, input: &Value) -> Result<Option<Value>, JsonataError> {
+    pub fn evaluate_jsonata(
+        &self,
+        source: &str,
+        input: &Value,
+    ) -> Result<Option<Value>, JsonataError> {
         self.jsonata(source)?.evaluate(input)
     }
 }
@@ -136,22 +162,36 @@ struct HostEncoder<'a> {
 }
 
 impl OpaqueEncoder for HostEncoder<'_> {
-    fn encode_opaque(&mut self, opaque: &Opaque, out: &mut String) -> Result<(), String> {
+    fn encode_opaque(&mut self, opaque: &Opaque, out: &mut Vec<u8>) -> Result<(), String> {
         match self.host.opaque_scalar(opaque) {
             Some(scalar) => {
-                let text = json::dumps(&scalar, &DumpOptions::compact_unicode(), self).map_err(|e| e.0)?;
-                out.push_str(&text);
+                let text =
+                    json::dumps(&scalar, &DumpOptions::compact_unicode(), self).map_err(|e| e.0)?;
+                out.extend_from_slice(text.as_bytes());
                 Ok(())
             }
-            None => Err(format!("Object of type {} is not JSON serializable", opaque.type_name)),
+            None => Err(format!(
+                "Object of type {} is not JSON serializable",
+                opaque.type_name
+            )),
         }
     }
 }
 
 /// `json.dumps(value, separators=(",", ":"), ensure_ascii=False)`.
 pub fn dumps_compact_host(value: &Value, host: &dyn Host) -> RResult<String> {
-    json::dumps(value, &DumpOptions::compact_unicode(), &mut HostEncoder { host })
-        .map_err(|e| if e.0.contains("recursion") { Raise::recursion() } else { Raise::type_error(e.0) })
+    json::dumps(
+        value,
+        &DumpOptions::compact_unicode(),
+        &mut HostEncoder { host },
+    )
+    .map_err(|e| {
+        if e.0.contains("recursion") {
+            Raise::recursion()
+        } else {
+            Raise::type_error(e.0)
+        }
+    })
 }
 
 /// `_coerce_regex_source`: the text a regex rule searches, `None` when missing.
@@ -169,7 +209,10 @@ fn coerce_regex_source(value: Option<&Value>, host: &dyn Host) -> RResult<Option
 
 fn rule_map(rule: &Value) -> RResult<&Map> {
     rule.as_object().ok_or_else(|| {
-        Raise::new(RaiseKind::Attribute, format!("'{}' object has no attribute 'get'", rule.type_name()))
+        Raise::new(
+            RaiseKind::Attribute,
+            format!("'{}' object has no attribute 'get'", rule.type_name()),
+        )
     })
 }
 
@@ -198,7 +241,10 @@ pub fn evaluate_field_transform_rule(
     let mode = pyobj::lower(&first_text(rule, &["mode", "type"], host)?);
     let output_field = first_text(rule, &["output_field", "field", "target_field"], host)?;
     let rule_id = Some(first_text(rule, &["rule_id", "id"], host)?).filter(|s| !s.is_empty());
-    let default = rule.get("default_value").or_else(|| rule.get("fallback_value")).cloned();
+    let default = rule
+        .get("default_value")
+        .or_else(|| rule.get("fallback_value"))
+        .cloned();
 
     if output_field.is_empty() {
         return Ok(FieldTransformResult::error(
@@ -311,7 +357,12 @@ pub fn evaluate_field_transform_rule(
                     let index = usize::try_from(group).unwrap_or(usize::MAX);
                     if index <= m.group_count() {
                         if let Some(captured) = m.group(index) {
-                            return Ok(FieldTransformResult::ok(f, &mode, rule_id, Value::str(captured)));
+                            return Ok(FieldTransformResult::ok(
+                                f,
+                                &mode,
+                                rule_id,
+                                Value::str(captured),
+                            ));
                         }
                     }
                 }
@@ -357,7 +408,10 @@ pub fn evaluate_field_transform_rule(
             &mode,
             rule_id,
             "TRANSFORM_MODE_UNSUPPORTED",
-            format!("{f}: unsupported advanced transform mode {}.", pystr::repr(&mode)),
+            format!(
+                "{f}: unsupported advanced transform mode {}.",
+                pystr::repr(&mode)
+            ),
         )),
     }
 }
@@ -403,7 +457,10 @@ pub type FullEventOutcome = (Value, Vec<String>, Vec<String>);
 
 /// `get_mapping_mode`: `str(field_mappings["mapping_mode"]).strip().lower()`.
 pub fn mapping_mode(field_mappings: &Value, host: &dyn Host) -> RResult<Option<String>> {
-    let Some(raw) = field_mappings.as_object().and_then(|m| m.get("mapping_mode")) else {
+    let Some(raw) = field_mappings
+        .as_object()
+        .and_then(|m| m.get("mapping_mode"))
+    else {
         return Ok(None);
     };
     if raw.is_null() {
@@ -420,8 +477,15 @@ pub fn apply_full_event_regex_mapping(
     engines: &Engines,
     host: &dyn Host,
 ) -> RResult<FullEventOutcome> {
-    let preserve = matches!(field_mappings.get("preserve_source_fields"), Some(Value::Bool(true)));
-    let mut base = if preserve { event.clone() } else { Value::object(new_map()) };
+    let preserve = matches!(
+        field_mappings.get("preserve_source_fields"),
+        Some(Value::Bool(true))
+    );
+    let mut base = if preserve {
+        event.clone()
+    } else {
+        Value::object(new_map())
+    };
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let rules: Vec<&Map> = match field_mappings.get("regex_rules") {
@@ -429,7 +493,9 @@ pub fn apply_full_event_regex_mapping(
         _ => Vec::new(),
     };
     if rules.is_empty() {
-        errors.push("Full-event regex mapping requires a non-empty \"regex_rules\" array.".to_owned());
+        errors.push(
+            "Full-event regex mapping requires a non-empty \"regex_rules\" array.".to_owned(),
+        );
         return Ok((base, errors, warnings));
     }
     for (index, rule) in rules.into_iter().enumerate() {
@@ -437,7 +503,9 @@ pub fn apply_full_event_regex_mapping(
         let source_path = first_text(rule, &["source_path", "path"], host)?;
         let pattern = first_text(rule, &["pattern"], host)?;
         if output_field.is_empty() || source_path.is_empty() || pattern.is_empty() {
-            errors.push(format!("regex_rules[{index}]: output_field, source_path, and pattern are required"));
+            errors.push(format!(
+                "regex_rules[{index}]: output_field, source_path, and pattern are required"
+            ));
             continue;
         }
         let group_raw = match rule.get("capture_group") {
@@ -477,7 +545,11 @@ pub fn apply_full_event_regex_mapping(
                 continue;
             }
         };
-        let capture = if group > 0 { usize::try_from(group).unwrap_or(usize::MAX) } else { 1 };
+        let capture = if group > 0 {
+            usize::try_from(group).unwrap_or(usize::MAX)
+        } else {
+            1
+        };
         match regex.search(&source) {
             Ok(found) => {
                 if let Some(m) = found {
@@ -492,7 +564,9 @@ pub fn apply_full_event_regex_mapping(
                 }
             }
             Err(RegexError::Limit) => {
-                errors.push(format!("{f}: regex evaluation exceeded the backtracking limit"));
+                errors.push(format!(
+                    "{f}: regex evaluation exceeded the backtracking limit"
+                ));
                 continue;
             }
             Err(RegexError::Invalid(err)) => {
@@ -547,16 +621,24 @@ pub fn apply_full_event_mapping(
     host: &dyn Host,
 ) -> RResult<FullEventOutcome> {
     if event.as_object().is_none() {
-        return Err(Raise::mapping(format!("apply_full_event_mapping expects dict event, got {}", event.type_name())));
+        return Err(Raise::mapping(format!(
+            "apply_full_event_mapping expects dict event, got {}",
+            event.type_name()
+        )));
     }
     let mode = mapping_mode(field_mappings, host)?;
     let fm = field_mappings.as_object();
     match (mode.as_deref(), fm) {
-        (Some(FULL_EVENT_JSONATA), Some(fm)) => apply_full_event_jsonata_mapping(event, fm, engines, host),
-        (Some(FULL_EVENT_REGEX), Some(fm)) => apply_full_event_regex_mapping(event, fm, engines, host),
+        (Some(FULL_EVENT_JSONATA), Some(fm)) => {
+            apply_full_event_jsonata_mapping(event, fm, engines, host)
+        }
+        (Some(FULL_EVENT_REGEX), Some(fm)) => {
+            apply_full_event_regex_mapping(event, fm, engines, host)
+        }
         _ => Err(Raise::mapping(format!(
             "Unsupported full-event mapping mode: {}",
-            mode.as_deref().map_or_else(|| "None".to_owned(), pystr::repr)
+            mode.as_deref()
+                .map_or_else(|| "None".to_owned(), pystr::repr)
         ))),
     }
 }
@@ -590,7 +672,10 @@ impl MapOutcome {
 }
 
 fn invalid_event_message(event: &Value) -> String {
-    format!("apply_mapping expects dict event, got {}", event.type_name())
+    format!(
+        "apply_mapping expects dict event, got {}",
+        event.type_name()
+    )
 }
 
 fn transform_field_errors(results: &[FieldTransformResult]) -> Vec<MapFieldError> {
@@ -600,8 +685,14 @@ fn transform_field_errors(results: &[FieldTransformResult]) -> Vec<MapFieldError
         .map(|r| MapFieldError {
             rule_id: r.rule_id.clone(),
             output_field: r.output_field.clone(),
-            error_code: r.error_code.clone().unwrap_or_else(|| "ADVANCED_TRANSFORM_FAILED".to_owned()),
-            error_message: r.error_message.clone().unwrap_or_else(|| "Advanced transform failed".to_owned()),
+            error_code: r
+                .error_code
+                .clone()
+                .unwrap_or_else(|| "ADVANCED_TRANSFORM_FAILED".to_owned()),
+            error_message: r
+                .error_message
+                .clone()
+                .unwrap_or_else(|| "Advanced transform failed".to_owned()),
         })
         .collect()
 }
@@ -632,20 +723,36 @@ pub fn map_batch_with_results(
     // Every basic projection runs before the first transform, as before.
     let mut mapped = Vec::with_capacity(events.len());
     for event in events {
-        mapped.push(if event.as_object().is_some() { Some(basic.apply(event)?) } else { None });
+        mapped.push(if event.as_object().is_some() {
+            Some(basic.apply(event)?)
+        } else {
+            None
+        });
     }
     let mut out = Vec::with_capacity(events.len());
     for (event, mapped) in events.iter().zip(mapped) {
         let Some(mapped) = mapped else {
-            out.push(MapOutcome::failed("MAPPING_EVENT_INVALID", invalid_event_message(event)));
+            out.push(MapOutcome::failed(
+                "MAPPING_EVENT_INVALID",
+                invalid_event_message(event),
+            ));
             continue;
         };
         if rules.is_empty() {
-            out.push(MapOutcome { mapped, event_error: None, field_errors: Vec::new() });
+            out.push(MapOutcome {
+                mapped,
+                event_error: None,
+                field_errors: Vec::new(),
+            });
             continue;
         }
-        let (mapped, results) = apply_field_transform_rules(event, rules, Some(&mapped), engines, host)?;
-        out.push(MapOutcome { mapped, event_error: None, field_errors: transform_field_errors(&results) });
+        let (mapped, results) =
+            apply_field_transform_rules(event, rules, Some(&mapped), engines, host)?;
+        out.push(MapOutcome {
+            mapped,
+            event_error: None,
+            field_errors: transform_field_errors(&results),
+        });
     }
     Ok(out)
 }
@@ -660,7 +767,10 @@ pub fn map_batch_full_with_results(
     let mut out = Vec::with_capacity(events.len());
     for event in events {
         if event.as_object().is_none() {
-            out.push(MapOutcome::failed("MAPPING_EVENT_INVALID", invalid_event_message(event)));
+            out.push(MapOutcome::failed(
+                "MAPPING_EVENT_INVALID",
+                invalid_event_message(event),
+            ));
             continue;
         }
         match apply_full_event_mapping(event, field_mappings, engines, host) {
@@ -678,7 +788,11 @@ pub fn map_batch_full_with_results(
                         error_message: w,
                     })
                     .collect();
-                out.push(MapOutcome { mapped, event_error: None, field_errors });
+                out.push(MapOutcome {
+                    mapped,
+                    event_error: None,
+                    field_errors,
+                });
             }
             Err(err) if err.kind == RaiseKind::Plane(ErrorKind::Mapping) => {
                 out.push(MapOutcome::failed("MAPPING_FAILED", err.message));
@@ -772,32 +886,61 @@ mod tests {
             r#"{"mode": "REGEX_EXTRACT ", "field": "x", "path": "$.list", "pattern": "\"(é)\"", "group": "1"}"#,
         );
         assert_eq!(r.value, Value::str("é"));
-        let r = eval(ev, r#"{"mode": "regex_extract", "field": "x", "path": "$.n", "pattern": "(\\d{20})"}"#);
+        let r = eval(
+            ev,
+            r#"{"mode": "regex_extract", "field": "x", "path": "$.n", "pattern": "(\\d{20})"}"#,
+        );
         assert_eq!(r.value, Value::str("12345678901234567890"));
         let r = eval(
             ev,
             r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(z)", "default_value": null}"#,
         );
         assert!(r.recovered_via_default);
-        assert_eq!(r.warning_message.as_deref(), Some("x: regex did not match; used default."));
-        let r = eval(ev, r#"{"mode": "regex_extract", "field": "x", "path": "$.missing", "pattern": "(z)"}"#);
+        assert_eq!(
+            r.warning_message.as_deref(),
+            Some("x: regex did not match; used default.")
+        );
+        let r = eval(
+            ev,
+            r#"{"mode": "regex_extract", "field": "x", "path": "$.missing", "pattern": "(z)"}"#,
+        );
         assert_eq!(r.error_code.as_deref(), Some("REGEX_SOURCE_MISSING"));
-        assert_eq!(r.error_message.as_deref(), Some("x: source at $.missing is missing."));
-        let r = eval(ev, r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(a)", "group": 2}"#);
+        assert_eq!(
+            r.error_message.as_deref(),
+            Some("x: source at $.missing is missing.")
+        );
+        let r = eval(
+            ev,
+            r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(a)", "group": 2}"#,
+        );
         assert_eq!(r.error_code.as_deref(), Some("REGEX_NO_MATCH"));
-        let r = eval(ev, r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(a)", "group": "x"}"#);
+        let r = eval(
+            ev,
+            r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(a)", "group": "x"}"#,
+        );
         assert_eq!(r.error_code.as_deref(), Some("REGEX_GROUP_INVALID"));
-        let r = eval(ev, r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(a"}"#);
+        let r = eval(
+            ev,
+            r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(a"}"#,
+        );
         assert_eq!(r.error_code.as_deref(), Some("REGEX_PATTERN_INVALID"));
         let r = eval(ev, r#"{"mode": "other", "field": "x"}"#);
-        assert_eq!(r.error_message.as_deref(), Some("x: unsupported advanced transform mode 'other'."));
+        assert_eq!(
+            r.error_message.as_deref(),
+            Some("x: unsupported advanced transform mode 'other'.")
+        );
         let r = eval(ev, r#"{"mode": "jsonata", "field": " "}"#);
-        assert_eq!(r.error_code.as_deref(), Some("TRANSFORM_OUTPUT_FIELD_REQUIRED"));
+        assert_eq!(
+            r.error_code.as_deref(),
+            Some("TRANSFORM_OUTPUT_FIELD_REQUIRED")
+        );
         let r = eval(ev, r#"{"mode": "jsonata", "field": "x"}"#);
         assert_eq!(r.error_code.as_deref(), Some("JSONATA_EXPRESSION_REQUIRED"));
         let err = evaluate_field_transform_rule(
             &v(ev),
-            &v(r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(a)", "group": 1e400}"#),
+            &v(
+                r#"{"mode": "regex_extract", "field": "x", "path": "$.msg", "pattern": "(a)", "group": 1e400}"#,
+            ),
             &Engines::new(),
             &PlainHost,
         );
@@ -807,8 +950,12 @@ mod tests {
     #[test]
     fn transforms_chain_through_context() {
         let rules = [
-            v(r#"{"mode": "regex_extract", "field": "user", "path": "$.msg", "pattern": "user=(\\w+)"}"#),
-            v(r#"{"mode": "regex_extract", "field": "initial", "path": "$.user", "pattern": "^(.)"}"#),
+            v(
+                r#"{"mode": "regex_extract", "field": "user", "path": "$.msg", "pattern": "user=(\\w+)"}"#,
+            ),
+            v(
+                r#"{"mode": "regex_extract", "field": "initial", "path": "$.user", "pattern": "^(.)"}"#,
+            ),
         ];
         let (out, results) = apply_field_transform_rules(
             &v(r#"{"msg": "user=bob"}"#),
@@ -824,16 +971,26 @@ mod tests {
 
     #[test]
     fn full_event_regex() {
-        let fm = v(r#"{"mapping_mode": " Full_Event_Regex ", "preserve_source_fields": true, "regex_rules": [
+        let fm = v(
+            r#"{"mapping_mode": " Full_Event_Regex ", "preserve_source_fields": true, "regex_rules": [
             {"output_field": "user", "source_path": "$.msg", "pattern": "user=(\\w+)"},
             {"output_field": "port", "source_path": "$.msg", "pattern": "port=(\\d+)", "default": "0"},
             {"output_field": "bad", "source_path": "$.msg", "pattern": "x", "group": -1},
             {"output_field": "", "source_path": "$.msg", "pattern": "x"},
             {"output_field": "zero", "source_path": "$.msg", "pattern": "(u)ser", "capture_group": 0}
-        ]}"#);
-        let (mapped, errors, warnings) =
-            apply_full_event_mapping(&v(r#"{"msg": "user=bob"}"#), &fm, &Engines::new(), &PlainHost).unwrap();
-        assert_eq!(mapped, v(r#"{"msg": "user=bob", "user": "bob", "port": "0", "zero": "u"}"#));
+        ]}"#,
+        );
+        let (mapped, errors, warnings) = apply_full_event_mapping(
+            &v(r#"{"msg": "user=bob"}"#),
+            &fm,
+            &Engines::new(),
+            &PlainHost,
+        )
+        .unwrap();
+        assert_eq!(
+            mapped,
+            v(r#"{"msg": "user=bob", "user": "bob", "port": "0", "zero": "u"}"#)
+        );
         assert_eq!(
             errors,
             [
@@ -842,34 +999,62 @@ mod tests {
             ]
         );
         assert_eq!(warnings, ["port: no match; used default"]);
-        let err = apply_full_event_mapping(&v("{}"), &v(r#"{"mapping_mode": "x"}"#), &Engines::new(), &PlainHost);
-        assert_eq!(err.unwrap_err().message, "Unsupported full-event mapping mode: 'x'");
+        let err = apply_full_event_mapping(
+            &v("{}"),
+            &v(r#"{"mapping_mode": "x"}"#),
+            &Engines::new(),
+            &PlainHost,
+        );
+        assert_eq!(
+            err.unwrap_err().message,
+            "Unsupported full-event mapping mode: 'x'"
+        );
     }
 
     #[test]
     fn full_event_jsonata_reports_engine_errors() {
-        let fm = v(r#"{"mapping_mode": "full_event_jsonata", "jsonata_expression": "$"}"#);
-        let (mapped, errors, _) = apply_full_event_mapping(&v("{}"), &fm, &Engines::new(), &PlainHost).unwrap();
+        let fm =
+            v(r#"{"mapping_mode": "full_event_jsonata", "jsonata_expression": "{\"out\": a}"}"#);
+        let (mapped, errors, _) =
+            apply_full_event_mapping(&v(r#"{"a": 1}"#), &fm, &Engines::new(), &PlainHost).unwrap();
+        assert_eq!(mapped, v(r#"{"out": 1}"#));
+        assert!(errors.is_empty());
+        let fm = v(
+            r#"{"mapping_mode": "full_event_jsonata", "jsonata_expression": "$error(\"boom\")"}"#,
+        );
+        let (mapped, errors, _) =
+            apply_full_event_mapping(&v("{}"), &fm, &Engines::new(), &PlainHost).unwrap();
         assert_eq!(mapped, v("{}"));
         assert!(errors[0].starts_with("JSONata evaluation failed: "));
         let fm = v(r#"{"mapping_mode": "full_event_jsonata", "jsonata_expression": "  "}"#);
-        let (_, errors, _) = apply_full_event_mapping(&v("{}"), &fm, &Engines::new(), &PlainHost).unwrap();
-        assert_eq!(errors, ["Full-event JSONata mapping requires a non-empty jsonata_expression."]);
+        let (_, errors, _) =
+            apply_full_event_mapping(&v("{}"), &fm, &Engines::new(), &PlainHost).unwrap();
+        assert_eq!(
+            errors,
+            ["Full-event JSONata mapping requires a non-empty jsonata_expression."]
+        );
     }
 
     #[test]
     fn batch_outcomes() {
         let basic = BasicMapping::compile(&[("u".to_owned(), "$.user".to_owned())], false).unwrap();
-        let rules = [v(r#"{"mode": "regex_extract", "field": "x", "path": "$.user", "pattern": "(q)"}"#)];
+        let rules = [v(
+            r#"{"mode": "regex_extract", "field": "x", "path": "$.user", "pattern": "(q)"}"#,
+        )];
         let events = [v(r#"{"user": "bob"}"#), v("[1]")];
-        let out = map_batch_with_results(&events, &basic, &rules, &Engines::new(), &PlainHost).unwrap();
+        let out =
+            map_batch_with_results(&events, &basic, &rules, &Engines::new(), &PlainHost).unwrap();
         assert_eq!(out[0].mapped, v(r#"{"u": "bob"}"#));
         assert_eq!(out[0].field_errors[0].error_code, "REGEX_NO_MATCH");
         assert_eq!(
             out[1].event_error,
-            Some(("MAPPING_EVENT_INVALID".to_owned(), "apply_mapping expects dict event, got list".to_owned()))
+            Some((
+                "MAPPING_EVENT_INVALID".to_owned(),
+                "apply_mapping expects dict event, got list".to_owned()
+            ))
         );
-        let err = map_batch_transform_strict(&events, &basic, &rules, &Engines::new(), &PlainHost).unwrap_err();
+        let err = map_batch_transform_strict(&events, &basic, &rules, &Engines::new(), &PlainHost)
+            .unwrap_err();
         assert_eq!(err.message, "x: regex pattern did not match.");
     }
 }

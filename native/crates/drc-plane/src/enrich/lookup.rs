@@ -27,8 +27,13 @@ const SEVERITY_LABELS: &[(&str, &str)] = &[
 type Table = &'static [(&'static str, &'static str)];
 
 /// Table names accepted in rule definitions.
-pub const TABLE_NAMES: &[&str] =
-    &["aws_regions", "aws-regions", "severity_labels", "severity-labels", "severity_mapping"];
+pub const TABLE_NAMES: &[&str] = &[
+    "aws_regions",
+    "aws-regions",
+    "severity_labels",
+    "severity-labels",
+    "severity_mapping",
+];
 
 fn table(name: &str) -> Option<Table> {
     match name {
@@ -70,7 +75,10 @@ mod tests {
 
     #[test]
     fn lookups() {
-        assert_eq!(lookup_value(" AWS-Regions ", " us-east-1 "), Some("US East (N. Virginia)"));
+        assert_eq!(
+            lookup_value(" AWS-Regions ", " us-east-1 "),
+            Some("US East (N. Virginia)")
+        );
         assert_eq!(lookup_value("severity_mapping", "HIGH"), Some("high"));
         assert_eq!(lookup_value("severity_labels", "5"), None);
         assert_eq!(lookup_value("nope", "1"), None);

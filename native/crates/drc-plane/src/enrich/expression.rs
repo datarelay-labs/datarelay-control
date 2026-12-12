@@ -18,7 +18,9 @@ use drc_core::{Map, Value, pystr};
 
 use super::fields::resolve_field;
 use super::num::{self, Num};
-use super::pyobj::{self, as_scalar, as_text, coerce_str, parse_float, parse_int, py_eq, py_repr, py_str};
+use super::pyobj::{
+    self, as_scalar, as_text, coerce_str, parse_float, parse_int, py_eq, py_repr, py_str,
+};
 use super::{Host, Raise, datetime};
 
 /// The syntax summary shown in validation messages.
@@ -74,7 +76,9 @@ fn is_decimal(c: char) -> bool {
 }
 
 fn starts_with_at(chars: &[char], at: usize, pat: &str) -> bool {
-    (at..).zip(pat.chars()).all(|(i, p)| chars.get(i) == Some(&p))
+    (at..)
+        .zip(pat.chars())
+        .all(|(i, p)| chars.get(i) == Some(&p))
 }
 
 fn match_token(chars: &[char], p: usize) -> Option<(Kind, usize)> {
@@ -145,7 +149,10 @@ fn tokenize(expression: &str) -> EResult<Vec<Token>> {
             let snippet: String = pystr::strip(&rest).chars().take(20).collect();
             return expr_err(format!("Unsupported token {}", pystr::repr(&snippet)));
         };
-        tokens.push(Token { kind, text: chars[p..end].iter().collect() });
+        tokens.push(Token {
+            kind,
+            text: chars[p..end].iter().collect(),
+        });
         pos = end;
     }
     Ok(tokens)
@@ -160,7 +167,11 @@ enum Node {
     And(Box<Node>, Box<Node>),
     Not(Box<Node>),
     Neg(Box<Node>),
-    Eq { negate: bool, left: Box<Node>, right: Box<Node> },
+    Eq {
+        negate: bool,
+        left: Box<Node>,
+        right: Box<Node>,
+    },
     Cmp(&'static str, Box<Node>, Box<Node>),
     Arith(char, Box<Node>, Box<Node>),
     Includes(String, Box<Node>),
@@ -218,7 +229,10 @@ impl Parser<'_> {
         }
         let node = self.ternary()?;
         if self.idx != self.tokens.len() {
-            return expr_err(format!("Unexpected token {}", pystr::repr(&self.tokens[self.idx].text)));
+            return expr_err(format!(
+                "Unexpected token {}",
+                pystr::repr(&self.tokens[self.idx].text)
+            ));
         }
         Ok(node)
     }
@@ -235,7 +249,10 @@ impl Parser<'_> {
 
     fn expect_op(&mut self, op: &'static str) -> EResult<()> {
         if self.take_op(&[op]).is_none() {
-            return expr_err(format!("Malformed expression: expected {}", pystr::repr(op)));
+            return expr_err(format!(
+                "Malformed expression: expected {}",
+                pystr::repr(op)
+            ));
         }
         Ok(())
     }
@@ -249,7 +266,11 @@ impl Parser<'_> {
                     return expr_err("Malformed ternary expression");
                 }
                 let when_false = p.ternary()?;
-                return Ok(Node::Ternary(Box::new(cond), Box::new(when_true), Box::new(when_false)));
+                return Ok(Node::Ternary(
+                    Box::new(cond),
+                    Box::new(when_true),
+                    Box::new(when_false),
+                ));
             }
             Ok(cond)
         })
@@ -280,7 +301,11 @@ impl Parser<'_> {
             let mut node = p.relational()?;
             while let Some(op) = p.take_op(&["===", "!==", "==", "!="]) {
                 let right = p.relational()?;
-                node = Node::Eq { negate: op == "!==" || op == "!=", left: Box::new(node), right: Box::new(right) };
+                node = Node::Eq {
+                    negate: op == "!==" || op == "!=",
+                    left: Box::new(node),
+                    right: Box::new(right),
+                };
             }
             Ok(node)
         })
@@ -398,10 +423,16 @@ impl Parser<'_> {
                             return Ok(Node::Includes(field, Box::new(args.remove(0))));
                         }
                         let Some((name, low, high)) = function_arity(&lowered) else {
-                            return expr_err(format!("Unsupported function {}", pystr::repr(&text)));
+                            return expr_err(format!(
+                                "Unsupported function {}",
+                                pystr::repr(&text)
+                            ));
                         };
                         if args.len() < low || high.is_some_and(|h| args.len() > h) {
-                            return expr_err(format!("{lowered}() received {} argument(s)", args.len()));
+                            return expr_err(format!(
+                                "{lowered}() received {} argument(s)",
+                                args.len()
+                            ));
                         }
                         return Ok(Node::Call(name, args));
                     }
@@ -414,7 +445,12 @@ impl Parser<'_> {
 
 fn parse_operator_expression(expression: &str) -> EResult<Node> {
     let tokens = tokenize(expression)?;
-    Parser { tokens: &tokens, idx: 0, frames: 0 }.parse()
+    Parser {
+        tokens: &tokens,
+        idx: 0,
+        frames: 0,
+    }
+    .parse()
 }
 
 /// `_truthy` of the expression language: text is false when blank, `false`
@@ -425,7 +461,9 @@ fn truthy(value: &Value, host: &dyn Host) -> Result<bool, Raise> {
     }
     if let Some(text) = as_text(value, host) {
         let stripped = pystr::strip(&text);
-        return Ok(!stripped.is_empty() && !matches!(pyobj::lower(stripped).as_str(), "false" | "0"));
+        return Ok(
+            !stripped.is_empty() && !matches!(pyobj::lower(stripped).as_str(), "false" | "0")
+        );
     }
     pyobj::truthy(value, host)
 }
@@ -491,15 +529,27 @@ impl Evaluator<'_> {
             Node::Ident(name) => Ok(resolve_field(self.event, name)),
             Node::Ternary(cond, when_true, when_false) => {
                 let c = self.eval(cond)?;
-                if truthy(&c, host)? { self.eval(when_true) } else { self.eval(when_false) }
+                if truthy(&c, host)? {
+                    self.eval(when_true)
+                } else {
+                    self.eval(when_false)
+                }
             }
             Node::Or(left, right) => {
                 let l = self.eval(left)?;
-                if truthy(&l, host)? { Ok(l) } else { self.eval(right) }
+                if truthy(&l, host)? {
+                    Ok(l)
+                } else {
+                    self.eval(right)
+                }
             }
             Node::And(left, right) => {
                 let l = self.eval(left)?;
-                if truthy(&l, host)? { self.eval(right) } else { Ok(l) }
+                if truthy(&l, host)? {
+                    self.eval(right)
+                } else {
+                    Ok(l)
+                }
             }
             Node::Not(inner) => {
                 let v = self.eval(inner)?;
@@ -509,7 +559,11 @@ impl Evaluator<'_> {
                 let v = self.eval(inner)?;
                 Ok(num::neg(&require_number(&v, inner, host)?).into_value())
             }
-            Node::Eq { negate, left, right } => {
+            Node::Eq {
+                negate,
+                left,
+                right,
+            } => {
                 let l = self.eval(left)?;
                 let mut r = self.eval(right)?;
                 if r.is_null() {
@@ -591,7 +645,9 @@ impl Evaluator<'_> {
                         return Ok(Value::Bool(found));
                     }
                 }
-                Ok(Value::Bool(coerce_str(&haystack, host)?.contains(&coerce_str(&needle, host)?)))
+                Ok(Value::Bool(
+                    coerce_str(&haystack, host)?.contains(&coerce_str(&needle, host)?),
+                ))
             }
             Node::Call(name, arg_nodes) => {
                 let mut args = Vec::with_capacity(arg_nodes.len());
@@ -628,9 +684,18 @@ fn call_function(name: &str, args: &[Value], host: &dyn Host) -> EResult<Value> 
 }
 
 /// Evaluate an operator expression (comparisons, arithmetic, ternary, ...).
-pub fn evaluate_operator_expression(expression: &str, event: &Map, host: &dyn Host) -> EResult<Value> {
+pub fn evaluate_operator_expression(
+    expression: &str,
+    event: &Map,
+    host: &dyn Host,
+) -> EResult<Value> {
     let node = parse_operator_expression(expression)?;
-    Evaluator { event, host, frames: 0 }.eval(&node)
+    Evaluator {
+        event,
+        host,
+        frames: 0,
+    }
+    .eval(&node)
 }
 
 fn split_args(blob: &[char]) -> Vec<String> {
@@ -665,7 +730,9 @@ fn is_ident_text(t: &str) -> bool {
     let b = t.as_bytes();
     !b.is_empty()
         && (b[0].is_ascii_alphabetic() || b[0] == b'_')
-        && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
+        && b[1..]
+            .iter()
+            .all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
 }
 
 /// `-?\d+` (`with_fraction`: `-?\d+\.\d+`) as a full match.
@@ -701,7 +768,11 @@ fn parse_literal(token: &str, event: &Map) -> EResult<Value> {
     }
     if (t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')) {
         let chars: Vec<char> = t.chars().collect();
-        let inner: String = if chars.len() >= 2 { chars[1..chars.len() - 1].iter().collect() } else { String::new() };
+        let inner: String = if chars.len() >= 2 {
+            chars[1..chars.len() - 1].iter().collect()
+        } else {
+            String::new()
+        };
         return Ok(Value::str(inner));
     }
     match pyobj::lower(t).as_str() {
@@ -727,7 +798,9 @@ fn evaluate_function(name: &str, blob: &[char], event: &Map, host: &dyn Host) ->
         args.push(parse_literal(&raw, event)?);
     }
     match name {
-        "upper" | "lower" if args.len() != 1 => expr_err(format!("{name}() expects exactly one argument")),
+        "upper" | "lower" if args.len() != 1 => {
+            expr_err(format!("{name}() expects exactly one argument"))
+        }
         _ => call_function(name, &args, host),
     }
 }
@@ -742,10 +815,15 @@ fn find(haystack: &[char], needle: &[char], from: usize) -> Option<usize> {
     if needle.is_empty() || from > haystack.len() {
         return None;
     }
-    (from..=haystack.len().saturating_sub(needle.len())).find(|&i| haystack[i..].starts_with(needle))
+    (from..=haystack.len().saturating_sub(needle.len()))
+        .find(|&i| haystack[i..].starts_with(needle))
 }
 
-fn replace_innermost_function(expr: &[char], event: &Map, host: &dyn Host) -> EResult<Option<Vec<char>>> {
+fn replace_innermost_function(
+    expr: &[char],
+    event: &Map,
+    host: &dyn Host,
+) -> EResult<Option<Vec<char>>> {
     let text: String = expr.iter().collect();
     let lower: Vec<char> = pyobj::lower(&text).chars().collect();
     for name in FUNCTION_NAMES {
@@ -813,7 +891,10 @@ fn evaluate_function_expression(expression: &str, event: &Map, host: &dyn Host) 
 
 /// `re.sub(r"\{\{\s*([^}]+?)\s*\}\}", repl, text)`; `repl` receives the
 /// text between the braces (unstripped).
-fn substitute_refs(text: &str, mut repl: impl FnMut(&str) -> Result<String, Raise>) -> Result<String, Raise> {
+fn substitute_refs(
+    text: &str,
+    mut repl: impl FnMut(&str) -> Result<String, Raise>,
+) -> Result<String, Raise> {
     let chars: Vec<char> = text.chars().collect();
     let n = chars.len();
     let mut out = String::with_capacity(text.len());
@@ -850,16 +931,26 @@ fn substitute_field_refs(expression: &str, event: &Map, host: &dyn Host) -> Resu
 }
 
 /// Evaluate a calculated enrichment expression against `event`.
-pub fn evaluate_calculated_expression(expression: &str, event: &Map, host: &dyn Host) -> Result<Value, Fail> {
+pub fn evaluate_calculated_expression(
+    expression: &str,
+    event: &Map,
+    host: &dyn Host,
+) -> Result<Value, Fail> {
     let raw = pystr::strip(expression);
     if raw.is_empty() {
         return expr_err("Empty expression");
     }
     let has_refs = raw.contains("{{");
     let lowered = pyobj::lower(raw);
-    let has_function = FUNCTION_NAMES.iter().any(|name| lowered.contains(&format!("{name}(")));
+    let has_function = FUNCTION_NAMES
+        .iter()
+        .any(|name| lowered.contains(&format!("{name}(")));
     if has_refs || has_function {
-        let candidate = if has_refs { substitute_field_refs(raw, event, host)? } else { raw.to_owned() };
+        let candidate = if has_refs {
+            substitute_field_refs(raw, event, host)?
+        } else {
+            raw.to_owned()
+        };
         return match evaluate_function_expression(&candidate, event, host) {
             Err(Fail::Expr(_)) => evaluate_operator_expression(&candidate, event, host),
             other => other,
@@ -872,7 +963,11 @@ pub fn evaluate_calculated_expression(expression: &str, event: &Map, host: &dyn 
 }
 
 /// Evaluate a Conditional-rule `when` clause.
-pub fn evaluate_condition_expression(condition: &str, event: &Map, host: &dyn Host) -> Result<bool, Fail> {
+pub fn evaluate_condition_expression(
+    condition: &str,
+    event: &Map,
+    host: &dyn Host,
+) -> Result<bool, Fail> {
     let value = evaluate_operator_expression(condition, event, host)?;
     Ok(truthy(&value, host)?)
 }
@@ -947,7 +1042,10 @@ mod tests {
         assert_eq!(eval("s + 1").unwrap(), "'abc1'");
         assert_eq!(eval("big + 0.0").unwrap(), "9007199254740992.0");
         assert_eq!(eval("big > 9007199254740992.0").unwrap(), "True");
-        assert_eq!(eval("big * big").unwrap(), "81129638414606699710187514626049");
+        assert_eq!(
+            eval("big * big").unwrap(),
+            "81129638414606699710187514626049"
+        );
         assert_eq!(eval("a / zero").unwrap_err(), "Division by zero");
         assert_eq!(eval("s * 2").unwrap_err(), "Operand s is not numeric");
         assert_eq!(eval("'x' - 1").unwrap_err(), "Operand 'x' is not numeric");
@@ -975,12 +1073,21 @@ mod tests {
         assert_eq!(eval("coalesce(nil, '', s)").unwrap(), "'abc'");
         assert_eq!(eval("upper(a) == '7' ? 1 : 2").unwrap(), "1");
         assert_eq!(eval("{{ a }}").unwrap(), "'7'");
-        assert_eq!(eval("upper(a, b)").unwrap_err(), "upper() received 2 argument(s)");
+        assert_eq!(
+            eval("upper(a, b)").unwrap_err(),
+            "upper() received 2 argument(s)"
+        );
         assert_eq!(eval("concat([1])").unwrap_err(), "Unsupported token '[1])'");
         assert_eq!(eval("foo(1)").unwrap_err(), "Unsupported function 'foo'");
         assert_eq!(eval("").unwrap_err(), "Empty expression");
-        assert_eq!(eval("a +").unwrap_err(), "Malformed expression: unexpected end");
-        assert_eq!(eval("(a").unwrap_err(), "Malformed expression: expected ')'");
+        assert_eq!(
+            eval("a +").unwrap_err(),
+            "Malformed expression: unexpected end"
+        );
+        assert_eq!(
+            eval("(a").unwrap_err(),
+            "Malformed expression: expected ')'"
+        );
         assert_eq!(eval("a ? b").unwrap_err(), "Malformed ternary expression");
         assert_eq!(eval("a b").unwrap_err(), "Unexpected token 'b'");
         assert_eq!(eval("a # b").unwrap_err(), "Unsupported token '# b'");
@@ -990,21 +1097,40 @@ mod tests {
     #[test]
     fn python_exceptions_escape() {
         let digits = "1".repeat(5000);
-        assert!(eval(&format!("a + {digits}")).unwrap_err().starts_with("Value: Exceeds the limit (4300 digits)"));
+        assert!(
+            eval(&format!("a + {digits}"))
+                .unwrap_err()
+                .starts_with("Value: Exceeds the limit (4300 digits)")
+        );
         let deep = format!("{}a{}", "(".repeat(200), ")".repeat(200));
-        assert_eq!(eval(&deep).unwrap_err(), "Recursion: maximum recursion depth exceeded");
+        assert_eq!(
+            eval(&deep).unwrap_err(),
+            "Recursion: maximum recursion depth exceeded"
+        );
         let shallow = format!("{}a{}", "(".repeat(50), ")".repeat(50));
         assert_eq!(eval(&shallow).unwrap(), "7");
         let big = format!("{} / 1", "9".repeat(400));
-        assert_eq!(eval(&big).unwrap_err(), "Overflow: integer division result too large for a float");
+        assert_eq!(
+            eval(&big).unwrap_err(),
+            "Overflow: integer division result too large for a float"
+        );
     }
 
     #[test]
     fn syntax_errors() {
-        assert_eq!(expression_syntax_error("  ").unwrap().as_deref(), Some("Expression is empty"));
+        assert_eq!(
+            expression_syntax_error("  ").unwrap().as_deref(),
+            Some("Expression is empty")
+        );
         assert_eq!(expression_syntax_error("{{ a }} + 1").unwrap(), None);
-        assert_eq!(expression_syntax_error("a ==").unwrap().as_deref(), Some("Malformed expression: unexpected end"));
-        assert_eq!(field_references("{{a}} + {{ b.c }} {{   }}"), ["a", "b.c", " "]);
+        assert_eq!(
+            expression_syntax_error("a ==").unwrap().as_deref(),
+            Some("Malformed expression: unexpected end")
+        );
+        assert_eq!(
+            field_references("{{a}} + {{ b.c }} {{   }}"),
+            ["a", "b.c", " "]
+        );
         let err = expression_syntax_error(&"!".repeat(2000)).unwrap_err();
         assert_eq!(err.kind, RaiseKind::Recursion);
     }

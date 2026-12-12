@@ -122,7 +122,7 @@ fn encode(v: &JV, pretty: bool, level: usize, out: &mut String) -> JResult<()> {
                 out.push_str(&drc_core::pyfloat::repr(*f));
             }
         }
-        JV::Str(s) => drc_core::json::write_string(out, s, true),
+        JV::Str(s) => write_json_string(out, s),
         JV::Func(f) => match &**f {
             Func::Regex(_) => return Err(not_serializable("Pattern")),
             Func::Next(_) => return Err(not_serializable("JLambda")),
@@ -162,7 +162,7 @@ fn encode(v: &JV, pretty: bool, level: usize, out: &mut String) -> JResult<()> {
                 if pretty {
                     newline(out, level + 1);
                 }
-                drc_core::json::write_string(out, k, true);
+                write_json_string(out, k);
                 out.push_str(if pretty { ": " } else { ":" });
                 encode(item, pretty, level + 1, out)?;
             }
@@ -173,6 +173,15 @@ fn encode(v: &JV, pretty: bool, level: usize, out: &mut String) -> JResult<()> {
         }
     }
     Ok(())
+}
+
+/// Append `s` as a JSON string literal with `ensure_ascii=True`, byte-identical to
+/// CPython's `json.dumps` (which jsonata-python uses for `$string`).
+fn write_json_string(out: &mut String, s: &str) {
+    let mut buf = Vec::with_capacity(s.len() + 2);
+    drc_core::json::escape_into(&mut buf, s.as_bytes(), true);
+    // ensure_ascii output is pure ASCII.
+    out.push_str(std::str::from_utf8(&buf).unwrap_or_default());
 }
 
 #[cfg(test)]

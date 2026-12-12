@@ -25,7 +25,11 @@ fn is_leap(year: i32) -> bool {
 }
 
 fn days_in_month(year: i32, month: i32) -> i32 {
-    if month == 2 && is_leap(year) { 29 } else { DAYS_IN_MONTH[month as usize] }
+    if month == 2 && is_leap(year) {
+        29
+    } else {
+        DAYS_IN_MONTH[month as usize]
+    }
 }
 
 fn days_before_month(year: i32, month: i32) -> i32 {
@@ -278,7 +282,12 @@ fn parse_time(s: &CStr<'_>, len: usize) -> TimeParts {
         }
     }
     let (rv, hms) = parse_hh_mm_ss_ff(s, 0, tz_pos);
-    let mut out = TimeParts { rv, hms, tz_seconds: 0, tz_micro: 0 };
+    let mut out = TimeParts {
+        rv,
+        hms,
+        tz_seconds: 0,
+        tz_micro: 0,
+    };
     if rv < 0 {
         return out;
     }
@@ -325,7 +334,11 @@ fn timedelta_repr(days: i64, seconds: i64, micro: i64) -> String {
     if micro != 0 {
         parts.push(format!("microseconds={micro}"));
     }
-    let args = if parts.is_empty() { "0".to_owned() } else { parts.join(", ") };
+    let args = if parts.is_empty() {
+        "0".to_owned()
+    } else {
+        parts.join(", ")
+    };
     format!("datetime.timedelta({args})")
 }
 
@@ -382,7 +395,12 @@ fn fromisoformat(text: &str) -> RResult<DateTime> {
     let separator = find_separator(&s, len);
     let date_len = usize::try_from(separator).unwrap_or(usize::MAX);
     let date = parse_date(&s, date_len);
-    let mut time = TimeParts { rv: 0, hms: [0; 4], tz_seconds: 0, tz_micro: 0 };
+    let mut time = TimeParts {
+        rv: 0,
+        hms: [0; 4],
+        tz_seconds: 0,
+        tz_micro: 0,
+    };
     let (year, month, day) = match date {
         Ok(ymd) => ymd,
         Err(_) => return Err(invalid()),
@@ -411,7 +429,11 @@ fn fromisoformat(text: &str) -> RResult<DateTime> {
                     timedelta_repr(days, seconds, micro)
                 )));
             }
-            if total == 0 { Zone::Utc } else { Zone::Fixed(total) }
+            if total == 0 {
+                Zone::Utc
+            } else {
+                Zone::Fixed(total)
+            }
         }
     } else {
         Zone::Naive
@@ -419,12 +441,24 @@ fn fromisoformat(text: &str) -> RResult<DateTime> {
     let [hour, minute, second, microsecond] = time.hms;
     check_date(year, month, day)?;
     check_time(hour, minute, second, microsecond)?;
-    Ok(DateTime { civil: Civil { year, month, day, hour, minute, second, microsecond }, zone })
+    Ok(DateTime {
+        civil: Civil {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            microsecond,
+        },
+        zone,
+    })
 }
 
 fn civil_to_us(c: &Civil) -> i64 {
     let ord = i64::from(ymd_to_ord(c.year, c.month, c.day));
-    let tod = ((i64::from(c.hour) * 60 + i64::from(c.minute)) * 60 + i64::from(c.second)) * 1_000_000
+    let tod = ((i64::from(c.hour) * 60 + i64::from(c.minute)) * 60 + i64::from(c.second))
+        * 1_000_000
         + i64::from(c.microsecond);
     (ord - 1) * US_PER_DAY + tod
 }
@@ -460,7 +494,10 @@ fn to_utc(dt: &DateTime, host: &dyn Host) -> RResult<Civil> {
 /// `isoformat()` of an aware UTC datetime with `+00:00` replaced by `Z`.
 #[must_use]
 pub fn utc_isoformat_z(c: &Civil) -> String {
-    let mut out = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", c.year, c.month, c.day, c.hour, c.minute, c.second);
+    let mut out = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        c.year, c.month, c.day, c.hour, c.minute, c.second
+    );
     if c.microsecond != 0 {
         out.push_str(&format!(".{:06}", c.microsecond));
     }
@@ -477,7 +514,11 @@ pub fn normalize_iso_text(text: &str, host: &dyn Host) -> RResult<String> {
 
 fn round_half_even(x: f64) -> f64 {
     let rounded = x.round();
-    if (x - rounded).abs() == 0.5 { 2.0 * (x / 2.0).round() } else { rounded }
+    if (x - rounded).abs() == 0.5 {
+        2.0 * (x / 2.0).round()
+    } else {
+        rounded
+    }
 }
 
 /// Proleptic Gregorian date of a day count relative to 1970-01-01.
@@ -511,7 +552,9 @@ pub fn normalize_timestamp(ts: f64) -> RResult<String> {
     }
     let min = i64::MIN as f64;
     if !(min <= intpart && intpart < -min) {
-        return Err(Raise::overflow("timestamp out of range for platform time_t"));
+        return Err(Raise::overflow(
+            "timestamp out of range for platform time_t",
+        ));
     }
     let timet = intpart as i64;
     let micro = floatpart as i32;
@@ -519,7 +562,10 @@ pub fn normalize_timestamp(ts: f64) -> RResult<String> {
     let secs = timet.rem_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
     let Ok(tm_year) = i32::try_from(y - 1900) else {
-        return Err(Raise::new(RaiseKind::Os(75), "[Errno 75] Value too large for defined data type"));
+        return Err(Raise::new(
+            RaiseKind::Os(75),
+            "[Errno 75] Value too large for defined data type",
+        ));
     };
     let year = tm_year.wrapping_add(1900);
     let civil = Civil {
@@ -538,7 +584,9 @@ pub fn normalize_timestamp(ts: f64) -> RResult<String> {
 /// `datetime.now(UTC).isoformat().replace("+00:00", "Z")`.
 #[must_use]
 pub fn now_utc_iso() -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     let secs = i64::try_from(now.as_secs()).unwrap_or(0);
     let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
     let tod = secs.rem_euclid(86_400);
@@ -564,53 +612,134 @@ mod tests {
 
     #[test]
     fn iso_formats() {
-        assert_eq!(norm("2024-01-15T10:30:00Z").unwrap(), "2024-01-15T10:30:00Z");
-        assert_eq!(norm("2024-01-15T10:30:00+05:30").unwrap(), "2024-01-15T05:00:00Z");
-        assert_eq!(norm("2024-01-15 10:30:00.5-01:00").unwrap(), "2024-01-15T11:30:00.500000Z");
+        assert_eq!(
+            norm("2024-01-15T10:30:00Z").unwrap(),
+            "2024-01-15T10:30:00Z"
+        );
+        assert_eq!(
+            norm("2024-01-15T10:30:00+05:30").unwrap(),
+            "2024-01-15T05:00:00Z"
+        );
+        assert_eq!(
+            norm("2024-01-15 10:30:00.5-01:00").unwrap(),
+            "2024-01-15T11:30:00.500000Z"
+        );
         assert_eq!(norm("20240115T103000").unwrap(), "2024-01-15T10:30:00Z");
         assert_eq!(norm("2024-W03-1").unwrap(), "2024-01-15T00:00:00Z");
         assert_eq!(norm("2024W031T01").unwrap(), "2024-01-15T01:00:00Z");
-        assert_eq!(norm("2024-01-15T10:30:00.1234567").unwrap(), "2024-01-15T10:30:00.123456Z");
-        assert_eq!(norm("2024-01-15T10:30:00,25").unwrap(), "2024-01-15T10:30:00.250000Z");
-        assert_eq!(norm("2024-01-15\u{e9}10:30").unwrap(), "2024-01-15T10:30:00Z");
-        assert_eq!(norm("0001-01-01T00:00:00+00:00:00.5").unwrap(), "0001-01-01T00:00:00Z");
+        assert_eq!(
+            norm("2024-01-15T10:30:00.1234567").unwrap(),
+            "2024-01-15T10:30:00.123456Z"
+        );
+        assert_eq!(
+            norm("2024-01-15T10:30:00,25").unwrap(),
+            "2024-01-15T10:30:00.250000Z"
+        );
+        assert_eq!(
+            norm("2024-01-15\u{e9}10:30").unwrap(),
+            "2024-01-15T10:30:00Z"
+        );
+        assert_eq!(
+            norm("0001-01-01T00:00:00+00:00:00.5").unwrap(),
+            "0001-01-01T00:00:00Z"
+        );
     }
 
     #[test]
     fn iso_errors_match_cpython() {
-        assert_eq!(norm("not a date").unwrap_err(), "Invalid isoformat string: 'not a date'");
-        assert_eq!(norm("2024").unwrap_err(), "Invalid isoformat string: '2024'");
+        assert_eq!(
+            norm("not a date").unwrap_err(),
+            "Invalid isoformat string: 'not a date'"
+        );
+        assert_eq!(
+            norm("2024").unwrap_err(),
+            "Invalid isoformat string: '2024'"
+        );
         assert_eq!(norm("2024-13-01").unwrap_err(), "month must be in 1..12");
-        assert_eq!(norm("2024-02-30").unwrap_err(), "day is out of range for month");
+        assert_eq!(
+            norm("2024-02-30").unwrap_err(),
+            "day is out of range for month"
+        );
         assert_eq!(norm("0000-01-01").unwrap_err(), "year 0 is out of range");
-        assert_eq!(norm("2024-01-01T24:00").unwrap_err(), "hour must be in 0..23");
+        assert_eq!(
+            norm("2024-01-01T24:00").unwrap_err(),
+            "hour must be in 0..23"
+        );
         assert_eq!(norm("0000-W01-1").unwrap_err(), "month must be in 1..12");
-        assert_eq!(norm("2024-01-01T1230451").unwrap_err(), "Invalid isoformat string: '2024-01-01T1230451'");
-        assert_eq!(norm("2024-01-01T12:30:45:5").unwrap(), "2024-01-01T12:30:45.500000Z");
-        assert_eq!(norm("9999-12-31T23:59:59-00:30").unwrap_err(), "date value out of range");
+        assert_eq!(
+            norm("2024-01-01T1230451").unwrap_err(),
+            "Invalid isoformat string: '2024-01-01T1230451'"
+        );
+        assert_eq!(
+            norm("2024-01-01T12:30:45:5").unwrap(),
+            "2024-01-01T12:30:45.500000Z"
+        );
+        assert_eq!(
+            norm("9999-12-31T23:59:59-00:30").unwrap_err(),
+            "date value out of range"
+        );
         assert_eq!(
             norm("2024-01-01T00:00+24:00").unwrap_err(),
             "offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), \
              not datetime.timedelta(days=1)."
         );
         let overflow = normalize_iso_text("0001-01-01T00:00:00+01:00", &PlainHost).unwrap_err();
-        assert_eq!((overflow.kind, overflow.message.as_str()), (RaiseKind::Overflow, "date value out of range"));
+        assert_eq!(
+            (overflow.kind, overflow.message.as_str()),
+            (RaiseKind::Overflow, "date value out of range")
+        );
     }
 
     #[test]
     fn timestamps() {
         assert_eq!(normalize_timestamp(0.0).unwrap(), "1970-01-01T00:00:00Z");
-        assert_eq!(normalize_timestamp(1_700_000_000.5).unwrap(), "2023-11-14T22:13:20.500000Z");
-        assert_eq!(normalize_timestamp(-1.25).unwrap(), "1969-12-31T23:59:58.750000Z");
-        assert_eq!(normalize_timestamp(0.0000005).unwrap(), "1970-01-01T00:00:00Z");
-        assert_eq!(normalize_timestamp(0.0000015).unwrap(), "1970-01-01T00:00:00.000002Z");
-        assert_eq!(normalize_timestamp(f64::NAN).unwrap_err().message, "Invalid value NaN (not a number)");
-        assert_eq!(normalize_timestamp(f64::INFINITY).unwrap_err().kind, RaiseKind::Overflow);
-        assert_eq!(normalize_timestamp(1e15).unwrap_err().message, "year 31690708 is out of range");
-        assert_eq!(normalize_timestamp(1e18).unwrap_err().kind, RaiseKind::Os(75));
-        assert_eq!(normalize_timestamp(-1e18).unwrap_err().kind, RaiseKind::Os(75));
-        assert_eq!(normalize_timestamp(2f64.powi(63)).unwrap_err().kind, RaiseKind::Overflow);
-        assert_eq!(normalize_timestamp(-62_135_596_800.0).unwrap(), "0001-01-01T00:00:00Z");
-        assert_eq!(normalize_timestamp(-62_135_596_801.0).unwrap_err().message, "year 0 is out of range");
+        assert_eq!(
+            normalize_timestamp(1_700_000_000.5).unwrap(),
+            "2023-11-14T22:13:20.500000Z"
+        );
+        assert_eq!(
+            normalize_timestamp(-1.25).unwrap(),
+            "1969-12-31T23:59:58.750000Z"
+        );
+        assert_eq!(
+            normalize_timestamp(0.0000005).unwrap(),
+            "1970-01-01T00:00:00Z"
+        );
+        assert_eq!(
+            normalize_timestamp(0.0000015).unwrap(),
+            "1970-01-01T00:00:00.000002Z"
+        );
+        assert_eq!(
+            normalize_timestamp(f64::NAN).unwrap_err().message,
+            "Invalid value NaN (not a number)"
+        );
+        assert_eq!(
+            normalize_timestamp(f64::INFINITY).unwrap_err().kind,
+            RaiseKind::Overflow
+        );
+        assert_eq!(
+            normalize_timestamp(1e15).unwrap_err().message,
+            "year 31690708 is out of range"
+        );
+        assert_eq!(
+            normalize_timestamp(1e18).unwrap_err().kind,
+            RaiseKind::Os(75)
+        );
+        assert_eq!(
+            normalize_timestamp(-1e18).unwrap_err().kind,
+            RaiseKind::Os(75)
+        );
+        assert_eq!(
+            normalize_timestamp(2f64.powi(63)).unwrap_err().kind,
+            RaiseKind::Overflow
+        );
+        assert_eq!(
+            normalize_timestamp(-62_135_596_800.0).unwrap(),
+            "0001-01-01T00:00:00Z"
+        );
+        assert_eq!(
+            normalize_timestamp(-62_135_596_801.0).unwrap_err().message,
+            "year 0 is out of range"
+        );
     }
 }

@@ -17,7 +17,9 @@ fn strip(value: &Value) -> Option<Value> {
             let mut changed: Option<Vec<Value>> = None;
             for (i, item) in items.iter().enumerate() {
                 if let Some(clean) = strip(item) {
-                    changed.get_or_insert_with(|| items[..i].to_vec()).push(clean);
+                    changed
+                        .get_or_insert_with(|| items[..i].to_vec())
+                        .push(clean);
                 } else if let Some(out) = changed.as_mut() {
                     out.push(item.clone());
                 }
@@ -37,7 +39,9 @@ fn strip_map(map: &Map) -> Option<Map> {
         }
         match strip(item) {
             Some(clean) => {
-                changed.get_or_insert_with(|| prefix(map, i)).insert(key.clone(), clean);
+                changed
+                    .get_or_insert_with(|| prefix(map, i))
+                    .insert(key.clone(), clean);
             }
             None => {
                 if let Some(out) = changed.as_mut() {
@@ -64,9 +68,15 @@ mod tests {
 
     #[test]
     fn strips_internal_keys_everywhere() {
-        let ev = json::parse(r#"{"a":1,"__rules":{},"b":[{"__x":1,"y":2},3],"c":{"__p":0,"d":{"e":1}}}"#).unwrap();
+        let ev = json::parse(
+            r#"{"a":1,"__rules":{},"b":[{"__x":1,"y":2},3],"c":{"__p":0,"d":{"e":1}}}"#,
+        )
+        .unwrap();
         let out = sanitize_delivery_event(&ev);
-        assert_eq!(json::dumps_compact(&out).unwrap(), r#"{"a":1,"b":[{"y":2},3],"c":{"d":{"e":1}}}"#);
+        assert_eq!(
+            json::dumps_compact(&out).unwrap(),
+            r#"{"a":1,"b":[{"y":2},3],"c":{"d":{"e":1}}}"#
+        );
         let clean = json::parse(r#"{"a":[1,{"b":2}]}"#).unwrap();
         assert!(sanitize_delivery_event(&clean).ptr_eq(&clean));
     }
