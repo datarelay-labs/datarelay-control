@@ -25,7 +25,7 @@ from app.runners.route_context import (
     SharedBatchContext,
 )
 from app.runners.route_transform_config import transform_config_cache_key
-from app.runners.stream_dedup import propagate_dedup_metadata
+from app.runtime.dataplane import copy_transport_metadata, shallow_copy_events
 from app.runtime.errors import MappingError
 
 
@@ -35,32 +35,14 @@ PreviewIssueFn = Callable[[str, str | None, str, str], None]
 
 
 def _copy_transport_metadata(raw_events: list[dict[str, Any]], transformed: list[dict[str, Any]]) -> None:
-    if len(raw_events) != len(transformed):
-        return
-    s3_meta_keys = ("s3_bucket", "s3_key", "s3_last_modified", "s3_etag", "s3_size")
-    db_meta_keys = ("gdc_db_watermark", "gdc_db_order_value")
-    remote_meta_keys = (
-        "remote_path",
-        "remote_mtime",
-        "remote_size",
-        "gdc_remote_path",
-        "gdc_remote_mtime",
-        "gdc_remote_size",
-        "gdc_remote_offset",
-        "gdc_remote_hash",
-        "gdc_remote_protocol",
-        "gdc_remote_host",
-    )
-    for idx, enriched in enumerate(transformed):
-        raw_ev = raw_events[idx]
-        if not isinstance(raw_ev, dict) or not isinstance(enriched, dict):
-            continue
-        for mk in s3_meta_keys + db_meta_keys + remote_meta_keys:
-            if mk in raw_ev and mk not in enriched:
-                enriched[mk] = raw_ev[mk]
-        # Preserve stream dedup registry keys through route transform so
-        # last_n_hours / checkpoint_window scopes work after route-on delivery.
-        propagate_dedup_metadata(raw_ev, enriched)
+    """Carry S3 / DB / remote-file locators and stream dedup registry keys onto transformed events.
+
+    Only keys the transformed event lacks are copied, index by index, and only when the
+    batches have the same length (Rust data plane, one call per batch). The dedup keys keep
+    ``last_n_hours`` / ``checkpoint_window`` scopes working after route-on delivery.
+    """
+
+    copy_transport_metadata(raw_events, transformed)
 
 
 def _apply_route_transform(
@@ -234,7 +216,7 @@ def process_route_pipeline(
     route_ctx.processing_state.current_events = current_events
 
     # Preserve pre-protection transform output for checkpoint (mask delivery only).
-    checkpoint_events = [dict(ev) if isinstance(ev, dict) else ev for ev in current_events]
+    checkpoint_events = shallow_copy_events(current_events)
 
     protection_started = time.monotonic()
     stream_protection_rules = list(shared_batch.shared_runtime_data.get("stream_protection_rules") or [])

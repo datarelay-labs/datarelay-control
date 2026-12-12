@@ -47,7 +47,7 @@ def copy_events(events: list[dict[str, Any]], *, limit: int | None = None) -> li
     """Copy a bounded list of event dicts for replay/checkpoint snapshots."""
 
     bounded = events[:limit] if limit is not None else events
-    return [copy_event_dict(item) for item in bounded if isinstance(item, dict)]
+    return copy_json_value([item for item in bounded if isinstance(item, dict)])
 
 
 def slim_checkpoint_for_log(checkpoint: dict[str, Any] | None) -> dict[str, Any] | None:

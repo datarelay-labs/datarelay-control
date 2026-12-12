@@ -8,8 +8,14 @@ pub enum Tok {
     Lit(char),
     DoubleDot,
     /// Canonical decimal text (no leading zeros) and the saturated `i64` value.
-    Number { canon: String, value: i64 },
-    Id { value: String, quoted: bool },
+    Number {
+        canon: String,
+        value: i64,
+    },
+    Id {
+        value: String,
+        quoted: bool,
+    },
     Named(String),
     Where,
     WhereNot,
@@ -69,8 +75,14 @@ fn canonical_number(text: &str) -> (String, i64) {
     };
     let trimmed = digits.trim_start_matches('0');
     let trimmed = if trimmed.is_empty() { "0" } else { trimmed };
-    let canon = if neg && trimmed != "0" { format!("-{trimmed}") } else { trimmed.to_owned() };
-    let value = canon.parse::<i64>().unwrap_or(if neg { i64::MIN } else { i64::MAX });
+    let canon = if neg && trimmed != "0" {
+        format!("-{trimmed}")
+    } else {
+        trimmed.to_owned()
+    };
+    let value = canon
+        .parse::<i64>()
+        .unwrap_or(if neg { i64::MIN } else { i64::MAX });
     (canon, value)
 }
 
@@ -100,7 +112,10 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, ParseError> {
                 let tok = match text.as_str() {
                     "where" => Tok::Where,
                     "wherenot" => Tok::WhereNot,
-                    _ => Tok::Id { value: text, quoted: false },
+                    _ => Tok::Id {
+                        value: text,
+                        quoted: false,
+                    },
                 };
                 tokens.push(Token { tok, line, col });
             }
@@ -120,12 +135,23 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, ParseError> {
                 }
                 let text: String = chars[start..i].iter().collect();
                 let (canon, value) = canonical_number(&text);
-                tokens.push(Token { tok: Tok::Number { canon, value }, line, col });
+                tokens.push(Token {
+                    tok: Tok::Number { canon, value },
+                    line,
+                    col,
+                });
             }
             '\'' | '"' => {
                 let (value, next) = quoted(&chars, i, c, line, latest_newline)?;
                 i = next;
-                tokens.push(Token { tok: Tok::Id { value, quoted: true }, line, col });
+                tokens.push(Token {
+                    tok: Tok::Id {
+                        value,
+                        quoted: true,
+                    },
+                    line,
+                    col,
+                });
             }
             '`' => {
                 let mut value = String::new();
@@ -159,14 +185,26 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, ParseError> {
                         }
                     }
                 }
-                tokens.push(Token { tok: Tok::Named(value), line, col });
+                tokens.push(Token {
+                    tok: Tok::Named(value),
+                    line,
+                    col,
+                });
             }
             '.' if chars.get(i + 1) == Some(&'.') => {
-                tokens.push(Token { tok: Tok::DoubleDot, line, col });
+                tokens.push(Token {
+                    tok: Tok::DoubleDot,
+                    line,
+                    col,
+                });
                 i += 2;
             }
             _ if LITERALS.contains(&c) => {
-                tokens.push(Token { tok: Tok::Lit(c), line, col });
+                tokens.push(Token {
+                    tok: Tok::Lit(c),
+                    line,
+                    col,
+                });
                 i += 1;
             }
             _ => {
@@ -186,12 +224,18 @@ fn quoted(
     line: usize,
     latest_newline: usize,
 ) -> Result<(String, usize), ParseError> {
-    let kind = if quote == '\'' { "singlequoted" } else { "doublequoted" };
+    let kind = if quote == '\'' {
+        "singlequoted"
+    } else {
+        "doublequoted"
+    };
     let mut value = String::new();
     let mut i = open_at + 1;
     loop {
         let Some(&ch) = chars.get(i) else {
-            return Err(ParseError::lexer("Unexpected EOF in string literal or identifier".to_owned()));
+            return Err(ParseError::lexer(
+                "Unexpected EOF in string literal or identifier".to_owned(),
+            ));
         };
         if ch == quote {
             return Ok((value, i + 1));
@@ -221,7 +265,11 @@ mod tests {
     use super::*;
 
     fn kinds(src: &str) -> Vec<String> {
-        tokenize(src).unwrap().iter().map(|t| format!("{}:{}", t.tok.type_name(), t.tok.display_value())).collect()
+        tokenize(src)
+            .unwrap()
+            .iter()
+            .map(|t| format!("{}:{}", t.tok.type_name(), t.tok.display_value()))
+            .collect()
     }
 
     #[test]
@@ -240,13 +288,25 @@ mod tests {
 
     #[test]
     fn doubledot_and_literals() {
-        assert_eq!(kinds("$..a.*"), ["literal:$", "DOUBLEDOT:..", "ID:a", "literal:.", "literal:*"]);
+        assert_eq!(
+            kinds("$..a.*"),
+            [
+                "literal:$",
+                "DOUBLEDOT:..",
+                "ID:a",
+                "literal:.",
+                "literal:*"
+            ]
+        );
     }
 
     #[test]
     fn unquoted_non_ascii_is_a_lexer_error_but_quoted_works() {
         assert!(tokenize("$.이름").is_err());
-        assert_eq!(kinds("$['이름']"), ["literal:$", "literal:[", "ID:이름", "literal:]"]);
+        assert_eq!(
+            kinds("$['이름']"),
+            ["literal:$", "literal:[", "ID:이름", "literal:]"]
+        );
     }
 
     #[test]

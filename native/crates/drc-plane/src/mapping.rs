@@ -32,11 +32,16 @@ impl BasicMapping {
             fields.push((Arc::from(out_field.as_str()), compiled));
         }
         let pass_through = if pass_through_unmapped {
-            Some(PassThrough::compile(rules.iter().map(|(_, path)| path.as_str()))?)
+            Some(PassThrough::compile(
+                rules.iter().map(|(_, path)| path.as_str()),
+            )?)
         } else {
             None
         };
-        Ok(Self { fields, pass_through })
+        Ok(Self {
+            fields,
+            pass_through,
+        })
     }
 
     /// Project one event. Output values share structure with the event
@@ -75,20 +80,31 @@ mod tests {
     }
 
     fn rules(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect()
+        pairs
+            .iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect()
     }
 
     #[test]
     fn maps_fields_and_passes_unmapped_through() {
         let m = BasicMapping::compile(&rules(&[("user", "$.u.name"), ("n", "$.n")]), true).unwrap();
-        let out = m.apply(&doc(r#"{"u":{"name":"kim","age":3},"n":1,"extra":true}"#)).unwrap();
-        assert_eq!(out, doc(r#"{"user":"kim","n":1,"u":{"age":3},"extra":true}"#));
+        let out = m
+            .apply(&doc(r#"{"u":{"name":"kim","age":3},"n":1,"extra":true}"#))
+            .unwrap();
+        assert_eq!(
+            out,
+            doc(r#"{"user":"kim","n":1,"u":{"age":3},"extra":true}"#)
+        );
     }
 
     #[test]
     fn drop_policy_keeps_only_mapped_fields_and_nulls_for_missing() {
         let m = BasicMapping::compile(&rules(&[("a", "$.a"), ("z", "$.nope")]), false).unwrap();
-        assert_eq!(m.apply(&doc(r#"{"a":[1],"b":2}"#)).unwrap(), doc(r#"{"a":[1],"z":null}"#));
+        assert_eq!(
+            m.apply(&doc(r#"{"a":[1],"b":2}"#)).unwrap(),
+            doc(r#"{"a":[1],"z":null}"#)
+        );
     }
 
     #[test]

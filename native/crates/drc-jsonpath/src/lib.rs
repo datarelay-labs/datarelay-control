@@ -44,7 +44,10 @@ pub struct JsonPath {
 impl JsonPath {
     /// Compile an expression exactly as written (no normalization).
     pub fn compile(source: &str) -> Result<Self, ParseError> {
-        Ok(Self { source: Arc::from(source), ast: Arc::new(parser::parse(source)?) })
+        Ok(Self {
+            source: Arc::from(source),
+            ast: Arc::new(parser::parse(source)?),
+        })
     }
 
     /// Compile after applying [`normalize`].

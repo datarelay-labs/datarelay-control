@@ -16,6 +16,7 @@ from typing import Any, Mapping
 from sqlalchemy.orm import Session
 
 from app.replay.models import REPLAY_STATUS_PENDING, StreamReplayEvent
+from app.runtime.dataplane import json_loads, json_loads_many
 from app.runners.stream_loader import load_stream_context
 from app.runners.stream_runner import StreamRunner
 from app.sources.adapters.webhook_receiver import WEBHOOK_PAYLOAD_CONFIG_KEY
@@ -100,15 +101,22 @@ def _extract_bearer(headers: Mapping[str, str]) -> str:
 
 
 def _parse_ndjson(body: bytes) -> list[dict[str, Any]]:
+    numbered = [
+        (line_no, line)
+        for line_no, line in (
+            (line_no, raw_line.strip())
+            for line_no, raw_line in enumerate(body.decode("utf-8").splitlines(), start=1)
+        )
+        if line
+    ]
+    # All lines are decoded in one Rust data-plane call; failures surface in line order.
+    parsed = json_loads_many([line for _, line in numbered])
     events: list[dict[str, Any]] = []
-    for line_no, raw_line in enumerate(body.decode("utf-8").splitlines(), start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise WebhookInvalidPayload(f"Invalid NDJSON at line {line_no}: {exc.msg}") from exc
+    for (line_no, _), (ok, value) in zip(numbered, parsed):
+        if not ok:
+            if isinstance(value, json.JSONDecodeError):
+                raise WebhookInvalidPayload(f"Invalid NDJSON at line {line_no}: {value.msg}") from value
+            raise value
         if not isinstance(value, dict):
             raise WebhookInvalidPayload(f"NDJSON line {line_no} must be a JSON object")
         events.append(value)
@@ -126,7 +134,7 @@ def parse_webhook_payload(body: bytes, content_type: str | None) -> Any:
         return _parse_ndjson(body)
 
     try:
-        value = json.loads(body)
+        value = json_loads(body)
     except json.JSONDecodeError as json_exc:
         if ctype in {"text/plain", "application/octet-stream", ""} and b"\n" in body:
             return _parse_ndjson(body)

@@ -121,7 +121,9 @@ pub fn extract_events(
                 dict_events_from_sequence(items, "event_array_path list result")?,
                 event_root_path,
             ),
-            value @ Value::Object(_) => normalize_events_with_root(vec![value.clone()], event_root_path),
+            value @ Value::Object(_) => {
+                normalize_events_with_root(vec![value.clone()], event_root_path)
+            }
             other => Err(PlaneError::mapping(format!(
                 "event_array_path must resolve to a dict or list of dicts; got {}",
                 other.type_name()
@@ -159,8 +161,18 @@ mod tests {
 
     #[test]
     fn dict_and_list_roots_without_path() {
-        assert_eq!(extract_events(&doc(r#"{"a":1}"#), None, None).unwrap().len(), 1);
-        assert_eq!(extract_events(&doc(r#"[{"a":1},{"b":2}]"#), Some("  "), None).unwrap().len(), 2);
+        assert_eq!(
+            extract_events(&doc(r#"{"a":1}"#), None, None)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            extract_events(&doc(r#"[{"a":1},{"b":2}]"#), Some("  "), None)
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(
             msg(extract_events(&doc(r#"[{"a":1}, 3]"#), None, None)),
             "Expected dict items in raw list at index 1, got int"
@@ -174,10 +186,24 @@ mod tests {
     #[test]
     fn array_path_results() {
         let raw = doc(r#"{"data": {"items": [{"id": 1}, {"id": 2}]}, "one": {"id": 9}, "s": 3}"#);
-        assert_eq!(extract_events(&raw, Some("$.data.items"), None).unwrap().len(), 2);
-        assert_eq!(extract_events(&raw, Some("$.data.items[*]"), None).unwrap().len(), 2);
+        assert_eq!(
+            extract_events(&raw, Some("$.data.items"), None)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            extract_events(&raw, Some("$.data.items[*]"), None)
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(extract_events(&raw, Some("$.one"), None).unwrap().len(), 1);
-        assert!(extract_events(&raw, Some("$.nothing"), None).unwrap().is_empty());
+        assert!(
+            extract_events(&raw, Some("$.nothing"), None)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             msg(extract_events(&raw, Some("$.s"), None)),
             "event_array_path must resolve to a dict or list of dicts; got int"
@@ -206,7 +232,11 @@ mod tests {
             "event_root_path did not match event item at index 0: $.w"
         );
         assert_eq!(
-            msg(extract_events(&doc(r#"[{"w": [{"x":1},{"x":2}]}]"#), None, Some("$.w[*]"))),
+            msg(extract_events(
+                &doc(r#"[{"w": [{"x":1},{"x":2}]}]"#),
+                None,
+                Some("$.w[*]")
+            )),
             "event_root_path must resolve to exactly one value per event; event index 0 matched 2 values"
         );
     }

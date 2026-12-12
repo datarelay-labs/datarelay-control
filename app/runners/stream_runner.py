@@ -63,7 +63,6 @@ from app.runners.run_timing import PhaseTimer, RunTimingTrace
 from app.runners.stream_dedup import (
     apply_stream_dedup,
     finalize_dedup_registry_summary,
-    propagate_dedup_metadata,
     record_dedup_registry_for_route_success,
 )
 from app.runners.stream_runner_db import run_with_db, short_db_session

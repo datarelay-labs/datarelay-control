@@ -33,7 +33,9 @@ pub struct Expression {
 impl Expression {
     /// Parse a JSONata expression.
     pub fn compile(source: &str) -> Result<Self, JsonataError> {
-        Ok(Self { source: source.to_owned() })
+        Ok(Self {
+            source: source.to_owned(),
+        })
     }
 
     /// The expression text.

@@ -73,7 +73,10 @@ impl Match {
     /// Python `match.group(name)`.
     #[must_use]
     pub fn named(&self, name: &str) -> Option<&str> {
-        self.names.iter().find(|(n, _)| n == name).and_then(|(_, i)| self.group(*i))
+        self.names
+            .iter()
+            .find(|(n, _)| n == name)
+            .and_then(|(_, i)| self.group(*i))
     }
 
     /// Python `len(match.groups())`.
@@ -108,7 +111,11 @@ impl PyRegex {
             .build()
             .map_err(|e| RegexError::Invalid(e.to_string()))?;
         let groups = regex.captures_len().saturating_sub(1);
-        Ok(Self { source: pattern.to_owned(), regex, groups })
+        Ok(Self {
+            source: pattern.to_owned(),
+            regex,
+            groups,
+        })
     }
 
     /// The original (Python syntax) pattern.
@@ -133,7 +140,9 @@ impl PyRegex {
         let Some(caps) = self.regex.captures(text).map_err(runtime_err)? else {
             return Ok(None);
         };
-        let groups = (0..caps.len()).map(|i| caps.get(i).map(|m| m.as_str().to_owned())).collect();
+        let groups = (0..caps.len())
+            .map(|i| caps.get(i).map(|m| m.as_str().to_owned()))
+            .collect();
         let names = self
             .regex
             .capture_names()
@@ -148,7 +157,10 @@ impl PyRegex {
         let Some(caps) = self.regex.captures(text).map_err(runtime_err)? else {
             return Ok(false);
         };
-        if caps.get(0).is_some_and(|m| m.start() == 0 && m.end() == text.len()) {
+        if caps
+            .get(0)
+            .is_some_and(|m| m.start() == 0 && m.end() == text.len())
+        {
             return Ok(true);
         }
         // Leftmost-first may pick a shorter alternative; anchor explicitly.
@@ -186,7 +198,9 @@ fn leading_flags(pattern: &str, flags: Flags) -> Result<(String, bool), RegexErr
             break;
         }
         if spec.contains('L') {
-            return Err(RegexError::Invalid("cannot use LOCALE flag with a str pattern".into()));
+            return Err(RegexError::Invalid(
+                "cannot use LOCALE flag with a str pattern".into(),
+            ));
         }
         if spec.contains('m') {
             multiline = true;
@@ -392,7 +406,11 @@ mod tests {
     use super::*;
 
     fn search(p: &str, t: &str) -> Option<Vec<Option<String>>> {
-        PyRegex::compile(p, Flags::default()).unwrap().search(t).unwrap().map(|m| m.groups)
+        PyRegex::compile(p, Flags::default())
+            .unwrap()
+            .search(t)
+            .unwrap()
+            .map(|m| m.groups)
     }
 
     #[test]
@@ -413,7 +431,8 @@ mod tests {
 
     #[test]
     fn grouped_card_backreference() {
-        let r = PyRegex::compile(r"^\d{4}([ -])\d{4,6}(?:\1\d{4,6}){1,3}$", Flags::default()).unwrap();
+        let r =
+            PyRegex::compile(r"^\d{4}([ -])\d{4,6}(?:\1\d{4,6}){1,3}$", Flags::default()).unwrap();
         assert!(r.is_match("4111 1111 1111 1111").unwrap());
         assert!(!r.is_match("4111 1111-1111 1111").unwrap());
     }
@@ -436,7 +455,14 @@ mod tests {
 
     #[test]
     fn ignore_case_flag_and_inline() {
-        let r = PyRegex::compile("secret", Flags { ignore_case: true, ..Flags::default() }).unwrap();
+        let r = PyRegex::compile(
+            "secret",
+            Flags {
+                ignore_case: true,
+                ..Flags::default()
+            },
+        )
+        .unwrap();
         assert!(r.is_match("A SECRET value").unwrap());
         assert!(search("(?i)secret", "SeCrEt").is_some());
         assert!(search("(?#note)abc", "abc").is_some());
@@ -444,8 +470,14 @@ mod tests {
 
     #[test]
     fn invalid_pattern_is_error() {
-        assert!(matches!(PyRegex::compile("(unclosed", Flags::default()), Err(RegexError::Invalid(_))));
-        assert!(matches!(PyRegex::compile("[abc", Flags::default()), Err(RegexError::Invalid(_))));
+        assert!(matches!(
+            PyRegex::compile("(unclosed", Flags::default()),
+            Err(RegexError::Invalid(_))
+        ));
+        assert!(matches!(
+            PyRegex::compile("[abc", Flags::default()),
+            Err(RegexError::Invalid(_))
+        ));
     }
 
     #[test]

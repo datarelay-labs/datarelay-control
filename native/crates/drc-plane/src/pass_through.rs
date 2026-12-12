@@ -49,7 +49,10 @@ impl PassThrough {
             }
             sources.push(paths::compile(Some(path))?);
         }
-        Ok(Self { whole_event, sources })
+        Ok(Self {
+            whole_event,
+            sources,
+        })
     }
 
     /// Merge the unmapped source structure into `output` (non-mutating merge).
@@ -96,19 +99,25 @@ fn concrete_tokens(path: &[Seg], event: &Value) -> Result<Vec<Tok>> {
         match seg {
             Seg::Field(key) => {
                 let Some(next) = node.get(key) else {
-                    return Err(PlaneError::value("JSONPath materialized field was not found"));
+                    return Err(PlaneError::value(
+                        "JSONPath materialized field was not found",
+                    ));
                 };
                 node = next;
                 tokens.push(Tok::Key(Arc::clone(key)));
             }
             Seg::Index(index) => {
                 let Some(items) = node.as_array() else {
-                    return Err(PlaneError::value("JSONPath materialized index is not an array"));
+                    return Err(PlaneError::value(
+                        "JSONPath materialized index is not an array",
+                    ));
                 };
                 let len = i64::try_from(items.len()).unwrap_or(i64::MAX);
                 let resolved = if *index >= 0 { *index } else { len + *index };
                 if !(0..len).contains(&resolved) {
-                    return Err(PlaneError::value("JSONPath materialized index is out of bounds"));
+                    return Err(PlaneError::value(
+                        "JSONPath materialized index is out of bounds",
+                    ));
                 }
                 let resolved = usize::try_from(resolved).unwrap_or_default();
                 node = &items[resolved];
@@ -153,7 +162,9 @@ fn prune(value: &mut Value, trie: &Trie) {
         Value::Object(_) => {
             let map = value.object_mut().expect("object");
             for (key, child) in &trie.keys {
-                let Some(entry) = map.get_mut(key) else { continue };
+                let Some(entry) = map.get_mut(key) else {
+                    continue;
+                };
                 if child.terminal {
                     map.shift_remove(key);
                     continue;
@@ -229,7 +240,9 @@ fn merge_into(target: &mut Value, source: &Value) {
 }
 
 fn merge_arrays(target: &mut Value, source: &Value) {
-    let Some(source_items) = source.as_array() else { return };
+    let Some(source_items) = source.as_array() else {
+        return;
+    };
     let target_items = target.array_mut().expect("array");
     for (idx, src_item) in source_items.iter().enumerate() {
         if idx >= target_items.len() {
@@ -256,7 +269,10 @@ mod tests {
     }
 
     fn residual(event: &str, paths: &[&str]) -> Value {
-        PassThrough::compile(paths.iter().copied()).unwrap().residual(&doc(event)).unwrap()
+        PassThrough::compile(paths.iter().copied())
+            .unwrap()
+            .residual(&doc(event))
+            .unwrap()
     }
 
     #[test]
@@ -266,14 +282,26 @@ mod tests {
 
     #[test]
     fn emptied_parents_on_the_consumed_path_are_pruned() {
-        assert_eq!(residual(r#"{"a":{"b":1},"c":{}}"#, &["$.a.b"]), doc(r#"{"c":{}}"#));
-        assert_eq!(residual(r#"{"a":{"b":1,"x":2}}"#, &["$.a.b"]), doc(r#"{"a":{"x":2}}"#));
+        assert_eq!(
+            residual(r#"{"a":{"b":1},"c":{}}"#, &["$.a.b"]),
+            doc(r#"{"c":{}}"#)
+        );
+        assert_eq!(
+            residual(r#"{"a":{"b":1,"x":2}}"#, &["$.a.b"]),
+            doc(r#"{"a":{"x":2}}"#)
+        );
     }
 
     #[test]
     fn negative_and_overlapping_indexes_resolve_against_the_original() {
-        assert_eq!(residual(r#"{"l":[1,2,3]}"#, &["$.l[-1]", "$.l[0]"]), doc(r#"{"l":[2]}"#));
-        assert_eq!(residual(r#"{"l":[{"x":1},{"y":2}]}"#, &["$.l[1].y", "$.l[0]"]), doc("{}"));
+        assert_eq!(
+            residual(r#"{"l":[1,2,3]}"#, &["$.l[-1]", "$.l[0]"]),
+            doc(r#"{"l":[2]}"#)
+        );
+        assert_eq!(
+            residual(r#"{"l":[{"x":1},{"y":2}]}"#, &["$.l[1].y", "$.l[0]"]),
+            doc("{}")
+        );
     }
 
     #[test]
