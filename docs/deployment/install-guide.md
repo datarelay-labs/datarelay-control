@@ -38,6 +38,7 @@ Pre-flight static checks (no Docker required):
 - **Ubuntu 24.04** for automatic Docker installation (other distros: install Docker Engine + Compose v2 manually).
 - Repository checkout on the target host.
 - **PostgreSQL only** — SQLite is not supported.
+- No host Rust or Python toolchain is required: `docker/Dockerfile.api` compiles the Rust data plane (`datarelay-dataplane`) in a builder stage and the runtime image contains only the resulting wheel. The first image build downloads the pinned Rust toolchain image and crates, so it takes several minutes longer than later (cached) builds. See `docs/development/native-dataplane-build.md`.
 
 ## Compose stack
 

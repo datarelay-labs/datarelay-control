@@ -319,7 +319,8 @@ ensure_python_runtime() {
   printf '%s\n' "$requirements_hash" >"$marker"
   "$runtime_dir/bin/python" -m pip freeze >"$GDC_E2E_LOG_DIR/python_runtime_${RUN_ID}.freeze.txt"
   if [[ "$(tr -d '[:space:]' <"$marker")" != "$requirements_hash" ]] || \
-     ! "$runtime_dir/bin/python" -c 'import fastapi, jsonata, psycopg2, sqlalchemy' >/dev/null 2>&1; then
+     ! "$runtime_dir/bin/python" -c 'import fastapi, jsonata, psycopg2, sqlalchemy' >/dev/null 2>&1 || \
+     ! "$runtime_dir/bin/python" -c 'import datarelay_dataplane' >/dev/null 2>&1; then
     rm -rf -- "$runtime_dir"
     echo "ERROR: staged browser-runtime validation failed; preserved runtime remains available for cleanup" >&2
     flock -u 8

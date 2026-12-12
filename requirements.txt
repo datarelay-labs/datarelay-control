@@ -28,3 +28,8 @@ packaging>=23.0,<26
 # by vendor/onprem-security/SHA256SUMS in the API Docker build and native tests.
 # Offline candidate only; not a published production package.
 ./vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl
+# Rust data plane (datarelay-dataplane, PyO3 extension), built from this checkout by
+# its maturin PEP 517 backend. Needs the Rust toolchain pinned in
+# native/rust-toolchain.toml (install rustup). Docker images install the prebuilt
+# wheel from the docker/Dockerfile.api "dataplane" stage instead.
+./native/crates/drc-py
