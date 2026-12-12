@@ -1,4 +1,4 @@
-//! JSONPath engine compatible with jsonpath-ng 1.8 (the dialect persisted in
+//! JSONPath engine compatible with jsonpath-ng 1.16 (the dialect persisted in
 //! Data Relay Control mapping configuration).
 //!
 //! Supported syntax: `$`, relative paths, `.field`, `['quoted']`, `[a,b]`,

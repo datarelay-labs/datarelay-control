@@ -1,4 +1,4 @@
-//! Evaluator with jsonpath-ng 1.8 `find` semantics.
+//! Evaluator with jsonpath-ng 1.16 `find` semantics.
 //!
 //! Every node keeps its context chain, which is what `` `parent` `` and a
 //! mid-expression `$` need. Matches expose their concrete path as [`Seg`]s.

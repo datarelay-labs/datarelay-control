@@ -96,6 +96,8 @@ See [`docs/development/native-dataplane-build.md`](../development/native-datapla
 - `docker/Dockerfile.api` and `docker/Dockerfile.pytest-runner` build the wheel in a Rust stage; the runtime image has no toolchain.
 - `bash scripts/native/check-workspace.sh` (fmt, clippy `-D warnings`, tests), `bash scripts/native/build-wheel.sh --smoke`, `python3 scripts/native/license-inventory.py --check`.
 - CI: `.github/workflows/native-dataplane.yml`; release-gate scenarios `RUST-NATIVE-WORKSPACE` and `RUST-NATIVE-DATAPLANE-PACKAGING` in `.engineering/tests.yaml`.
+- Native Linux runtime E2E: `e2e/native-runtime/run-native-runtime-e2e.sh` (scenario `E2E-NATIVE-RUNTIME`) runs the product from a venv with the wheel installed, against its own PostgreSQL cluster, and verifies delivered bytes on every route; `--compare-with` diffs against a run of the pre-migration code.
+- Production and customer installs target Native Linux (Python venv + `datarelay-dataplane` wheel). The Docker builder stages are kept for development and CI only; production Docker images and offline Docker packaging were not part of this verification and are not being extended.
 
 ## 7. Known behavior differences
 
@@ -107,6 +109,8 @@ Intentional and documented; everything else is expected to match the replaced Py
 | Pathological regex | Could run unbounded | Backtracking limit → `REGEX_EVALUATION_LIMIT`; fails closed in AI policy |
 | JSONata string functions with lone UTF-16 surrogates | Python strings kept lone surrogates | Lone surrogates become U+FFFD |
 | Non-string dict keys in event payloads | Handled per stage by Python code | `TypeError` (`event keys must be strings`) at the boundary |
+| Regex Unicode classes | Python `re` Unicode tables | `\w`/`\s` differ for a few code points (for example U+0345); `\B` can match an empty string |
+| Regex with IGNORECASE or ASCII flags | `\N{name}` escapes accepted | `\N{name}` escapes are rejected (as are the Rust-only `\p{}`, `\k<>` and `(?<name>` forms); case folding follows CPython 3.12 tables |
 
 ## 8. Verification results
 

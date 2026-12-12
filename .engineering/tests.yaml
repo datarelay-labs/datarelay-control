@@ -35,6 +35,8 @@ paths:
     domains: [documentation]
   "README.md":
     domains: [documentation]
+  "README.ko.md":
+    domains: [documentation]
   "scripts/docs/**":
     domains: [documentation]
 
