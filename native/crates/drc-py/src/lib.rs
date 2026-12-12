@@ -6,7 +6,12 @@
 
 mod convert;
 mod errors;
+mod formatters;
+mod payload;
 mod plane_api;
+mod pyjson;
+mod pytext;
+mod schema;
 
 use pyo3::prelude::*;
 
@@ -28,6 +33,25 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_function(wrap_pyfunction!(plane_api::copy_json_value, m)?)?;
+    m.add_function(wrap_pyfunction!(pyjson::json_dumps, m)?)?;
+    m.add_function(wrap_pyfunction!(pyjson::json_dumps_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(pyjson::json_loads, m)?)?;
+    m.add_function(wrap_pyfunction!(pyjson::json_loads_many, m)?)?;
+    m.add_function(wrap_pyfunction!(formatters::compact_event_json, m)?)?;
+    m.add_function(wrap_pyfunction!(formatters::format_delivery_lines, m)?)?;
+    m.add_function(wrap_pyfunction!(formatters::resolve_message_prefix, m)?)?;
+    m.add_function(wrap_pyfunction!(formatters::webhook_prefixed_body, m)?)?;
+    m.add_function(wrap_pyfunction!(formatters::rfc5424_messages, m)?)?;
+    m.add_function(wrap_pyfunction!(payload::event_fingerprints, m)?)?;
+    m.add_function(wrap_pyfunction!(payload::checkpoint_anchor, m)?)?;
+    m.add_function(wrap_pyfunction!(payload::stamp_classification_level, m)?)?;
+    m.add_function(wrap_pyfunction!(payload::classification_level_values, m)?)?;
+    m.add_function(wrap_pyfunction!(payload::extract_dedup_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(payload::copy_transport_metadata, m)?)?;
+    m.add_function(wrap_pyfunction!(payload::shallow_copy_events, m)?)?;
+    m.add_function(wrap_pyfunction!(schema::collect_event_field_paths, m)?)?;
+    m.add_function(wrap_pyfunction!(schema::collect_field_paths, m)?)?;
+    m.add_function(wrap_pyfunction!(schema::field_occurrences, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

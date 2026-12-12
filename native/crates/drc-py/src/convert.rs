@@ -36,6 +36,7 @@ impl Boundary {
     }
 
     /// Convert a Python object into a [`Value`].
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_value(&mut self, obj: &Bound<'_, PyAny>) -> PyResult<Value> {
         self.convert(obj, 0)
     }
