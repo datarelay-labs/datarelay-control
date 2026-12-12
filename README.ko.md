@@ -230,3 +230,12 @@ Resale, OEM/embedding, white-labeling, commercial redistribution, derivative/com
   <a href="docs/getting-started/GETTING-STARTED.md">Getting Started</a> ·
   <a href="docs/architecture/source-of-truth-index.md">Source of Truth</a>
 </p>
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## 개발 예정: Native MCP 기반 AI 설정 자동화
+
+외부 AI 클라이언트가 기존 Control 런타임을 이용해 데이터 흐름을 구성·검증·운영하도록 하는 개발 로드맵이 승인되었습니다. Native MCP는 아직 구현 및 출시 검증되지 않았습니다. [Native MCP 설계 문서](docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md)를 참고하십시오.
