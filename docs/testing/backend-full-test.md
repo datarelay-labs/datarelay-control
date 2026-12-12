@@ -6,7 +6,7 @@ Use a single entry point so the full suite does not depend on whatever happened 
 
 ## Command
 
-From the repository root (after `pip install -r requirements.txt`):
+From the repository root (after `pip install -r requirements.txt`, which builds the Rust data plane and therefore needs rustup; see `docs/development/native-dataplane-build.md`):
 
 ```bash
 bash scripts/test/run-backend-full.sh
