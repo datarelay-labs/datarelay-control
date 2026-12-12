@@ -13,8 +13,7 @@ from sqlalchemy.sql import text
 
 from app.checkpoints.repository import get_checkpoint_by_stream_id
 from app.logs.models import DeliveryLog
-from app.runtime.dataplane import extract_one
-from app.runtime.copy_utils import copy_event_dict
+from app.runtime.dataplane import copy_json_value, extract_dedup_keys
 
 logger = logging.getLogger(__name__)
 
@@ -26,13 +25,6 @@ GDC_DEDUP_QUEUE_ID_META = "__gdc_dedup_queue_id"
 # Bound last-summary scans on large partitioned delivery_logs (timeout-safe degrade).
 _LAST_DEDUP_LOOKBACK = timedelta(hours=24)
 _LAST_DEDUP_STATEMENT_TIMEOUT_MS = 5000
-
-_KEY_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
-    "event_id": ("event_id",),
-    "stellar_uuid": ("stellar_uuid", "stellarUuid"),
-    "id": ("id",),
-}
-
 
 @dataclass(slots=True)
 class StreamDedupConfig:
@@ -50,6 +42,8 @@ class DedupQueueEntry:
     dedup_key: str
     event: dict[str, Any]
     key_source: str
+    # False when the event had no resolvable key (``dedup_key`` is a ``__no_key_<id>`` placeholder).
+    keyed: bool = True
 
 
 @dataclass
@@ -115,49 +109,24 @@ def parse_dedup_config(stream_config: dict[str, Any] | None) -> StreamDedupConfi
     )
 
 
-def _normalize_key_value(value: Any) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, (str, int, float, bool)):
-        text = str(value).strip()
-        return text if text else None
-    return None
-
-
 def extract_dedup_key(event: dict[str, Any], config: StreamDedupConfig) -> tuple[str | None, str | None]:
     """Return (dedup_key, key_source) or (None, None) when key cannot be resolved."""
 
-    if not isinstance(event, dict):
-        return None, None
+    return extract_dedup_keys_for_batch([event], config)[0]
 
-    key_field = config.key_field.strip()
-    if key_field == "custom_jsonpath":
-        path = config.custom_jsonpath
-        if not path:
-            return None, None
-        try:
-            raw = extract_one(event, path, default=None)
-        except Exception:
-            return None, None
-        normalized = _normalize_key_value(raw)
-        return (normalized, "custom_jsonpath") if normalized else (None, None)
 
-    for alias in _KEY_FIELD_ALIASES.get(key_field, (key_field,)):
-        normalized = _normalize_key_value(event.get(alias))
-        if normalized:
-            return normalized, key_field
+def extract_dedup_keys_for_batch(
+    events: list[Any], config: StreamDedupConfig
+) -> list[tuple[str | None, str | None]]:
+    """Dedup key and key source for every event (one Rust data-plane call per batch).
 
-    # JSONPath fallback for dotted field names stored as nested paths.
-    if "." in key_field or key_field.startswith("$"):
-        try:
-            path = key_field if key_field.startswith("$") else f"$.{key_field}"
-            raw = extract_one(event, path, default=None)
-            normalized = _normalize_key_value(raw)
-            return (normalized, key_field) if normalized else (None, None)
-        except Exception:
-            return None, None
+    ``key_field`` aliases: ``event_id``; ``stellar_uuid`` (also ``stellarUuid``); ``id``;
+    any other name is read as-is, with a JSONPath fallback for dotted names or ``$``
+    paths. ``custom_jsonpath`` reads ``config.custom_jsonpath``. Values are the stripped
+    ``str()`` of a string, int, float or bool; anything else has no key.
+    """
 
-    return None, None
+    return extract_dedup_keys(events, config.key_field.strip(), config.custom_jsonpath)
 
 
 def _scope_since(
@@ -280,20 +249,16 @@ class StreamDedupQueue:
         if self._log_fn is not None:
             self._log_fn({**payload, "level": "DEBUG", "message": f"duplicate suppressed: {dedup_key}"})
 
-    def _attach_dedup_metadata(self, event: dict[str, Any], dedup_key: str | None, queue_id: int) -> None:
-        if dedup_key:
-            event[GDC_DEDUP_KEY_META] = dedup_key
-            event[GDC_DEDUP_QUEUE_ID_META] = queue_id
-
     def _insert_new(self, event: dict[str, Any], dedup_key: str | None, key_source: str | None) -> None:
+        # ``event`` is the caller's object; ``ingest`` isolates every queued event with one
+        # batch copy before attaching dedup metadata.
         queue_id = self._next_queue_id
-        copied = copy_event_dict(event)
-        self._attach_dedup_metadata(copied, dedup_key, queue_id)
         entry = DedupQueueEntry(
             queue_id=queue_id,
             dedup_key=dedup_key or f"__no_key_{queue_id}",
-            event=copied,
+            event=event,
             key_source=key_source or "none",
+            keyed=bool(dedup_key),
         )
         self._next_queue_id += 1
         self._entries.append(entry)
@@ -305,13 +270,16 @@ class StreamDedupQueue:
     def ingest(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         self.summary.total_events = len(events)
         handling = self._config.duplicate_handling
+        # Entries created or replaced by this call; isolated with one batch copy at the end.
+        pending: dict[int, None] = {}
+        first_new = len(self._entries)
+        keys = extract_dedup_keys_for_batch(events, self._config)
 
-        for event in events:
+        for event, (dedup_key, key_source) in zip(events, keys):
             if not isinstance(event, dict):
-                self._insert_new(event if isinstance(event, dict) else {"value": event}, None, None)
+                self._insert_new({"value": event}, None, None)
                 continue
 
-            dedup_key, key_source = extract_dedup_key(event, self._config)
             if dedup_key is None:
                 self._insert_new(event, None, None)
                 continue
@@ -334,14 +302,14 @@ class StreamDedupQueue:
 
             if handling == "keep_latest" and in_run and queue_id is not None:
                 idx = self._key_to_index[dedup_key]
-                replaced = copy_event_dict(event)
-                self._attach_dedup_metadata(replaced, dedup_key, self._entries[idx].queue_id)
                 self._entries[idx] = DedupQueueEntry(
                     queue_id=self._entries[idx].queue_id,
                     dedup_key=dedup_key,
-                    event=replaced,
+                    event=event,
                     key_source=key_source or self._entries[idx].key_source,
                 )
+                if idx < first_new:
+                    pending[idx] = None
                 self._log_duplicate(
                     dedup_key=dedup_key,
                     reason="keep_latest_replace",
@@ -359,7 +327,25 @@ class StreamDedupQueue:
                 key_source=key_source,
             )
 
+        pending.update(dict.fromkeys(range(first_new, len(self._entries))))
+        self._isolate_entries(list(pending))
         return [entry.event for entry in self._entries]
+
+    def _isolate_entries(self, indexes: list[int]) -> None:
+        """Copy the queued events at ``indexes`` in one batch and attach dedup metadata.
+
+        Every other entry was isolated by an earlier ``ingest`` call.
+        """
+
+        if not indexes:
+            return
+        pending = [self._entries[idx] for idx in indexes]
+        copies = copy_json_value([entry.event for entry in pending])
+        for entry, copied in zip(pending, copies):
+            if entry.keyed:
+                copied[GDC_DEDUP_KEY_META] = entry.dedup_key
+                copied[GDC_DEDUP_QUEUE_ID_META] = entry.queue_id
+            entry.event = copied
 
 
 def apply_stream_dedup(
@@ -390,14 +376,6 @@ def apply_stream_dedup(
     queue = StreamDedupQueue(config=config, seed_keys=seed_keys, log_fn=log_fn)
     filtered = queue.ingest([e for e in events if isinstance(e, dict)])
     return filtered, queue.summary
-
-
-def propagate_dedup_metadata(raw_event: dict[str, Any], enriched_event: dict[str, Any]) -> None:
-    """Copy internal dedup metadata from raw extracted event to transformed event."""
-
-    for key in (GDC_DEDUP_KEY_META, GDC_DEDUP_QUEUE_ID_META):
-        if key in raw_event and key not in enriched_event:
-            enriched_event[key] = raw_event[key]
 
 
 def extract_delivered_dedup_entries(events: list[dict[str, Any]]) -> list[tuple[str, int | None]]:
