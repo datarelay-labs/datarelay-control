@@ -9,6 +9,8 @@ members = [
     "crates/drc-regex",
     "crates/drc-py",
 ]
+# Vendored third-party crates are path dependencies, not workspace members.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -51,3 +53,8 @@ debug = false
 
 [profile.dev]
 opt-level = 1
+
+# fancy-regex with a case-insensitive back-reference hook (see
+# vendor/fancy-regex/Cargo.toml); drc-regex installs Python `re` semantics.
+[patch.crates-io]
+fancy-regex = { path = "vendor/fancy-regex" }
