@@ -46,6 +46,10 @@ RUN --mount=type=cache,id=drc-cargo-registry,target=/usr/local/cargo/registry,sh
 
 FROM python:3.12-slim-bookworm
 WORKDIR /app
+# FROZEN (2026-12-12): the docker.io and Docker Compose plugin install below serves the
+# Docker production path (network-settings apply recreates the reverse proxy via the
+# Docker socket). Kept for Docker compatibility; no new development. Native installs do
+# not use it: docs/architecture/native-linux-install.md (section 14).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends wget libpq5 ca-certificates curl docker.io \
     && mkdir -p /usr/local/lib/docker/cli-plugins \

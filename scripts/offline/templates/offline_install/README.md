@@ -1,5 +1,7 @@
 # Data Relay Offline Install
 
+> **Frozen (2026-12-12).** This Docker production path keeps working but receives no new development (security fixes only). Production installs move to the native Linux install; see `docs/architecture/native-linux-install.md` in the product repository.
+
 This package is designed for air-gapped environments.
 Operators only use the `offline_install/` directory.
 

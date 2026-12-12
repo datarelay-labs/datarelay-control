@@ -1,5 +1,7 @@
 # Data Relay — Air-Gapped Offline Installation
 
+> **Frozen (2026-12-12).** This Docker production path keeps working but receives no new development (security fixes only). Production installs move to the native Linux install; see `docs/architecture/native-linux-install.md` in the product repository.
+
 This package reinstalls **Data Relay (GDC Platform)** on a host with **no internet access**.
 It replaces an existing installation (for example a 2026-05-18 build) with the images and
 application version captured when the package was built on the connected development system.
