@@ -983,6 +983,11 @@ fn matches_literal<S: HaystackInput + ?Sized>(
     end <= s.len() && &s.as_bytes()[ix..end] == literal
 }
 
+/// Comparison for case-insensitive back-references installed with
+/// [`crate::set_casei_backref_matcher`]: `(haystack, position, captured_text)`
+/// to the end of the match, or `None` when the text does not match.
+pub type CaseiBackrefMatcher = fn(&[u8], usize, &[u8]) -> Option<usize>;
+
 fn matches_literal_casei_unicode(text: &str, literal: &str) -> bool {
     let mut text_chars = text.chars();
     let mut literal_chars = literal.chars();
@@ -1610,6 +1615,17 @@ fn run_with<S: HaystackInput + ?Sized, T>(
                     let ref_text = &haystack.as_bytes()[lo..hi];
                     let ix_end = ix + ref_text.len();
                     if casei {
+                        if let Some(matcher) = crate::casei_backref_matcher() {
+                            // Local change: externally supplied comparison.
+                            match matcher(haystack.as_bytes(), ix, ref_text) {
+                                Some(end) => {
+                                    ix = end;
+                                    pc += 1;
+                                    continue;
+                                }
+                                None => break 'fail,
+                            }
+                        }
                         if !matches_literal_casei(haystack, ix, ix_end, ref_text, unicode) {
                             break 'fail;
                         }

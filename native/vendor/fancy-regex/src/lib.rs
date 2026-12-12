@@ -87,6 +87,34 @@ pub use crate::input::{Input, RegexInput};
 pub use crate::regexset::{RegexSet, RegexSetMatch, RegexSetOptions};
 pub use crate::replacer::{NoExpand, Replacer, ReplacerRef};
 pub use crate::seek::seek_pattern_is_useful;
+pub use crate::vm::CaseiBackrefMatcher;
+
+// Local change (Data Relay Control vendored copy): pluggable comparison for
+// case-insensitive back-references.
+#[cfg(feature = "std")]
+static CASEI_BACKREF_MATCHER: std::sync::OnceLock<CaseiBackrefMatcher> = std::sync::OnceLock::new();
+
+/// Install the process-wide comparison used by case-insensitive
+/// back-references (`(?i:\1)`), replacing the built-in simple case folding.
+///
+/// The matcher receives the haystack bytes, the current position and the text
+/// captured by the referenced group, and returns the end of the matched text
+/// (which may differ in byte length from the captured text) or `None`. The first
+/// installed matcher wins; returns `false` when a matcher was already installed.
+#[cfg(feature = "std")]
+pub fn set_casei_backref_matcher(matcher: CaseiBackrefMatcher) -> bool {
+    CASEI_BACKREF_MATCHER.set(matcher).is_ok()
+}
+
+#[cfg(feature = "std")]
+pub(crate) fn casei_backref_matcher() -> Option<CaseiBackrefMatcher> {
+    CASEI_BACKREF_MATCHER.get().copied()
+}
+
+#[cfg(not(feature = "std"))]
+pub(crate) fn casei_backref_matcher() -> Option<CaseiBackrefMatcher> {
+    None
+}
 
 /// Controls how the regex engine handles input encoding.
 ///
