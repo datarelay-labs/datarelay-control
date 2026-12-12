@@ -15,6 +15,7 @@ drc-core.workspace = true
 drc-jsonpath.workspace = true
 drc-plane.workspace = true
 indexmap.workspace = true
+drc-protect.workspace = true
 pyo3.workspace = true
 sha2.workspace = true
 

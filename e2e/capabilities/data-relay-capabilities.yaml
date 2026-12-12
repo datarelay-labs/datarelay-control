@@ -1767,8 +1767,8 @@ governance:
         symbol: ALLOWED_PROTECTION_ACTIONS
         note: tokenize
       - file: app/protection/engine.py
-        symbol: apply_protection_mode
-        note: Tokenization path
+        symbol: protect_batch
+        note: Tokenization path (vault tokens resolved before native masking)
     limitations: []
 
   - id: governance.protection.hash
@@ -1807,8 +1807,8 @@ governance:
       - file: app/stream_governance/constants.py
         symbol: ALLOWED_PROTECTION_ACTIONS
         note: drop_field
-      - file: app/protection/field_drop.py
-        symbol: field_drop
+      - file: native/crates/drc-protect/src/engine.rs
+        symbol: drop_at
         note: Remove field
     limitations:
       - Legacy UI label remove may normalize to mask_partial in some paths

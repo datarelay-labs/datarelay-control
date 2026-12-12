@@ -1,19 +1,25 @@
-"""Path-targeted protection engine for enriched event batches."""
+"""Path-targeted protection engine for enriched event batches.
+
+Payload processing (path selection, full/partial masking, keyed hashing,
+tokenization substitution and field drop) runs in the Rust data plane
+(``drc-protect``), one boundary crossing per batch. The control plane keeps
+rule selection, HMAC key derivation and the identity vault (token lookup and
+allocation in the database).
+"""
 
 from __future__ import annotations
 
 import time
-
-from app.protection.field_path_parser import parse_protection_path
-from app.runtime.copy_utils import copy_event_dict, copy_events
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.protection.modes import apply_protection_mode
-from app.protection.models import PROTECTION_MODE_DROP_FIELD, PROTECTION_MODE_TOKENIZATION, StreamProtectionRule
+from app.protection.models import PROTECTION_MODE_TOKENIZATION, StreamProtectionRule
+from app.runtime.copy_utils import copy_event_dict
+from app.runtime.dataplane import collect_tokenization_targets as _native_collect_tokenization_targets
+from app.runtime.dataplane import parse_protection_path, protect_events
 
 
 @dataclass
@@ -50,7 +56,8 @@ def protection_enabled() -> bool:
 
 def parse_field_path_segments(field_path: str) -> list[str | int]:
     """Decode a definite Protection field path without losing escaped keys."""
-    return parse_protection_path(field_path)
+
+    return parse_protection_path(str(field_path))
 
 
 def _hmac_key_for_stream(stream_id: int) -> bytes:
@@ -60,346 +67,64 @@ def _hmac_key_for_stream(stream_id: int) -> bytes:
     return f"{stream_id}:".encode("utf-8") + secret
 
 
-def _collect_leaf_values_at_segments(
-    node: Any,
-    segments: list[str | int],
-    seg_index: int,
-) -> list[Any]:
-    if seg_index >= len(segments):
-        return []
+def _rule_spec(rule: StreamProtectionRule | Any) -> tuple[str, str, bytes, int | None]:
+    """Resolved rule handed to the data plane: path, mode, HMAC key and rule id."""
 
-    seg = segments[seg_index]
-    is_last = seg_index == len(segments) - 1
-
-    if isinstance(seg, int):
-        if not isinstance(node, list) or not -len(node) <= seg < len(node):
-            return []
-        item = node[seg]
-        return [item] if is_last else _collect_leaf_values_at_segments(item, segments, seg_index + 1)
-
-
-    if seg == "[]":
-        if not isinstance(node, list):
-            return []
-        values: list[Any] = []
-        for item in node:
-            values.extend(_collect_leaf_values_at_segments(item, segments, seg_index + 1))
-        return values
-
-    if is_last:
-        if isinstance(node, dict) and seg in node:
-            return [node[seg]]
-        return []
-
-    if not isinstance(node, dict) or seg not in node:
-        return []
-
-    child = node[seg]
-    next_seg = segments[seg_index + 1] if seg_index + 1 < len(segments) else None
-    if next_seg == "[]":
-        if not isinstance(child, list):
-            return []
-        values = []
-        for item in child:
-            values.extend(_collect_leaf_values_at_segments(item, segments, seg_index + 2))
-        return values
-
-    if isinstance(child, (dict, list)):
-        return _collect_leaf_values_at_segments(child, segments, seg_index + 1)
-    return []
+    return (
+        str(rule.field_path),
+        str(rule.protection_mode),
+        _hmac_key_for_stream(int(rule.stream_id)),
+        int(getattr(rule, "id", 0) or 0) or None,
+    )
 
 
 def collect_tokenization_targets(
     events: list[dict[str, Any]],
     rules: list[StreamProtectionRule],
 ) -> list[dict[str, str]]:
-    """Gather distinct tokenization values across a batch before vault lookup."""
+    """Gather distinct tokenization values across a batch before vault lookup.
 
-    from app.protection.identity_vault import tokenizable_text
+    Ambiguous legacy paths that Protection rejects on final Route output never
+    get a token prefetched or minted.
+    """
 
-    enabled = [
-        r
-        for r in rules
-        if bool(getattr(r, "enabled", True))
-        and str(getattr(r, "protection_mode", "")) == PROTECTION_MODE_TOKENIZATION
+    specs = [
+        (
+            str(getattr(rule, "field_path", "")),
+            str(getattr(rule, "protection_mode", "")),
+            bool(getattr(rule, "enabled", True)),
+        )
+        for rule in rules
     ]
-    if not enabled:
+    if not any(enabled and mode == PROTECTION_MODE_TOKENIZATION for _, mode, enabled in specs):
         return []
-
-    seen: set[tuple[str, str]] = set()
-    items: list[dict[str, str]] = []
-    for raw in events:
-        if not isinstance(raw, dict):
-            continue
-        for rule in enabled:
-            segments = parse_field_path_segments(str(rule.field_path))
-            if not segments:
-                continue
-            # Never prefetch or mint an identity token for an ambiguous legacy
-            # path that will be rejected by Protection on final Route output.
-            if _legacy_path_has_literal_dotted_member(raw, str(rule.field_path), segments):
-                continue
-            for value in _collect_leaf_values_at_segments(raw, segments, 0):
-                canonical = tokenizable_text(value)
-                if not canonical:
-                    continue
-                key = (str(rule.field_path), canonical)
-                if key in seen:
-                    continue
-                seen.add(key)
-                items.append({"field_path": str(rule.field_path), "original_value": canonical})
-    return items
+    return _native_collect_tokenization_targets(events, specs)
 
 
-def _drop_at_segments(
-    node: Any,
-    segments: list[str | int],
-    seg_index: int,
-) -> int:
-    if seg_index >= len(segments):
-        return 0
-
-    seg = segments[seg_index]
-    is_last = seg_index == len(segments) - 1
-
-    if isinstance(seg, int):
-        if not isinstance(node, list) or not -len(node) <= seg < len(node):
-            return 0
-        if is_last:
-            node.pop(seg)
-            return 1
-        return _drop_at_segments(node[seg], segments, seg_index + 1)
+def _warnings_from_native(raw: list[tuple[str, int | None, str]]) -> list[ProtectionFieldWarning]:
+    return [
+        ProtectionFieldWarning(field_path=field_path, rule_id=rule_id, error_message=message)
+        for field_path, rule_id, message in raw
+    ]
 
 
-    if seg == "[]":
-        if not isinstance(node, list):
-            return 0
-        total = 0
-        for item in node:
-            total += _drop_at_segments(item, segments, seg_index + 1)
-        return total
-
-    if is_last:
-        if isinstance(node, dict) and seg in node:
-            del node[seg]
-            return 1
-        return 0
-
-    if not isinstance(node, dict) or seg not in node:
-        return 0
-
-    child = node[seg]
-    next_seg = segments[seg_index + 1] if seg_index + 1 < len(segments) else None
-    if next_seg == "[]":
-        if not isinstance(child, list):
-            return 0
-        total = 0
-        for item in child:
-            total += _drop_at_segments(item, segments, seg_index + 2)
-        return total
-
-    return _drop_at_segments(child, segments, seg_index + 1)
-
-
-def _apply_at_segments(
-    node: Any,
-    segments: list[str | int],
-    seg_index: int,
+def _resolve_tokens(
+    db: Session,
     *,
-    mode: str,
     stream_id: int,
-    hmac_key: bytes,
-    db: Session | None,
-    field_path: str,
-    token_map: dict[tuple[str, str], str] | None = None,
-) -> int:
-    if seg_index >= len(segments):
-        return 0
+    events: list[dict[str, Any]],
+    rules: list[Any],
+    targets: list[dict[str, str]] | None = None,
+) -> tuple[dict[tuple[str, str], str] | None, Any]:
+    """Look up / allocate identity vault tokens for every tokenization target of the batch."""
 
-    seg = segments[seg_index]
-    is_last = seg_index == len(segments) - 1
+    if targets is None:
+        targets = collect_tokenization_targets(events, rules)
+    if not targets:
+        return None, None
+    from app.protection.identity_vault import get_or_create_tokens_batch
 
-    if isinstance(seg, int):
-        if not isinstance(node, list) or not -len(node) <= seg < len(node):
-            return 0
-        if is_last:
-            node[seg] = apply_protection_mode(
-                node[seg], mode, stream_id=stream_id, hmac_key=hmac_key,
-                db=db, field_path=field_path, token_map=token_map,
-            )
-            return 1
-        return _apply_at_segments(
-            node[seg], segments, seg_index + 1,
-            mode=mode, stream_id=stream_id, hmac_key=hmac_key,
-            db=db, field_path=field_path, token_map=token_map,
-        )
-
-
-    if seg == "[]":
-        if not isinstance(node, list):
-            return 0
-        total = 0
-        for item in node:
-            total += _apply_at_segments(
-                item,
-                segments,
-                seg_index + 1,
-                mode=mode,
-                stream_id=stream_id,
-                hmac_key=hmac_key,
-                db=db,
-                field_path=field_path,
-                token_map=token_map,
-            )
-        return total
-
-    if is_last:
-        if isinstance(node, dict) and seg in node:
-            node[seg] = apply_protection_mode(
-                node[seg],
-                mode,
-                stream_id=stream_id,
-                hmac_key=hmac_key,
-                db=db,
-                field_path=field_path,
-                token_map=token_map,
-            )
-            return 1
-        return 0
-
-    if not isinstance(node, dict) or seg not in node:
-        return 0
-
-    child = node[seg]
-    next_seg = segments[seg_index + 1] if seg_index + 1 < len(segments) else None
-    if next_seg == "[]":
-        if not isinstance(child, list):
-            return 0
-        total = 0
-        for item in child:
-            total += _apply_at_segments(
-                item,
-                segments,
-                seg_index + 2,
-                mode=mode,
-                stream_id=stream_id,
-                hmac_key=hmac_key,
-                db=db,
-                field_path=field_path,
-                token_map=token_map,
-            )
-        return total
-
-    if isinstance(child, (dict, list)):
-        return _apply_at_segments(
-            child,
-            segments,
-            seg_index + 1,
-            mode=mode,
-            stream_id=stream_id,
-            hmac_key=hmac_key,
-            db=db,
-            field_path=field_path,
-            token_map=token_map,
-        )
-    return 0
-
-
-def _quoted_selector_flags(field_path: str) -> list[bool]:
-    """Mark selector tokens that explicitly quote object-member boundaries.
-
-    Parsing and field value validation remain owned by parse_protection_path.
-    This secondary lexical scan only records whether each segment was quoted;
-    it does not interpret the member value, Unicode escapes, or array indexes.
-    """
-    value = str(field_path).strip()
-    if not value.startswith("$"):
-        value = "$." + value
-    i = 1
-    flags: list[bool] = []
-    while i < len(value):
-        if value[i] == ".":
-            i += 1
-            while i < len(value) and value[i] not in ".[":
-                i += 1
-            flags.append(False)
-        elif value[i] == "[":
-            if i + 1 < len(value) and value[i + 1] in ("'", '"'):
-                quote = value[i + 1]
-                i += 2
-                while i < len(value):
-                    if value[i] == '\\':
-                        i += 2
-                    elif value[i] == quote:
-                        i += 1
-                        break
-                    else:
-                        i += 1
-                if i >= len(value) or value[i] != "]":
-                    raise ValueError("Malformed quoted Protection selector")
-                i += 1
-                flags.append(True)
-            else:
-                end = value.find("]", i + 1)
-                if end < 0:
-                    raise ValueError("Unclosed Protection selector")
-                i = end + 1
-                flags.append(False)
-        else:
-            raise ValueError("Unexpected Protection selector boundary")
-    return flags
-
-
-def _legacy_path_has_literal_dotted_member(
-    event: dict[str, Any],
-    field_path: str,
-    segments: list[str | int],
-) -> bool:
-    """Detect lossy historical unquoted paths before applying policy.
-
-    A stored legacy path like $.user.email may have originated from either a
-    literal key "user.email" or nested user→email. If either representation
-    could match a literal dotted key, never guess and silently deliver data.
-    Explicit RFC-quoted selectors have unambiguous intent and are exempt.
-    """
-    flags = _quoted_selector_flags(field_path)
-    if len(flags) != len(segments):
-        # A validated selector should always yield the same number of tokens.
-        # Refuse ambiguous cases instead of guessing a lossy interpretation.
-        raise ValueError("Protection selector boundary mismatch")
-
-    def could_alias(node: Any, index: int) -> bool:
-        if index >= len(segments):
-            return False
-        head = segments[index]
-        if head == "[]":
-            return isinstance(node, list) and any(
-                could_alias(item, index + 1) for item in node
-            )
-        if isinstance(head, int):
-            return (
-                isinstance(node, list)
-                and -len(node) <= head < len(node)
-                and could_alias(node[head], index + 1)
-            )
-        if not isinstance(node, dict):
-            return False
-        parts: list[str] = []
-        if not flags[index]:
-            for offset in range(index, len(segments)):
-                segment = segments[offset]
-                # Only adjacent *unquoted* dotted selectors could have been
-                # generated by the historical lossy field-path walker.
-                if not isinstance(segment, str) or segment == "[]" or flags[offset]:
-                    break
-                parts.append(segment)
-                if len(parts) >= 2 and ".".join(parts) in node:
-                    return True
-        if head in node:
-            return could_alias(node[head], index + 1)
-        return False
-
-    return could_alias(event, 0)
+    return get_or_create_tokens_batch(db, stream_id=int(stream_id), items=targets)
 
 
 def apply_rule_to_event(
@@ -409,52 +134,21 @@ def apply_rule_to_event(
     db: Session | None = None,
     token_map: dict[tuple[str, str], str] | None = None,
 ) -> tuple[int, ProtectionFieldWarning | None]:
-    try:
-        segments = parse_field_path_segments(str(rule.field_path))
-    except Exception as exc:
-        return 0, ProtectionFieldWarning(
-            field_path=str(rule.field_path),
-            rule_id=int(getattr(rule, "id", 0) or 0) or None,
-            error_message=str(exc),
-        )
-    if not segments:
-        return 0, ProtectionFieldWarning(
-            field_path=str(rule.field_path),
-            rule_id=int(getattr(rule, "id", 0) or 0) or None,
-            error_message="empty field_path segments",
-        )
-    if _legacy_path_has_literal_dotted_member(event, str(rule.field_path), segments):
-        return 0, ProtectionFieldWarning(
-            field_path=str(rule.field_path),
-            rule_id=int(getattr(rule, "id", 0) or 0) or None,
-            error_message=(
-                "ambiguous legacy field path: literal dotted member could "
-                "bypass protection; use explicit quoted selector"
-            ),
-        )
-    hmac_key = _hmac_key_for_stream(int(rule.stream_id))
-    try:
-        if str(rule.protection_mode) == PROTECTION_MODE_DROP_FIELD:
-            count = _drop_at_segments(event, segments, 0)
-            return count, None
-        count = _apply_at_segments(
-            event,
-            segments,
-            0,
-            mode=str(rule.protection_mode),
-            stream_id=int(rule.stream_id),
-            hmac_key=hmac_key,
-            db=db,
-            field_path=str(rule.field_path),
-            token_map=token_map,
-        )
-        return count, None
-    except Exception as exc:
-        return 0, ProtectionFieldWarning(
-            field_path=str(rule.field_path),
-            rule_id=int(getattr(rule, "id", 0) or 0) or None,
-            error_message=str(exc),
-        )
+    """Apply one rule to one event in place; returns ``(applied, warning)``."""
+
+    if db is not None and token_map is None and str(rule.protection_mode) == PROTECTION_MODE_TOKENIZATION:
+        token_map, _stats = _resolve_tokens(db, stream_id=int(rule.stream_id), events=[event], rules=[rule])
+    protected, applied, raw_warnings = protect_events(
+        [event],
+        [_rule_spec(rule)],
+        token_map=token_map,
+        has_db=db is not None,
+    )
+    if isinstance(event, dict):
+        event.clear()
+        event.update(protected[0])
+    warnings = _warnings_from_native(raw_warnings)
+    return applied, (warnings[0] if warnings else None)
 
 
 def protect_batch(
@@ -464,7 +158,15 @@ def protect_batch(
     stream_id: int,
     db: Session | None = None,
     ephemeral_rules: list[Any] | None = None,
+    tokenization_targets: list[dict[str, str]] | None = None,
 ) -> ProtectBatchResult:
+    """Protect a batch; events are copied, the input batch is never mutated.
+
+    ``tokenization_targets`` may carry targets already collected from the same
+    events for these rules plus ``ephemeral_rules`` (before de-duplication), so
+    the payload is not scanned twice.
+    """
+
     if not events:
         return ProtectBatchResult(events=[])
 
@@ -482,9 +184,6 @@ def protect_batch(
         )
 
     started = time.monotonic()
-    out_events: list[dict[str, Any]] = []
-    masked_total = 0
-    warnings: list[ProtectionFieldWarning] = []
     token_map: dict[tuple[str, str], str] | None = None
     token_batch_items = 0
     token_cache_hits = 0
@@ -496,30 +195,29 @@ def protect_batch(
         if str(getattr(r, "protection_mode", "")) == PROTECTION_MODE_TOKENIZATION
     ]
     if db is not None and tokenization_rules:
-        token_targets = collect_tokenization_targets(events, tokenization_rules)
-        if token_targets:
-            from app.protection.identity_vault import get_or_create_tokens_batch
-
-            token_map, token_stats = get_or_create_tokens_batch(
-                db,
-                stream_id=int(stream_id),
-                items=token_targets,
-            )
+        if tokenization_targets is not None:
+            # Ephemeral rules shadowed by a persisted rule on the same path never mint tokens.
+            token_paths = {str(rule.field_path) for rule in tokenization_rules}
+            tokenization_targets = [t for t in tokenization_targets if t["field_path"] in token_paths]
+        token_map, token_stats = _resolve_tokens(
+            db,
+            stream_id=int(stream_id),
+            events=events,
+            rules=tokenization_rules,
+            targets=tokenization_targets,
+        )
+        if token_stats is not None:
             token_batch_items = token_stats.batch_items
             token_cache_hits = token_stats.cache_hits
             token_created = token_stats.created
 
-    for raw in events:
-        if not isinstance(raw, dict):
-            out_events.append(raw)
-            continue
-        event = copy_event_dict(raw)
-        for rule in enabled:
-            applied, warn = apply_rule_to_event(event, rule, db=db, token_map=token_map)
-            masked_total += applied
-            if warn is not None:
-                warnings.append(warn)
-        out_events.append(event)
+    out_events, masked_total, raw_warnings = protect_events(
+        events,
+        [_rule_spec(rule) for rule in enabled],
+        token_map=token_map,
+        has_db=db is not None,
+    )
+    warnings = _warnings_from_native(raw_warnings)
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
     return ProtectBatchResult(
