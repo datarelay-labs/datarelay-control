@@ -199,3 +199,35 @@ def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previ
         raise
     except Exception:
         raise TopologyRejected("DEPLOYMENT_LOCKED_RECHECK_REJECTED") from None
+
+
+def capture_reviewed_run_context(factory, ref, sample, *, request, previous):
+    """Capture the exact reviewed runtime snapshot inside admitted ownership.
+
+    Evidence only: returned blockers remain authoritative. This function is
+    not an execution grant; callers must not dispatch with unresolved blockers.
+    Catalog locks end before external I/O.
+    """
+    from app.runners.stream_loader import load_stream_context
+    from app.runners.stream_runner import StreamRunner
+
+    if (type(previous) is not DeploymentActionReview or previous.operation != "run_once"
+            or type(ref) is not DeploymentReference
+            or not StreamRunner.is_loading_admitted_context(ref.stream_id)):
+        raise TopologyRejected("RUN_NOW_ADMISSION_REQUIRED")
+    with factory.begin() as db:
+        checked = recheck_locked_deployment_action(db, factory, ref, sample,
+                                                   request=request, previous=previous)
+        context = load_stream_context(db, ref.stream_id, require_enabled_stream=False)
+        if tuple(sorted(r["id"] for r in context.routes)) != checked.selected_route_ids:
+            raise TopologyRejected("RUN_NOW_ROUTE_SELECTION_MISMATCH")
+        if context.checkpoint is None:
+            context.checkpoint = {"type": "CUSTOM_FIELD", "value": None}
+        # Execution reads the detached runtime payload and checkpoint, not ORM
+        # rows. Copy them while the reviewed catalog transaction still owns locks.
+        context.stream = deepcopy(context.stream)
+        context.routes = context.stream["routes"]
+        context.checkpoint = deepcopy(context.checkpoint)
+        context.mapping = deepcopy(context.mapping)
+        context.enrichment = deepcopy(context.enrichment)
+        return context, checked

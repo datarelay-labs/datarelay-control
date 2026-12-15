@@ -305,6 +305,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-REVIEWED-RUN-CONTEXT
+    name: Reviewed manual-run context captured inside existing runtime admission
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_reviewed_run_context.py"
+    invariants:
+      - "The actual admitted loader rechecks the exact review and current catalog under locks, then captures the selected runtime snapshot and explicit checkpoint position."
+      - "A reviewed absent checkpoint does not trigger a second read; stale revisions and separate worker ownership reject before runtime entry."
+      - "No approval or evidence blocker is cleared and no delivery or activation is authorized."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-RUNTIME-RECEIPT
     name: Product Run Now HTTP receipt and checkpoint isolation
     level: integration

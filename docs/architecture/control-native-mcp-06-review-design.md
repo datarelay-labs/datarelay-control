@@ -311,3 +311,21 @@ execution grant. A future reviewed dispatch must still bind the
 locked catalog recheck to its loaded context, establish current
 authority and evidence, and durably reconcile uncertain external
 effects without retaining catalog locks across network I/O.
+
+## Reviewed manual-run context capture
+
+During the existing StreamRunner context-loader callback only, thread-local
+admission identifies the exact Stream for which the process and same-host
+run locks are already held. Run-once preflight ignores only those enclosing
+run locks; separate scheduler worker ownership remains a rejection.
+The caller can recheck the existing DeploymentActionReview in a fresh
+catalog transaction, load the exact selected enabled routes and checkpoint
+in the same locked snapshot, and copy the runtime payload before ending
+the transaction. An explicitly observed absent checkpoint is represented
+by an envelope with a null value, not a request to read the checkpoint
+again. Catalog locks are not retained over external I/O.
+
+This is internal snapshot evidence, not a dispatch grant. The returned
+review retains all evidence and approval blockers. The qualification test
+deliberately stops before dispatch; a production executor must reject
+unresolved blockers, establish authority, and durably reconcile effects.

@@ -35,6 +35,8 @@ from app.runtime.route_transform_service import get_route_transform_effective
 from app.sources.models import Source
 from app.streams.models import Stream
 from app.streams.runtime_eligibility import is_stream_runtime_active
+from app.runners.stream_runner import StreamRunner
+from app.scheduler import runtime_state as scheduler_runtime_state
 
 
 class DeployRouteReference(DraftModel):
@@ -118,6 +120,11 @@ def _preflight(db, ref, *, run_once=False):
     blockers = []
     if stream.enabled or stream.status != "STOPPED":
         blockers.append("STOPPED_STREAM_REQUIRED")
+    elif run_once and StreamRunner.is_loading_admitted_context(stream.id):
+        # Ignore only the enclosing loader's own run locks, never a worker.
+        if (StreamRunner.is_worker_ownership_held(stream.id)
+                or scheduler_runtime_state.is_stream_worker_alive(stream.id)):
+            blockers.append("STREAM_RUNTIME_OWNER_ACTIVE")
     elif is_stream_runtime_active(enabled=False,status="STOPPED",stream_id=stream.id):
         blockers.append("STREAM_RUNTIME_OWNER_ACTIVE")
     source = db.execute(select(Source.enabled).where(Source.id==stream.source_id)).scalar_one()

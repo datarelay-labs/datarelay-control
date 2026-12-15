@@ -70,6 +70,8 @@ from app.runners import stream_runtime_lock
 
 logger = logging.getLogger(__name__)
 
+_CONTEXT_ADMISSION = threading.local()
+
 _MAX_REPLAY_EVENTS_IN_LOG = 500
 
 
@@ -270,7 +272,12 @@ class StreamRunner(BaseRunner):
 
         if lock_acquired and context_loader is not None:
             try:
-                loaded = context_loader()
+                prior_admission = getattr(_CONTEXT_ADMISSION, "stream_id", None)
+                _CONTEXT_ADMISSION.stream_id = stream_id
+                try:
+                    loaded = context_loader()
+                finally:
+                    _CONTEXT_ADMISSION.stream_id = prior_admission
                 if not isinstance(loaded, StreamContext) or int(_get(loaded.stream, "id")) != stream_id:
                     raise ValueError("loaded stream context mismatch")
                 stream = loaded
@@ -2421,6 +2428,8 @@ class StreamRunner(BaseRunner):
         if isinstance(runtime_checkpoint, dict) and "value" in runtime_checkpoint:
             checkpoint = runtime_checkpoint.get("value")
             checkpoint_type = str(runtime_checkpoint.get("type", "CUSTOM_FIELD"))
+            # An explicit envelope binds even an observed absent position.
+            return checkpoint_type, checkpoint
 
         if checkpoint is not None:
             return checkpoint_type, checkpoint
@@ -3350,6 +3359,13 @@ class StreamRunner(BaseRunner):
                 break
             if not lock.locked():
                 cls._locks.pop(sid, None)
+
+    @classmethod
+    def is_loading_admitted_context(cls, stream_id: int) -> bool:
+        """True only during this thread's existing admitted context loader."""
+        return (getattr(_CONTEXT_ADMISSION, "stream_id", None) == stream_id
+                and cls.is_lock_held(stream_id)
+                and stream_runtime_lock.is_held("run", stream_id))
 
     @classmethod
     def is_lock_held(cls, stream_id: int) -> bool:
