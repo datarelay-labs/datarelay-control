@@ -20,6 +20,7 @@ from app.dynamic_routing.models import StreamDynamicRoute
 from app.enrichments.models import Enrichment
 from app.failover_routing.models import StreamFailoverRoute
 from app.mappings.models import Mapping
+from app.mappers.unmapped_policy import UNMAPPED_FIELDS_POLICY_KEY, get_unmapped_fields_policy
 from app.native_mcp.configuration_review import read_only_review
 from app.native_mcp.governance_plan import (
     RuleInventory, GLOBAL_MODELS, ROUTE_MODELS, FAMILIES, MAX_RULES, _inventory as check_rule_inventory, _check_transform,
@@ -78,6 +79,8 @@ class RoutePreflight:
     policy_status: str
     mapping_count: int
     blockers: tuple[str, ...]
+    unmapped_fields_policy: str = "pass_through"
+    explicit_raw_mapping: bool = False
 
 
 @dataclass(frozen=True)
@@ -173,13 +176,17 @@ def _preflight(db, ref, *, run_once=False):
         p = get_route_protection_effective(db,route.id)
         c = get_route_classification_effective(db,route.id)
         y = get_route_policy_effective(db,route.id)
-        # An empty override may be a valid configuration; it is not a
-        # sufficient mapped-output proof for this initial deploy profile.
-        if choice.selected and t.mapping_count == 0:
+        # An accidental empty mapping is still insufficient. The existing
+        # product's explicit zero-field pass-through is an intentional raw
+        # mapping, not a claim that downstream governance leaves it raw.
+        fields=t.effective_field_mappings
+        raw_mapping=fields=={UNMAPPED_FIELDS_POLICY_KEY:"pass_through"}
+        mapping_count=len(fields)-int(UNMAPPED_FIELDS_POLICY_KEY in fields)
+        if choice.selected and mapping_count==0 and not raw_mapping:
             route_blockers.append("MAPPED_OUTPUT_REVIEW_REQUIRED")
         results.append(RoutePreflight(route.id,dest.id,choice.selected,bool(dest.enabled),
             t.processing_status,p.processing_status,c.processing_status,y.processing_status,
-            t.mapping_count,tuple(route_blockers)))
+            mapping_count,tuple(route_blockers),get_unmapped_fields_policy(fields),raw_mapping))
     return DeploymentPreflight(stream.id,tuple(results),tuple(dict.fromkeys(blockers)),
         ("CURRENT_SOURCE_TEST_UNVERIFIED","RECORD_AND_SYNC_POSITION_UNVERIFIED",
          "EXACT_PIPELINE_EVIDENCE_UNVERIFIED","DESTINATION_RECEIPT_UNVERIFIED",

@@ -712,3 +712,199 @@ def test_local_host_sdk_wire_review_and_discovery(login,monkeypatch):
             source.shutdown()
             source_thread.join(2)
             assert not worker.is_alive()
+
+def test_one_stream_raw_normalized_migration(login,monkeypatch):
+    """Actual SDK-reviewed existing-Stream reuse and two independent wire receivers."""
+    from dataclasses import asdict
+    from app.native_mcp.effect_host import LocalEffectHost
+    from app.native_mcp.topology_plan import ExistingStream
+    from app.native_mcp.deployment_preflight import DeploymentReference
+    from app.native_mcp.test_delivery import receive_owned_syslog_packets
+    from app.mappings.models import Mapping
+    from app.route_transform.models import RouteMapping
+    from app.destinations.models import Destination
+    from app.connectors.source_reference import SavedHttpConnectorReference
+    from app.scheduler.scheduler import Scheduler
+    from app.scheduler import context_cache
+    from app.runners import stream_runner_db
+
+    factory,authenticate=login
+    request=authenticate()
+    calls=[]
+    events=[{"id":i,"message":f"event-{i}","email":"fixture@example.invalid",
+             "extra":"fixture-extra-"*30,"nested":{"keep":[1,2]}} for i in range(1,13)]
+    class SourceFixture(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def do_GET(self):
+            calls.append(self.path)
+            raw=json.dumps({"items":events}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+    with ThreadingHTTPServer(("127.0.0.1",0),SourceFixture) as source, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as raw_rx, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as normalized_rx:
+        worker=threading.Thread(target=source.serve_forever,kwargs={"poll_interval":.02},daemon=True)
+        worker.start()
+        base=f"http://127.0.0.1:{source.server_port}"
+        pinned=ApprovedProbeRoute(base+"/events","127.0.0.1")
+        for sock in (raw_rx,normalized_rx):
+            sock.bind(("127.0.0.1",0))
+        by_destination={}
+        async def current_request(): return request
+        host=LocalEffectHost(ProductAuthority(factory),request,request_provider=current_request,
+            probe_route_provider=lambda kind,draft,req:pinned,
+            receiver_provider=lambda draft,req:by_destination[draft.destination_id])
+        async def call(name,args):
+            result=await host.server.call_tool(name,args)
+            assert not result.is_error,(name,result)
+            return result.structured_content
+        async def apply_tool(review_name,execute_name,args,correlate=False):
+            review=await call(review_name,args)
+            display=await asyncio.to_thread(host.review_for_human,request)
+            assert display["review_fingerprint"]==review["review_fingerprint"]
+            status=await asyncio.to_thread(host.decide,request,review_id=display["review_id"],
+                fingerprint=display["review_fingerprint"],approve=True)
+            if correlate:
+                args=args|{"review":{"review_fingerprint":status["review_fingerprint"]}}
+            return await call(execute_name,args)
+        def draft_args(draft): return {"draft":draft.model_dump(mode="json")}
+        def route_choice(name,sock):
+            return new_route().model_copy(update={"name":name,"destination":NewSyslogDestination(
+                name=name+" receiver",destination_type="SYSLOG_UDP",host="127.0.0.1",
+                port=sock.getsockname()[1],timeout_seconds=1)})
+        async def current_ref(sid,route_ids):
+            value=await call("get_saved_deployment_reference",{"selection":{"stream_id":sid,
+                "selected_route_ids":route_ids}})
+            return DeploymentReference.model_validate_json(json.dumps(value))
+        async def journey():
+            created=await apply_tool("review_http_connector","create_http_connector",
+                draft_args(HttpConnectorDraft(name="migration fixture",base_url=base)))
+            ref=SavedHttpConnectorReference.model_validate(created)
+            await apply_tool("review_http_source_discovery","discover_http_source",
+                draft_args(HttpDiscoveryDraft(reference=ref,endpoint="/events")))
+            initial=await apply_tool("review_disabled_topology","apply_disabled_topology",
+                draft_args(TopologyDraft(reference=ref,stream=new_stream(),
+                    routes=(route_choice("original raw",raw_rx),))))
+            sid=initial["stream_id"]
+            raw_id=initial["routes"][0]["route_id"]
+            before=await current_ref(sid,[raw_id])
+            # Establish original raw mapping and extraction before adding
+            # a sibling. No duplicate Stream or modification of raw Route.
+            raw_mapping=tp.TransformDraft(reference=ref,stream_id=sid,
+                stream_updated_at=before.stream_updated_at,revision=before.transform,
+                global_mapping={},global_unmapped_fields_policy="pass_through",
+                routes=tuple(tp.RouteTransformEdit(route_id=r.route_id,route_updated_at=r.route_updated_at,
+                    revision=r.transform) for r in before.routes))
+            saved=await apply_tool("review_transform_configuration","configure_transform",draft_args(raw_mapping))
+            assert saved["effective"][0]["unmapped_fields_policy"]=="pass_through"
+            before=await current_ref(sid,[raw_id])
+            original=before.routes[0]
+            added=await apply_tool("review_disabled_topology","apply_disabled_topology",draft_args(
+                TopologyDraft(reference=ref,stream=ExistingStream(stream_id=sid,updated_at=before.stream_updated_at),
+                    routes=(route_choice("normalized",normalized_rx),))))
+            assert added["stream_id"]==sid
+            normalized_id=added["routes"][0]["route_id"]
+            assert normalized_id!=raw_id
+            ids=[raw_id,normalized_id]
+            deployment=await current_ref(sid,ids)
+            assert next(r for r in deployment.routes if r.route_id==raw_id)==original
+            edits=tuple(tp.RouteTransformEdit(route_id=r.route_id,route_updated_at=r.route_updated_at,
+                revision=r.transform,mapping=tp.MappingOverride(mode="replace",
+                    fields={"event_id":"$.id","message":"$.message","email":"$.email"},
+                    unmapped_fields_policy="drop_unmapped") if r.route_id==normalized_id else None)
+                for r in deployment.routes)
+            transform=tp.TransformDraft(reference=ref,stream_id=sid,stream_updated_at=deployment.stream_updated_at,
+                revision=deployment.transform,routes=edits)
+            receipt=await apply_tool("review_transform_configuration","configure_transform",draft_args(transform))
+            effective={r["route_id"]:r for r in receipt["effective"]}
+            assert effective[raw_id]["mapping_count"]==0 and effective[raw_id]["unmapped_fields_policy"]=="pass_through"
+            assert effective[normalized_id]["mapping_count"]==3 and effective[normalized_id]["unmapped_fields_policy"]=="drop_unmapped"
+            deployment=await current_ref(sid,ids)
+            governance=gp.GovernanceDraft(reference=ref,stream_id=sid,
+                stream_updated_at=deployment.stream_updated_at,transform=deployment.transform,
+                inventory=deployment.rules,routes=tuple(gp.RouteGovernance(route_id=r.route_id,
+                    route_updated_at=r.route_updated_at,transform=r.transform,inventory=r.rules,
+                    create=gp.RuleCreates(protection=(gp.ProtectionChoice(field_path="$.email",
+                        sensitivity_class="pii",protection_mode="full_mask"),)) if r.route_id==normalized_id
+                    else gp.RuleCreates()) for r in deployment.routes))
+            await apply_tool("review_governance_configuration","configure_governance",draft_args(governance))
+            deployment=await current_ref(sid,ids)
+            assert next(r for r in deployment.routes if r.route_id==raw_id)==original
+            assert deployment.transform==before.transform
+            with factory() as db:
+                assert db.scalar(select(Stream.id))==sid
+                assert len(db.scalars(select(Stream)).all())==1
+                assert db.scalar(select(Checkpoint.id).where(Checkpoint.stream_id==sid)) is None
+                assert db.scalar(select(Mapping).where(Mapping.stream_id==sid)).field_mappings_json=={"unmapped_fields_policy":"pass_through"}
+                assert db.scalar(select(RouteMapping).where(RouteMapping.route_id==raw_id)) is None
+            # Enable only the two exclusive destinations; then test each.
+            enable=TopologyUpdateDraft(reference=ref,stream=StreamEdit(stream_id=sid,updated_at=deployment.stream_updated_at),
+                routes=tuple(RouteEdit(route_id=r.route_id,updated_at=r.route_updated_at,
+                    destination_id=r.destination_id,destination_updated_at=r.destination_updated_at,
+                    destination_enabled=True) for r in deployment.routes))
+            await apply_tool("review_topology_update","update_disabled_topology",draft_args(enable),True)
+            deployment=await current_ref(sid,ids)
+            for r in deployment.routes:
+                sock=raw_rx if r.route_id==raw_id else normalized_rx
+                by_destination[r.destination_id]=(OwnedFixtureReceiver("SYSLOG_UDP",sock.getsockname()[1]),sock)
+                proof=await apply_tool("review_destination_test_delivery","test_destination_delivery",
+                    draft_args(DeliveryDraft(destination_id=r.destination_id,destination_updated_at=r.destination_updated_at,count=3)))
+                assert proof["receiver_confirmed"]
+            probe={"reference":deployment.model_dump(mode="json"),"operation":"deploy"}
+            proof=await apply_tool("review_runtime_source_probe","test_reviewed_runtime_source",probe,True)
+            assert proof["record_count"]==12
+            # Host-owned private test policy only. No external permission or
+            # changes to the running development service.
+            monkeypatch.setattr(settings,"APP_ENV","test")
+            monkeypatch.setattr(settings,"GDC_MCP_SCHEDULED_NETWORK",{str(sid):{
+                "connector_id":ref.connector_id,"source_id":ref.source_id,"source":asdict(pinned),
+                "routes":[{"route_id":r.route_id,"destination_id":r.destination_id,
+                    "port":by_destination[r.destination_id][0].port} for r in deployment.routes]}})
+            review=await call("review_saved_deployment",probe|{"checkpoint":None})
+            assert set(review["blockers"])=={"EXPLICIT_DEPLOY_APPROVAL_UNVERIFIED"}
+            display=await asyncio.to_thread(host.review_for_human,request)
+            status=await asyncio.to_thread(host.decide,request,review_id=display["review_id"],
+                fingerprint=display["review_fingerprint"],approve=True)
+            op={"operation_id":status["operation_id"],"review_fingerprint":status["review_fingerprint"]}
+            deployed=await call("deploy_reviewed_stream",{"reference":deployment.model_dump(mode="json"),"operation":op})
+            assert deployed["catalog_committed"]
+            return sid,raw_id,normalized_id
+        try:
+            sid,raw_id,normalized_id=asyncio.run(journey())
+            host.close()
+            monkeypatch.setattr(stream_runner_db,"SessionLocal",factory)
+            context_cache.reset_context_cache_for_tests()
+            outcome=Scheduler(streams_provider=lambda:[]).run_stream_by_id(sid)
+            assert outcome["checkpoint_updated"] and outcome["transaction_committed"]
+            actual={}
+            sizes={}
+            for name,sock in (("raw",raw_rx),("normalized",normalized_rx)):
+                packets=list(receive_owned_syslog_packets(OwnedFixtureReceiver("SYSLOG_UDP",sock.getsockname()[1]),sock,12))
+                actual[name]=[json.loads(p[p.index(b"{"):]) for p in packets]
+                sizes[name]=sum(map(len,packets))
+            # The existing classification stage stamps its metadata on
+            # both routes. The original source fields remain byte-value
+            # equivalent; do not disable governance to force raw equality.
+            assert sorted(actual["raw"],key=lambda e:e["id"])==[
+                e|{"classification_level":"CONFIDENTIAL"} for e in events]
+            normalized=sorted(actual["normalized"],key=lambda e:e["event_id"])
+            assert [e["event_id"] for e in normalized]==list(range(1,13))
+            from app.runtime.dataplane import full_mask_value
+            assert all(set(e)=={"event_id","message","email","classification_level"}
+                and e["message"]==f"event-{e['event_id']}"
+                and e["email"]==full_mask_value("fixture@example.invalid")
+                and e["email"]!="fixture@example.invalid"
+                and e["classification_level"]=="CONFIDENTIAL" for e in normalized)
+            assert sizes["normalized"]<sizes["raw"]
+            assert calls==["/events"]*3
+            with factory() as db:
+                assert len(db.scalars(select(Stream)).all())==1
+                assert len(db.scalars(select(Checkpoint).where(Checkpoint.stream_id==sid)).all())==1
+            print(json.dumps({"source_gets":len(calls),"runtime_fetches":1,
+                "raw_received":len(actual["raw"]),"normalized_received":len(normalized),
+                "raw_wire_bytes":sizes["raw"],"normalized_wire_bytes":sizes["normalized"],
+                "checkpoint_updated":True}))
+        finally:
+            host.close()
+            source.shutdown()
+            worker.join(2)

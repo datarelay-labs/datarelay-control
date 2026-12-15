@@ -111,3 +111,21 @@ def test_local_runtime_owner_and_explicit_selection(deployment_fixture,monkeypat
     none_selected=tuple(r.model_copy(update={"selected":False}) for r in ref.routes)
     with pytest.raises(TopologyRejected):
         pf.preflight_deployment(factory,ref.model_copy(update={"routes":none_selected}))
+
+def test_explicit_raw_mapping_not_accidental_empty(deployment_fixture):
+    from app.mappings.models import Mapping
+    from app.native_mcp.transform_plan import RowRevision
+    factory,ref=deployment_fixture
+    for fields,expected in (({},False),({"unmapped_fields_policy":"pass_through"},True)):
+        with factory.begin() as db:
+            row=db.scalar(select(Mapping).where(Mapping.stream_id==ref.stream_id))
+            row.field_mappings_json=fields
+            db.flush()
+            revision=RowRevision(row_id=row.id,updated_at=as_utc(row.updated_at))
+        current=ref.model_copy(update={"transform":ref.transform.model_copy(update={"mapping":revision})})
+        result=pf.preflight_deployment(factory,current)
+        raw=result.routes[0]
+        assert raw.mapping_count==0 and raw.explicit_raw_mapping is expected
+        assert ("MAPPED_OUTPUT_REVIEW_REQUIRED" in raw.blockers) is not expected
+        assert result.configuration_checks_passed is expected
+        assert not result.deployment_ready and not result.delivery_performed

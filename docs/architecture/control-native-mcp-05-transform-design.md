@@ -168,3 +168,48 @@ inheritance replacement acknowledgement, missing transform or Route
 references and competing empty-set requests verified. Test principal
 and samples are fixtures only. No delivery, live runtime, production,
 public authorization or browser/client acceptance.
+
+## Explicit unmapped-field handling and one-Stream migration
+
+The native MCP transform draft now exposes the existing product
+unmapped_fields_policy through global_unmapped_fields_policy and
+MappingOverride.unmapped_fields_policy (pass_through or drop_unmapped).
+There is no new engine, schema, formatter or runtime path. Only the
+existing policy meta key is accepted alongside basic JSONPath mappings;
+other advanced metadata still requires its own supported authoring
+contract. The caller cannot smuggle metadata into a field mapping.
+Omitting the policy preserves the stored explicit value; creating a
+replacement without a prior Route mapping preserves the effective
+Global policy (including a same-draft Global change). Policy-only
+Global edits preserve the mapping fields. A zero-field raw mapping
+requires explicit pass_through in the Global profile, and deployment
+recognizes the explicit persisted pass-through marker rather than
+mistaking it for a mapped output. A zero-field drop_unmapped and
+an inherit override containing replacement fields or policy are rejected.
+Accidental empty mappings remain blocked by deployment preflight.
+Existing revision checks and product save/resolve stages remain in use.
+Native effective transform receipts report policy and count actual
+mapping fields, not metadata; preflight identifies explicit raw mapping.
+Raw mapping does not bypass existing enrichment, protection,
+classification, policy or formatting.
+
+Private signed-login SDK integration on 2026-12-16 KST reused the
+original stopped Stream and Raw Route while adding a second Normalized
+Route (no duplicate collector). Original Route and Global transform
+references were unchanged during sibling authoring. The Raw Route
+preserved every source field/value; the Normalized Route retained three
+mapped fields, removed unmapped content and applied the existing
+route-specific full-mask protection. Both retained the existing
+CONFIDENTIAL classification stamp. Two independently observed
+3-event Test Sends preceded reviewed deployment. After the host closed,
+one real Scheduler invocation fetched one 12-event batch and delivered
+12/12 events to each private UDP receiver. One Checkpoint was committed.
+Actual received Syslog message bytes: Raw 7086, normalized 1518
+(78.58% lower for this synthetic batch, excluding transport overhead).
+This is not a customer cost or vendor-specific SIEM ingestion claim.
+The fixture's initial comparison expected no additional classification
+field; corrected the assertion to require the existing classification
+metadata and exact source values rather than disabling classification.
+The earlier model-field omission was fixed before final regression.
+No production settings, customer collectors, credential changes,
+external egress permissions or other product repositories changed.

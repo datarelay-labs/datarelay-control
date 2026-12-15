@@ -80,7 +80,7 @@ def current_draft(db,draft):
         routes.append(choice.model_copy(update={"revision":tp.TransformRevision(mapping=revision(rm),
             enrichment=revision(re)),"mapping":None,"enrichment":None}))
     return draft.model_copy(update={"revision":tp.TransformRevision(mapping=revision(gm),enrichment=revision(ge)),
-        "global_mapping":None,"global_enrichment":None,"routes":tuple(routes)})
+        "global_mapping":None,"global_unmapped_fields_policy":None,"global_enrichment":None,"routes":tuple(routes)})
 
 
 def test_atomic_global_route_save_and_actual_transform(scenario,client):
@@ -219,3 +219,66 @@ def test_noop_and_post_commit_row_revisions(scenario):
         tp.persist_transform(factory,noop,request=fixture_request())
     with factory() as db:
         assert snapshot(db)==before
+
+def test_explicit_unmapped_policy_preserved_and_raw_override(scenario):
+    factory,draft=scenario
+    raw=tp.MappingOverride(mode="replace",fields={},unmapped_fields_policy="pass_through")
+    choice=draft.routes[1].model_copy(update={"mapping":raw,"enrichment":None})
+    draft=draft.model_copy(update={"global_unmapped_fields_policy":"drop_unmapped",
+        "global_enrichment":None,"routes":(draft.routes[0],choice)})
+    with factory() as db:
+        before=snapshot(db)
+    receipt=tp.persist_transform(factory,draft,request=fixture_request())
+    assert [(r.unmapped_fields_policy,r.mapping_count) for r in receipt.effective]==[
+        ("drop_unmapped",1),("pass_through",0)]
+    with factory() as db:
+        gm=rows(db,Mapping)[0]
+        rm=rows(db,RouteMapping)[0]
+        assert gm.field_mappings_json=={"event_id":"$.id","unmapped_fields_policy":"drop_unmapped"}
+        assert rm.field_mappings_json=={"unmapped_fields_policy":"pass_through"}
+        assert snapshot(db)[2]==before[2]
+        raw_events=[{"id":12,"text":"fixture text","nested":{"value":1}}]
+        results=[_apply_route_transform(stream_id=draft.stream_id,route_id=r.route_id,
+            raw_events=raw_events,transform_config=resolve_route_transform_config(
+                route_mapping=rm if i else None,route_enrichment=None,
+                stream_mapping=gm,stream_enrichment=None))[0]
+            for i,r in enumerate(draft.routes)]
+        assert results==[[{"event_id":12}],raw_events]
+        current=current_draft(db,draft)
+    changed=current.model_copy(update={"global_mapping":{"id":"$.id"}})
+    receipt=tp.persist_transform(factory,changed,request=fixture_request())
+    assert receipt.effective[0].unmapped_fields_policy=="drop_unmapped"
+    with factory() as db:
+        assert rows(db,Mapping)[0].field_mappings_json["unmapped_fields_policy"]=="drop_unmapped"
+        current=current_draft(db,draft)
+    receipt=tp.persist_transform(factory,current.model_copy(update={"global_unmapped_fields_policy":"pass_through"}),
+        request=fixture_request())
+    assert receipt.effective[0].unmapped_fields_policy=="pass_through"
+    with factory() as db:
+        assert rows(db,Mapping)[0].field_mappings_json=={"id":"$.id","unmapped_fields_policy":"pass_through"}
+
+
+def test_policy_does_not_silently_replace_advanced_rules(scenario):
+    factory,draft=scenario
+    tp.persist_transform(factory,draft,request=fixture_request())
+    with factory.begin() as db:
+        rows(db,Mapping)[0].field_mappings_json={"event_id":"$.id","transform_rules":[]}
+    with factory() as db:
+        current=current_draft(db,draft)
+        with pytest.raises(TopologyRejected,match="ADVANCED_TRANSFORM_REVIEW_REQUIRED"):
+            tp.prepare_transform(db,current.model_copy(update={"global_unmapped_fields_policy":"drop_unmapped"}))
+
+
+def test_policy_requires_explicit_valid_mapping():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        tp.MappingOverride(mode="inherit",unmapped_fields_policy="pass_through")
+    with pytest.raises(ValidationError):
+        tp.MappingOverride(mode="replace",fields={},unmapped_fields_policy="drop_unmapped")
+    for value in ("unknown",True,None):
+        with pytest.raises(TopologyRejected):
+            tp._basic_mapping({"event_id":"$.id","unmapped_fields_policy":value})
+    with pytest.raises(TopologyRejected):
+        tp._compose_mapping({"unmapped_fields_policy":"$.id"},None,{})
+    with pytest.raises(TopologyRejected):
+        tp._compose_mapping({},None,{"event_id":"$.id","unmapped_fields_policy":"drop_unmapped"})

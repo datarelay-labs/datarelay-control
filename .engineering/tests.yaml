@@ -385,6 +385,7 @@ scenarios:
       - "Existing saved credential reference, authenticated discovery/runtime and TCP actual receiver; 24 runtime events after MCP closes, Source revision drift rejects further I/O without credential rotation."
       - "Deploy and Run Now retain independent source/sync/receiver gates; only exact host-approved operation UUID and actual runtime admission can reach existing effect services."
       - "Actual local SDK ClientSession reviews, independent human host decisions, cursor probe, mapping, destination Test Send, runtime probe and Deploy receipt; after host closes Scheduler receives 12 events and cursor 12; stale review instance, other login and replay rejected."
+      - "One existing stopped Stream, preserved original Raw Route, added Normalized Route, explicit unmapped policy and per-Route protection; one scheduler fetch, two independent 12-event receivers, one committed checkpoint and measured wire bytes."
     origin: "docs/architecture/control-native-mcp-08-revision-design.md"
     release_gate: false
 
@@ -602,6 +603,7 @@ scenarios:
       - "Complete bounded Route inventory, actual transform row revisions including absence, stopped Stream and disabled Routes required."
       - "Explicit inherit versus empty override, no-op rejection, extraction preservation, advanced configuration fail closed."
       - "Atomic persistence/rollback, existing REST effective readback, distinct native transform outputs; unchanged checkpoint and no delivery."
+      - "Existing unmapped policy retained or explicitly replaced; empty raw pass-through distinguished from zero-field drop, advanced metadata and accidental empty mapping."
     origin: "docs/architecture/control-native-mcp-05-transform-design.md"
     release_gate: false
 

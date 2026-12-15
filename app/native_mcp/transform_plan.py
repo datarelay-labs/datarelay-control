@@ -23,6 +23,8 @@ from app.connectors.source_reference import (
 from app.enrichments.models import Enrichment
 from app.enrichers.rule_validation import is_valid_field_path
 from app.mappers.full_event_mapping import FIELD_MAPPINGS_META_KEYS
+from app.mappers.unmapped_policy import (UNMAPPED_FIELDS_POLICY_KEY, UNMAPPED_FIELD_POLICIES,
+    get_unmapped_fields_policy)
 from app.mappings.models import Mapping
 from app.native_mcp.configuration_review import (
     ConfigurationReview, ConfigurationImpact, build_review, read_only_review, verify_review,
@@ -51,13 +53,23 @@ FieldName = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")]
 MemberPath = Annotated[str, Field(pattern=r"^\$\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*){0,11}$", max_length=256)]
 Scalar = str | bool | int | float | None
 MappingFields = Annotated[dict[FieldName, MemberPath], Field(max_length=MAX_FIELDS)]
+UnmappedFieldsPolicy = Literal["pass_through","drop_unmapped"]
 EnrichmentFields = Annotated[dict[FieldName, Scalar], Field(max_length=MAX_FIELDS)]
 
 
-def _basic_mapping(fields):
-    if not isinstance(fields, dict) or len(fields) > MAX_FIELDS:
+def _basic_mapping(fields, *, saved=True):
+    """Validate the existing basic mapping plus its one supported meta key."""
+    if not isinstance(fields, dict):
         raise TopologyRejected("ADVANCED_TRANSFORM_REVIEW_REQUIRED")
-    for name, path in fields.items():
+    entries=dict(fields)
+    if UNMAPPED_FIELDS_POLICY_KEY in entries:
+        policy=entries.pop(UNMAPPED_FIELDS_POLICY_KEY)
+        if (not saved or type(policy) is not str or policy not in UNMAPPED_FIELD_POLICIES
+                or policy=="drop_unmapped" and not entries):
+            raise TopologyRejected("ADVANCED_TRANSFORM_REVIEW_REQUIRED")
+    if len(entries)>MAX_FIELDS:
+        raise TopologyRejected("ADVANCED_TRANSFORM_REVIEW_REQUIRED")
+    for name, path in entries.items():
         if (type(name) is not str or name in FIELD_MAPPINGS_META_KEYS
                 or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", name)
                 or not is_valid_field_path(name)
@@ -65,6 +77,19 @@ def _basic_mapping(fields):
                 or not re.fullmatch(r"\$\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*){0,11}", path)):
             raise TopologyRejected("ADVANCED_TRANSFORM_REVIEW_REQUIRED")
     return dict(fields)
+
+
+def _compose_mapping(fields, policy, existing):
+    """Omitted policy preserves a persisted explicit policy, not a reset."""
+    previous=_basic_mapping(existing)
+    if fields is None:
+        entries={k:v for k,v in previous.items() if k!=UNMAPPED_FIELDS_POLICY_KEY}
+    else:
+        entries=_basic_mapping(fields,saved=False)
+    chosen=policy if policy is not None else previous.get(UNMAPPED_FIELDS_POLICY_KEY)
+    if chosen is not None:
+        entries[UNMAPPED_FIELDS_POLICY_KEY]=chosen
+    return _basic_mapping(entries)
 
 
 def _basic_enrichment(fields):
@@ -96,11 +121,17 @@ class TransformRevision(DraftModel):
 class MappingOverride(DraftModel):
     mode: Literal["inherit", "replace"]
     fields: MappingFields | None = None
+    unmapped_fields_policy: UnmappedFieldsPolicy | None = None
 
     @model_validator(mode="after")
     def shape(self):
-        if (self.mode == "inherit") != (self.fields is None):
-            raise ValueError("explicit inherit or replacement required")
+        if self.mode=="inherit":
+            if self.fields is not None or self.unmapped_fields_policy is not None:
+                raise ValueError("inherit cannot include mapping fields or policy")
+        elif self.fields is None:
+            raise ValueError("explicit replacement fields required")
+        if self.unmapped_fields_policy=="drop_unmapped" and not self.fields:
+            raise ValueError("drop_unmapped requires mapped fields")
         return self
 
 
@@ -134,6 +165,7 @@ class TransformDraft(DraftModel):
     stream_updated_at: AwareDatetime
     revision: TransformRevision
     global_mapping: MappingFields | None = None
+    global_unmapped_fields_policy: UnmappedFieldsPolicy | None = None
     global_enrichment: StaticEnrichment | None = None
     # Complete inventory, including unchanged siblings, because global
     # settings affect every inheriting route.
@@ -143,9 +175,9 @@ class TransformDraft(DraftModel):
     def shape(self):
         if len({r.route_id for r in self.routes}) != len(self.routes):
             raise ValueError("duplicate route")
-        if self.global_mapping is not None and not self.global_mapping:
-            raise ValueError("global field mapping must not be empty")
-        if (self.global_mapping is None and self.global_enrichment is None
+        if self.global_mapping is not None and not self.global_mapping and self.global_unmapped_fields_policy!="pass_through":
+            raise ValueError("empty global mapping requires explicit pass_through")
+        if (self.global_mapping is None and self.global_unmapped_fields_policy is None and self.global_enrichment is None
                 and not any(r.mapping is not None or r.enrichment is not None for r in self.routes)):
             raise ValueError("explicit change required")
         return self
@@ -174,6 +206,7 @@ class EffectiveTransformReceipt:
     mapping_count: int
     enrichment_count: int
     revision: TransformRevision
+    unmapped_fields_policy: UnmappedFieldsPolicy = "pass_through"
 
 
 @dataclass(frozen=True)
@@ -257,10 +290,9 @@ def _prepare(db, draft, *, lock):
     array = gm.event_array_path if gm is not None else cfg.get("event_array_path")
     root = gm.event_root_path if gm is not None else cfg.get("event_root_path")
     global_mapping = global_enrichment = None
-    if draft.global_mapping is not None:
-        if gm is not None:
-            _basic_mapping(gm.field_mappings_json)
-        fields = _basic_mapping(draft.global_mapping)
+    if draft.global_mapping is not None or draft.global_unmapped_fields_policy is not None:
+        fields = _compose_mapping(draft.global_mapping,draft.global_unmapped_fields_policy,
+                                  gm.field_mappings_json if gm is not None else {})
         _assert_mapping_paths_relative_to_extracted_event(fields, array, root)
         if gm is None or fields != gm.field_mappings_json:
             global_mapping = MappingUISaveMappingPayload(
@@ -293,7 +325,10 @@ def _prepare(db, draft, *, lock):
                 if rm is not None:
                     mp = RouteMappingUISaveRequest(inherit=True)
             else:
-                fields = _basic_mapping(choice.mapping.fields)
+                fields = _compose_mapping(choice.mapping.fields,choice.mapping.unmapped_fields_policy,
+                    rm.field_mappings_json if rm is not None else
+                    (global_mapping.field_mappings if global_mapping is not None else
+                    gm.field_mappings_json if gm is not None else {}))
                 _assert_mapping_paths_relative_to_extracted_event(fields, array, root)
                 if rm is None or fields != rm.field_mappings_json:
                     mp = RouteMappingUISaveRequest(inherit=False, mapping=RouteMappingUISaveMappingPayload(
@@ -404,7 +439,9 @@ def persist_transform(factory: sessionmaker, draft: TransformDraft, *, request: 
                     route_mapping=rm, route_enrichment=re, stream_mapping=gm, stream_enrichment=ge)
                 effective.append(EffectiveTransformReceipt(r.route_id, result.mapping_source,
                     result.enrichment_source, result.processing_status,
-                    result.mapping_count, result.enrichment_count, _transform_revision(rm, re)))
+                    len([k for k in result.effective_field_mappings if k not in FIELD_MAPPINGS_META_KEYS]),
+                    result.enrichment_count, _transform_revision(rm, re),
+                    get_unmapped_fields_policy(result.effective_field_mappings)))
             journal.record_audit_event(db, action="STREAM_EDITED", entity_type="STREAM",
                 entity_id=plan.stream_id, details={"source":"native_mcp_transform",
                     "global_mapping":plan.global_payload.mapping is not None,
