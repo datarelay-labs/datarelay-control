@@ -71,3 +71,53 @@ The topology-update group of ten ran before the addition of the other
 three wrappers; final exact-HEAD CI remains required. All private
 PostgreSQL instances were shut down. Fixture identities and synthetic
 samples do not prove public authorization or live delivery.
+
+## Saved configuration deployment preflight
+
+The existing Wizard distinguishes connector/request readiness, current
+sample test, record and sync-position confirmation, mapping, protection,
+and delivery readiness. The existing runtime start service changes
+Stream execution state and does not independently establish all of
+those conditions. The new unmounted deployment_preflight candidate
+provides read-only configuration evidence, not a replacement Wizard
+gate or a start command.
+
+Require exact saved HTTP Connector/Source and Stream revision,
+complete bounded direct Route inventory including unselected siblings,
+explicit selected Routes, Destination associations and revisions,
+actual Global/Route transform row revisions and complete rule
+inventories. Read the current configuration in one PostgreSQL
+repeatable-read read-only transaction. Reuse the existing Destination
+configuration validator, effective transform/protection/classification/
+policy reads, and local runtime-owner predicate. This initial profile
+requires a stopped disabled Stream, disabled Route inventory, enabled
+Source, supported GET relative endpoint, valid polling interval,
+saved Mapping and nonempty effective mapped output for selected
+Routes. Dynamic/failover configurations require separate review.
+Destination enabled state is reported independently of configuration
+validity; no implicit enablement is performed. These are provisional
+internal checks, not product-wide restrictions.
+
+Even when all configuration checks pass, deployment_ready remains
+false. Current source test, record/sync binding, exact pipeline
+evidence, receiver receipt and explicit deployment approval are
+unverified. This is not a future authorization token, universal
+readiness evaluation, distributed runtime exclusion or live
+configuration fingerprint. No source probe, send, mutation,
+checkpoint update, activation or new public authority occurs.
+
+Qualification: 5/5 private PostgreSQL tests exit 0 in two groups.
+Checked successful configuration with deployment not authorized,
+actual inherited/overridden processing statuses, unchanged catalog
+and Stream state, incomplete inventory, stale rule revision, invalid
+selected Destination, enabled unselected sibling, local owner
+predicate and explicit selection. Local owner state was injected.
+Private PostgreSQL shutdown verified. No network send or live-worker
+test.
+
+Bounded test delivery remains unqualified: a separately drafted
+internal fixture-only candidate was not included in this commit.
+The managed-host request to create and execute actual loopback
+receiver tests was rejected by platform safety checks; test file
+absence was confirmed. Do not count a send/receiver receipt or
+attempt an alternate path around that restriction.

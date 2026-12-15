@@ -231,6 +231,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-04-topology-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-DEPLOYMENT-PREFLIGHT
+    name: Saved configuration deployment preflight
+    level: integration
+    cost: medium
+    domains: [backend, persistence, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_deployment_preflight.py"
+    invariants:
+      - "Complete selected and unselected direct Route inventory; exact topology, transform and rule revision checks in a read-only snapshot."
+      - "Existing destination validators and effective processing resolvers; invalid configuration, active sibling or local runtime owner reported."
+      - "Configuration checks do not establish external connectivity, receiver evidence, approval or deployment readiness; no writes or activation."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-CONFIGURATION-REVIEW
     name: Exact dry-run review and revision-bound configuration apply
     level: integration
