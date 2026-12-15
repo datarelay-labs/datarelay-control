@@ -277,3 +277,32 @@ def test_route_source_destination_unchanged(control_client: TestClient, db_sessi
     assert bool(route2.enabled) == r_enabled
     assert dict(src2.config_json or {}) == src_cfg
     assert dest2.name == dest_name
+
+
+def test_stage_stream_start_joins_caller_transaction(db_session: Session) -> None:
+    from app.runtime.control_service import stage_stream_start
+    from app.routes.schemas import RouteUpdate
+    from app.routes.service import stage_route_update
+    from tests.test_native_mcp_topology_transaction import fixture_request
+
+    h = _seed_stream_two_routes(db_session)
+    sid = h["stream_id"]
+    stream = db_session.get(Stream, sid)
+    route = db_session.get(Route, h["route_a_id"])
+    stream.enabled = False
+    stream.status = "STOPPED"
+    route.enabled = False
+    route.status = "DISABLED"
+    db_session.commit()
+    request = fixture_request()
+    stage_route_update(db_session, route.id,
+                       RouteUpdate(enabled=True, expected_updated_at=route.updated_at), request)
+    staged = stage_stream_start(db_session, sid, request)
+    assert staged.enabled and staged.status == "RUNNING"
+    db_session.flush()
+    db_session.rollback()
+    db_session.expire_all()
+    assert db_session.get(Stream, sid).status == "STOPPED"
+    assert not db_session.get(Stream, sid).enabled
+    assert not db_session.get(Route, h["route_a_id"]).enabled
+    assert db_session.get(Route, h["route_a_id"]).status == "DISABLED"

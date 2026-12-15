@@ -142,14 +142,14 @@ class ConnectorNotFoundError(Exception):
         self.connector_id = connector_id
 
 
-def start_stream(db: Session, stream_id: int, request: object | None = None) -> RuntimeStreamControlResponse:
+def stage_stream_start(db: Session, stream_id: int, request: object | None = None) -> Stream:
+    """Stage the existing Start effect and audit; caller owns the transaction."""
     stream = db.query(Stream).filter(Stream.id == stream_id).with_for_update().first()
     if stream is None:
         raise StreamNotFoundError(stream_id)
     # F-176: the old run keeps retrying/delivering while STOPPING. Accepting Start now would
     # overlap two runs and duplicate deliveries, so Start is refused until the stop completes.
     if str(stream.status) == "STOPPING" and not _stream_runtime_is_terminal(stream_id):
-        db.rollback()
         raise StreamStopInProgressError(stream_id)
     stream.enabled = True
     stream.status = "RUNNING"
@@ -161,6 +161,15 @@ def start_stream(db: Session, stream_id: int, request: object | None = None) -> 
         entity_name=str(stream.name),
         request=request,
     )
+    return stream
+
+
+def start_stream(db: Session, stream_id: int, request: object | None = None) -> RuntimeStreamControlResponse:
+    try:
+        stream = stage_stream_start(db, stream_id, request)
+    except StreamStopInProgressError:
+        db.rollback()
+        raise
     db.commit()
     db.refresh(stream)
     return RuntimeStreamControlResponse(
