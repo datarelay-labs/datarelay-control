@@ -71,6 +71,10 @@ async def list_routes(
     db: Session = Depends(get_db_read_bounded),
     page: CatalogPage = Depends(catalog_page),
 ) -> list[RouteRead]:
+    return read_routes_catalog(response, db, page)
+
+
+def read_routes_catalog(response: Response, db: Session, page: CatalogPage) -> list[RouteRead]:
     rows = page.load(db.query(Route).order_by(Route.id.asc()), response)
     return [RouteRead.model_validate(r) for r in rows]
 

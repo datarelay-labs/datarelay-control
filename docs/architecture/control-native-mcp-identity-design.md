@@ -511,3 +511,75 @@ navigation does not send Authorization. An actual consent UI and a
 reviewed same-origin approval/redirect protocol are still required;
 do not claim the fixture's bearer-bearing GET is a deployable browser
 OAuth flow.
+
+### Shared read-service dispatch — candidate design gate
+
+Goal: execute the existing six bounded catalog reads and capability
+projection with a fresh MCP proof check per operation, without a product
+JWT, internal HTTP request, service account, or fabricated AuthContext.
+The existing GET handlers delegate to named shared read functions with
+unchanged parameters, response models, dependencies and query behavior.
+The candidate dispatcher uses those functions, existing bounded session
+dependency and target GET policy, with only the verified grant binding
+as identity. The current six GET routes have pagination/read-session
+dependencies only; a regression test checks the actual product route
+dependency graph. Any new route-specific policy requires review before
+adding or changing dispatch. Positive projection occurs before returning
+catalog rows to the MCP adapter. No generic HTTP/SQL proxy, write tool,
+new product route, permission change, production migration, or browser
+consent activation. Prove existing REST pagination and actual isolated
+SDK login/MFA/catalog parity using nonempty disposable records and
+negative proof/identity tests. No acceptance from a synthetic route.
+
+Shared dispatch implementation: the six existing HTTP GET handlers now
+delegate to named read functions retaining their previous queries,
+serialization, pagination and dependency declarations. The isolated
+ProductReadDispatcher uses these same functions with the existing bounded
+read-session mechanism and product role policy. Product capability
+projection uses the existing build_capabilities function. The dedicated
+product SDK factory revalidates the exact opaque MCP access proof per
+operation and compares the returned binding with the SDK principal before
+passing the binding to the dispatcher. No web JWT, internal HTTP request
+or synthetic product AuthContext is used in that dispatch. Only projected
+inventory fields leave the dispatcher; the existing MCP projection also
+validates the returned page. Current route-specific dependencies are
+limited to the reviewed pagination/read-session dependencies; the
+effective route graph is regression-tested, including included-router
+dependencies. Future policy-bearing dependencies require review; this
+test is not a runtime route-policy discovery mechanism. The existing
+HTTP role guard is unchanged and the current authority projection still
+requires consolidation review before production activation.
+
+Qualification: isolated real OAuth/SDK tests for normal and MFA login,
+six nonempty inventory page comparisons per scenario, grant lifecycle,
+and existing REST pagination regression passed (9 passed, 1 dependency
+inspection test failed because FastAPI 0.168.1 preserves included
+routers instead of flattening them). Corrected only the inspection
+test to inspect effective routes; affected rerun 1/1 PASS, 8 deselected,
+exit 0. Both private PostgreSQL fixtures stopped. Evidence:
+product-dispatch.caKfcq/test.log, test.exit and
+product-dispatch-deps.* (targeted dependency test). This is split
+qualification, not a complete single exact-HEAD test run. No public
+product mount, deployment or permission changes.
+
+### Proposed browser consent handoff (not implemented)
+
+The existing Control SPA uses bearer JWTs and cannot supply an
+Authorization header on external OAuth browser navigation. Prefer a
+same-origin consent page that displays server-validated client and
+request details, reuses existing login/MFA, and submits explicit
+approval using the existing access JWT in an authenticated POST.
+The server must bind approval to the exact request, current client
+revision and verified access-session JTI, generate the authorization
+code using the existing grant service, and return only the validated
+registered redirect destination with server-generated OAuth parameters.
+The UI navigates to that destination; no product JWT in the redirect,
+URL, cookie, or client-facing result. Denial and stale/mismatched
+requests must fail closed. A short-lived, single-use server-side
+request reference, same-origin checks, bounded request parsing,
+no-store/referrer controls and real browser navigation qualification
+are design requirements. Do not alter existing JWT refresh/epoch
+semantics, route guard or production permissions without applicable
+review/approval. Actual page, request lifecycle, endpoint, and browser
+E2E remain open; the existing probe's bearer-bearing GET is not a
+deployable browser flow.

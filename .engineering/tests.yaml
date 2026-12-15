@@ -166,6 +166,7 @@ scenarios:
       - "Disposable actual Control login/MFA JWTs, no developer-role fallback, consent bound to current registry revision and the signed access-session JTI."
       - "Current account status, role, password-change requirement and token epoch deny access to previously issued MCP grants."
       - "Existing target GET RBAC is checked; no public route, product session issuance, or production permission change."
+      - "Every product catalog operation revalidates the exact MCP access proof and reuses the REST read implementation without a product JWT; compare all six nonempty inventory pages against REST and guard effective route dependencies."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

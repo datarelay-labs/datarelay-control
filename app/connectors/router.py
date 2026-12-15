@@ -1233,6 +1233,10 @@ def _list_connectors_rows(
 def list_connectors(
     response: Response, page: CatalogPage = Depends(catalog_page),
 ) -> list[ConnectorRead]:
+    return read_connectors_catalog(response, page)
+
+
+def read_connectors_catalog(response: Response, page: CatalogPage) -> list[ConnectorRead]:
     if page.limit is None:
         return load_connectors_catalog_list(_list_connectors_rows)
     return load_connectors_catalog_page(

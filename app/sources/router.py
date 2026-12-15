@@ -30,6 +30,10 @@ async def list_sources(
     db: Session = Depends(get_db_read_bounded),
     page: CatalogPage = Depends(catalog_page),
 ) -> list[SourceRead]:
+    return read_sources_catalog(response, db, page)
+
+
+def read_sources_catalog(response: Response, db: Session, page: CatalogPage) -> list[SourceRead]:
     rows = page.load(db.query(Source).order_by(Source.id.asc()), response)
     return [_masked_read(row) for row in rows]
 

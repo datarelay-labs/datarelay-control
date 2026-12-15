@@ -22,7 +22,7 @@ from app.auth.login_throttle import reset_login_throttle_for_tests
 from app.catalog_pagination import TOTAL_HEADER
 from app.config import settings
 from app.main import app
-from app.native_mcp.catalog import Operation, ProviderPage, target_path
+from app.native_mcp.catalog import Operation, ProviderPage, target_path, page_from_backend
 from app.native_mcp.grant_store import GrantStore, Identity, Lifetime, GrantRejected, grant_metadata, pkce_s256
 from app.native_mcp.consent_store import ConsentStore
 from app.native_mcp.client_registry import ClientRegistry
@@ -30,9 +30,8 @@ from app.native_mcp.admission import AdmissionPolicy
 from app.native_mcp.product_authority import ProductAuthority, ProductConsentAdapter
 from app.database import SessionLocal
 from starlette.requests import Request
-from app.native_mcp.grant_verifier import PersistentGrantVerifier
 from app.native_mcp.oauth_probe import RegisteredClient, ConsentRequest, build_oauth_issuer_probe
-from app.native_mcp.server import build_resource_catalog_probe
+from app.native_mcp.product_dispatch import build_product_catalog_probe
 from app.platform_admin.models import PlatformUser
 from sqlalchemy import update
 
@@ -89,6 +88,25 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
     assert claims.mfa_verified is mfa_required
     identity=Identity(claims.user_id,claims.token_version,claims.role,claims.mfa_verified)
     headers={"Authorization":"Bearer "+jwt}
+    from app.connectors.models import Connector
+    from app.sources.models import Source
+    from app.streams.models import Stream
+    from app.destinations.models import Destination
+    from app.routes.models import Route
+    connector=Connector(name="dispatch-fixture",status="STOPPED")
+    db_session.add(connector)
+    db_session.flush()
+    source=Source(connector_id=connector.id,source_type="HTTP_API_POLLING",
+        config_json={"base_url":"https://fixture.invalid"},auth_json={"auth_type":"no_auth"})
+    destination=Destination(name="dispatch-fixture",destination_type="SYSLOG_UDP",
+        config_json={"host":"fixture.invalid","port":514},enabled=True)
+    db_session.add_all([source,destination])
+    db_session.flush()
+    stream=Stream(connector_id=connector.id,source_id=source.id,name="dispatch-fixture",enabled=True)
+    db_session.add(stream)
+    db_session.flush()
+    db_session.add(Route(stream_id=stream.id,destination_id=destination.id,name="dispatch-fixture",enabled=True))
+    db_session.commit()
     enabled=[True]
     grant_metadata.create_all(db_engine)
     try:
@@ -127,16 +145,6 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         receipt=request.cookies.get("fixture_consent")))
                 except GrantRejected:
                     return None
-            def fetch(principal,operation,offset,limit):
-                assert principal.subject==str(identity.subject)
-                assert not hasattr(principal,"token")
-                assert authority.authorize_read(identity,operation,offset=offset,limit=limit)==target_path(operation,settings.API_PREFIX)
-                params={"page_offset":offset,"page_limit":limit} if limit is not None else {}
-                response=client.get(target_path(operation,settings.API_PREFIX),headers=headers,params=params)
-                response.raise_for_status()
-                return response.json() if operation is Operation.IDENTITY else ProviderPage(response.json(),int(response.headers[TOTAL_HEADER]))
-            async def provider(principal,operation,offset,limit):
-                return await anyio.to_thread.run_sync(fetch,principal,operation,offset,limit)
             registry=ClientRegistry(db_engine,issuer=issuer,resource=resource,
                 approve_metadata=lambda metadata: metadata.client.redirect_uris==(REDIRECT,),
                 admission_policy=AdmissionPolicy(300,2,100,100,8,30))
@@ -150,8 +158,7 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
             oauth=build_oauth_issuer_probe(store=store,clients=(RegisteredClient(OTHER,(OTHER_REDIRECT,)),),
                 consume_consent=consume,lookup_client=registry.lookup,
                 register_client=None if mfa_required else registry.register_public)
-            probe=build_resource_catalog_probe(verifier=PersistentGrantVerifier(store),
-                provider=provider,issuer_url=issuer,resource_url=resource)
+            probe=build_product_catalog_probe(store=store,authority=authority)
             # Only this ephemeral loopback ASGI app combines both route sets.
             probe.router.routes.extend(oauth.router.routes)
             server=uvicorn.Server(uvicorn.Config(probe,log_level="warning",access_log=False))
@@ -268,6 +275,23 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                                 "jsonrpc":"2.0","id":1,"method":"initialize","params":{
                                 "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}})
                             assert result.status_code==401
+                        # Compare real SDK results with authenticated REST, then
+                        # dispatch using only the MCP grant (no web JWT in provider).
+                        async with httpx2.AsyncClient(headers={"Authorization":"Bearer "+pair["access_token"]},timeout=10) as transport:
+                            async with streamable_http_client(resource,http_client=transport) as (read,write):
+                                async with ClientSession(read,write) as session:
+                                    await session.initialize()
+                                    for operation in (Operation.CONNECTORS,Operation.SOURCES,Operation.STREAMS,
+                                                      Operation.DESTINATIONS,Operation.ROUTES,Operation.TEMPLATES):
+                                        rest=client.get(target_path(operation,settings.API_PREFIX),headers=headers,
+                                            params={"page_offset":0,"page_limit":1})
+                                        assert rest.status_code==200
+                                        expected=page_from_backend(operation,ProviderPage(rest.json(),int(rest.headers[TOTAL_HEADER])),0,1)
+                                        assert expected.total>=1
+                                        name="list_"+operation.value.removesuffix("s")+"_inventory"
+                                        result=await session.call_tool(name,{"offset":0,"limit":1})
+                                        assert not result.is_error,result
+                                        assert result.structured_content==expected.model_dump(mode="json")
                         await allowed(pair["access_token"])
                         refresh=dict(grant_type="refresh_token",client_id=client_id,resource=resource,
                                      refresh_token=pair["refresh_token"])
@@ -312,3 +336,25 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
         client.close()
         reset_login_throttle_for_tests()
         grant_metadata.drop_all(db_engine)
+
+
+def test_dispatch_route_dependencies_reviewed():
+    from fastapi import routing
+    from app.catalog_pagination import catalog_page
+    from app.database import get_db, get_db_read_bounded
+    from app.auth.role_guard import role_guard_middleware
+    # Newer FastAPI versions retain included routers rather than flattening
+    # them. Inspect effective dependencies, including include_router policy.
+    iterator=getattr(routing,"iter_route_contexts",None)
+    effective=list(iterator(app.routes)) if iterator else app.routes
+    for operation in Operation:
+        routes=[r for r in effective if getattr(r,"path",None)==target_path(operation,settings.API_PREFIX)
+                and "GET" in (getattr(r,"methods",None) or set())]
+        assert len(routes)==1
+        dependencies=routes[0].dependant.dependencies
+        expected=({get_db} if operation is Operation.IDENTITY else
+                  {catalog_page} if operation in (Operation.CONNECTORS,Operation.TEMPLATES) else
+                  {catalog_page,get_db_read_bounded})
+        assert {d.call for d in dependencies}==expected
+        assert all(not d.dependencies for d in dependencies)
+    assert any(m.kwargs.get("dispatch") is role_guard_middleware for m in app.user_middleware)

@@ -31,6 +31,10 @@ async def list_streams(
     db: Session = Depends(get_db_read_bounded),
     page: CatalogPage = Depends(catalog_page),
 ) -> list[StreamRead]:
+    return read_streams_catalog(response, db, page)
+
+
+def read_streams_catalog(response: Response, db: Session, page: CatalogPage) -> list[StreamRead]:
     """List streams from DB (read-only)."""
 
     rows = page.load(streams_repository.stream_list_query(db), response)

@@ -37,6 +37,10 @@ router = APIRouter()
 async def list_templates(
     response: Response, page: CatalogPage = Depends(catalog_page),
 ) -> list[TemplateSummary]:
+    return read_templates_catalog(response, page)
+
+
+def read_templates_catalog(response: Response, page: CatalogPage) -> list[TemplateSummary]:
     """List integration templates available on this deployment."""
 
     return page.slice(list_template_summaries(), response)

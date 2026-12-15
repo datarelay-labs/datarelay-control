@@ -77,6 +77,10 @@ async def list_destinations(
     db: Session = Depends(get_db_read_bounded),
     page: CatalogPage = Depends(catalog_page),
 ) -> list[DestinationListItem]:
+    return read_destinations_catalog(response, db, page)
+
+
+def read_destinations_catalog(response: Response, db: Session, page: CatalogPage) -> list[DestinationListItem]:
     dest_rows = page.load(db.query(Destination).order_by(Destination.id.asc()), response)
     usage_map = _usage_by_destination(db, [int(d.id) for d in dest_rows])
     items: list[DestinationListItem] = []
