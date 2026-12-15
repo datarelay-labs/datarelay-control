@@ -200,6 +200,22 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-03-connector-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-BOUND-DISCOVERY-SESSION
+    name: One-sample discovery revision and checkpoint planning
+    level: integration
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_connector_reference.py"
+    invariants:
+      - "Use only the bounded product API Test path; bind sample to the exact saved reference and recheck after I/O and before/after analysis."
+      - "Transient sample expires; no global sample store, client token, grant or persistent changes."
+      - "Explicit event-relative candidate and declared vendor ordering; reject ambiguous or incomparable values and validate shared API Test/runtime request template parity."
+      - "No envelope cursor promotion, vendor second-page claim, live checkpoint change or execution authority."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-DISCOVERY-ANALYSIS
     name: Bounded sample discovery and explicit record selection
     level: unit

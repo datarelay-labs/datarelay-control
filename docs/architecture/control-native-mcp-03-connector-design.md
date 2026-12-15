@@ -186,3 +186,34 @@ legacy auth/API/secret echo/draft overlay/response-analysis regression.
 TLS fixture uses a test-owned CA/certificate context; production trust
 settings were not changed. No production/external target or external MCP
 client acceptance. No production schema, auth policy or permission change.
+
+## Transient revision-bound discovery and checkpoint planning
+
+The internal one-sample execution path calls the bounded product API Test
+once with the saved reference and trusted route. Recheck the reference
+after I/O and before and after each projection. A sample is owned by its
+server execution context and expires after 120 seconds. It is not a
+client token, durable cache or a new permission. No global sample store
+is added. Current actor/grant, sample ownership across public calls, and
+trusted egress still need a separately authorized dispatch integration.
+
+Checkpoint planning requires an explicit event-relative discovered field,
+request parameter and declared vendor ordering semantics. The initial
+supported cases are unique nonnegative integral cursors (within exact
+JSON integer range) or unique uniform UTC ISO timestamps. Missing,
+duplicate, incomparable and opaque values are not promoted. Envelope
+cursor candidates cannot be mapped into the product's current event-based
+incremental framework. The existing incremental config normalizer/parser
+and shared API Test/runtime HTTP request builder validate the chosen
+strategy and identical parameter template substitution with a synthetic
+checkpoint. This verifies configuration compatibility only, not actual
+vendor ordering, cursor lifecycle or second-page retrieval. The plan
+contains no sample/checkpoint values and is non-executable; no Stream
+config or checkpoint is changed.
+
+Qualification: focused tests 13/13 passed (including real HTTP loopback
+with one bounded request, expiry, stale source, changes during I/O,
+candidate validation and template parity). Initial isolated test attempted
+an ORM lookup requiring unrelated model registration; corrected fixture
+to update its own isolated table directly and verified the intended
+revision change. No production or external vendor requests.

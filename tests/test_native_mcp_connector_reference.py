@@ -289,16 +289,19 @@ def test_real_loopback_saved_connector_discovery(isolated_db, monkeypatch, bound
             if bounded:
                 from app.http.bounded_probe import ApprovedProbeRoute
                 route = ApprovedProbeRoute(f"http://127.0.0.1:{server.server_port}/v1/events", "127.0.0.1")
-                preview = run_http_api_test(api_request, isolated_db, expected_source_reference=reference,
-                                            approved_probe_route=route)
+                from app.native_mcp.discovery_session import fetch_bound_sample
+                bound_sample = fetch_bound_sample(isolated_db, draft, route)
+                candidates = bound_sample.candidates(isolated_db)
+                result = bound_sample.select(isolated_db, RecordSelection(
+                    event_array_path="$.data.events", event_root_path="$.event"))
             else:
                 auth = run_connector_auth_test(auth_request, isolated_db, expected_source_reference=reference)
                 assert auth.ok
                 preview = run_http_api_test(api_request, isolated_db, expected_source_reference=reference)
-            candidates = discover_candidates(preview)
+                candidates = discover_candidates(preview)
+                result = analyze_selection(preview, RecordSelection(
+                    event_array_path="$.data.events", event_root_path="$.event"))
             assert candidates.record_paths[0].path == "$.data.events"
-            result = analyze_selection(preview, RecordSelection(
-                event_array_path="$.data.events", event_root_path="$.event"))
             assert result.total_events == 20
             assert result.field_counts_complete
             assert next(f for f in result.fields if f.field_path == "$.rare").occurrence_count == 1
@@ -311,3 +314,137 @@ def test_real_loopback_saved_connector_discovery(isolated_db, monkeypatch, bound
             server.shutdown()
             worker.join(timeout=2)
             assert not worker.is_alive()
+
+
+@pytest.fixture
+def bound_checkpoint_fixture(isolated_db, monkeypatch):
+    from app.http.bounded_probe import ApprovedProbeRoute
+    from app.native_mcp.discovery_session import fetch_bound_sample
+    from tests.test_native_mcp_discovery_analysis import response
+
+    reference = read_saved_http_reference(isolated_db, 1)
+    draft = HttpDiscoveryDraft(reference=reference, endpoint="/events")
+    route = ApprovedProbeRoute("https://fixture.invalid/events", "127.0.0.1")
+    payload = {"next_cursor": "fixture-envelope-cursor", "items": [
+        {"id": i + 1, "timestamp": f"2026-12-15T00:00:{i:02d}Z"}
+        for i in range(10)]}
+    calls = []
+
+    def preview(request, db, **kwargs):
+        calls.append((request, db, kwargs))
+        assert db is isolated_db
+        assert kwargs["expected_source_reference"] == reference
+        assert kwargs["approved_probe_route"] is route
+        return response(payload)
+
+    monkeypatch.setattr("app.native_mcp.discovery_session.run_http_api_test", preview)
+    return fetch_bound_sample(isolated_db, draft, route), calls
+
+
+@pytest.mark.parametrize("strategy,path,template", [
+    ("cursor", "$.id", "{{checkpoint.next_cursor}}"),
+    ("timestamp_watermark", "$.timestamp", "{{checkpoint.last_timestamp_ms}}"),
+])
+def test_confirm_checkpoint_in_same_bound_sample(isolated_db, bound_checkpoint_fixture, strategy, path, template):
+    from app.native_mcp.discovery_analysis import RecordSelection
+    from app.native_mcp.discovery_session import EventCheckpointChoice, confirm_event_checkpoint
+
+    sample, calls = bound_checkpoint_fixture
+    selection = RecordSelection(event_array_path="$.items", event_root_path="$")
+    plan = confirm_event_checkpoint(isolated_db, sample, selection,
+        EventCheckpointChoice(field_path=path, strategy=strategy,
+            request_parameter="since", vendor_ordering_confirmed=True))
+    assert plan.field_path == path and plan.template == template and plan.sample_records == 10
+    assert plan.sample_validated and not plan.vendor_request_tested and not plan.executable
+    assert not plan.persisted and not plan.checkpoint_advanced
+    assert "fixture-envelope-cursor" not in plan.model_dump_json()
+    assert len(calls) == 1
+
+
+def test_bound_sample_rejects_stale_revision(isolated_db, bound_checkpoint_fixture):
+    from app.native_mcp.discovery_session import DiscoverySessionRejected
+    sample, calls = bound_checkpoint_fixture
+    isolated_db.execute(S.update().where(S.c.id == 11).values(updated_at=NOW + timedelta(seconds=1)))
+    isolated_db.commit()
+    with pytest.raises(DiscoverySessionRejected):
+        sample.candidates(isolated_db)
+    assert len(calls) == 1
+
+
+def test_bound_sample_rejects_expired_context(isolated_db, bound_checkpoint_fixture, monkeypatch):
+    from app.native_mcp.discovery_session import DiscoverySessionRejected
+
+    sample, calls = bound_checkpoint_fixture
+    monkeypatch.setattr("app.native_mcp.discovery_session.time.monotonic", lambda: sample._expires_at)
+    with pytest.raises(DiscoverySessionRejected):
+        sample.candidates(isolated_db)
+    assert len(calls) == 1
+
+
+def test_envelope_cursor_not_mapped_to_event_checkpoint(isolated_db, bound_checkpoint_fixture):
+    from app.native_mcp.discovery_analysis import RecordSelection
+    from app.native_mcp.discovery_session import (
+        DiscoverySessionRejected, EventCheckpointChoice, confirm_event_checkpoint,
+    )
+    sample, calls = bound_checkpoint_fixture
+    with pytest.raises(DiscoverySessionRejected):
+        confirm_event_checkpoint(isolated_db, sample,
+            RecordSelection(event_array_path="$.items", event_root_path="$"),
+            EventCheckpointChoice(field_path="$.next_cursor", strategy="cursor",
+                request_parameter="cursor", vendor_ordering_confirmed=True))
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("change", [
+    {"id":"opaque-id"}, {"id":True}, {"id":1}, {"id":-1},
+])
+def test_cursor_choice_rejects_unordered_or_duplicate_values(isolated_db, bound_checkpoint_fixture, change):
+    from app.native_mcp.discovery_analysis import RecordSelection
+    from app.native_mcp.discovery_session import (
+        BoundDiscoverySample, DiscoverySessionRejected, EventCheckpointChoice, confirm_event_checkpoint,
+    )
+    sample, calls = bound_checkpoint_fixture
+    modified = sample._result.model_copy(deep=True)
+    modified.response.parsed_json["items"][1].update(change)
+    sample = BoundDiscoverySample(sample._draft, modified, sample._expires_at)
+    with pytest.raises(DiscoverySessionRejected):
+        confirm_event_checkpoint(isolated_db, sample, RecordSelection(
+            event_array_path="$.items", event_root_path="$"),
+            EventCheckpointChoice(field_path="$.id", strategy="cursor",
+                request_parameter="cursor", vendor_ordering_confirmed=True))
+    assert len(calls) == 1
+
+
+def test_timestamp_choice_rejects_mixed_zone_and_duplicate_values(isolated_db, bound_checkpoint_fixture):
+    from app.native_mcp.discovery_analysis import RecordSelection
+    from app.native_mcp.discovery_session import (
+        BoundDiscoverySample, DiscoverySessionRejected, EventCheckpointChoice, confirm_event_checkpoint,
+    )
+    sample, calls = bound_checkpoint_fixture
+    for value in ("2026-12-15T01:00:01+01:00", "2026-12-15T00:00:00Z", "invalid"):
+        modified = sample._result.model_copy(deep=True)
+        modified.response.parsed_json["items"][1]["timestamp"] = value
+        candidate = BoundDiscoverySample(sample._draft, modified, sample._expires_at)
+        with pytest.raises(DiscoverySessionRejected):
+            confirm_event_checkpoint(isolated_db, candidate, RecordSelection(
+                event_array_path="$.items", event_root_path="$"),
+                EventCheckpointChoice(field_path="$.timestamp", strategy="timestamp_watermark",
+                    request_parameter="since", vendor_ordering_confirmed=True))
+    assert len(calls) == 1
+
+
+def test_fetch_discards_result_when_source_changed_during_io(isolated_db, monkeypatch):
+    from app.http.bounded_probe import ApprovedProbeRoute
+    from app.native_mcp.discovery_session import fetch_bound_sample, DiscoverySessionRejected
+    from tests.test_native_mcp_discovery_analysis import response
+    reference = read_saved_http_reference(isolated_db, 1)
+    draft = HttpDiscoveryDraft(reference=reference, endpoint="/events")
+
+    def preview(*args, **kwargs):
+        isolated_db.execute(S.update().where(S.c.id == 11).values(updated_at=NOW + timedelta(seconds=1)))
+        isolated_db.commit()
+        return response({"items":[{"id":1}]})
+
+    monkeypatch.setattr("app.native_mcp.discovery_session.run_http_api_test", preview)
+    with pytest.raises(DiscoverySessionRejected):
+        fetch_bound_sample(isolated_db, draft, ApprovedProbeRoute("https://fixture.invalid/events","127.0.0.1"))
