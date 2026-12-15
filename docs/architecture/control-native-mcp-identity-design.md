@@ -878,3 +878,46 @@ client acceptance remain separate installation qualification gates. The
 configured launcher enable state is fixed for its process lifetime; the
 composition also supports an explicitly supplied live disable callback.
 No production activation, public endpoint or remote effect scope is implied.
+
+
+## Native installed listener and service-manager integration candidate
+
+The actual loopback listener test exposed a static-asset failure that a
+consent HTML-only test could not see: with REQUIRE_AUTH enabled, the
+ordinary API middleware returns HTTP 401 for the consent page's JavaScript.
+The installed read-host composition serves only the existing public build
+distribution at root, favicon, assets and logo paths, including while its
+MCP enable callback is false. Consent remains an exact protocol route.
+StaticFiles rejects file traversal and escaping symlinks. Missing files
+return 404, unsupported static methods return 405, and the original
+product API middleware and role checks remain unchanged. This is not a
+generic unauthenticated SPA fallback. Browser direct navigation to other
+SPA routes still requires separate native installer UI qualification.
+
+The optional native installer source artifact is
+`packaging/native/mcp/datarelay-control-api.service.d/50-native-mcp.conf`.
+It is a staged drop-in for the existing native API service, not an
+additional listener or systemd service. Its ExecStart preserves the
+native API unit's loopback binding, configured port and worker count,
+and disabled Uvicorn proxy-header rewriting; only the factory entry
+changes. The existing unit's pre/post-start checks, service account,
+hardening, separate scheduler and restart policy remain in force.
+It must not be copied into a running service configuration automatically.
+
+The separate native installer lane must integrate the optional MCP
+dependency into its existing hash-locked offline runtime bundle and
+supply the approved schema and explicit installation configuration before
+staging the drop-in. Disable/removal of the drop-in and API restart must
+not affect the independently managed scheduler or erase existing grants.
+The native nginx renderer currently forwards Host using `$host`, which
+loses a non-default public port. The integrated native installer must
+preserve the original canonical authority for MCP protocol requests
+without broadening the exact issuer/Host/Origin checks; do not weaken
+those checks or alter the frozen Docker proxy. TLS, real systemd
+activation, restart/disable lifecycle and external-client acceptance
+remain unqualified.
+
+The listener scenario requires a candidate frontend build and disposable
+test database. It exercises real Uvicorn TCP, existing product login,
+consent code exchange, the official MCP SDK client, and revocation. It
+does not execute Chromium or substitute for Browser/Full User E2E.

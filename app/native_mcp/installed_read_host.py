@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
 from app.native_mcp.read_host import build_read_host
 
@@ -35,9 +37,32 @@ class InstalledReadHost:
         self.product, self.read_host = product, read_host
         self.host = urlsplit(issuer).netloc.encode("ascii")
         self.enabled = enabled
-        self.consent_html = Path(frontend_dist) / "mcp-consent.html"
+        dist = Path(frontend_dist)
+        self.consent_html = dist / "mcp-consent.html"
         if not self.consent_html.is_file():
             raise ValueError("built consent entry is required")
+        index, favicon = dist / "index.html", dist / "favicon.svg"
+        if (not index.is_file() or not favicon.is_file()
+                or not (dist / "assets").is_dir()
+                or not (dist / "logo" / "datarelay-logo.svg").is_file()):
+            raise ValueError("built product frontend assets are required")
+
+        # A native listener serves the same public frontend distribution that
+        # the separate Docker UI server serves. Only build-owned static paths
+        # are public; no product API or generic SPA fallback is exposed here.
+        async def ui_index(_):
+            return FileResponse(index, headers={"Cache-Control": "no-cache",
+                                                "X-Content-Type-Options": "nosniff"})
+
+        async def ui_favicon(_):
+            return FileResponse(favicon, headers={"X-Content-Type-Options": "nosniff"})
+
+        self.public_frontend = Starlette(routes=[
+            Route("/", ui_index, methods=["GET"]),
+            Route("/favicon.svg", ui_favicon, methods=["GET"]),
+            Mount("/assets", app=StaticFiles(directory=dist / "assets")),
+            Mount("/logo", app=StaticFiles(directory=dist / "logo")),
+        ])
 
         @asynccontextmanager
         async def lifespan(_):
@@ -55,6 +80,10 @@ class InstalledReadHost:
         if scope["type"] == "lifespan":
             return await self.lifespan_app(scope, receive, send)
         path = scope.get("path", "")
+        if scope["type"] == "http" and (
+            path in {"/", "/favicon.svg"} or path.startswith(("/assets/", "/logo/"))
+        ):
+            return await self.public_frontend(scope, receive, send)
         if path.rstrip("/") not in RESERVED_PATHS:
             return await self.product(scope, receive, send)
         if scope["type"] == "websocket":
@@ -91,7 +120,7 @@ def build_installed_read_host(*, product, store, registry, browser, frontend_dis
     """Explicit opt-in factory using the existing product service and read host.
 
     No implicit client registration, write scope, database DDL, listener or
-    production deployment. The existing product serves its own API and assets.
+    production deployment. The existing product serves its API; public UI uses its built distribution.
     """
     read_host = build_read_host(store=store, registry=registry, browser=browser)
     return InstalledReadHost(product=product, read_host=read_host, issuer=store.issuer,

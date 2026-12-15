@@ -45,15 +45,35 @@ def fixture_apps(events, *, extra=False):
     return product_app, read_app
 
 
+def write_frontend_fixture(path):
+    (path / "index.html").write_text("<html>product fixture</html>")
+    (path / "mcp-consent.html").write_text("<html>built consent</html>")
+    (path / "favicon.svg").write_text("<svg/>")
+    (path / "assets").mkdir()
+    (path / "assets" / "entry.js").write_text("/* public build */")
+    (path / "logo").mkdir()
+    (path / "logo" / "datarelay-logo.svg").write_text("<svg/>")
+
+
 def test_same_origin_service_routes_and_disable(tmp_path):
-    (tmp_path / "mcp-consent.html").write_text("<html>built consent</html>")
+    write_frontend_fixture(tmp_path)
     events, enabled = [], [True]
     product, read = fixture_apps(events)
     host = InstalledReadHost(product=product, read_host=read, issuer=ISSUER,
                              enabled=lambda: enabled[0], frontend_dist=tmp_path)
     with TestClient(host, base_url=ISSUER) as client:
-        for path in ("/api/v1/auth/login", "/assets/entry.js", "/health", "/streams"):
+        for path in ("/api/v1/auth/login", "/health", "/streams"):
             assert client.get(path).text == "product:" + path
+        assert client.get("/").text == "<html>product fixture</html>"
+        assert client.get("/assets/entry.js").text == "/* public build */"
+        assert client.head("/assets/entry.js").status_code == 200
+        assert client.post("/assets/entry.js").status_code == 405
+        assert client.get("/assets/missing.js").status_code == 404
+        assert client.get("/logo/datarelay-logo.svg").status_code == 200
+        assert client.get("/favicon.svg").status_code == 200
+        # A symlink outside the deployment-owned asset root must not be served.
+        (tmp_path / "assets" / "outside.js").symlink_to(tmp_path / "index.html")
+        assert client.get("/assets/outside.js").status_code == 404
         for path in READ_PATHS:
             assert client.get(path).text == "mcp:" + path
         response = client.get("/consent")
@@ -69,6 +89,8 @@ def test_same_origin_service_routes_and_disable(tmp_path):
         for path in READ_PATHS | {"/consent"}:
             assert client.get(path).status_code == 404
         assert client.get("/health").text == "product:/health"
+        assert client.get("/assets/entry.js").status_code == 200
+        assert client.get("/").status_code == 200
     assert events == ["product-start", "mcp-start", "mcp-stop", "product-stop"]
 
 
@@ -78,6 +100,10 @@ def test_missing_consent_or_unknown_protocol_fails_closed(tmp_path):
         InstalledReadHost(product=product, read_host=read, issuer=ISSUER,
                           enabled=lambda: True, frontend_dist=tmp_path)
     (tmp_path / "mcp-consent.html").write_text("fixture")
+    with pytest.raises(ValueError, match="built product frontend assets"):
+        InstalledReadHost(product=product, read_host=read, issuer=ISSUER,
+                          enabled=lambda: True, frontend_dist=tmp_path)
+    write_frontend_fixture(tmp_path)
     product, read = fixture_apps([], extra=True)
     with pytest.raises(ValueError, match="unexpected installed"):
         InstalledReadHost(product=product, read_host=read, issuer=ISSUER,
@@ -126,3 +152,26 @@ def test_schema_preflight_never_creates_tables():
         assert inspect(engine).get_table_names() == []
     finally:
         engine.dispose()
+
+
+
+def test_native_api_dropin_replaces_only_existing_api_entry():
+    from pathlib import Path
+    import shlex
+
+    root = Path(__file__).resolve().parents[2]
+    path = root / "packaging/native/mcp/datarelay-control-api.service.d/50-native-mcp.conf"
+    lines = [line for line in path.read_text().splitlines() if line and not line.startswith("#")]
+    assert lines[:3] == [
+        "[Service]",
+        "Environment=CONTROL_MCP_INSTALL_CONFIG=/etc/datarelay-control/native-mcp.json",
+        "ExecStart=",
+    ]
+    assert len(lines) == 4 and lines[3].startswith("ExecStart=")
+    assert shlex.split(lines[3].split("=", 1)[1]) == [
+        "/opt/datarelay-control/current/venv/bin/uvicorn",
+        "app.native_mcp.service:create_app",
+        "--factory", "--host", "127.0.0.1",
+        "--port", "${GDC_UPSTREAM_API_PORT}", "--workers", "${GDC_UVICORN_WORKERS}",
+        "--no-proxy-headers",
+    ]

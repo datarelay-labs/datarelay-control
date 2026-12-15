@@ -36,7 +36,8 @@ def test_composed_read_host_browser_token_and_catalog(flow, mode, tmp_path, monk
         monkeypatch.setattr(settings, "REQUIRE_AUTH", True)
         monkeypatch.setattr(settings, "AUTH_DEV_HEADER_TRUST", False)
         monkeypatch.setattr(settings, "GDC_ENABLE_IN_PROCESS_SCHEDULER", False)
-        (tmp_path / "mcp-consent.html").write_text("<html>consent fixture</html>")
+        from tools.native_mcp_probe.test_installed_read_host import write_frontend_fixture
+        write_frontend_fixture(tmp_path)
         if mode == "launcher":
             import json
             from app import main as product_main

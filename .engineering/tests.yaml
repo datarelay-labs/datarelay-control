@@ -11,6 +11,8 @@ paths:
     domains: [backend, release]
   "requirements-mcp.txt":
     domains: [backend, release, e2e]
+  "packaging/native/mcp/**":
+    domains: [backend, release, e2e]
   "docker/Dockerfile.api":
     domains: [backend, release]
   "native/**":
@@ -55,9 +57,24 @@ scenarios:
     command: "python3 -m pytest --noconftest -q tools/native_mcp_probe/test_installed_read_host.py"
     invariants:
       - "The optional pinned MCP dependency is required; ordinary product startup is unchanged."
-      - "Only fixed protocol routes and the built consent entry are owned by the read host; product API/assets retain existing routing and lifespan."
+      - "Only fixed protocol routes and build-owned public frontend paths are served outside the existing product API; the API retains its original authorization and lifespan."
+      - "Optional systemd drop-in changes only the existing API entry point, without a second API or scheduler service."
       - "Disabled, missing-build and unknown-registration routes fail closed; no write or public deployment authority is added."
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+  - id: NATIVE-MCP-INSTALLED-LISTENER
+    name: Native MCP installed HTTP listener and built frontend artifact
+    level: integration
+    cost: medium
+    domains: [backend, frontend, persistence, e2e]
+    triggers: [manual]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_installed_listener.py"
+    invariants:
+      - "Requires CONTROL_MCP_E2E_FRONTEND_DIST pointing at the candidate build and an isolated gdc_pytest catalog; skipped does not qualify."
+      - "Actual loopback HTTP serves the same built product and consent assets, enforces existing API RBAC, and supports official SDK read calls after consent and token exchange."
+      - "Registration remains unavailable, wrong host and wrong consent origin are rejected, revoked grants cannot be used; not browser or external-client acceptance."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
   - id: NATIVE-MCP-INVENTORY-PROJECTION
     name: Native MCP bounded connector inventory projection
