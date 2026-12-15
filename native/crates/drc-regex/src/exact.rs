@@ -13,8 +13,14 @@
 //!   `p` is cased, else `{p}` (`LITERAL_UNI_IGNORE` / `IN_UNI_IGNORE`);
 //! * character set: `_optimize_charset` with `fixup=lower`, then
 //!   `{c : charset(lower(c))}` when the set has cased items (`IN_UNI_IGNORE`),
-//!   including `RANGE_UNI_IGNORE` (lower *or upper* of the character in range)
-//!   and the non-BMP literal quirk of CPython 3.12;
+//!   including `RANGE_UNI_IGNORE` (lower *or upper* of the character in range).
+//!   Set items outside the BMP follow the corrected `_optimize_charset` of
+//!   CPython 3.12.8+ and 3.13.1+ (gh-126505, python/cpython#126557): a
+//!   non-BMP literal is lowered like any other literal (earlier 3.12 releases,
+//!   such as Ubuntu 24.04's 3.12.3, kept the original literal, so an
+//!   upper-case non-BMP literal in a multi-item set never matched), and with
+//!   the ASCII flag a range reaching beyond the BMP is a plain range on the
+//!   ASCII-lowered character instead of `RANGE_UNI_IGNORE`;
 //! * back-reference: per-character `lower()` equality (`GROUPREF_UNI_IGNORE`),
 //!   via the matcher installed into `fancy_regex`.
 //!
@@ -927,16 +933,16 @@ fn set_members(items: &[SetItem], negate: bool, fl: Fl) -> CpSet {
     for item in items {
         match *item {
             SetItem::Lit(av) => {
+                // gh-126505: the *lowered* literal goes to the charmap, or to
+                // the tail when it is outside the BMP (lowering never crosses
+                // the BMP boundary), and `hascased` follows the lowered literal.
                 let lo = fixup(av);
                 if lo >= 0x1_0000 {
-                    // CPython 3.12: the *original* literal goes to the tail and
-                    // is compared with the lowered subject character.
-                    ranges.push((av, av));
-                    hascased = true;
+                    ranges.push((lo, lo));
                 } else {
                     charmap.push((lo, lo));
-                    hascased |= is_cased(av);
                 }
+                hascased |= is_cased(lo);
             }
             SetItem::Range(lo, hi) => {
                 let bmp_hi = hi.min(0xFFFF);
@@ -949,10 +955,13 @@ fn set_members(items: &[SetItem], negate: bool, fl: Fl) -> CpSet {
                     charmap.extend_from_slice(image.ranges());
                 }
                 if hi >= 0x1_0000 {
-                    // RANGE_UNI_IGNORE: lowered character in range, or its
-                    // uppercase in range.
+                    // Unicode: RANGE_UNI_IGNORE, the lowered character in range
+                    // or its uppercase in range. ASCII (gh-126505): a plain
+                    // RANGE on the ASCII-lowered character.
                     ranges.push((lo, hi));
-                    extra = extra.union(&pycase::upper_preimage_of_range(lo, hi));
+                    if !fl.ascii {
+                        extra = extra.union(&pycase::upper_preimage_of_range(lo, hi));
+                    }
                     hascased = true;
                 } else if !hascased {
                     hascased = if fl.ascii {

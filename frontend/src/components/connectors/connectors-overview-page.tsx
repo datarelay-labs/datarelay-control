@@ -1,6 +1,6 @@
 import { Loader2, Plus, RefreshCw, ChevronDown, ChevronRight } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { deleteConnector, CONNECTORS_LIST_LOAD_FAILED_MESSAGE } from '../../api/gdcConnectors'
 import type { CurlImportDraft } from '../../api/gdcBackup'
 import { useConnectorsOverviewData } from '../../hooks/use-connectors-overview-data'
@@ -21,7 +21,8 @@ import { ConnectorRowActions } from './connector-row-actions'
 import { ConnectorRowExpand } from './connector-row-expand'
 import { ConnectorStreamsPopover } from './connector-streams-popover'
 import { CurlImportPanel, PostmanImportPanel } from './http-import-panel'
-import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { ConnectorDeleteDialog } from './connector-delete-dialog'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 import { formatOperationalCount, formatThroughputEps } from '../../lib/observability-format'
 import { isDevValidationLabUiEnabled } from '../../lib/feature-flags'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
@@ -64,6 +65,7 @@ const CONNECTORS_HELP: PageHelpContent = {
 
 export function ConnectorsOverviewPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const canMutateConnectors = useSessionCapabilities().workspace_mutations === true
   const {
     rows,
@@ -82,6 +84,7 @@ export function ConnectorsOverviewPage() {
     patchConnector,
   } = useConnectorsOverviewData()
   const [showImport, setShowImport] = useState(false)
+  const [deleteSuccess, setDeleteSuccess] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [labFilterOnly, setLabFilterOnly] = useState(false)
   const [expandedConnectorId, setExpandedConnectorId] = useState<number | null>(null)
@@ -112,13 +115,15 @@ export function ConnectorsOverviewPage() {
     if (getSessionCapabilities().workspace_mutations !== true) return
     try {
       setDeleteError(null)
+      setDeleteSuccess(null)
       setDeleteBusy(true)
       await deleteConnector(row.id)
+      setDeleteSuccess('Connector deleted.')
       if (expandedConnectorId === row.id) setExpandedConnectorId(null)
       setDeleteDialogRow(null)
       reload({ bustCache: true })
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : String(e))
+      setDeleteError(formatApiErrorMessage(e, 'Delete failed.'))
     } finally {
       setDeleteBusy(false)
     }
@@ -279,6 +284,10 @@ export function ConnectorsOverviewPage() {
         </p>
       ) : null}
 
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
+      {deleteSuccess ? <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{deleteSuccess}</p> : null}
       {deleteError ? (
         <p className="rounded-md border border-red-200 bg-red-50 p-2 text-[12px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
           {deleteError}
@@ -484,7 +493,7 @@ export function ConnectorsOverviewPage() {
                               {eventTrend.label}
                             </span>
                           ) : (
-                            <span className="text-slate-400 dark:text-gdc-muted">—</span>
+                            <span className="text-slate-600 dark:text-gdc-muted">—</span>
                           )}
                         </td>
                         <td className="px-3 py-2 text-[11px]" data-testid={`connector-last-event-${row.id}`}>
@@ -521,7 +530,7 @@ export function ConnectorsOverviewPage() {
                             onAuthCheckComplete={(connectorId, patch) => {
                               patchConnector(connectorId, patch)
                             }}
-                            onDelete={() => { if (getSessionCapabilities().workspace_mutations === true) setDeleteDialogRow(row) }}
+                            onDelete={() => { if (getSessionCapabilities().workspace_mutations === true) { setDeleteError(null); setDeleteDialogRow(row) } }}
                             onViewStreams={() => navigate(connectorStreamsFilterPath(row.id, row.name))}
                           />
                         </td>
@@ -547,27 +556,13 @@ export function ConnectorsOverviewPage() {
         )}
       </div>
       {deleteDialogRow && canMutateConnectors ? (
-        <DangerousActionDialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !deleteBusy) setDeleteDialogRow(null)
-          }}
-          title="Delete connector permanently?"
-          targetName={deleteDialogRow.name}
-          impactBullets={[
-            'Removes this connector and its source configuration.',
-            'Streams using this connector must be removed or reassigned before delete succeeds.',
-          ]}
-          dependencies={
-            (deleteDialogRow.stream_count ?? 0) > 0
-              ? [{ label: 'Connected streams', count: deleteDialogRow.stream_count }]
-              : []
-          }
-          reversibility="Delete is permanent. Disable streams first if you only need to stop processing."
-          confirmMode="click"
-          primaryLabel="Delete connector"
+        <ConnectorDeleteDialog
+          key={deleteDialogRow.id}
+          connector={deleteDialogRow}
+          streams={deleteDialogRow.operations?.streams}
           busy={deleteBusy}
           error={deleteError}
+          onClose={() => setDeleteDialogRow(null)}
           onConfirm={() => void executeDelete(deleteDialogRow)}
           dataTestId="connector-delete-dialog"
         />

@@ -705,9 +705,11 @@ export function StreamsConsole() {
     return () => window.clearTimeout(timer)
   }, [highlightedGroupLabel, productGroups.length, selectedGroupLabel])
 
+  // The health card and its operations counts describe the same full catalog.
+  // Search and quick filters affect only the list below.
   const streamsPageKpi = useMemo(
-    () => computeStreamsPageKpi(productGroups, filteredRows),
-    [productGroups, filteredRows],
+    () => computeStreamsPageKpi(groupRowsBySourceProduct(displayRows), displayRows),
+    [displayRows],
   )
 
   const toggleProductGroup = useCallback((productLabel: string) => {
@@ -793,6 +795,9 @@ export function StreamsConsole() {
       data-testid="streams-console"
     >
     <div className={cn('flex min-w-0 flex-col gap-5', selectedStreamRow ? 'flex-1' : 'w-full')}>
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
       <PagePurposeHeader
         title="Streams"
         showTitle={false}
@@ -830,7 +835,7 @@ export function StreamsConsole() {
       <StreamsHealthOverview
         kpi={streamsPageKpi}
         summary={operationsSummary}
-        groupCount={productGroups.length}
+        groupCount={streamsPageKpi.totalGroups}
         loading={initialLoading}
       />
       <section
@@ -915,7 +920,7 @@ export function StreamsConsole() {
           </div>
         ) : (
           <>
-            <div className="relative overflow-x-auto">
+            <div role="region" aria-label="Scrollable stream groups" tabIndex={0} className="relative min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]">
               <table className="w-full min-w-[40rem] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-slate-200/80 dark:border-gdc-border">

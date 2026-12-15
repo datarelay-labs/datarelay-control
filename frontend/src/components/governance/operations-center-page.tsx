@@ -261,7 +261,7 @@ export function OperationsCenterPage() {
         role="alert"
       >
         <h2 className="text-base font-semibold">Governance Operations unavailable</h2>
-        <p className="mt-2">Governance Operations requires Governance Operator role or higher. Use the Executive Dashboard for read-only visibility.</p>
+        <p className="mt-2">Governance Operations is available to Administrators, Governance Operators, Governance Reviewers and Governance Approvers. Use the Executive Dashboard for read-only visibility.</p>
         <Link
           to={NAV_PATH.governance}
           className="mt-3 inline-block text-sm font-medium text-slate-800 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/40 dark:text-slate-100"

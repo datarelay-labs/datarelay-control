@@ -122,14 +122,18 @@ export function DestinationDetailPage() {
 
   async function onTestConnection() {
     const result = await runtime.runConnectivityTest()
-    setTestMessage(`${result.success ? 'Success' : 'Failed'}: ${result.message}`)
+    setTestMessage(`${result.success ? ((runtime.destination ?? runtime.listRow)?.destination_type === 'SYSLOG_UDP' ? 'Sent — receipt unconfirmed' : 'Success') : 'Failed'}: ${result.message}`)
   }
 
   if (backendDestinationNumericId == null) {
     return (
-      <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-6 text-[13px] text-red-900 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-100">
-        Invalid destination id. Open a destination from the Destinations list.
-      </div>
+      <section role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-6 text-[13px] text-red-900 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-100">
+        <h2 className="font-semibold">Destination unavailable</h2>
+        <p className="mt-1">Invalid destination id. Open a destination from the Destinations list.</p>
+        <Link to={NAV_PATH.destinations} className="mt-3 inline-flex font-semibold text-violet-700 hover:underline dark:text-violet-300">
+          Back to Destinations
+        </Link>
+      </section>
     )
   }
 

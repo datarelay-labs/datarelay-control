@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Lock, Eye, EyeOff } from 'lucide-react'
 import { postAuthChangePassword } from '../../api/gdcAdmin'
 import { clearSession } from '../../auth/session'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 import { cn } from '../../lib/utils'
 import { DataRelayLogoMark, DataRelayWordmark } from './datarelay-logo'
 
@@ -47,7 +48,7 @@ export function ForceDefaultPasswordChangePage({ onCompleted }: ForceDefaultPass
       setDone(true)
       onCompleted()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Password change failed.')
+      setError(formatApiErrorMessage(err, 'Password change failed.'))
     } finally {
       setBusy(false)
     }

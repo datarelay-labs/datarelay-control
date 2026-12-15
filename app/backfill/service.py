@@ -26,6 +26,8 @@ from app.backfill.runtime import BackfillRuntimeCoordinator
 from app.backfill.schemas import BackfillJobCreate, BackfillReplayRequest
 from app.backfill.worker import BackfillWorker
 from app.database import utcnow
+from app.audit.service import audit_actor_from_request
+from app.platform_admin import journal
 from app.security.secrets import mask_config_payload
 
 _ALLOWED_MODES = frozenset(
@@ -148,7 +150,7 @@ def _build_source_config_snapshot(stream: Any) -> dict[str, Any]:
     }
 
 
-def replay_stream_backfill(db: Session, payload: BackfillReplayRequest) -> BackfillJob:
+def replay_stream_backfill(db: Session, payload: BackfillReplayRequest, *, request: Any = None) -> BackfillJob:
     """Create a TIME_RANGE_REPLAY job and run it synchronously through StreamRunner."""
 
     if payload.start_time >= payload.end_time:
@@ -166,11 +168,11 @@ def replay_stream_backfill(db: Session, payload: BackfillReplayRequest) -> Backf
             "dry_run": bool(payload.dry_run),
         },
     )
-    job = create_backfill_job(db, create_payload)
-    return start_backfill_job(db, int(job.id))
+    job = create_backfill_job(db, create_payload, request=request)
+    return start_backfill_job(db, int(job.id), request=request)
 
 
-def create_backfill_job(db: Session, payload: BackfillJobCreate) -> BackfillJob:
+def create_backfill_job(db: Session, payload: BackfillJobCreate, *, request: Any = None) -> BackfillJob:
     if str(payload.backfill_mode) not in _ALLOWED_MODES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid backfill_mode")
 
@@ -186,7 +188,8 @@ def create_backfill_job(db: Session, payload: BackfillJobCreate) -> BackfillJob:
         source_type=str(stream.stream_type),
         status="PENDING",
         backfill_mode=str(payload.backfill_mode),
-        requested_by=str(payload.requested_by or "unknown")[:256],
+        requested_by=(audit_actor_from_request(request, fallback_username="unknown").actor_username
+                      if request is not None else str(payload.requested_by or "unknown"))[:256],
         source_config_snapshot_json=_build_source_config_snapshot(stream),
         checkpoint_snapshot_json=ck_snap,
         runtime_options_json=copy.deepcopy(payload.runtime_options_json or {}),
@@ -195,7 +198,6 @@ def create_backfill_job(db: Session, payload: BackfillJobCreate) -> BackfillJob:
         error_summary=None,
     )
     job = insert_backfill_job(db, row)
-    coord.register_job_session(job.id, checkpoint_snapshot=ck_snap)
     stage_progress_event(
         db,
         backfill_job_id=int(job.id),
@@ -205,9 +207,20 @@ def create_backfill_job(db: Session, payload: BackfillJobCreate) -> BackfillJob:
         message="Backfill job registered",
         progress_json={"backfill_mode": job.backfill_mode},
     )
+    _audit_job_action(db, job, "BACKFILL_JOB_CREATED", request=request)
     db.commit()
     db.refresh(job)
+    coord.register_job_session(job.id, checkpoint_snapshot=ck_snap)
     return job
+
+
+def _audit_job_action(db: Session, job: BackfillJob, action: str, *, request: Any = None) -> None:
+    journal.record_audit_event(
+        db, action=action, entity_type="BACKFILL_JOB", entity_id=int(job.id),
+        details={"stream_id": int(job.stream_id), "backfill_mode": job.backfill_mode,
+                 "status": job.status, "dry_run": bool((job.runtime_options_json or {}).get("dry_run"))},
+        request=request,
+    )
 
 
 def list_jobs(db: Session, *, limit: int = 100) -> list[BackfillJob]:
@@ -229,7 +242,7 @@ def _raise_invalid_transition(current: str, action: str) -> None:
     )
 
 
-def start_backfill_job(db: Session, job_id: int) -> BackfillJob:
+def start_backfill_job(db: Session, job_id: int, *, request: Any = None) -> BackfillJob:
     """PENDING → RUNNING with stream-level lock; then worker dry-run lifecycle (non-blocking)."""
 
     probe = get_backfill_job(db, job_id)
@@ -277,6 +290,7 @@ def start_backfill_job(db: Session, job_id: int) -> BackfillJob:
         message="Backfill job started",
         progress_json={"phase": "starting"},
     )
+    _audit_job_action(db, job, "BACKFILL_JOB_STARTED", request=request)
     db.commit()
     db.refresh(job)
 
@@ -288,7 +302,7 @@ def start_backfill_job(db: Session, job_id: int) -> BackfillJob:
     return get_backfill_job(db, job_id) or job
 
 
-def cancel_backfill_job(db: Session, job_id: int) -> BackfillJob:
+def cancel_backfill_job(db: Session, job_id: int, *, request: Any = None) -> BackfillJob:
     probe = get_backfill_job(db, job_id)
     if probe is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="backfill job not found")
@@ -320,6 +334,7 @@ def cancel_backfill_job(db: Session, job_id: int) -> BackfillJob:
             level="INFO",
             message="Backfill job cancelled",
         )
+        _audit_job_action(db, job, "BACKFILL_JOB_CANCEL_REQUESTED", request=request)
         db.commit()
         coord.clear_job_session(int(job_id))
         db.refresh(job)
@@ -341,6 +356,7 @@ def cancel_backfill_job(db: Session, job_id: int) -> BackfillJob:
             level="INFO",
             message="Cancellation requested",
         )
+        _audit_job_action(db, job, "BACKFILL_JOB_CANCEL_REQUESTED", request=request)
         db.commit()
         db.refresh(job)
 

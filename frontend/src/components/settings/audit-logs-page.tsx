@@ -2,17 +2,49 @@ import { ClipboardList, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { listAuditLogs, type AuditLogItemDto } from '../../api/gdcAudit'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { sessionRoleLabel } from '../../auth/role-labels'
 import { cn } from '../../lib/utils'
+import { useDisplayTimezoneOptional } from '../../contexts/display-timezone-context'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const PAGE_SIZE = 100
 
-function formatTs(iso: string | null | undefined) {
-  if (!iso) return '—'
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
+// Only render fixed labels for metadata fields declared by the audit producers.
+const CHANGE_FIELDS: Record<string, Record<string, string>> = {
+  GOVERNANCE_NOTIFICATION_CONFIG_UPDATED: {
+    approval_events: 'Approval events',
+    violation_events: 'Violation events',
+    quarantine_events: 'Quarantine events',
+    replay_events: 'Replay events',
+    email_enabled: 'Email enabled',
+    email_recipients: 'Email recipients',
+    webhook_enabled: 'Webhook enabled',
+    webhook_url: 'Webhook URL',
+  },
+  PROTECTION_RULE_UPDATED: {
+    protection_mode: 'Protection mode',
+    enabled: 'Enabled',
+    sensitivity_class: 'Sensitivity class',
+  },
+}
+
+function changedFieldLabels(row: AuditLogItemDto): string[] {
+  if (row.action === 'USER_UPDATED') {
+    const meta = row.metadata_json ?? {}
+    const role = typeof meta.role === 'string' ? sessionRoleLabel(meta.role) : 'Unknown role'
+    return [
+      ...(role !== 'Unknown role' ? [`Role: ${role}`] : []),
+      ...(meta.status === 'ACTIVE' ? ['Status: Active'] : meta.status === 'DISABLED' ? ['Status: Disabled'] : []),
+      ...(Object.prototype.hasOwnProperty.call(meta, 'timezone') ? ['Display timezone'] : []),
+      ...(meta.must_change_password === true ? ['Password reset (change required)'] : []),
+    ]
   }
+  const fields = Object.prototype.hasOwnProperty.call(CHANGE_FIELDS, row.action) ? CHANGE_FIELDS[row.action] : undefined
+  const reported = row.metadata_json?.changed_fields
+  if (!fields || !Array.isArray(reported)) return []
+  return Object.entries(fields)
+    .filter(([key]) => reported.includes(key))
+    .map(([, label]) => label)
 }
 
 function entityLabel(row: AuditLogItemDto) {
@@ -34,6 +66,8 @@ type AppliedFilters = {
 }
 
 export function AuditLogsPage() {
+  const displayTimezone = useDisplayTimezoneOptional()
+  const formatTimestamp = displayTimezone?.formatTimestamp ?? formatTimestampWithResolvedTimezone
   const [rows, setRows] = useState<AuditLogItemDto[]>([])
   const [total, setTotal] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -179,7 +213,7 @@ export function AuditLogsPage() {
               ) : (
                 rows.map((row) => (
                   <tr key={row.id} className="border-b border-gdc-border/60 hover:bg-gdc-elevated/40">
-                    <td className="whitespace-nowrap px-3 py-2 text-gdc-muted">{formatTs(row.created_at)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-gdc-muted">{formatTimestamp(row.created_at)}</td>
                     <td className="px-3 py-2">{row.actor_username || '—'}</td>
                     <td className="px-3 py-2 font-mono text-xs">{row.action}</td>
                     <td className="px-3 py-2 text-gdc-muted">{entityLabel(row)}</td>
@@ -195,6 +229,11 @@ export function AuditLogsPage() {
                     </td>
                     <td className="max-w-md truncate px-3 py-2" title={row.summary || ''}>
                       {row.summary || '—'}
+                      {changedFieldLabels(row).length > 0 && (
+                        <div className="mt-1 whitespace-normal text-xs text-gdc-muted">
+                          Changed: {changedFieldLabels(row).join(', ')}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))

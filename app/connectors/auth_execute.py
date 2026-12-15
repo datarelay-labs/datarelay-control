@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
-from app.pollers.http_query_params import httpx_body_kwargs
+from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
 from app.connectors.schemas import (
     ConnectorAuthLabEffectiveRequest,
     ConnectorAuthLabResponse,
@@ -511,7 +511,7 @@ def vendor_jwt_run_token_exchange(
             token_method_u,
             resolved_url,
             headers=tok_headers,
-            params=merged_q if merged_q else None,
+            params=merge_url_query_params(resolved_url, merged_q),
             follow_redirects=False,
             **body_kw,
         )
@@ -675,7 +675,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -692,7 +692,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 auth=(user, pw),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
@@ -709,7 +709,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -732,7 +732,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -806,7 +806,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -904,7 +904,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -930,7 +930,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -1154,7 +1154,7 @@ def _session_flow(
             target_method_u,
             target_url,
             headers=res_headers,
-            params=params or None,
+            params=merge_url_query_params(target_url, params),
             follow_redirects=False,
             **resource_json_kw(target_method_u, target_body, res_headers),
         )

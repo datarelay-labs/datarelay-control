@@ -820,7 +820,8 @@ export function StepDelivery({
       setTestDeliveryFeedback({
         kind: 'success',
         message:
-          `Sent ${result.logical_event_count} synthetic logical test event${result.logical_event_count === 1 ? '' : 's'} to ${result.target} as ${result.transport_format}. This did not run or start the Stream or move its checkpoint.`,
+          `Sent ${result.logical_event_count} synthetic logical test event${result.logical_event_count === 1 ? '' : 's'} to ${result.target} as ${result.transport_format}. This did not run or start the Stream or move its checkpoint.` +
+          (result.destination_type === 'SYSLOG_UDP' ? ' UDP receipt is unconfirmed. Verify the test delivery ID at the receiver.' : ''),
         testDeliveryId: result.test_delivery_id,
       })
     } catch {
@@ -846,12 +847,15 @@ export function StepDelivery({
     try {
       const result = await testDestination(destinationId)
       const detail = typeof result?.message === 'string' ? result.message.trim() : ''
+      const udp = destinations.find((d) => d.id === destinationId)?.destination_type === 'SYSLOG_UDP'
       setTestFeedbackByDestinationId((prev) => ({
         ...prev,
         [destinationId]: result?.success === true
           ? {
               kind: 'success',
-              message: `Connection check passed.${detail ? ` ${detail}.` : ''} This tests connectivity, not end-to-end Stream delivery.`,
+              message: udp
+                ? 'UDP sent — receipt unconfirmed. Verify the event at the receiver; this is not end-to-end Stream delivery.'
+                : `Connection check passed.${detail ? ` ${detail}.` : ''} This tests connectivity, not end-to-end Stream delivery.`,
             }
           : {
               kind: 'failed',
@@ -870,7 +874,7 @@ export function StepDelivery({
     } finally {
       setTestBusyId(null)
     }
-  }, [canValidate, testBusyId])
+  }, [canValidate, testBusyId, destinations])
 
   return (
     <section className="space-y-4">

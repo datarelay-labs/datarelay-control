@@ -398,6 +398,7 @@ export function LogsExplorerPage() {
   const [runtimeLogsError, setRuntimeLogsError] = useState(false)
   const [logsSource, setLogsSource] = useState<'idle' | 'page' | 'search' | 'empty' | 'error'>('idle')
   const [logsFetchLoading, setLogsFetchLoading] = useState(false)
+  const [routeCatalogState, setRouteCatalogState] = useState<'loading' | 'available' | 'unavailable'>('loading')
   const [entityLabels, setEntityLabels] = useState<{
     streams: Map<number, string>
     routes: Map<number, string>
@@ -515,6 +516,7 @@ export function LogsExplorerPage() {
         if (typeof c.id === 'number') cm.set(c.id, (c.name ?? '').trim() || `Connector #${c.id}`)
       }
       setEntityLabels({ streams: sm, routes: rm, destinations: dm, connectors: cm })
+      setRouteCatalogState(routes == null ? 'unavailable' : 'available')
     })()
     return () => {
       cancelled = true
@@ -745,10 +747,13 @@ export function LogsExplorerPage() {
     const names = [...streamDisplayLabels.values()].sort((a, b) => a.localeCompare(b))
     return [ALL_STREAMS_LABEL, ...names] as const
   }, [streamDisplayLabels])
+  const missingRouteLabel = routeIdFromQuery != null && !routeDisplayLabels.has(routeIdFromQuery)
+    ? `Route #${routeIdFromQuery} (${routeCatalogState === 'available' ? 'not in current catalog' : 'catalog unverified'})`
+    : null
   const routeFilterOptions = useMemo(() => {
     const names = [...routeDisplayLabels.values()].sort((a, b) => a.localeCompare(b))
-    return [ALL_ROUTES_LABEL, ...names] as const
-  }, [routeDisplayLabels])
+    return [ALL_ROUTES_LABEL, ...(missingRouteLabel ? [missingRouteLabel] : []), ...names] as const
+  }, [routeDisplayLabels, missingRouteLabel])
 
   const streamFilterId = useMemo(() =>
     streamFilter === ALL_STREAMS_LABEL ? null
@@ -789,6 +794,7 @@ export function LogsExplorerPage() {
   }
 
   function changeRouteFilter(label: string) {
+    if (missingRouteLabel && label === missingRouteLabel) return
     const selectedId = filterEntityId(label, routeDisplayLabels, entityLabels.routes)
     const next = new URLSearchParams(searchParams)
     if (selectedId == null) next.delete('route_id')
@@ -824,9 +830,9 @@ export function LogsExplorerPage() {
       return
     }
     const label = routeDisplayLabels.get(routeIdFromQuery)
-    if (label) setRouteFilter(label)
+    setRouteFilter(label ?? missingRouteLabel ?? ALL_ROUTES_LABEL)
     lastUrlRouteId.current = routeIdFromQuery
-  }, [routeIdFromQuery, routeDisplayLabels])
+  }, [routeIdFromQuery, routeDisplayLabels, missingRouteLabel])
 
   const baseLogRows = useMemo(
     () => enrichLogExplorerRows(logRows, entityLabels),
@@ -1368,6 +1374,14 @@ export function LogsExplorerPage() {
                     <X className="h-3 w-3" aria-hidden />
                   </button>
                 </span>
+              ) : null}
+              {missingRouteLabel && routeCatalogState !== 'loading' ? (
+                <p role="status" data-testid="logs-route-catalog-warning" className="basis-full text-xs text-amber-800 dark:text-amber-200">
+                  {routeCatalogState === 'available'
+                    ? `Route #${routeIdFromQuery} is not in the current catalog. It may have been deleted or be inaccessible.`
+                    : `Route #${routeIdFromQuery} could not be verified because the route catalog is unavailable.`}
+                  {' '}The original route ID filter is retained. Remove it explicitly to view broader logs; detached history may no longer carry the route ID.
+                </p>
               ) : null}
               {routeIdFromQuery != null ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-0.5 pl-2 pr-1 text-[11px] font-medium text-slate-800 dark:border-gdc-border dark:bg-gdc-input dark:text-slate-100">

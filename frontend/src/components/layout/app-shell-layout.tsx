@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ThemeRoot } from '@datarelay-labs/ui'
-import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
+import { Link, Outlet, useLocation, useMatch, useNavigate, useOutletContext } from 'react-router-dom'
 import { AppShell, MAIN_CONTENT_ID } from '../shell/app-shell'
 import { Sidebar } from './sidebar'
 import { TopHeader } from './top-header'
@@ -34,6 +34,12 @@ function PlaceholderPage({ title }: { title: string }) {
 }
 
 function NotFoundPage() {
+  const { pathname } = useLocation()
+  const reportNotFound = useOutletContext<((path: string | null) => void) | null>()
+  useEffect(() => {
+    reportNotFound?.(pathname)
+    return () => reportNotFound?.(null)
+  }, [pathname, reportNotFound])
   return (
     <section
       role="region"
@@ -60,6 +66,8 @@ function NotFoundPage() {
 export function AppShellLayout() {
   const navigate = useNavigate()
   const location = useLocation()
+  const [notFoundPath, setNotFoundPath] = useState<string | null>(null)
+  const notFound = notFoundPath === location.pathname
   const isMdUp = useIsMdUp()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -575,7 +583,7 @@ export function AppShellLayout() {
     location.pathname,
   ])
 
-  const headerTitle = location.pathname === NAV_PATH.analytics
+  const headerTitle = notFound ? 'Page not found' : location.pathname === NAV_PATH.analytics
     ? 'Delivery Analytics'
     : location.pathname.startsWith('/help')
     ? 'Help Center'
@@ -609,7 +617,7 @@ export function AppShellLayout() {
     document.title = `${headerTitle} · DataRelay`
   }, [headerTitle])
 
-  const entityStatus = shellLabels.stream?.status ?? shellLabels.connector?.status
+  const entityStatus = shellLabels.stream?.status
   const operationalHeader = useShellRuntimeStatus(!location.pathname.startsWith('/help'))
   const runtimeSummary = location.pathname.startsWith('/help')
     ? 'In-product workflow guidance. Preview and configuration do not replace runtime verification.'
@@ -642,9 +650,7 @@ export function AppShellLayout() {
                     : connectorMatch?.params.connectorId
                       ? shellLabels.loading
                         ? 'Loading connector context…'
-                        : `Connector · ${shellLabels.connector?.name ?? connectorMatch.params.connectorId}${
-                            entityStatus ? ` · ${entityStatus}` : ''
-                          }`
+                        : `Connector · ${shellLabels.connector?.name ?? connectorMatch.params.connectorId} · Source configuration; stream runtime status is shown in Streams.`
                       : mappingMatch && shellStreamId
                         ? `Mapping workspace · ${streamLabel}`
                         : runtimeMatch && shellStreamId
@@ -691,9 +697,9 @@ export function AppShellLayout() {
         header={
           <TopHeader
             title={headerTitle}
-            showRuntimeStatus={!location.pathname.startsWith('/help')}
-            breadcrumb={breadcrumb}
-            runtimeSummary={runtimeSummary}
+            showRuntimeStatus={!notFound && !location.pathname.startsWith('/help')}
+            breadcrumb={notFound ? undefined : breadcrumb}
+            runtimeSummary={notFound ? 'The requested page is unavailable. Use navigation to return to a known workspace.' : runtimeSummary}
             runtimeHealthy={operationalHeader.healthy}
             runtimeStatusLabel={operationalHeader.label}
             runtimeStatusEvidence={operationalHeader.evidence}
@@ -707,7 +713,7 @@ export function AppShellLayout() {
       >
         <div className="w-full min-w-0 p-3 md:p-5 lg:p-6">
           <RouteErrorBoundary>
-            <Outlet />
+            <Outlet context={setNotFoundPath} />
           </RouteErrorBoundary>
         </div>
       </AppShell>

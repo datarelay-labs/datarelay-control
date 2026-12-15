@@ -1067,7 +1067,7 @@ def run_stream_incremental_test(
     )
 
 
-def run_stream_operational_replay(db: Session, stream_id: int, payload: StreamReplayRequest) -> StreamReplayResponse:
+def run_stream_operational_replay(db: Session, stream_id: int, payload: StreamReplayRequest, *, request: Any = None) -> StreamReplayResponse:
     mode = payload.mode
     dry_run = bool(payload.dry_run)
     apply_dedup = bool(payload.apply_dedup)
@@ -1106,6 +1106,7 @@ def run_stream_operational_replay(db: Session, stream_id: int, payload: StreamRe
                 apply_dedup=apply_dedup,
                 requested_by=payload.requested_by or "stream_replay_api",
             ),
+            request=request,
         )
         delivery = job.delivery_summary_json if isinstance(job.delivery_summary_json, dict) else {}
         return StreamReplayResponse(
@@ -1135,6 +1136,7 @@ def run_stream_operational_replay(db: Session, stream_id: int, payload: StreamRe
                 apply_dedup=apply_dedup,
                 requested_by=payload.requested_by or "stream_replay_api",
             ),
+            request=request,
         )
         delivery = job.delivery_summary_json if isinstance(job.delivery_summary_json, dict) else {}
         return StreamReplayResponse(

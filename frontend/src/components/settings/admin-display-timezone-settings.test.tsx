@@ -114,6 +114,7 @@ describe('AdminDisplayTimezoneSettings', () => {
 
   it('disables timezone mutations for Viewer sessions', () => {
     renderSettings({ backendRole: 'VIEWER', readOnly: true })
+    expect(screen.getByText('Your current read-only role cannot save a timezone preference.')).toBeInTheDocument()
     expect(screen.getByLabelText('IANA timezone', { selector: '#user-display-timezone' })).toBeDisabled()
     expect(screen.getByTestId('admin-display-timezone-save-user')).toBeDisabled()
     expect(screen.getByLabelText('IANA timezone', { selector: '#platform-display-timezone' })).toBeDisabled()

@@ -22,7 +22,8 @@
 //! equality (simple lowercase mapping plus `re._casefix`, uppercase checks for
 //! some set ranges, `lower()`-equal back-references) differs from Unicode
 //! simple case folding, so every case-insensitive literal and set is expanded
-//! into the explicit code points CPython 3.12 accepts and `fancy_regex`'s own
+//! into the explicit code points CPython 3.12 (3.12.8 or later, see `exact`)
+//! accepts and `fancy_regex`'s own
 //! case-insensitive mode is not used. Patterns without either flag keep the
 //! translation below unchanged.
 //!
@@ -623,10 +624,45 @@ mod tests {
         assert!(found("[^a-z]", "1", ic()));
         // RANGE_UNI_IGNORE (range beyond the BMP) also tests upper().
         assert!(found("[\u{E0}-\u{10428}]", "\u{10400}", ic()));
-        // CPython 3.12 quirk: a non-BMP literal in a multi-item set never matches
-        // itself case-insensitively, while a single-item set does.
-        assert!(!found("[\u{10400}x]", "\u{10400}", ic()));
-        assert!(found("[\u{10400}]", "\u{10400}", ic()));
+        assert!(found("[\u{E0}-\u{10428}]", "\u{10428}", ic()));
+        assert!(!found("[\u{E0}-\u{10428}]", "A", ic()));
+        // U+00DF is reached through U+1E9E (in the range), which lowercases to it.
+        assert!(found("[\u{E0}-\u{10428}]", "\u{DF}", ic()));
+    }
+
+    /// Non-BMP set items follow the corrected `_optimize_charset` of CPython
+    /// 3.12.8+ / 3.13.1+ (gh-126505), not the 3.12.3 behaviour in which an
+    /// upper-case non-BMP literal in a multi-item set never matched.
+    #[test]
+    fn ignore_case_non_bmp_set_items_follow_gh_126505() {
+        // DESERET CAPITAL LONG I (U+10400) / SMALL LONG I (U+10428).
+        for set in [
+            "[\u{10400}x]",
+            "[\u{10428}x]",
+            "[\u{10400}]",
+            "[\u{10400}\x00]",
+        ] {
+            assert!(found(set, "\u{10400}", ic()), "{set}");
+            assert!(found(set, "\u{10428}", ic()), "{set}");
+            assert!(!found(set, "\u{10401}", ic()), "{set}");
+        }
+        assert!(found("[\u{10400}\\d]", "\u{10428}", ic()));
+        assert!(found("^[^\u{10400}x]$", "\u{10401}", ic()));
+        assert!(!found("[^\u{10400}x]", "\u{10428}X\u{10400}", ic()));
+        // An uncased non-BMP literal does not make the set case-insensitive.
+        assert!(found("[\u{1F600}x]", "\u{1F600}", ic()));
+        // ASCII flag: a range past the BMP no longer tests the Unicode
+        // uppercase (U+0266 uppercases to U+A7AA) ...
+        assert!(!found("(?a)[\u{A7AA}-\u{10000}]", "\u{266}", ic()));
+        assert!(found("(?a)[\u{A7AA}-\u{10000}]", "\u{A7AA}", ic()));
+        assert!(!found("(?a)[\u{10428}-\u{1044F}]", "\u{10400}", ic()));
+        assert!(found("[\u{10428}-\u{1044F}]", "\u{10400}", ic()));
+        // ... but still ASCII-lowers the subject.
+        assert!(found("(?a)[a-\u{10000}]", "A", ic()));
+        assert!(!found("(?a)[\u{E0}-\u{10000}]", "\u{C0}", ic()));
+        // A non-BMP literal under ASCII is uncased and matches only itself.
+        assert!(found("(?a)[\u{10400}x]", "\u{10400}", ic()));
+        assert!(!found("(?a)[\u{10400}x]", "\u{10428}", ic()));
     }
 
     #[test]

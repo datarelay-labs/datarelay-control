@@ -21,7 +21,12 @@ IGNORECASE with a ``str`` pattern:
 
 The script checks that the tables reproduce ``_sre.unicode_iscased`` and the
 invariants the Rust translator relies on, and refuses to run on any other
-CPython feature release.
+CPython feature release. Its output is identical for CPython 3.12.3 (Ubuntu
+24.04) and 3.12.16 (``python:3.12-bookworm``, December 2026) apart from the
+version in the header; the checked-in tables come from 3.12.3. The 3.12 patch
+releases differ in how ``re._compiler._optimize_charset`` treats non-BMP set
+items (gh-126505, fixed in 3.12.8); that is code, not data, and lives in
+``src/exact.rs``.
 """
 
 import ctypes

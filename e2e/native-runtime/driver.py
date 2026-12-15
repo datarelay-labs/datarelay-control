@@ -335,6 +335,40 @@ def verify(ids: dict[str, Any], capture: Path, checks: Checks) -> dict[str, Any]
         want_ids = [e["event_id"] for e in dataset.ALL_EVENTS]
         checks.add(f"route {key}: each of {len(want_ids)} events delivered exactly once", sorted(idents) == sorted(want_ids), {"got": len(idents), "dupes": sorted({i for i in idents if idents.count(i) > 1})})
 
+    # E-118: independently inspect the actual received JSON root keys. The
+    # scenario's legacy prefixes contain no opening JSON brace; RFC 5424
+    # carries a BOM immediately before the JSON body. Never ignore metadata
+    # when comparing complete wire bytes above.
+    for key in scenario.ROUTES:
+        leaked = set()
+        parse_errors = 0
+        decoded_count = 0
+        for msg in got[key]:
+            raw = msg["raw"]
+            try:
+                if key == "E":
+                    _, payload = raw.split(b"\xef\xbb\xbf", 1)
+                elif key in ("C", "D"):
+                    payload = raw[raw.index(b"{"):]
+                else:
+                    payload = raw
+                decoded = json.loads(payload)
+                events = decoded if key == "B" else [decoded]
+                if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+                    raise ValueError("expected event objects")
+                decoded_count += len(events)
+                for event in events:
+                    leaked.update(k for k in event if k.startswith("__gdc_") or k in {
+                        "gdc_db_watermark", "gdc_db_order_value",
+                    })
+            except (ValueError, UnicodeError):
+                parse_errors += 1
+        checks.add(
+            f"route {key}: no internal runtime metadata on wire",
+            not leaked and not parse_errors and decoded_count == dataset.EVENT_COUNT,
+            {"keys": sorted(leaked), "parse_errors": parse_errors, "events": decoded_count},
+        )
+
     # headers
     a_ct = {m["headers"].get("content-type") for m in got["A"]}
     checks.add("route A: Content-Type application/json", a_ct == {"application/json"}, a_ct)

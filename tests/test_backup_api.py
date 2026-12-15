@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.checkpoints.models import Checkpoint
+from app.classification.models import StreamClassificationRule
+from app.protection.models import StreamPolicyRule, StreamProtectionRule
 from app.connectors.models import Connector
 from app.database import get_db
 from app.destinations.models import Destination
@@ -159,7 +161,13 @@ def test_import_preview_and_additive_apply(client: TestClient, db_session: Sessi
 
     apply_res = client.post(
         "/api/v1/backup/import/apply",
-        json={"bundle": bundle, "mode": "additive", "confirm": True, "preview_token": token},
+        json={
+            "bundle": bundle,
+            "mode": "additive",
+            "confirm": True,
+            "preview_token": token,
+            "on_name_conflict": "rename",  # E-124: the name already exists in this database
+        },
     )
     assert apply_res.status_code == 200
     created = apply_res.json().get("created") or {}
@@ -167,7 +175,7 @@ def test_import_preview_and_additive_apply(client: TestClient, db_session: Sessi
     assert len(new_cids) == 1
     new_connector = db_session.get(Connector, new_cids[0])
     assert new_connector is not None
-    assert new_connector.name == "backup-seed-connector"
+    assert new_connector.name == "backup-seed-connector (2)"
     assert new_connector.status == "STOPPED"
     new_sids = created.get("stream_ids") or []
     assert new_sids
@@ -383,7 +391,11 @@ def test_unsupported_import_mode_rejected(client: TestClient, db_session: Sessio
     assert prev.json()["detail"]["error_code"] == "IMPORT_MODE_UNSUPPORTED"
 
 
-def test_additive_import_still_duplicates_when_entities_exist(client: TestClient, db_session: Session) -> None:
+def test_additive_import_never_duplicates_silently_when_entities_exist(
+    client: TestClient, db_session: Session
+) -> None:
+    """E-124: the former behaviour (a silent same-name duplicate) is retired."""
+
     ids = _seed_connector_graph(db_session)
     bundle = client.get(
         f"/api/v1/backup/connectors/{ids['connector_id']}/export?include_destinations=true"
@@ -391,12 +403,16 @@ def test_additive_import_still_duplicates_when_entities_exist(client: TestClient
     token = client.post("/api/v1/backup/import/preview", json={"bundle": bundle, "mode": "additive"}).json()[
         "preview_token"
     ]
-    apply_res = client.post(
-        "/api/v1/backup/import/apply",
-        json={"bundle": bundle, "mode": "additive", "confirm": True, "preview_token": token},
-    )
-    assert apply_res.status_code == 200
+    payload = {"bundle": bundle, "mode": "additive", "confirm": True, "preview_token": token}
+    refused = client.post("/api/v1/backup/import/apply", json=payload)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error_code"] == "IMPORT_NAME_CONFLICT_UNRESOLVED"
+    assert db_session.query(Connector).count() == 1
+    renamed = client.post("/api/v1/backup/import/apply", json={**payload, "on_name_conflict": "rename"})
+    assert renamed.status_code == 200
     assert db_session.query(Connector).count() == 2
+    names = sorted(str(c.name) for c in db_session.query(Connector).all())
+    assert names == ["backup-seed-connector", "backup-seed-connector (2)"]
 
 
 def test_import_apply_idempotency_same_key_replays_without_recreate(
@@ -418,6 +434,7 @@ def test_import_apply_idempotency_same_key_replays_without_recreate(
             "confirm": True,
             "preview_token": token,
             "idempotency_key": op_key,
+            "on_name_conflict": "rename",
         },
     )
     assert first.status_code == 200, first.text
@@ -436,6 +453,7 @@ def test_import_apply_idempotency_same_key_replays_without_recreate(
             "confirm": True,
             "preview_token": token,
             "idempotency_key": op_key,
+            "on_name_conflict": "rename",
         },
     )
     assert second.status_code == 200, second.text
@@ -446,7 +464,7 @@ def test_import_apply_idempotency_same_key_replays_without_recreate(
     assert db_session.query(Connector).count() == connectors_after_first
 
 
-def test_import_apply_new_operation_same_bundle_creates_again(
+def test_import_apply_new_operation_same_bundle_creates_again_under_a_new_unique_name(
     client: TestClient, db_session: Session
 ) -> None:
     ids = _seed_connector_graph(db_session)
@@ -464,6 +482,7 @@ def test_import_apply_new_operation_same_bundle_creates_again(
             "confirm": True,
             "preview_token": token,
             "idempotency_key": "op-import-apply-A",
+            "on_name_conflict": "rename",
         },
     )
     assert first.status_code == 200, first.text
@@ -477,6 +496,7 @@ def test_import_apply_new_operation_same_bundle_creates_again(
             "confirm": True,
             "preview_token": token,
             "idempotency_key": "op-import-apply-B",
+            "on_name_conflict": "rename",
         },
     )
     assert second.status_code == 200, second.text
@@ -838,7 +858,13 @@ def test_stream_export_import_round_trip_carries_route_children(client: TestClie
     assert prev["ok"] is True, prev
     applied = client.post(
         "/api/v1/backup/import/apply",
-        json={"bundle": bundle, "mode": "additive", "confirm": True, "preview_token": prev["preview_token"]},
+        json={
+            "bundle": bundle,
+            "mode": "additive",
+            "confirm": True,
+            "preview_token": prev["preview_token"],
+            "on_name_conflict": "rename",
+        },
     )
     assert applied.status_code == 200, applied.text
     new_sid = applied.json()["created"]["stream_ids"][0]
@@ -900,7 +926,13 @@ def test_legacy_bundle_without_route_children_still_imports(client: TestClient, 
     assert prev["ok"] is True, prev
     applied = client.post(
         "/api/v1/backup/import/apply",
-        json={"bundle": bundle, "mode": "additive", "confirm": True, "preview_token": prev["preview_token"]},
+        json={
+            "bundle": bundle,
+            "mode": "additive",
+            "confirm": True,
+            "preview_token": prev["preview_token"],
+            "on_name_conflict": "rename",
+        },
     )
     assert applied.status_code == 200, applied.text
     new_sid = applied.json()["created"]["stream_ids"][0]
@@ -923,3 +955,125 @@ def test_import_preview_blocks_malformed_route_children(client: TestClient, db_s
     assert prev["ok"] is False
     codes = [c["code"] for c in prev["conflicts"]]
     assert codes.count("INVALID_ROUTE_CHILD_ROW") == 3
+
+@pytest.mark.parametrize("path", ["stream_clone", "connector_clone", "export_import"])
+def test_stream_governance_rules_survive_configuration_transfer(
+    client: TestClient, db_session: Session, path: str
+) -> None:
+    ids = _seed_connector_graph(db_session)
+    sid = ids["stream_id"]
+    original = db_session.get(Stream, sid)
+    route = db_session.query(Route).filter(Route.stream_id == sid).one()
+    _set_governance_overrides(db_session, sid, int(route.id))
+    cfg = original.config_json
+    original.config_json = {**cfg, "governance": {**cfg["governance"], "rules": [
+        {"field_path": "$.user.email", "route_overrides": [
+            {"route_id": int(route.id), "protection_action": "hash"},
+            {"route_id": int(route.id) + 100000, "protection_action": "mask"},
+        ]}
+    ]}}
+    db_session.add_all([
+        StreamProtectionRule(stream_id=sid, field_path="$.user.email",
+                             sensitivity_class="pii", protection_mode="hash",
+                             enabled=True, created_by="backup-test"),
+        StreamClassificationRule(stream_id=sid, name="classify", enabled=False,
+                                 condition_json={"sensitivity_class": "pii"},
+                                 classification_level="CONFIDENTIAL"),
+        StreamPolicyRule(stream_id=sid, name="policy", enabled=True,
+                         condition_json={"classification_level": "CONFIDENTIAL"},
+                         action_type="audit_only"),
+    ])
+    db_session.commit()
+    if path == "stream_clone":
+        response = client.post(f"/api/v1/backup/streams/{sid}/clone", json={})
+        assert response.status_code == 200, response.text
+        new_sid = response.json()["stream_ids"][0]
+    elif path == "connector_clone":
+        response = client.post(f"/api/v1/backup/connectors/{ids['connector_id']}/clone", json={})
+        assert response.status_code == 200, response.text
+        new_sid = response.json()["stream_ids"][0]
+    else:
+        bundle = client.get(f"/api/v1/backup/streams/{sid}/export?include_destinations=true&include_checkpoints=false").json()
+        assert bundle["export_integrity"]["secrets_masked"] is True
+        assert bundle["streams"][0]["protection_rules"][0]["field_path"] == "$.user.email"
+        assert "source_finding_id" not in bundle["streams"][0]["protection_rules"][0]
+        prev = client.post("/api/v1/backup/import/preview", json={"bundle": bundle, "mode": "additive"}).json()
+        assert prev["ok"] is True, prev
+        response = client.post("/api/v1/backup/import/apply", json={
+            "bundle": bundle, "mode": "additive", "confirm": True,
+            "preview_token": prev["preview_token"], "on_name_conflict": "rename",
+        })
+        assert response.status_code == 200, response.text
+        new_sid = response.json()["created"]["stream_ids"][0]
+    clone = db_session.get(Stream, new_sid)
+    assert clone.enabled is False and clone.status == "STOPPED"
+    new_route = db_session.query(Route).filter(Route.stream_id == new_sid).one()
+    for model, fields in (
+        (StreamProtectionRule, ("field_path", "sensitivity_class", "protection_mode", "enabled", "created_by")),
+        (StreamClassificationRule, ("name", "enabled", "condition_json", "classification_level")),
+        (StreamPolicyRule, ("name", "enabled", "condition_json", "action_type")),
+    ):
+        source = db_session.query(model).filter(model.stream_id == sid).one()
+        copied = db_session.query(model).filter(model.stream_id == new_sid).one()
+        assert copied.id != source.id
+        assert [getattr(copied, f) for f in fields] == [getattr(source, f) for f in fields]
+        if model is StreamProtectionRule:
+            assert copied.source_finding_id is None
+    nested = clone.config_json["governance"]["rules"][0]["route_overrides"]
+    assert [x["route_id"] for x in nested] == [int(new_route.id)]
+    db_session.refresh(original)
+    assert original.config_json["governance"]["rules"][0]["route_overrides"][0]["route_id"] == int(route.id)
+    assert db_session.query(Checkpoint).filter(Checkpoint.stream_id == new_sid).count() == 0
+
+
+def test_import_preview_rejects_invalid_stream_governance_rows(client: TestClient, db_session: Session) -> None:
+    ids = _seed_connector_graph(db_session)
+    bundle = client.get(f"/api/v1/backup/streams/{ids['stream_id']}/export?include_destinations=true").json()
+    bundle["streams"][0]["protection_rules"] = [
+        {"field_path": "$.x", "sensitivity_class": "pii", "protection_mode": "hash"},
+        {"field_path": "$.x", "sensitivity_class": "pii", "protection_mode": "hash"},
+    ]
+    bundle["streams"][0]["policy_rules"] = [
+        {"name": "bad condition", "action_type": "audit_only", "condition_json": []}
+    ]
+    preview = client.post("/api/v1/backup/import/preview", json={"bundle": bundle, "mode": "additive"}).json()
+    assert preview["ok"] is False
+    assert sum(c["code"] == "INVALID_STREAM_CHILD_ROW" for c in preview["conflicts"]) >= 2
+
+
+def test_import_preview_blocks_unknown_governance_modes_and_missing_conditions(client: TestClient, db_session: Session) -> None:
+    ids = _seed_connector_graph(db_session)
+    bundle = client.get(f"/api/v1/backup/streams/{ids['stream_id']}/export?include_destinations=true").json()
+    stream = bundle["streams"][0]
+    stream["protection_rules"] = [
+        {"field_path": "$.x", "sensitivity_class": "pii", "protection_mode": "not_a_mode"},
+    ]
+    stream["classification_rules"] = [
+        {"name": "bad", "classification_level": "CONFIDENTIAL", "condition_json": {}},
+    ]
+    stream["policy_rules"] = [
+        {"name": "bad", "action_type": "not_an_action", "condition_json": {"sensitivity_class": "pii"}},
+    ]
+    preview = client.post("/api/v1/backup/import/preview", json={"bundle": bundle, "mode": "additive"}).json()
+    assert preview["ok"] is False
+    assert sum(c["code"] == "INVALID_STREAM_CHILD_ROW" for c in preview["conflicts"]) == 3
+
+
+def test_export_masks_stream_rule_values_and_preview_rejects_redacted_rule(client: TestClient, db_session: Session) -> None:
+    ids = _seed_connector_graph(db_session)
+    # A synthetic legacy condition with an extra secret-shaped key; it must not leak or be silently altered.
+    db_session.add(StreamPolicyRule(
+        stream_id=ids["stream_id"], name="rule", enabled=True, action_type="audit_only",
+        condition_json={"sensitivity_class": "pii", "api_key": "fixture-rule-secret-123"},
+    ))
+    db_session.commit()
+    response = client.get(f"/api/v1/backup/streams/{ids['stream_id']}/export?include_destinations=true")
+    assert response.status_code == 200, response.text
+    assert "fixture-rule-secret-123" not in response.text
+    bundle = response.json()
+    assert bundle["streams"][0]["policy_rules"][0]["condition_json"]["api_key"] == "********"
+    assert bundle["export_integrity"]["secrets_masked"] is True
+    preview = client.post("/api/v1/backup/import/preview", json={"bundle": bundle, "mode": "additive"}).json()
+    assert preview["ok"] is False
+    assert any(c["code"] == "INVALID_STREAM_CHILD_ROW" for c in preview["conflicts"])
+    assert "fixture-rule-secret-123" not in str(preview)

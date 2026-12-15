@@ -4,7 +4,7 @@ import type { Edge, Node } from '@xyflow/react'
 import type { OperationalSnapshotResponse } from '../../api/operationalSnapshot'
 import { routeEditPath } from '../../config/nav-paths'
 import { formatFlowRate } from './runtime-flow-format'
-import type { FlowEdgeData, FlowNodeData } from './runtime-flow-graph-model'
+import { streamFlowStatus, type FlowEdgeData, type FlowNodeData } from './runtime-flow-graph-model'
 
 type Props = {
   snapshot: OperationalSnapshotResponse
@@ -51,7 +51,7 @@ export function RuntimeFlowInspector({
   const status = stale ? 'Unknown · last reported'
     : relationOnly ? 'Configuration only'
       : route ? (route.enabled ? route.health_status : 'Disabled')
-        : selectedNode?.data.status ?? (stream?.health_status ?? 'Unknown')
+        : selectedNode?.data.status ?? (stream ? streamFlowStatus(stream) : 'Unknown')
   const rate = relationOnly || selectedKind === 'source' ? null
     : route ? route.delivered_eps_1m
       : selectedKind === 'destination' ? (selectedDestination?.inbound_eps_1m ?? null)

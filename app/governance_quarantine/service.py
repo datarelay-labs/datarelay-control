@@ -306,6 +306,16 @@ def _row_to_entry(
         status=status,
         quarantined_at=row.created_at,
         violation_id=_violation_id_for_quarantine(int(row.id)),
+        event_count=(
+            meta["event_count"]
+            if type(meta.get("event_count")) is int and meta["event_count"] >= 0
+            else len(events) if events else None
+        ),
+        poll_occurrences=(
+            meta["poll_occurrences"]
+            if type(meta.get("poll_occurrences")) is int and meta["poll_occurrences"] >= 1
+            else None
+        ),
     )
 
 
@@ -769,7 +779,7 @@ def bulk_replay_quarantine_events(
             replay_context[REPLAY_CONTEXT_QUARANTINE_EVENT_ID_KEY] = int(row.id)
             replay_row.delivery_context_json = replay_context
             db.flush()
-            result = replay_service.execute_replay_event(db, int(replay_row.id))
+            result = replay_service.execute_replay_event(db, int(replay_row.id), request=request)
             outcome = str(result.get("outcome") or "unknown")
             if outcome == "replayed":
                 succeeded += 1
