@@ -64,3 +64,23 @@ def test_incremental_stream_not_static():
     result = compare_static_source_request(source(),
         {**CFG,"incremental_fetch":{"strategy":"cursor"}}, {}, sample())
     assert not result.static_plan_matched
+
+
+def test_product_created_http_source_is_not_rejected_as_unknown_metadata():
+    from app.connectors.router import build_connector_source_for_create
+    from app.connectors.schemas import ConnectorCreate
+
+    row = build_connector_source_for_create(ConnectorCreate(
+        name="Fixture", base_url="https://fixture.invalid", auth_type="no_auth"), 1)
+    saved = HttpSourceSnapshot(row.config_json, row.auth_json)
+    assert compare_static_source_request(saved, CFG, None,
+                                         sample(timeout_seconds=30)).static_plan_matched
+
+
+@pytest.mark.parametrize("changes", [
+    {"connector_type": "other"},
+    {"operational": {"auth_health_check_interval": "15m"}},
+    {"operational": {"unknown": True}},
+])
+def test_non_static_connector_metadata_remains_unverified(changes):
+    assert not compare_static_source_request(source(**changes), CFG, None, sample()).static_plan_matched

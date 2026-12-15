@@ -13,7 +13,7 @@ from app.runtime.preview_service import _flatten_source_row
 # Initial evidence profile: no alternate authentication, proxy or transport.
 _SOURCE_KEYS = frozenset({
     "base_url", "headers", "common_headers", "verify_ssl", "http_proxy",
-    "timeout", "timeout_seconds", "retry_count",
+    "timeout", "timeout_seconds", "retry_count", "connector_type", "operational",
 })
 _STREAM_KEYS = frozenset({
     "method", "endpoint", "event_array_path", "event_root_path",
@@ -42,6 +42,17 @@ def compare_static_source_request(source: HttpSourceSnapshot, config: dict,
                 or set(config) - _STREAM_KEYS
                 or config.get("method") != "GET"
                 or config.get("pagination", {"type": "none"}) != {"type": "none"}):
+            return SourceRequestEvidence()
+        # Product-created HTTP Sources include connector metadata. Accept only
+        # the known generic HTTP type and the inactive health-check profile;
+        # neither participates in the static resource request.
+        operational = source.config_json.get("operational", {})
+        if (source.config_json.get("connector_type", "generic_http") != "generic_http"
+                or not isinstance(operational, dict)
+                or set(operational) - {"auth_health_check_interval", "auth_test_path",
+                                       "last_auth_check_at", "last_auth_check_status",
+                                       "last_auth_error"}
+                or operational.get("auth_health_check_interval", "disabled") != "disabled"):
             return SourceRequestEvidence()
         runtime = merge_saved_http_source_config(source.config_json, source.auth_json)
         preview = _flatten_source_row(source)
