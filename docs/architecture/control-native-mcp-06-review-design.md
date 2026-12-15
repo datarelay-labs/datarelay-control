@@ -121,3 +121,43 @@ The managed-host request to create and execute actual loopback
 receiver tests was rejected by platform safety checks; test file
 absence was confirmed. Do not count a send/receiver receipt or
 attempt an alternate path around that restriction.
+
+## Existing sample and saved pipeline deployment evidence
+
+The new unmounted deployment_evidence candidate evaluates an existing
+BoundDiscoverySample in the same read-only PostgreSQL snapshot as the
+saved configuration preflight. No new source request is made. The
+trusted caller must already own the internal sample; it is not a
+public token. Copy the bounded product response within that invocation
+without refreshing its expiration. Match saved Connector/Source
+revisions and exact endpoint, reject additional request settings
+outside the initial GET/no-pagination profile, and preserve the
+actual Mapping extraction paths. Require at least ten observed
+records and complete field-count evidence; compare the actual native
+extractor with explicit full-sample record selection. Reject
+inconsistent stored record paths. This is observed evidence, not
+proof of runtime request/auth parity or future source availability.
+
+Reuse the existing product pipeline and formatter for selected
+disabled Routes only, up to ten events per Route. Basic mapping and
+static enrichment profile checks apply. Compare actual saved route,
+stream and destination identity and evaluated record counts. Return
+counts, policy permission, formatted message count and warning
+status, never sample values or formatted payloads. A quarantined
+sample with no outbound preview is a valid pipeline evaluation, not
+evidence of a working destination. Configuration preflight and
+pipeline evidence are still not deploy authorization or an exact
+future configuration guarantee. Runtime source request, sync
+position, receiver proof and explicit approval remain unverified.
+No actual activation, delivery or checkpoint mutation. Existing
+advanced governance/runtime CPU limits, aggregate admission and
+durable evidence ownership remain open.
+
+Qualification: 8/8 private PostgreSQL tests exit 0 in three groups.
+Existing synthetic bound sample of 12 records, ten per selected
+Route, inherited allow vs overridden quarantine through actual
+native preview, skipped unselected Route, no source re-fetch or
+catalog/checkpoint change; expired/short/wrong-endpoint sample, stale
+rule revision, request override and record path mismatch rejected.
+No external source test or receiver proof is claimed by this evidence.
+All private PostgreSQL instances shut down.
