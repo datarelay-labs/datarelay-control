@@ -189,3 +189,18 @@ access token authorizes the SDK catalog, refresh invalidates old access,
 and revocation denies access. Wrong client, resource, redirect, PKCE,
 scope, consent binding/reuse and malformed/oversized requests reject.
 No production issuer route, authentication change or deployment.
+
+
+## Expired grant maintenance candidate
+
+Added explicit retention_seconds and batch_size parameters (1..1000) and
+an absolute expiry index. Internal prune_expired selects only expired
+grants of the configured issuer/resource beyond retention, ordered and
+locked with SKIP LOCKED; FK cascade removes their proofs. Proof generations
+remain available for refresh reuse detection throughout the absolute
+grant lifetime, including revoked grants. No default retention, schedule,
+production deletion or exposed maintenance endpoint. The final policy,
+audit retention and production schema migration remain unapproved.
+28/28 lifecycle tests PASS (previous 21 plus seven retention cases);
+verified bounded batch, active family preservation, replay history
+retention, resource isolation, skipping locked rows and invalid bounds.

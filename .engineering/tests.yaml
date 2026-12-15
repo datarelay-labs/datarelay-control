@@ -101,6 +101,7 @@ scenarios:
       - "Authorization codes are one-use with S256 verification and exact registered redirect binding."
       - "Concurrent proof consumption serializes on the grant row; refresh replay commits family revocation."
       - "Expiry, disable and current-authority failure deny admission; no product auth route or production schema is changed."
+      - "Maintenance removes only grants beyond absolute expiry and explicit retention, in bounded batches, preserving replay history while valid."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

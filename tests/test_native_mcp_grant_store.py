@@ -197,3 +197,54 @@ def test_concurrent_single_consumer(fixture_store,kind):
             make().verify_access(winners[0].access_token)
     else:
         assert make().verify_access(winners[0].access_token).identity==ACTOR
+
+
+def test_cleanup_retains_replay_history_and_bounds_batch(fixture_store,db_engine):
+    make,now,_,_=fixture_store
+    old=exchange(make(),code(make()))
+    current=rotate(make(),old.refresh_token)
+    # A revoked family remains present until its absolute expiry plus
+    # retention, not merely the access-token expiry or revocation time.
+    with pytest.raises(GrantRejected):
+        rotate(make(),old.refresh_token)
+    exchange(make(),code(make()))
+    exchange(make(),code(make()))
+    now[0]=1300
+    assert make().prune_expired(retention_seconds=60,batch_size=2)==0
+    with db_engine.connect() as conn:
+        assert len(conn.execute(select(grants)).all())==3
+        assert len(conn.execute(select(proofs)).all())==11
+    now[0]=1360
+    fresh=exchange(make(),code(make()))
+    assert make().prune_expired(retention_seconds=60,batch_size=2)==2
+    assert make().prune_expired(retention_seconds=60,batch_size=2)==1
+    assert make().prune_expired(retention_seconds=60,batch_size=2)==0
+    with db_engine.connect() as conn:
+        assert len(conn.execute(select(grants)).all())==1
+        assert len(conn.execute(select(proofs)).all())==3
+    assert make().verify_access(fresh.access_token).identity==ACTOR
+    with pytest.raises(GrantRejected):
+        make().verify_access(current.access_token)
+
+
+def test_cleanup_skips_locked_and_other_resource(fixture_store,db_engine):
+    make,now,_,_=fixture_store
+    exchange(make(),code(make()))
+    other=GrantStore(db_engine,issuer=ISSUER,resource=RESOURCE+"/other",
+        lifetime=Lifetime(code=30,access=60,absolute=300),
+        current_identity=lambda identity:identity==ACTOR,
+        enabled=lambda:True,clock=lambda:now[0])
+    code(other,resource=RESOURCE+"/other")
+    now[0]=1300
+    with db_engine.begin() as conn:
+        conn.execute(select(grants.c.id).where(grants.c.resource==RESOURCE).with_for_update()).all()
+        assert make().prune_expired(retention_seconds=0,batch_size=100)==0
+    assert make().prune_expired(retention_seconds=0,batch_size=100)==1
+    assert other.prune_expired(retention_seconds=0,batch_size=100)==1
+
+
+@pytest.mark.parametrize("retention,batch", [(-1,1),(True,1),(0,0),(0,1001),(0,True)])
+def test_cleanup_invalid_bounds(fixture_store,retention,batch):
+    make,_,_,_=fixture_store
+    with pytest.raises(ValueError):
+        make().prune_expired(retention_seconds=retention,batch_size=batch)

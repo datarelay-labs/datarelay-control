@@ -18,7 +18,7 @@ from collections.abc import Callable
 
 from sqlalchemy import (
     BigInteger, Boolean, CheckConstraint, Column, ForeignKey, Integer,
-    MetaData, String, Table, insert, select, update,
+    MetaData, String, Table, delete, insert, select, update,
 )
 from sqlalchemy.engine import Engine
 
@@ -38,7 +38,7 @@ grants = Table(
     Column("scope", String(32), nullable=False),
     Column("redirect_uri", String(2048), nullable=False),
     Column("challenge", String(43), nullable=False),
-    Column("expires_at", BigInteger, nullable=False),
+    Column("expires_at", BigInteger, nullable=False, index=True),
     Column("revoked", Boolean, nullable=False),
     Column("generation", Integer, nullable=False),
     CheckConstraint("generation >= 0"),
@@ -265,3 +265,28 @@ class GrantStore:
             if row.issuer != self.issuer or row.client_id != client_id or row.resource != resource or resource != self.resource:
                 raise GrantRejected()
             conn.execute(update(grants).where(grants.c.id == row.id).values(revoked=True))
+
+    def prune_expired(self, *, retention_seconds: int, batch_size: int) -> int:
+        """Internal maintenance only; never a public tool or OAuth endpoint.
+
+        Retain all proof generations for the entire absolute grant lifetime
+        and explicit post-expiry retention. Skipping locked rows prevents
+        maintenance from blocking a concurrent grant transition. The caller
+        chooses policy/schedule; this candidate has no automatic job.
+        """
+        if (type(retention_seconds) is not int or retention_seconds < 0
+                or type(batch_size) is not int or not 1 <= batch_size <= 1000):
+            raise ValueError("invalid retention or batch size")
+        cutoff = int(self.clock()) - retention_seconds
+        with self.engine.begin() as conn:
+            ids = list(conn.execute(
+                select(grants.c.id).where(
+                    grants.c.issuer == self.issuer,
+                    grants.c.resource == self.resource,
+                    grants.c.expires_at <= cutoff,
+                ).order_by(grants.c.expires_at, grants.c.id)
+                .limit(batch_size).with_for_update(skip_locked=True)
+            ).scalars())
+            if ids:
+                conn.execute(delete(grants).where(grants.c.id.in_(ids)))
+            return len(ids)
