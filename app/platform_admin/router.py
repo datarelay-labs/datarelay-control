@@ -22,7 +22,7 @@ from app.auth.security import get_password_hash, verify_password
 from app.auth.login_throttle import (
     check_login_allowed, client_ip_from_request, record_login_failure,
 )
-from app.config import settings
+from app.config import API_IMPLEMENTATION_VERSION, settings
 from app.database import get_db, get_db_read_bounded
 from app.platform_admin.cert_service import (
     backup_tls_pem_files,
@@ -1018,12 +1018,12 @@ def system_info(db: Session = Depends(get_db)) -> SystemInfoResponse:
         reachable = False
 
     now = datetime.now(timezone.utc)
-    tz = os.environ.get("TZ")
+    tz = os.environ.get("TZ") or datetime.now().astimezone().tzname()
     _su = scheduler_uptime_seconds()
 
     return SystemInfoResponse(
         app_name=settings.APP_NAME,
-        app_version="0.1.0",
+        app_version=API_IMPLEMENTATION_VERSION,
         app_env=settings.APP_ENV,
         python_version=sys.version.split()[0],
         database_reachable=reachable,

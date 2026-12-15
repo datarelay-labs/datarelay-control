@@ -8,11 +8,21 @@ import {
 } from '../../api/gdcAdmin'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage, parseApiError } from '../../lib/api-error-message'
 
 type Enrollment = { secret: string; otpauth_uri: string; expires_at: string }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'MFA request failed. Please try again.'
+  const { code } = parseApiError(error)
+  if (code === 'MFA_SETUP_EXPIRED') return 'MFA enrollment expired. Start setup again.'
+  if (code === 'MFA_SETUP_MISSING') return 'No pending MFA enrollment. Start setup again.'
+  if (code === 'MFA_KEY_UNAVAILABLE') {
+    return 'MFA encryption is not configured. The platform administrator must provision the dedicated MFA encryption key using the deployment runbook before enrollment.'
+  }
+  if (code === 'MFA_SECRET_UNAVAILABLE') {
+    return 'MFA is unavailable. Contact your administrator.'
+  }
+  return formatApiErrorMessage(error, 'MFA request failed. Please try again.')
 }
 
 /** Account-owner opt-in: no MFA secrets or recovery codes are persisted client-side. */
@@ -80,6 +90,12 @@ export function AdminMfaEnrollment() {
       setOtp('')
       setStatus('enabled')
     } catch (err) {
+      const { code } = parseApiError(err)
+      if (code === 'MFA_SETUP_EXPIRED' || code === 'MFA_SETUP_MISSING') {
+        setSetup(null)
+        setQrData(null)
+      }
+      setOtp('')
       setError(errorMessage(err))
     } finally {
       setBusy(false)

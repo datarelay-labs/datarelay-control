@@ -647,7 +647,7 @@ def test_webhook_multi_route_partial_failure_isolation(
     assert "run_complete" in stages
 
 
-@skip_no_wiremock
+# Rejected requests never enter the external delivery pipeline.
 @pytest.mark.webhook
 @pytest.mark.e2e_runtime
 def test_webhook_invalid_auth_rejected(client: TestClient, db_session: Session) -> None:
@@ -667,9 +667,15 @@ def test_webhook_invalid_auth_rejected(client: TestClient, db_session: Session) 
     )
     assert resp.status_code == 401
     assert resp.json()["detail"]["error_code"] == "WEBHOOK_AUTH_FAILED"
-    assert (
-        db_session.query(DeliveryLog).filter(DeliveryLog.stream_id == stream_id).count() == log_n
-    )
+    rows = db_session.query(DeliveryLog).filter(DeliveryLog.stream_id == stream_id).order_by(DeliveryLog.id).all()
+    assert len(rows) == log_n + 1
+    rejection = rows[-1]
+    assert rejection.stage == "webhook_auth_failed"
+    assert rejection.error_code == "WEBHOOK_AUTH_FAILED"
+    assert rejection.http_status == 401
+    assert rejection.payload_sample == {}
+    assert rejection.run_id is None and rejection.route_id is None
+    assert not any(row.stage in {"run_started", "route_send_success", "route_send_failed"} for row in rows[log_n:])
 
 
 @skip_no_wiremock

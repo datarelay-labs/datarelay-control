@@ -129,6 +129,7 @@ def test_webhook_prefix_resolves_template_at_send(monkeypatch: pytest.MonkeyPatc
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             posted.append({"json": json, "content": content})
             return _FakeResponse()
@@ -415,6 +416,7 @@ def test_webhook_post_json_default_single_object_per_request(monkeypatch: pytest
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             posted.append({"url": url, "headers": headers, "json": json, "content": content})
             return _FakeResponse()
@@ -452,6 +454,7 @@ def test_webhook_post_json_batch_array_mode(monkeypatch: pytest.MonkeyPatch) -> 
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             posted.append({"url": url, "headers": headers, "json": json, "content": content})
             return _FakeResponse()
@@ -491,6 +494,7 @@ def test_webhook_batches_use_formatter_per_batch(monkeypatch: pytest.MonkeyPatch
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             bodies.append({"json": json, "content": content})
             return _FakeResponse()
@@ -685,6 +689,7 @@ def test_webhook_prefix_enabled_posts_plain_text(monkeypatch: pytest.MonkeyPatch
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             posted.append({"url": url, "headers": headers, "json": json, "content": content})
             return _FakeResponse()
@@ -751,6 +756,7 @@ def test_webhook_sender_calls_resolve_with_route_override(monkeypatch: pytest.Mo
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             return _FakeResponse()
 
@@ -818,3 +824,28 @@ def test_syslog_rejects_empty_formatted_payloads(monkeypatch: pytest.MonkeyPatch
             {"host": "127.0.0.1", "port": 15614, "protocol": "tcp", "formatter_config": {"message_format": "json"}},
             destination_type="SYSLOG_TCP",
         )
+
+
+def test_webhook_retry_uses_current_timeout_and_distinct_request_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            raise httpx.ReadTimeout("test timeout", request=request)
+        return httpx.Response(200)
+
+    with httpx.Client(transport=httpx.MockTransport(handler), timeout=99) as client:
+        monkeypatch.setattr("app.delivery.webhook_sender.get_httpx_client", lambda **kwargs: client)
+        WebhookSender().send(
+            [{"id": 1}, {"id": 2}],
+            {"url": "https://receiver.example.test/hook", "timeout_seconds": 3, "retry_count": 1,
+             "retry_backoff_seconds": 0},
+            idempotency_key="test-delivery",
+        )
+    assert len(requests) == 3
+    keys = [request.headers["Idempotency-Key"] for request in requests]
+    assert keys[0] == keys[1]
+    assert keys[1] != keys[2]
+    assert all(request.extensions["timeout"]["read"] == 3 for request in requests)
