@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config_concurrency import as_utc
 from app.connectors.source_reference import (
-    PositiveId, SavedHttpConnectorReference, require_current_http_reference, valid_discovery_path,
+    PositiveId, SavedHttpConnectorReference, read_saved_http_reference, require_current_http_reference, valid_discovery_path,
 )
 from app.destinations.config_validation import validate_destination_config
 from app.destinations.models import Destination
@@ -22,10 +22,10 @@ from app.failover_routing.models import StreamFailoverRoute
 from app.mappings.models import Mapping
 from app.native_mcp.configuration_review import read_only_review
 from app.native_mcp.governance_plan import (
-    RuleInventory, GLOBAL_MODELS, ROUTE_MODELS, _inventory as check_rule_inventory, _check_transform,
+    RuleInventory, GLOBAL_MODELS, ROUTE_MODELS, FAMILIES, MAX_RULES, _inventory as check_rule_inventory, _check_transform,
 )
 from app.native_mcp.topology_plan import DraftModel, MAX_DESTINATIONS, TopologyRejected
-from app.native_mcp.transform_plan import TransformRevision
+from app.native_mcp.transform_plan import RowRevision, TransformRevision
 from app.route_transform.models import RouteMapping, RouteEnrichment
 from app.routes.models import Route
 from app.runtime.route_classification_service import get_route_classification_effective
@@ -196,3 +196,68 @@ def preflight_deployment(factory: sessionmaker, ref: DeploymentReference) -> Dep
         raise
     except Exception:
         raise TopologyRejected("DEPLOYMENT_PREFLIGHT_REJECTED") from None
+
+
+class DeploymentSelection(DraftModel):
+    stream_id: PositiveId
+    selected_route_ids: Annotated[tuple[PositiveId, ...], Field(min_length=1, max_length=MAX_DESTINATIONS)]
+
+    @model_validator(mode="after")
+    def unique_routes(self):
+        if len(set(self.selected_route_ids)) != len(self.selected_route_ids):
+            raise ValueError("duplicate route selection")
+        return self
+
+
+def _read_transform_revision(db, mapping_model, enrichment_model, key, scope_id):
+    def read(model):
+        row = db.execute(select(model.id, model.updated_at)
+            .where(getattr(model, key) == scope_id)).one_or_none()
+        return None if row is None else RowRevision(row_id=row.id, updated_at=as_utc(row.updated_at))
+    return TransformRevision(mapping=read(mapping_model), enrichment=read(enrichment_model))
+
+
+def _read_rule_revisions(db, models, key, scope_id):
+    values = {}
+    for family, model in zip(FAMILIES, models):
+        rows = db.execute(select(model.id, model.updated_at)
+            .where(getattr(model, key) == scope_id).order_by(model.id).limit(MAX_RULES+1)).all()
+        if len(rows) > MAX_RULES:
+            raise TopologyRejected("GOVERNANCE_INVENTORY_LIMIT")
+        values[family] = tuple(RowRevision(row_id=r.id, updated_at=as_utc(r.updated_at)) for r in rows)
+    return RuleInventory(**values)
+
+
+def read_deployment_reference(db, selection: DeploymentSelection):
+    """Capture exact saved metadata in one caller-owned read-only snapshot."""
+    if type(selection) is not DeploymentSelection:
+        raise TopologyRejected("DEPLOYMENT_SELECTION_REQUIRED")
+    selection = DeploymentSelection.model_validate(selection.model_dump())
+    stream = db.execute(select(Stream.id, Stream.connector_id, Stream.source_id, Stream.updated_at)
+        .where(Stream.id == selection.stream_id)).one_or_none()
+    if stream is None:
+        raise TopologyRejected("DEPLOYMENT_REFERENCE_STALE")
+    reference = read_saved_http_reference(db, stream.connector_id)
+    if reference.source_id != stream.source_id:
+        raise TopologyRejected("DEPLOYMENT_REFERENCE_STALE")
+    rows = db.execute(select(Route.id, Route.updated_at, Route.destination_id,
+                             Destination.updated_at.label("destination_updated_at"))
+        .outerjoin(Destination, Destination.id == Route.destination_id)
+        .where(Route.stream_id == stream.id).order_by(Route.id).limit(MAX_DESTINATIONS+1)).all()
+    if (len(rows) > MAX_DESTINATIONS or not set(selection.selected_route_ids) <= {r.id for r in rows}
+            or any(r.destination_updated_at is None for r in rows)):
+        raise TopologyRejected("ROUTE_INVENTORY_CHANGED")
+    routes = tuple(DeployRouteReference(route_id=r.id, route_updated_at=as_utc(r.updated_at),
+        destination_id=r.destination_id, destination_updated_at=as_utc(r.destination_updated_at),
+        selected=r.id in selection.selected_route_ids,
+        transform=_read_transform_revision(db, RouteMapping, RouteEnrichment, "route_id", r.id),
+        rules=_read_rule_revisions(db, ROUTE_MODELS, "route_id", r.id)) for r in rows)
+    result = DeploymentReference(reference=reference, stream_id=stream.id,
+        stream_updated_at=as_utc(stream.updated_at),
+        transform=_read_transform_revision(db, Mapping, Enrichment, "stream_id", stream.id),
+        rules=_read_rule_revisions(db, GLOBAL_MODELS, "stream_id", stream.id), routes=routes)
+    # The client must be able to submit the complete reference through the
+    # existing 16 KiB MCP request limit. Do not silently truncate rule IDs.
+    if len(result.model_dump_json().encode("utf-8")) > 12 * 1024:
+        raise TopologyRejected("DEPLOYMENT_REFERENCE_TOO_LARGE")
+    return result

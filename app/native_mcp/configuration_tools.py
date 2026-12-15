@@ -6,7 +6,7 @@ the existing product services. The registration itself grants no permission.
 """
 import json
 from typing import Annotated, Literal
-from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
 
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -143,3 +143,171 @@ def register_execution_tools(server, *, test_delivery, run_once):
             return await run_once(draft)
         except Exception:
             raise ToolError("Manual run rejected or outcome unconfirmed.") from None
+
+
+class ReviewedOperationInput(BaseModel):
+    """Correlation to a trusted host-owned exact review; not an approval token."""
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    review_fingerprint: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class DeploymentOperationInput(ReviewedOperationInput):
+    operation_id: Annotated[str, Field(pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")]
+
+
+class ReviewChangeSummary(BaseModel):
+    entity_type: str
+    entity_id: int
+    field: str
+
+
+class ReviewSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    review_fingerprint: str
+    changes: tuple[ReviewChangeSummary, ...]
+    blockers: tuple[str, ...] = ()
+    executable: Literal[False] = False
+    persisted: Literal[False] = False
+
+
+def _review_summary(result, *, operation):
+    from app.native_mcp.configuration_review import ConfigurationReview, FieldChange
+    from app.native_mcp.deployment_action_review import DeploymentActionReview
+    blockers = ()
+    if type(result) is DeploymentActionReview:
+        if result.operation != operation or result.executable or result.activated:
+            raise ValueError("invalid deployment review")
+        blockers = result.blockers
+        result = result.review
+        operation = "deployment"
+    if type(result) is not ConfigurationReview or result.operation != operation or result.persisted:
+        raise ValueError("invalid configuration review")
+    if any(type(c) is not FieldChange for c in result.changes):
+        raise ValueError("unsupported review change")
+    # Never serialize the trusted review's private draft/prepared/factory
+    # fields, or generic before/after text from live configuration.
+    return ReviewSummary(review_fingerprint=result.fingerprint,
+        changes=tuple(ReviewChangeSummary(entity_type=c.entity_type, entity_id=c.entity_id,
+                                         field=c.field) for c in result.changes),
+        blockers=blockers)
+
+
+def register_reviewed_lifecycle_tools(server, *, review_update, review_rollback, review_deployment,
+                                     update_topology, rollback, deploy, run_reviewed,
+                                     read_deploy, read_run, read_rollback):
+    """Opt-in typed adapters for trusted, independently authorized providers.
+
+    Never register this family on the read-grant app. A provider must
+    retain and resolve the exact review, bind the authenticated actor,
+    reject unverified evidence, and return committed/reconciled results.
+    No grant, approval, runtime receipt or authorization is minted here.
+    """
+    from app.native_mcp.topology_update import TopologyUpdateDraft, TopologyUpdateReceipt
+    from app.native_mcp.revision_rollback import RollbackDraft, RollbackReceipt
+    from app.native_mcp.deployment_preflight import DeploymentReference
+    from app.native_mcp.deployment_action_review import CheckpointReference
+    from app.runtime.deploy_commit import DeployCommitReceipt
+    from app.runtime.manual_run_attempt import ManualRunEvidence
+
+    if not all(callable(fn) for fn in (review_update, review_rollback, review_deployment,
+            update_topology, rollback, deploy, run_reviewed, read_deploy, read_run, read_rollback)):
+        raise ValueError("explicit reviewed lifecycle providers required")
+    write = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                            idempotent_hint=False, open_world_hint=False)
+    execution = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                                idempotent_hint=False, open_world_hint=True)
+    read = ToolAnnotations(read_only_hint=True, destructive_hint=False,
+                           idempotent_hint=True, open_world_hint=False)
+
+    async def call(provider, *args):
+        try:
+            return await provider(*args)
+        except Exception:
+            raise ToolError("Reviewed operation rejected or outcome unconfirmed.") from None
+
+    @server.tool(annotations=read)
+    async def review_topology_update(
+        draft: Annotated[TopologyUpdateDraft, BeforeValidator(_wire_model(TopologyUpdateDraft))]
+    ) -> ReviewSummary:
+        """Obtain exact host-owned review metadata; no approval or write."""
+        try:
+            return _review_summary(await review_update(draft), operation="topology.update")
+        except Exception:
+            raise ToolError("Topology review unavailable or stale.") from None
+
+    @server.tool(annotations=read)
+    async def review_configuration_rollback(
+        draft: Annotated[RollbackDraft, BeforeValidator(_wire_model(RollbackDraft))]
+    ) -> ReviewSummary:
+        """Prepare a host-owned exact rollback review; no authorization or apply."""
+        try:
+            return _review_summary(await review_rollback(draft), operation="revision.scalar_rollback")
+        except Exception:
+            raise ToolError("Rollback review unavailable or stale.") from None
+
+    @server.tool(annotations=read)
+    async def review_saved_deployment(
+        reference: Annotated[DeploymentReference, BeforeValidator(_wire_model(DeploymentReference))],
+        operation: Literal["deploy", "run_once"],
+        checkpoint: Annotated[CheckpointReference, BeforeValidator(_wire_model(CheckpointReference))] | None,
+    ) -> ReviewSummary:
+        """Review the exact saved revisions, owned sample and checkpoint; retain blockers."""
+        try:
+            return _review_summary(await review_deployment(reference, operation, checkpoint),
+                                   operation=operation)
+        except Exception:
+            raise ToolError("Deployment review unavailable or stale.") from None
+
+    @server.tool(annotations=write)
+    async def update_disabled_topology(
+        draft: Annotated[TopologyUpdateDraft, BeforeValidator(_wire_model(TopologyUpdateDraft))],
+        review: ReviewedOperationInput,
+    ) -> TopologyUpdateReceipt:
+        """Apply the exact approved stopped-topology change."""
+        return await call(update_topology, draft, review)
+
+    @server.tool(annotations=write)
+    async def apply_configuration_rollback(
+        draft: Annotated[RollbackDraft, BeforeValidator(_wire_model(RollbackDraft))],
+        review: ReviewedOperationInput,
+    ) -> RollbackReceipt:
+        """Restore one reviewed safe historical scalar; no checkpoint rewind."""
+        return await call(rollback, draft, review)
+
+    @server.tool(annotations=execution)
+    async def deploy_reviewed_stream(
+        reference: Annotated[DeploymentReference, BeforeValidator(_wire_model(DeploymentReference))],
+        operation: DeploymentOperationInput,
+    ) -> DeployCommitReceipt:
+        """Commit an independently approved and fully evidenced selected topology."""
+        return await call(deploy, reference, operation)
+
+    @server.tool(annotations=execution)
+    async def run_reviewed_stream_once(
+        reference: Annotated[DeploymentReference, BeforeValidator(_wire_model(DeploymentReference))],
+        checkpoint: Annotated[CheckpointReference, BeforeValidator(_wire_model(CheckpointReference))] | None,
+        operation: DeploymentOperationInput,
+    ) -> ManualRunEvidence:
+        """Run one approved cycle with an exact checkpoint and stable attempt ID."""
+        return await call(run_reviewed, reference, checkpoint, operation)
+
+    @server.tool(annotations=read)
+    async def get_deploy_commit_receipt(
+        reference: Annotated[DeploymentReference, BeforeValidator(_wire_model(DeploymentReference))],
+        operation: DeploymentOperationInput,
+    ) -> DeployCommitReceipt | None:
+        """Read actor-bound historical catalog commit evidence, not delivery proof."""
+        return await call(read_deploy, reference, operation)
+
+    @server.tool(annotations=read)
+    async def get_manual_run_outcome(stream_id: PositiveId, operation: DeploymentOperationInput) -> ManualRunEvidence:
+        """Read exact persisted lifecycle evidence; uncertain is never a safe retry."""
+        return await call(read_run, stream_id, operation)
+
+    @server.tool(annotations=read)
+    async def get_configuration_rollback_receipt(
+        draft: Annotated[RollbackDraft, BeforeValidator(_wire_model(RollbackDraft))],
+        review: ReviewedOperationInput,
+    ) -> RollbackReceipt | None:
+        """Read historical exact actor/draft/fingerprint-bound rollback evidence."""
+        return await call(read_rollback, draft, review)

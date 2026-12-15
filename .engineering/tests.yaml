@@ -366,6 +366,20 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-LIFECYCLE-TOOL-CONTRACT
+    name: Explicit reviewed lifecycle and optional cross-product handoff contracts
+    level: unit
+    cost: low
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tools/native_mcp_probe/test_lifecycle_registration.py"
+    invariants:
+      - "Only explicit trusted providers can register reviewed lifecycle tools; no default mutation provider or new grant."
+      - "Optional Reach/Link client workflow validates through existing Control connector and relative path contracts; no external calls, approval or delivery claim."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-REVISION-SCALAR-ROLLBACK
     name: Revision-safe internal scalar configuration rollback
     level: integration
@@ -377,7 +391,7 @@ scenarios:
     invariants:
       - "Use existing Stream/Route configuration stage services and monotonic history, with one explicitly supported scalar change; preserve stopped Stream, other configuration and checkpoint identity/value/revision."
       - "Bind historical row, side, exact live revision, history tip, actor and snapshot digests; reject stale or changed review, runtime ownership, disallowed product role and repeated/concurrent same review."
-      - "Commit new configuration version and receipt together; receipt failure rolls back both; historical receipt is read-only. No public mutation grant or full snapshot restoration."
+      - "Commit new configuration version and receipt together; receipt failure rolls back both; historical receipt is read-only and a fresh factory can recover exact actor/draft/fingerprint evidence. No public mutation grant or full snapshot restoration."
     origin: "docs/architecture/control-native-mcp-08-revision-design.md"
     release_gate: false
 
@@ -611,6 +625,7 @@ scenarios:
       - "Every product catalog operation revalidates the exact MCP access proof and reuses the REST read implementation without a product JWT; compare all six nonempty inventory pages against REST and guard effective route dependencies."
       - "The product-bound MCP client can validate and correct a declarative HTTP Connector, obtain saved Connector/Source revision metadata, and validate discovery; stale or absent references reject without network access or writes."
       - "Authenticated MCP runtime health, metrics/EPS and bounded structured logs reuse product GET authority and read services; exclude checkpoint values, free-text errors and payloads."
+      - "Authenticated read-only MCP revision inventory and scalar rollback preview, exact selected deployment reference and preflight, and client-side optional cross-product onboarding; no configuration mutation registered, no payloads or implicit authorization."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

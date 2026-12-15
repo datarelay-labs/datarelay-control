@@ -279,6 +279,51 @@ def _build_catalog_app(server: MCPServer, provider, *, authoring_provider=None) 
             """Read recent structured delivery outcomes for one stream, without free-text logs or payloads."""
             return await authoring("runtime_logs", query)
 
+        from typing import Annotated
+        from pydantic import BeforeValidator
+        from app.native_mcp.configuration_tools import _wire_model
+        from app.native_mcp.revision_read import RevisionRead, RevisionPage, ScalarRollbackPreview, CheckpointRevisionRead
+        from app.native_mcp.revision_rollback import RollbackDraft
+        from app.native_mcp.deployment_preflight import DeploymentReference, DeploymentPreflight, DeploymentSelection
+
+        @server.tool(annotations=annotations)
+        async def get_checkpoint_revision(stream_id: PositiveId) -> CheckpointRevisionRead:
+            """Read the current checkpoint reference or explicit absence, never its value."""
+            return await authoring("checkpoint_revision", stream_id)
+
+        @server.tool(annotations=annotations)
+        async def list_configuration_revisions(query: RevisionRead) -> RevisionPage:
+            """Read bounded historical revision metadata, without configuration payloads."""
+            return await authoring("revision_history", query)
+
+        @server.tool(annotations=annotations)
+        async def preview_configuration_rollback(
+            draft: Annotated[RollbackDraft, BeforeValidator(_wire_model(RollbackDraft))]
+        ) -> ScalarRollbackPreview:
+            """Compare a supported historical scalar with current configuration. No apply."""
+            return await authoring("rollback_preview", draft)
+
+        @server.tool(annotations=annotations)
+        async def get_saved_deployment_reference(
+            selection: Annotated[DeploymentSelection, BeforeValidator(_wire_model(DeploymentSelection))]
+        ) -> DeploymentReference:
+            """Capture current saved revisions for an explicitly selected set of Routes."""
+            return await authoring("deployment_reference", selection)
+
+        @server.tool(annotations=annotations)
+        async def preflight_saved_deployment(
+            reference: Annotated[DeploymentReference, BeforeValidator(_wire_model(DeploymentReference))]
+        ) -> DeploymentPreflight:
+            """Check the selected saved topology. No source test, approval, or activation."""
+            return await authoring("deployment_preflight", reference)
+
+        from app.native_mcp.cross_product import HttpOnboardingCandidate, HttpOnboardingPlan
+
+        @server.tool(annotations=annotations)
+        async def plan_cross_product_http_onboarding(candidate: HttpOnboardingCandidate) -> HttpOnboardingPlan:
+            """Validate a vendor-derived candidate and return optional client-side handoff steps."""
+            return await authoring("plan_http_onboarding", candidate)
+
         @server.tool(annotations=annotations)
         async def validate_http_connector(draft: HttpConnectorDraft) -> ConnectorPlanResult:
             """Validate a declarative HTTP connector using the product builder. No save or network test."""

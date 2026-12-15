@@ -113,6 +113,23 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
         destination_id=destination.id,stage="route_send_failed",level="ERROR",status="FAILED",
         message="private fixture error text",error_code="FIXTURE_FAILURE",
         payload_sample={"secret":"private fixture payload"}))
+    # Separate stopped revision fixture; preserve the existing runtime fixture.
+    from sqlalchemy import select
+    from app.platform_admin import journal
+    from app.platform_admin.config_entity_snapshots import serialize_stream_config
+    from app.platform_admin.models import PlatformConfigVersion
+    revision_stream=Stream(connector_id=connector.id,source_id=source.id,
+        name="revision-fixture",enabled=False,status="STOPPED",polling_interval=300,
+        config_json={"method":"GET","endpoint":"/revision"})
+    db_session.add(revision_stream)
+    db_session.flush()
+    snapshot=serialize_stream_config(revision_stream)
+    revision=journal.record_config_version(db_session,entity_type="STREAM_CONFIG",
+        entity_id=revision_stream.id,entity_name="private fixture revision name",
+        summary="private fixture summary",snapshot_before={**snapshot,"polling_interval":60},
+        snapshot_after=snapshot)
+    history=db_session.scalar(select(PlatformConfigVersion).where(PlatformConfigVersion.version==revision))
+    revision_id, revision_stream_id = history.id, revision_stream.id
     db_session.commit()
     enabled=[True]
     grant_metadata.create_all(db_engine)
@@ -302,6 +319,47 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                                     names={tool.name for tool in (await session.list_tools()).tools}
                                     assert {"validate_http_connector", "get_saved_http_connector_reference",
                                             "validate_http_discovery"} <= names
+                                    assert {"list_configuration_revisions","preview_configuration_rollback",
+                                            "get_saved_deployment_reference","preflight_saved_deployment",
+                                            "plan_cross_product_http_onboarding","get_checkpoint_revision"} <= names
+                                    assert not ({"apply_configuration_rollback","deploy_reviewed_stream",
+                                                 "run_reviewed_stream_once","update_disabled_topology"} & names)
+                                    cp=await session.call_tool("get_checkpoint_revision",{"stream_id":revision_stream_id})
+                                    assert not cp.is_error,cp
+                                    assert cp.structured_content=={"stream_id":revision_stream_id,"checkpoint_id":None,"updated_at":None}
+                                    revision_query={"entity_type":"STREAM_CONFIG","entity_id":revision_stream_id,
+                                                    "stream_id":revision_stream_id,"limit":1}
+                                    history_result=await session.call_tool("list_configuration_revisions",{"query":revision_query})
+                                    assert not history_result.is_error,history_result
+                                    history_body=history_result.structured_content
+                                    assert history_body["current_version"]==revision
+                                    assert history_body["items"][0]["row_id"]==revision_id
+                                    assert "private fixture" not in str(history_body)
+                                    restore={k:v for k,v in revision_query.items() if k!="limit"}|{
+                                        "source_version_row_id":revision_id,"expected_version":revision,
+                                        "expected_updated_at":history_body["current_updated_at"],"target":"before"}
+                                    rollback=await session.call_tool("preview_configuration_rollback",{"draft":restore})
+                                    assert not rollback.is_error,rollback
+                                    assert rollback.structured_content["before"]==300
+                                    assert rollback.structured_content["after"]==60
+                                    assert not rollback.structured_content["executable"]
+                                    assert (await session.call_tool("preview_configuration_rollback",
+                                        {"draft":restore|{"expected_version":revision+1}})).is_error
+                                    deployment=await session.call_tool("get_saved_deployment_reference",
+                                        {"selection":{"stream_id":stream.id,"selected_route_ids":[route.id]}})
+                                    assert not deployment.is_error,deployment
+                                    preflight=await session.call_tool("preflight_saved_deployment",
+                                        {"reference":deployment.structured_content})
+                                    assert not preflight.is_error,preflight
+                                    assert not preflight.structured_content["deployment_ready"]
+                                    assert "EXPLICIT_DEPLOY_APPROVAL_UNVERIFIED" in preflight.structured_content["unverified_evidence"]
+                                    onboarding=await session.call_tool("plan_cross_product_http_onboarding",
+                                        {"candidate":{"connector":{"name":"wire-vendor","base_url":"https://fixture.invalid"},
+                                                      "endpoint":"/events"}})
+                                    assert not onboarding.is_error,onboarding
+                                    assert onboarding.structured_content["code"]=="REVIEW_CANDIDATE"
+                                    assert not onboarding.structured_content["link_required"]
+                                    assert not onboarding.structured_content["network_tested"]
                                     assert "deploy_stream" not in names
                                     assert {"get_stream_runtime_health","get_stream_runtime_metrics","get_stream_runtime_logs"} <= names
                                     query={"stream_id":stream.id,"window":"1h","limit":10}

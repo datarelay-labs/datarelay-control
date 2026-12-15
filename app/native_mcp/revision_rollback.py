@@ -188,6 +188,7 @@ def apply_reviewed_scalar_rollback(factory, draft, *, request, review: Configura
                          "target": draft.target, "previous_version": draft.expected_version,
                          "new_version": new_version, "review_fingerprint": fingerprint,
                          "field": field, "actor_role": _actor(request)[2],
+                         "draft_digest": sha256(_canonical(draft)).hexdigest(),
                          "updated_at": as_utc(row.updated_at).isoformat()})
             receipt = RollbackReceipt(draft.entity_type, draft.entity_id, draft.source_version_row_id,
                 draft.expected_version, new_version, as_utc(row.updated_at).isoformat(), fingerprint)
@@ -204,11 +205,27 @@ def read_scalar_rollback_receipt(factory, draft, *, request, review):
             or review.operation != "revision.scalar_rollback"
             or review._actor != _actor(request) or review._draft_bytes != _canonical(draft)):
         raise TopologyRejected("REVIEW_CONTEXT_MISMATCH")
+    return read_scalar_rollback_receipt_by_reference(factory, draft, request=request,
+                                                      fingerprint=review.fingerprint)
+
+
+def read_scalar_rollback_receipt_by_reference(factory, draft, *, request, fingerprint):
+    """Restart-independent historical evidence; never a grant to apply.
+
+    Caller must establish current authenticated product identity. Only the
+    exact committed actor, original draft digest and review fingerprint match.
+    Older receipts without a draft digest are deliberately not reconstructed.
+    """
+    draft = _draft(draft)
+    actor = _actor(request)
+    if (type(fingerprint) is not str or len(fingerprint) != 64
+            or any(c not in "0123456789abcdef" for c in fingerprint)):
+        raise TopologyRejected("ROLLBACK_RECEIPT_REFERENCE_INVALID")
     def read(db):
         rows = db.scalars(select(AuditLog).where(
             AuditLog.action == "MCP_SCALAR_ROLLBACK_APPLIED",
             AuditLog.entity_type == draft.entity_type, AuditLog.entity_id == draft.entity_id,
-            AuditLog.metadata_json["review_fingerprint"].astext == review.fingerprint,
+            AuditLog.metadata_json["review_fingerprint"].astext == fingerprint,
         ).limit(2)).all()
         if not rows:
             return None
@@ -216,9 +233,10 @@ def read_scalar_rollback_receipt(factory, draft, *, request, review):
             raise TopologyRejected("ROLLBACK_RECEIPT_CONFLICT")
         row = rows[0]
         meta = row.metadata_json
-        if (row.result != "success" or row.actor_user_id != review._actor[0]
-                or row.actor_username != review._actor[1]
-                or meta.get("actor_role") != review._actor[2]
+        if (not isinstance(meta, dict) or row.result != "success" or row.actor_user_id != actor[0]
+                or row.actor_username != actor[1]
+                or meta.get("actor_role") != actor[2]
+                or meta.get("draft_digest") != sha256(_canonical(draft)).hexdigest()
                 or meta.get("source_version_row_id") != draft.source_version_row_id
                 or meta.get("previous_version") != draft.expected_version
                 or meta.get("target") != draft.target
@@ -228,5 +246,11 @@ def read_scalar_rollback_receipt(factory, draft, *, request, review):
                 or type(meta.get("updated_at")) is not str):
             raise TopologyRejected("ROLLBACK_RECEIPT_MISMATCH")
         return RollbackReceipt(draft.entity_type, draft.entity_id, draft.source_version_row_id,
-            draft.expected_version, meta["new_version"], meta["updated_at"], review.fingerprint)
+            draft.expected_version, meta["new_version"], meta["updated_at"], fingerprint)
     return read_only_review(factory, read)
+
+
+def preview_scalar_rollback(db, draft):
+    draft = _draft(draft)
+    prepared, changes = _prepare(db, draft)
+    return prepared["source_version"], changes[0]

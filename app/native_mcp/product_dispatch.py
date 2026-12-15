@@ -3,6 +3,7 @@ from contextlib import contextmanager
 
 import anyio
 from starlette.responses import Response
+from sqlalchemy import text
 
 from app.auth.route_access import build_capabilities
 from app.catalog_pagination import CatalogPage, TOTAL_HEADER
@@ -69,6 +70,42 @@ class ProductReadDispatcher:
             self.authority.authorize_runtime_read(identity, operation, argument.stream_id)
             with contextmanager(self.read_session)() as db:
                 return read_runtime(db, operation, argument)
+        if operation == "checkpoint_revision":
+            from app.native_mcp.revision_read import read_checkpoint_revision
+            self.authority.authorize_runtime_read(identity, operation, argument)
+            with contextmanager(self.read_session)() as db:
+                db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+                return read_checkpoint_revision(db, argument)
+        if operation in ("revision_history", "rollback_preview"):
+            from app.native_mcp.revision_read import read_revisions, read_rollback_preview
+            preview = operation == "rollback_preview"
+            self.authority.authorize_revision_read(identity, argument, preview=preview)
+            with contextmanager(self.read_session)() as db:
+                db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+                return (read_rollback_preview if preview else read_revisions)(db, argument)
+        if operation == "deployment_reference":
+            from app.native_mcp.deployment_preflight import DeploymentSelection, read_deployment_reference
+            if type(argument) is not DeploymentSelection:
+                raise GrantRejected()
+            # Verify the parent read before loading its internal metadata;
+            # every resolved related entity is checked before any projection leaves.
+            self.authority.authorize_runtime_read(identity, "runtime_health", argument.stream_id)
+            with contextmanager(self.read_session)() as db:
+                db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+                ref = read_deployment_reference(db, argument)
+                self.authority.authorize_deployment_preflight(identity, ref)
+                return ref
+        if operation == "deployment_preflight":
+            from app.native_mcp.deployment_preflight import _preflight
+            self.authority.authorize_deployment_preflight(identity, argument)
+            with contextmanager(self.read_session)() as db:
+                db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+                return _preflight(db, argument)
+        if operation == "plan_http_onboarding":
+            from app.native_mcp.cross_product import HttpOnboardingCandidate, plan_http_onboarding
+            if type(argument) is not HttpOnboardingCandidate:
+                raise GrantRejected()
+            return plan_http_onboarding(argument)
         if operation == "validate_connector" and type(argument) is HttpConnectorDraft:
             return validate_http_connector_draft(argument.model_dump())
         if operation not in ("saved_reference", "validate_discovery"):

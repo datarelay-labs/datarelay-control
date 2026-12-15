@@ -11,7 +11,7 @@ from app.checkpoints.models import Checkpoint
 from app.config_concurrency import as_utc
 from app.native_mcp.revision_rollback import (
     RollbackDraft, review_scalar_rollback, apply_reviewed_scalar_rollback,
-    read_scalar_rollback_receipt,
+    read_scalar_rollback_receipt, read_scalar_rollback_receipt_by_reference,
 )
 from app.native_mcp.topology_plan import TopologyRejected
 from app.platform_admin.models import PlatformConfigVersion
@@ -77,6 +77,14 @@ def test_scalar_rollback_new_revision_and_checkpoint(db_session, kind):
     receipt = apply_reviewed_scalar_rollback(factory, draft, request=request, review=review)
     assert receipt.new_version > draft.expected_version and not receipt.activated
     assert read_scalar_rollback_receipt(factory, draft, request=admin_request(), review=review) == receipt
+    # A fresh session factory has no process-local review object.
+    recreated_factory = sessionmaker(bind=factory.kw["bind"], autoflush=False)
+    assert read_scalar_rollback_receipt_by_reference(recreated_factory, draft,
+        request=admin_request(), fingerprint=receipt.review_fingerprint) == receipt
+    with pytest.raises(TopologyRejected, match="RECEIPT_MISMATCH"):
+        read_scalar_rollback_receipt_by_reference(recreated_factory,
+            draft.model_copy(update={"target":"after"}), request=admin_request(),
+            fingerprint=receipt.review_fingerprint)
     with factory() as db:
         stream = db.get(Stream, draft.stream_id)
         assert not stream.enabled and stream.status == "STOPPED"

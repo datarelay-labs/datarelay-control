@@ -54,7 +54,68 @@ not live OAuth mutation grants.
 
 No public apply or MCP exposure, full snapshot rollback, credential
 restoration, activation rollback, Mapping deletion/recreation, or
-distributed scheduler exclusion qualified. Receipt recovery still
-requires the original process-local review, and audit/history retention
-bounds historical proof. External client acceptance and production
+distributed scheduler exclusion qualified. At the initial scalar-rollback commit, receipt recovery required
+the original process-local review. The subsequent feature batch adds
+exact original draft digest + fingerprint + actor lookup in a fresh
+factory. Older receipts without that digest are not reconstructed;
+audit/history retention bounds historical proof. External client acceptance and production
 authority remain open. Existing product REST behavior is unchanged.
+
+## Remaining implementation batches (owner direction: implementation first)
+
+A. Complete the product tool integration: bounded revision inventory,
+scalar rollback preview, deployment preflight, typed existing-service
+configuration/update/processing/recovery/execution contracts. Keep the
+read grant read-only; only explicitly supplied trusted effect providers
+may register mutating contracts. No default write grant, public mount,
+new approval authority, egress exception or synthetic production receipt.
+Use existing RBAC, history, revision and runtime services. No migrations.
+
+B. Cross-product workflow: client-side Reach documentation -> Control
+validated intent -> Link authorized connectivity observation. Control
+remains independently functional; external tool output is untrusted
+advice, never approval or receipt. No product-to-product credentials
+or network proxy.
+
+C. Consolidated affected tests, real client qualification, runtime
+failure/recovery, performance tuning and exact-HEAD gates. During A/B
+use cheap compile/schema/affected smoke checks only; do not claim
+acceptance or release from implementation. Preserve existing full
+user gates and any platform/owner approval boundaries.
+
+### Feature-integration batch
+
+The authenticated, unmounted resource catalog now includes bounded
+revision history, scalar rollback preview, checkpoint revision, saved
+deployment reference, deployment preflight, and optional cross-product
+HTTP onboarding planning. The existing read-only grant, live account
+checks and target GET role checks remain in force. Deployment reference
+capture uses only IDs and revisions, explicit selected Routes and a
+complete bounded inventory; oversize references fail rather than
+truncate. The preview does not emit private review bytes or checkpoint
+values. Source/deployment readiness blockers are unchanged.
+
+The explicitly opt-in reviewed lifecycle registration adds review
+projection, topology update, rollback, Deploy, Run Now and historical
+receipt/outcome contracts. These are schemas/adapters for trusted
+host-owned providers, not a registered write resource server. The
+remaining implementation must bind actual authenticated product
+authority and exact approval/evidence to these providers, with no
+default grant or fixture authority in product operation. Do not equate
+schema registration with execution qualification.
+
+Reach and Link remain optional independent products. Repository READMEs
+were inspected (Reach blob e4efc4a85e80f3e545ea7b979810e38730eef776;
+Link README current inspected default branch); do not infer released
+client support or an exact public endpoint from their development
+documents. The typed onboarding planner validates only a supported
+declarative HTTP candidate and returns client-side handoff steps. It
+does not call the external products, forward credentials, alter network
+policy or certify actual cross-product E2E.
+
+Implementation-first acceptance: finish product-owned authenticated
+execution/evidence binding and supported authoring scope before the
+consolidated regression/performance/client phase. Keep targeted safety
+smoke checks for changed contracts; run full matrix once the feature
+candidate stabilizes. Production deployment and new authorization
+grants remain subject to the existing explicit approval requirements.

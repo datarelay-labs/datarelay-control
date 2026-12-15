@@ -114,10 +114,47 @@ class ProductAuthority:
             raise GrantRejected()
         paths = {"runtime_health": f"/runtime/streams/{stream_id}/stats-health",
                  "runtime_metrics": f"/runtime/streams/{stream_id}/metrics",
-                 "runtime_logs": "/runtime/logs/search"}
+                 "runtime_logs": "/runtime/logs/search",
+                 "checkpoint_revision": f"/runtime/streams/{stream_id}/checkpoint"}
         if operation not in paths:
             raise GrantRejected()
         for path in (f"/streams/{stream_id}", paths[operation]):
+            if evaluate_http_access(role=identity.role, method="GET",
+                                    path=settings.API_PREFIX.rstrip("/") + path) is not None:
+                raise GrantRejected()
+
+    def authorize_revision_read(self, identity, query, *, preview=False):
+        from app.native_mcp.revision_read import RevisionRead
+        from app.native_mcp.revision_rollback import RollbackDraft
+        if (not self.current_identity(identity)
+                or type(query) is not (RollbackDraft if preview else RevisionRead)):
+            raise GrantRejected()
+        paths = [f"/streams/{query.stream_id}", "/admin/config-versions"]
+        if query.entity_type == "ROUTE_CONFIG":
+            paths.append(f"/routes/{query.entity_id}")
+        if preview:
+            paths.append(f"/admin/config-versions/{query.source_version_row_id}/safe-rollback-preview")
+        for path in paths:
+            if evaluate_http_access(role=identity.role, method="GET",
+                                    path=settings.API_PREFIX.rstrip("/") + path) is not None:
+                raise GrantRejected()
+
+    def authorize_deployment_preflight(self, identity, ref):
+        from app.native_mcp.deployment_preflight import DeploymentReference
+        if type(ref) is not DeploymentReference:
+            raise GrantRejected()
+        self.authorize_http_reference(identity, ref.reference.connector_id, ref.reference.source_id)
+        paths = [f"/streams/{ref.stream_id}", f"/runtime/streams/{ref.stream_id}/mapping-ui/config"]
+        for family in ("protection", "classification", "policy"):
+            paths.append(f"/runtime/streams/{ref.stream_id}/{family}-rules")
+        for route in ref.routes:
+            rid = route.route_id
+            paths += [f"/routes/{rid}", f"/destinations/{route.destination_id}",
+                      f"/runtime/routes/{rid}/mapping-ui/config", f"/runtime/routes/{rid}/enrichment-ui/config",
+                      f"/runtime/routes/{rid}/transform/effective"]
+            for family in ("protection", "classification", "policy"):
+                paths += [f"/runtime/routes/{rid}/{family}-rules", f"/runtime/routes/{rid}/{family}/effective"]
+        for path in paths:
             if evaluate_http_access(role=identity.role, method="GET",
                                     path=settings.API_PREFIX.rstrip("/") + path) is not None:
                 raise GrantRejected()
