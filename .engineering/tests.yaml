@@ -88,6 +88,22 @@ scenarios:
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false
 
+  - id: NATIVE-MCP-CIMD-RESOLVER
+    name: Unmounted CIMD HTTPS retrieval contract
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_cimd_resolver.py"
+    invariants:
+      - "Only an explicitly authenticated caller can request metadata retrieval."
+      - "DNS answers are checked before a single pinned-address HTTPS request with original TLS hostname."
+      - "No ambient proxy, redirects, compressed body, or oversized metadata."
+      - "Validation grants no client registration or Control authority."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-CLIENT-REGISTRY
     name: Unmounted public client registry and CIMD document contract
     level: integration

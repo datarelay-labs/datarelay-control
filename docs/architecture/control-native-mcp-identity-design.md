@@ -286,3 +286,26 @@ a normal Control login flow using HTTP DCR and a Control MFA flow using
 pre-imported CIMD, each with persistent consent, code exchange, SDK read,
 refresh and revoke. No credentials or authorization granted by registration
 alone. Private fixture only.
+
+## Isolated CIMD HTTPS retrieval candidate
+
+Draft-03 requires special-use address rejection and HTTP 200 without
+redirect following. The candidate resolver requires a trusted caller's
+authenticated state, validates the HTTPS document identifier, rejects
+nonstandard ports and ambiguous path normalization, checks every bounded
+DNS answer and connects to a checked numeric IP. A fresh HTTPX transport
+uses the original TLS hostname and Host header, disables environment
+proxies and redirects, rejects encoded responses, and caps the JSON body
+at 16 KiB within a five-second asynchronous request deadline. The pinned
+httpcore 1.0.9 implementation passes sni_hostname to TLS verification.
+No additional URLs in metadata are fetched. The output is parsed metadata
+only; registration still requires the existing explicit approval.
+
+Tests use fake DNS and HTTP transport; they establish request construction
+and fail-closed response handling, not real network/TLS interoperability
+or production egress enforcement. The caller authentication flag is not
+an authentication mechanism; a trusted product adapter must enforce
+existing login/MFA before invoking this resolver. Public activation,
+DNS concurrency/resource limits, network-layer egress policy, actual TLS
+integration tests, metadata refresh/revocation and registration approval
+remain open. No discovery advertisement or automatic enrollment is added.
