@@ -123,3 +123,29 @@ product code, with isolated GDC_RUNTIME_DIR and GDC_STREAM_RUN_LOCK_DIR:
 ```bash
 PYTHONPATH=. python -m pytest -q -c /dev/null tools/native_mcp_probe/test_transport.py tools/native_mcp_probe/test_inventory_integration.py
 ```
+
+
+## 2026-12-15 — WP-MCP-A catalog qualification
+
+The preceding catalog test write/execute request was blocked by platform
+safety inspection. On the next owner continuation, the same DataRelay tool
+and target accepted the normal retry; no alternative execution path was used.
+
+The isolated catalog factory now exposes seven read-only tools: connector,
+source, stream, destination and route inventory, current product capabilities
+and supported schema types. The target operation enum resolves only fixed
+GET paths. Existing product authorization is exercised at each target.
+The capability projection requires authenticated current identity and no
+forced password change; it never grants MCP write access. Enum vocabulary
+comes from existing Pydantic product schemas, not a second capability list.
+
+New unit contract: 8/8 PASS. Actual MCP SDK / Control REST fixture: 2/2
+scenarios PASS, including the previous connector regression and the seven
+catalog tools with a Viewer fixture, unknown write tool rejection, and all
+seven reads denied after token-epoch invalidation in the same client session.
+The private native PostgreSQL 16 fixture shut down successfully. No actual
+MCP OAuth grant, public endpoint, production authorization or permission
+change was implemented. Projection paging bounds output only; backend
+source pagination, template inventory, detail/schema and knowledge contracts
+remain open. The proposed resource-bound design is documented separately in
+control-native-mcp-identity-design.md.

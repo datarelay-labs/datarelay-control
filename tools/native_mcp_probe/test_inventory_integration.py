@@ -128,3 +128,92 @@ def test_actual_inventory_transport_rechecks_product_identity(db_session, monkey
             thread.join(10)
             assert not thread.is_alive()
             client.close()
+
+
+def test_catalog_actual_control_api(db_session, monkeypatch):
+    from app.native_mcp.catalog import Operation, target_path
+    from app.native_mcp.server import build_catalog_probe
+    from app.streams.models import Stream
+    from app.destinations.models import Destination
+    from app.routes.models import Route
+    monkeypatch.setattr(settings, "REQUIRE_AUTH", True)
+    monkeypatch.setattr(settings, "AUTH_DEV_HEADER_TRUST", False)
+    user = PlatformUser(username="catalog-fixture-viewer", password_hash="fixture",
+                        role="VIEWER", status="ACTIVE", token_version=1)
+    connector = Connector(name="PRIVATE_SENTINEL", status="STOPPED")
+    db_session.add_all([user,connector])
+    db_session.flush()
+    source = Source(connector_id=connector.id, source_type="HTTP_API_POLLING",
+                    config_json={"base_url":"https://private-sentinel.invalid"},
+                    auth_json={"auth_type":"bearer","token":"PRIVATE_SENTINEL"})
+    db_session.add(source)
+    db_session.flush()
+    stream = Stream(connector_id=connector.id, source_id=source.id, name="PRIVATE_SENTINEL", enabled=True)
+    destination = Destination(name="PRIVATE_SENTINEL", destination_type="SYSLOG_UDP",
+                              config_json={"host":"private-sentinel.invalid","port":514}, enabled=True)
+    db_session.add_all([stream,destination])
+    db_session.flush()
+    route = Route(stream_id=stream.id, destination_id=destination.id, name="PRIVATE_SENTINEL", enabled=True)
+    db_session.add(route)
+    db_session.commit()
+    token,_ = issue_access_token(username=user.username,user_id=user.id,role=user.role,token_version=1)
+    client = TestClient(app)
+    observed = []
+    def fetch(operation):
+        response = client.get(target_path(operation, settings.API_PREFIX),headers={"Authorization":"Bearer "+token})
+        observed.append((operation,response.status_code))
+        response.raise_for_status()
+        return response.json()
+    async def provider(operation):
+        return await anyio.to_thread.run_sync(fetch,operation)
+    probe = build_catalog_probe(provider)
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1",0))
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(probe,log_level="warning",access_log=False))
+        thread = threading.Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic()+10
+            while not server.started and thread.is_alive() and time.monotonic()<deadline:
+                time.sleep(.02)
+            assert server.started
+            expected = {
+                "list_connector_inventory": (Operation.CONNECTORS,connector.id),
+                "list_source_inventory": (Operation.SOURCES,source.id),
+                "list_stream_inventory": (Operation.STREAMS,stream.id),
+                "list_destination_inventory": (Operation.DESTINATIONS,destination.id),
+                "list_route_inventory": (Operation.ROUTES,route.id),
+            }
+            async def exercise():
+                async with streamable_http_client(f"http://127.0.0.1:{port}/mcp") as (read,write):
+                    async with ClientSession(read,write) as session:
+                        await session.initialize()
+                        tools = (await session.list_tools()).tools
+                        assert {t.name for t in tools} == set(expected) | {"get_control_capabilities","get_supported_types"}
+                        assert all(t.annotations.read_only_hint for t in tools)
+                        for name,(op,ident) in expected.items():
+                            result = await session.call_tool(name,{})
+                            assert not result.is_error,result
+                            assert result.structured_content["items"][0]["id"] == ident
+                            assert observed[-1] == (op,200)
+                            assert "private-sentinel" not in result.model_dump_json().lower()
+                            assert "PRIVATE_SENTINEL" not in result.model_dump_json()
+                        result = await session.call_tool("get_control_capabilities",{})
+                        assert not result.is_error,result
+                        assert result.structured_content["role"] == "VIEWER"
+                        assert result.structured_content["workspace_mutations"] is False
+                        assert result.structured_content["configuration_mutations_exposed"] is False
+                        assert not (await session.call_tool("get_supported_types",{})).is_error
+                        assert (await session.call_tool("deploy_stream",{"stream_id":stream.id})).is_error
+                        user.token_version = 2
+                        db_session.commit()
+                        for name in [*expected,"get_control_capabilities","get_supported_types"]:
+                            assert (await session.call_tool(name,{})).is_error
+                            assert observed[-1][1] == 401
+            asyncio.run(exercise())
+        finally:
+            server.should_exit = True
+            thread.join(10)
+            assert not thread.is_alive()
+            client.close()

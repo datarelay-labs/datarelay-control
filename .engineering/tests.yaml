@@ -57,6 +57,22 @@ scenarios:
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false
 
+  - id: NATIVE-MCP-READ-CATALOG
+    name: Native MCP explicit read operation and schema catalog
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_catalog.py"
+    invariants:
+      - "Five inventory families use positive typed projections with bounded page output."
+      - "Operation targets are fixed; current capabilities are descriptive, not MCP mutation grants."
+      - "Supported type vocabulary is derived from existing product schema enums."
+      - "Actual Control API and SDK integration requires the isolated probe environment."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+
   - id: FRONTEND-BUILD-AFFECTED
     name: Frontend affected build
     level: static

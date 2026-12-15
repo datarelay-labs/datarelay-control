@@ -88,3 +88,69 @@ def build_inventory_probe(provider) -> Starlette:
         streamable_http_path="/mcp", json_response=True, stateless_http=True,
         max_request_body_size=16 * 1024, host="127.0.0.1",
     )
+
+
+def build_catalog_probe(provider) -> Starlette:
+    """Isolated SDK catalog; provider is an explicitly trusted test adapter.
+
+    No incoming bearer is forwarded and no public mount is registered.
+    All operations must be reauthorized by the existing product service.
+    """
+    from app.native_mcp.catalog import (
+        Operation, Page, ConnectorItem, SourceItem, StreamItem, DestinationItem,
+        RouteItem, Capabilities, SupportedTypes, page, capabilities, supported_types,
+        PageOffset, PageSize,
+    )
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    server = MCPServer("DataRelay Control", instructions="Read-only isolated product catalog. No mutations.")
+    annotations = ToolAnnotations(read_only_hint=True, destructive_hint=False,
+                                  idempotent_hint=True, open_world_hint=False)
+
+    async def read(operation, offset, limit):
+        try:
+            return page(operation, await provider(operation), offset, limit)
+        except Exception:
+            raise ToolError("Catalog unavailable or not authorized.") from None
+
+    @server.tool(annotations=annotations)
+    async def list_connector_inventory(offset: PageOffset = 0, limit: PageSize = 50) -> Page[ConnectorItem]:
+        return await read(Operation.CONNECTORS, offset, limit)
+
+    @server.tool(annotations=annotations)
+    async def list_source_inventory(offset: PageOffset = 0, limit: PageSize = 50) -> Page[SourceItem]:
+        return await read(Operation.SOURCES, offset, limit)
+
+    @server.tool(annotations=annotations)
+    async def list_stream_inventory(offset: PageOffset = 0, limit: PageSize = 50) -> Page[StreamItem]:
+        return await read(Operation.STREAMS, offset, limit)
+
+    @server.tool(annotations=annotations)
+    async def list_destination_inventory(offset: PageOffset = 0, limit: PageSize = 50) -> Page[DestinationItem]:
+        return await read(Operation.DESTINATIONS, offset, limit)
+
+    @server.tool(annotations=annotations)
+    async def list_route_inventory(offset: PageOffset = 0, limit: PageSize = 50) -> Page[RouteItem]:
+        return await read(Operation.ROUTES, offset, limit)
+
+    async def current_capabilities():
+        try:
+            return capabilities(await provider(Operation.IDENTITY))
+        except Exception:
+            raise ToolError("Current product identity unavailable or not authorized.") from None
+
+    @server.tool(annotations=annotations)
+    async def get_control_capabilities() -> Capabilities:
+        """Current product capabilities, not grants to unregistered MCP writes."""
+        return await current_capabilities()
+
+    @server.tool(annotations=annotations)
+    async def get_supported_types() -> SupportedTypes:
+        """Product schema enum vocabulary, not full authoring schema."""
+        await current_capabilities()
+        return supported_types()
+
+    return server.streamable_http_app(
+        streamable_http_path="/mcp", json_response=True, stateless_http=True,
+        max_request_body_size=16 * 1024, host="127.0.0.1",
+    )

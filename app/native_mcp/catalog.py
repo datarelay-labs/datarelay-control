@@ -1,0 +1,129 @@
+"""Explicit read-only MCP operation catalog. No public mount or OAuth issuer.
+
+A trusted provider must execute existing authenticated Control GET operations.
+The operation enum is internal, never a caller-supplied URL or HTTP method.
+"""
+from enum import StrEnum
+from typing import Literal, get_args
+from pydantic import BaseModel, ConfigDict, Field
+from app.connectors.schemas import AuthType, ConnectorType, SourceType
+from app.destinations.schemas import DestinationTypeLiteral
+from app.routes.schemas import RouteFailurePolicy
+from app.native_mcp.inventory import PageSize, PageOffset
+
+class Operation(StrEnum):
+    CONNECTORS = "connectors"
+    SOURCES = "sources"
+    STREAMS = "streams"
+    DESTINATIONS = "destinations"
+    ROUTES = "routes"
+    IDENTITY = "identity"
+
+_PATHS = {
+    Operation.CONNECTORS: "/connectors/",
+    Operation.SOURCES: "/sources/",
+    Operation.STREAMS: "/streams/",
+    Operation.DESTINATIONS: "/destinations/",
+    Operation.ROUTES: "/routes/",
+    Operation.IDENTITY: "/auth/whoami",
+}
+
+def target_path(operation: Operation, prefix: str) -> str:
+    if type(operation) is not Operation:
+        raise ValueError("unknown catalog operation")
+    return prefix.rstrip("/") + _PATHS[operation]
+
+class Item(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True, frozen=True)
+    id: int
+
+class ConnectorItem(Item):
+    connector_type: ConnectorType
+    source_type: SourceType
+    source_id: int | None
+    stream_count: int
+
+class SourceItem(Item):
+    connector_id: int
+    source_type: SourceType
+    enabled: bool
+
+class StreamItem(Item):
+    connector_id: int
+    source_id: int
+    enabled: bool
+    polling_interval: int
+
+class DestinationItem(Item):
+    destination_type: DestinationTypeLiteral
+    enabled: bool
+
+class RouteItem(Item):
+    stream_id: int
+    destination_id: int
+    enabled: bool
+    failure_policy: RouteFailurePolicy
+
+class Page[T: BaseModel](BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    items: list[T]
+    total: int
+    next_offset: int | None
+
+_MODELS = {
+    Operation.CONNECTORS: ConnectorItem,
+    Operation.SOURCES: SourceItem,
+    Operation.STREAMS: StreamItem,
+    Operation.DESTINATIONS: DestinationItem,
+    Operation.ROUTES: RouteItem,
+}
+
+def page(operation: Operation, rows: object, offset: int, limit: int):
+    if type(operation) is not Operation or operation not in _MODELS:
+        raise ValueError("invalid inventory operation")
+    if type(offset) is not int or not 0 <= offset <= 1000000:
+        raise ValueError("invalid offset")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(rows) is not list:
+        raise ValueError("invalid inventory response")
+    model = _MODELS[operation]
+    # Explicit positive field selection. Unknown upstream fields never enter
+    # output, validation errors or returned diagnostic objects.
+    items = [model.model_validate({key: row[key] for key in model.model_fields})
+             for row in rows[offset:offset + limit]]
+    end = offset + len(items)
+    return Page[model](items=items, total=len(rows), next_offset=end if end < len(rows) else None)
+
+Role = Literal["ADMINISTRATOR", "OPERATOR", "CONNECTOR_OPERATOR", "GOVERNANCE_OPERATOR",
+               "GOVERNANCE_REVIEWER", "GOVERNANCE_APPROVER", "GOVERNANCE_AUDITOR", "VIEWER"]
+
+class Capabilities(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    role: Role
+    workspace_mutations: bool
+    runtime_stream_control: bool
+    governance_read: bool
+    governance_mutations: bool
+    configuration_mutations_exposed: Literal[False] = False
+
+def capabilities(identity: object) -> Capabilities:
+    if type(identity) is not dict or identity.get("authenticated") is not True or identity.get("must_change_password") is not False:
+        raise ValueError("current authenticated product identity required")
+    flags = identity["capabilities"]
+    return Capabilities(role=identity["role"], **{
+        key: flags[key] for key in ("workspace_mutations", "runtime_stream_control",
+                                   "governance_read", "governance_mutations")
+    })
+
+class SupportedTypes(BaseModel):
+    connector_types: list[ConnectorType]
+    source_types: list[SourceType]
+    auth_types: list[AuthType]
+    destination_types: list[DestinationTypeLiteral]
+    route_failure_policies: list[RouteFailurePolicy]
+
+def supported_types() -> SupportedTypes:
+    # Derive from existing product literals, not a second authored enum set.
+    return SupportedTypes(connector_types=list(get_args(ConnectorType)),
+        source_types=list(get_args(SourceType)), auth_types=list(get_args(AuthType)),
+        destination_types=list(get_args(DestinationTypeLiteral)),
+        route_failure_policies=list(get_args(RouteFailurePolicy)))
