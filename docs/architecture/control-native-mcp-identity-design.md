@@ -778,3 +778,63 @@ projections and explicit route truncation. No payload samples, checkpoint
 values or free-text error messages are returned. Counts and EPS are
 product-derived, not new metrics. These tools do not authorize repair,
 deployment, or a product mount.
+
+### Composed read host and local reviewed effect host (2026-12-16)
+
+The existing optional SDK is now composed by two independent host
+factories. The read host uses the same canonical issuer, existing
+persistent client registry, BrowserConsent, grant store, verifier and
+product read dispatcher; the browser lifecycle owns the only /authorize
+route. It accepts only control.read, and registration is off unless
+the existing registry's explicit authority is supplied and enabled.
+The same actual product catalog and ProductAuthority must be used.
+SDK DNS-rebinding protection remains enabled with the exact configured
+Host and Origin, not an arbitrary header or wildcard. No product
+JWT is accepted as an MCP grant and no mutation tools are registered.
+The existing authenticated consent UI is still a deployment
+integration requirement; the ASGI composition does not start a server,
+mount itself in app.main, create grant tables or install policy.
+
+LocalEffectHost is a separate, one-client, host-owned embedding of the
+SDK read catalog and reviewed effect tools. The embedding host supplies
+a current existing signed human request, independently authorized probe
+routes and owned receiver bindings, and an out-of-band human approval
+event. Each tool repeats the current product session and target RBAC
+check. No read grant, product JWT or role override is supplied in tool
+arguments. The host exposes a private exact-draft review view and
+decision method; an instance-specific review ID plus fingerprint
+prevents a delayed decision for a discarded review from approving a
+replacement. No approval method is a tool. The model can only read
+pending correlation/status (and the host-issued operation ID) and
+consume the exact independently approved effect. Private prepared
+configuration, source payload, credentials and internal proof digests
+are not emitted. Host-owned review includes the independently approved
+source and selected receiver targets, when applicable.
+
+The reusable SDK registration now includes discovery review, numeric
+cursor review/test, actual Runtime source review/test, test-delivery
+review, pending review correlation and the existing topology,
+processing, rollback, Run Now and Deploy operations. Positive typed
+probe projections contain counts and status only. The local host has
+a stdio entry method for an embedding application and no HTTP
+listener, public effect route, grant scope or default approval
+provider. A separately authorized external write transport and a
+real user-facing host integration are not asserted.
+
+Private wire qualification: actual SDK ClientSession over an isolated
+loopback transport owned only by the test executed reviewed Connector
+creation, catalog/readback, discovery, record selection, actual
+exclusive numeric cursor proof, stopped topology, transform mapping,
+destination enable, three independently observed synthetic UDP test
+events, actual Runtime source probe, reviewed Deploy with the host
+operation ID and committed receipt readback. After the host closed,
+the existing Scheduler delivered 12 distinct events and persisted
+cursor 12. Unauthorized pre-approval, stale review instance,
+different login session, repeated execution and closed host were
+rejected. No production network, authorization, or credential
+changes. The composed read host was separately tested through actual
+HTTP browser consent, code exchange and resource JSON-RPC with
+control.read; wrong Host/Origin and disabled grants were rejected.
+This establishes reusable host composition and isolated end-to-end
+SDK qualification, not installed ChatGPT/Claude/Codex compatibility
+or a publicly enabled Control product endpoint.

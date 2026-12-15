@@ -476,3 +476,239 @@ def test_real_sdk_binding_and_topology_update(login, db_session):
     assert session.read_rollback(restore,rollback.review_fingerprint,request=request)==rollback
     with factory() as db:
         assert db.get(Stream,draft.stream.stream_id).polling_interval==60
+
+def test_local_host_sdk_wire_review_and_discovery(login,monkeypatch):
+    """Real SDK client; independent host UI event, no approval or JWT tool."""
+    import time
+    import uvicorn
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+    from app.native_mcp.effect_host import LocalEffectHost
+    factory,authenticate=login
+    request=authenticate()
+    other=authenticate()
+    current=[request]
+    calls=[]
+    class SourceFixture(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def do_GET(self):
+            calls.append(self.path)
+            from urllib.parse import urlsplit,parse_qs
+            after=int(parse_qs(urlsplit(self.path).query).get("after",["0"])[0])
+            raw=json.dumps({"items":[{"id":i} for i in range(1,13) if i>after]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+    with ThreadingHTTPServer(("127.0.0.1",0),SourceFixture) as source, socket.socket() as listener, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as receiver:
+        receiver.bind(("127.0.0.1",0))
+        binding=OwnedFixtureReceiver("SYSLOG_UDP",receiver.getsockname()[1])
+        source_thread=threading.Thread(target=source.serve_forever,kwargs={"poll_interval":.02},daemon=True)
+        source_thread.start()
+        base=f"http://127.0.0.1:{source.server_port}"
+        async def current_request(): return current[0]
+        def approved_route(kind,draft,req):
+            assert kind in {"source.discover","source.cursor_probe","source.runtime_probe"}
+            return ApprovedProbeRoute(base+"/events","127.0.0.1")
+        host=LocalEffectHost(ProductAuthority(factory),request,request_provider=current_request,
+                             probe_route_provider=approved_route,
+                             receiver_provider=lambda draft,req:(binding,receiver))
+        # Only the test owns this ephemeral loopback listener. The host
+        # implementation itself exports stdio, not a public HTTP listener.
+        transport=host.server.streamable_http_app(streamable_http_path="/mcp",
+            stateless_http=True,json_response=True,host="127.0.0.1",max_request_body_size=65536)
+        listener.bind(("127.0.0.1",0))
+        server=uvicorn.Server(uvicorn.Config(transport,log_level="warning",access_log=False))
+        worker=threading.Thread(target=server.run,kwargs={"sockets":[listener]},daemon=True)
+        worker.start()
+        try:
+            deadline=time.monotonic()+5
+            while not server.started and worker.is_alive() and time.monotonic()<deadline:
+                time.sleep(.02)
+            assert server.started
+            async def journey():
+                async with streamable_http_client(f"http://127.0.0.1:{listener.getsockname()[1]}/mcp") as (read,write):
+                    async with ClientSession(read,write) as client:
+                        await client.initialize()
+                        names={t.name for t in (await client.list_tools()).tools}
+                        assert {"review_http_source_discovery","review_vendor_cursor",
+                            "test_reviewed_vendor_cursor","review_runtime_source_probe",
+                            "test_reviewed_runtime_source","review_destination_test_delivery",
+                            "get_pending_effect_review","get_saved_deployment_reference",
+                            "list_connector_inventory"}<=names
+                        assert not names & {"approve","decide","pending_for_human","run_saved_stream_once"}
+                        draft=HttpConnectorDraft(name="local host wire",base_url=base)
+                        args={"draft":draft.model_dump(mode="json")}
+                        reviewed=await client.call_tool("review_http_connector",args)
+                        assert not reviewed.is_error
+                        fingerprint=reviewed.structured_content["review_fingerprint"]
+                        assert (await client.call_tool("create_http_connector",args)).is_error
+                        display=await asyncio.to_thread(host.review_for_human,request)
+                        assert display["draft"]==args["draft"] and display["review_fingerprint"]==fingerprint
+                        with pytest.raises(Exception):
+                            await asyncio.to_thread(host.decide,other,review_id=display["review_id"],
+                                fingerprint=fingerprint,approve=True)
+                        await asyncio.to_thread(host.decide,request,review_id=display["review_id"],
+                            fingerprint=fingerprint,approve=False)
+                        assert not (await client.call_tool("review_http_connector",args)).is_error
+                        replacement=await asyncio.to_thread(host.review_for_human,request)
+                        assert replacement["review_id"]!=display["review_id"]
+                        with pytest.raises(TopologyRejected):
+                            await asyncio.to_thread(host.decide,request,review_id=display["review_id"],
+                                fingerprint=fingerprint,approve=True)
+                        await asyncio.to_thread(host.decide,request,review_id=replacement["review_id"],
+                            fingerprint=fingerprint,approve=True)
+                        created=await client.call_tool("create_http_connector",args)
+                        assert not created.is_error
+                        ref=created.structured_content
+                        assert (await client.call_tool("create_http_connector",args)).is_error
+                        inventory=await client.call_tool("list_connector_inventory",{"offset":0,"limit":10})
+                        assert not inventory.is_error and inventory.structured_content["total"]==1
+                        discovery={"draft":{"reference":ref,"endpoint":"/events"}}
+                        review=await client.call_tool("review_http_source_discovery",discovery)
+                        assert not review.is_error and not calls
+                        assert (await client.call_tool("discover_http_source",discovery)).is_error and not calls
+                        display=await asyncio.to_thread(host.review_for_human,request)
+                        assert display["targets"]["source"]["url"]==base+"/events"
+                        await asyncio.to_thread(host.decide,request,review_id=display["review_id"],
+                            fingerprint=display["review_fingerprint"],approve=True)
+                        result=await client.call_tool("discover_http_source",discovery)
+                        assert not result.is_error and calls==["/events"]
+                        selection={"event_array_path":"$.items","event_root_path":"$"}
+                        selected=await client.call_tool("select_discovered_records",{"reference":ref,"selection":selection})
+                        assert not selected.is_error and selected.structured_content["total_events"]==12
+                        from app.native_mcp.discovery_session import EventCheckpointChoice
+                        from app.native_mcp.vendor_cursor import CursorProbeDraft
+                        from app.native_mcp.deployment_preflight import DeploymentReference
+                        from app.connectors.source_reference import SavedHttpConnectorReference
+                        ref=SavedHttpConnectorReference.model_validate(ref)
+                        choice=EventCheckpointChoice(field_path="$.id",strategy="cursor",
+                            request_parameter="after",vendor_ordering_confirmed=True)
+                        stream=new_stream(checkpoint=choice)
+                        async def reviewed_effect(review_name,execute_name,args,extra=None):
+                            review=await client.call_tool(review_name,args)
+                            assert not review.is_error,review
+                            display=await asyncio.to_thread(host.review_for_human,request)
+                            status=await asyncio.to_thread(host.decide,request,review_id=display["review_id"],
+                                fingerprint=display["review_fingerprint"],approve=True)
+                            result=await client.call_tool(execute_name,args|(extra(status) if extra else {}))
+                            assert not result.is_error,result
+                            return result.structured_content
+                        cursor={"draft":CursorProbeDraft(reference=ref,selection=stream.selection,choice=choice).model_dump(mode="json")}
+                        verified=await reviewed_effect("review_vendor_cursor","test_reviewed_vendor_cursor",cursor,
+                            lambda status:{"review":{"review_fingerprint":status["review_fingerprint"]}})
+                        assert verified["record_count"]==12 and verified["suffix_count"]==6
+                        assert not {"context_digest","route_digest","_expires_at"} & set(verified)
+                        destination=NewSyslogDestination(name="wire receiver",destination_type="SYSLOG_UDP",
+                            host="127.0.0.1",port=receiver.getsockname()[1],timeout_seconds=1)
+                        topology=TopologyDraft(reference=ref,stream=stream,
+                            routes=(new_route().model_copy(update={"destination":destination}),))
+                        topo={"draft":topology.model_dump(mode="json")}
+                        review=await client.call_tool("review_disabled_topology",topo)
+                        assert not review.is_error
+                        display=await asyncio.to_thread(host.review_for_human,request)
+                        await asyncio.to_thread(host.decide,request,review_id=display["review_id"],
+                            fingerprint=display["review_fingerprint"],approve=True)
+                        saved=await client.call_tool("apply_disabled_topology",topo)
+                        assert not saved.is_error
+                        data=saved.structured_content
+                        dep=await client.call_tool("get_saved_deployment_reference",{"selection":{
+                            "stream_id":data["stream_id"],"selected_route_ids":[data["routes"][0]["route_id"]]}})
+                        assert not dep.is_error
+                        dep_args={"selection":{"stream_id":data["stream_id"],
+                            "selected_route_ids":[data["routes"][0]["route_id"]]}}
+                        async def current_ref():
+                            result=await client.call_tool("get_saved_deployment_reference",dep_args)
+                            assert not result.is_error,result
+                            return DeploymentReference.model_validate_json(json.dumps(result.structured_content))
+                        deployment=await current_ref()
+                        transform=tp.TransformDraft(reference=ref,stream_id=deployment.stream_id,
+                            stream_updated_at=deployment.stream_updated_at,revision=deployment.transform,
+                            global_mapping={"event_id":"$.id"},
+                            routes=tuple(tp.RouteTransformEdit(route_id=r.route_id,route_updated_at=r.route_updated_at,
+                                revision=r.transform) for r in deployment.routes))
+                        await reviewed_effect("review_transform_configuration","configure_transform",
+                            {"draft":transform.model_dump(mode="json")})
+                        deployment=await current_ref()
+                        route=deployment.routes[0]
+                        enable=TopologyUpdateDraft(reference=ref,
+                            stream=StreamEdit(stream_id=deployment.stream_id,updated_at=deployment.stream_updated_at),
+                            routes=(RouteEdit(route_id=route.route_id,updated_at=route.route_updated_at,
+                                destination_id=route.destination_id,destination_updated_at=route.destination_updated_at,
+                                destination_enabled=True),))
+                        await reviewed_effect("review_topology_update","update_disabled_topology",
+                            {"draft":enable.model_dump(mode="json")},
+                            lambda status:{"review":{"review_fingerprint":status["review_fingerprint"]}})
+                        deployment=await current_ref()
+                        route=deployment.routes[0]
+                        send=DeliveryDraft(destination_id=route.destination_id,
+                            destination_updated_at=route.destination_updated_at,count=3)
+                        receipt=await reviewed_effect("review_destination_test_delivery","test_destination_delivery",
+                            {"draft":send.model_dump(mode="json")})
+                        assert receipt["receiver_confirmed"]
+                        probe_args={"reference":deployment.model_dump(mode="json"),"operation":"deploy"}
+                        proof=await reviewed_effect("review_runtime_source_probe","test_reviewed_runtime_source",
+                            probe_args,lambda status:{"review":{"review_fingerprint":status["review_fingerprint"]}})
+                        assert proof["record_count"]==12 and proof["profile"]=="EXCLUSIVE_NUMERIC_CURSOR"
+                        assert not {"context_digest","sample_digest","route_digest","numeric_query"} & set(proof)
+                        from dataclasses import asdict
+                        policy={str(deployment.stream_id):{"connector_id":ref.connector_id,
+                            "source_id":ref.source_id,"source":asdict(ApprovedProbeRoute(base+"/events","127.0.0.1")),
+                            "routes":[{"route_id":route.route_id,"destination_id":route.destination_id,
+                                "port":binding.port}],"cursor":{"field_path":"$.id","parameter":"after"}}}
+                        monkeypatch.setattr(settings,"APP_ENV","test")
+                        monkeypatch.setattr(settings,"GDC_MCP_SCHEDULED_NETWORK",policy)
+                        review=await client.call_tool("review_saved_deployment",probe_args|{"checkpoint":None})
+                        assert not review.is_error,review
+                        assert set(review.structured_content["blockers"])=={"EXPLICIT_DEPLOY_APPROVAL_UNVERIFIED"}
+                        display=await asyncio.to_thread(host.review_for_human,request)
+                        assert display["targets"]["source"]["url"]==base+"/events"
+                        assert display["targets"]["receivers"]==[{"destination_id":route.destination_id,
+                            "type":"SYSLOG_UDP","host":"127.0.0.1","port":binding.port}]
+                        status=await asyncio.to_thread(host.decide,request,review_id=display["review_id"],
+                            fingerprint=display["review_fingerprint"],approve=True)
+                        pending=await client.call_tool("get_pending_effect_review",{})
+                        assert not pending.is_error,pending
+                        pending_status=pending.structured_content
+                        if "result" in pending_status:
+                            pending_status=pending_status["result"]
+                        assert pending_status["operation_id"]==status["operation_id"]
+                        op={"operation_id":status["operation_id"],"review_fingerprint":status["review_fingerprint"]}
+                        deploy_args={"reference":deployment.model_dump(mode="json"),"operation":op}
+                        deployed=await client.call_tool("deploy_reviewed_stream",deploy_args)
+                        assert not deployed.is_error,deployed
+                        assert deployed.structured_content["catalog_committed"] and not deployed.structured_content["runtime_delivery_confirmed"]
+                        reread=await client.call_tool("get_deploy_commit_receipt",deploy_args)
+                        assert not reread.is_error
+                        assert (await client.call_tool("deploy_reviewed_stream",deploy_args)).is_error
+                        current[0]=other
+                        assert (await client.call_tool("list_connector_inventory",{"limit":10})).is_error
+                        current[0]=request
+                        host.close()
+                        assert (await client.call_tool("list_connector_inventory",{"limit":10})).is_error
+                        return data["stream_id"]
+            sid=asyncio.run(journey())
+            with factory() as db:
+                assert db.get(Stream,sid).enabled
+                assert db.scalar(select(Checkpoint.id).where(Checkpoint.stream_id==sid)) is None
+            from app.scheduler.scheduler import Scheduler
+            from app.scheduler import context_cache
+            from app.runners import stream_runner_db
+            from app.native_mcp.test_delivery import receive_owned_syslog_packets
+            monkeypatch.setattr(stream_runner_db,"SessionLocal",factory)
+            context_cache.reset_context_cache_for_tests()
+            outcome=Scheduler(streams_provider=lambda:[]).run_stream_by_id(sid)
+            assert outcome["checkpoint_updated"] and outcome["transaction_committed"]
+            packets=[json.loads(p[p.index(b"{"):]) for p in receive_owned_syslog_packets(binding,receiver,12)]
+            assert {e["event_id"] for e in packets}==set(range(1,13))
+            assert calls==["/events","/events?after=0","/events?after=6","/events?after=0","/events?after=0"]
+            with factory() as db:
+                cp=db.scalar(select(Checkpoint).where(Checkpoint.stream_id==sid))
+                assert cp.checkpoint_value_json["next_cursor"]==12
+        finally:
+            host.close()
+            server.should_exit=True
+            worker.join(5)
+            source.shutdown()
+            source_thread.join(2)
+            assert not worker.is_alive()

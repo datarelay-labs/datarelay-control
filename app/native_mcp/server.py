@@ -103,7 +103,7 @@ def build_catalog_probe(provider) -> Starlette:
 
 
 def build_resource_catalog_probe(*, verifier, provider, issuer_url: str, resource_url: str,
-                                 authoring_provider=None) -> Starlette:
+                                 authoring_provider=None, transport_security=None) -> Starlette:
     """Isolated SDK resource-server qualification; not an OAuth issuer.
 
     The trusted verifier must establish the grant from authoritative test
@@ -170,10 +170,20 @@ def build_resource_catalog_probe(*, verifier, provider, issuer_url: str, resourc
         return await authoring_provider(principal, operation, argument)
 
     return _build_catalog_app(server, bound_provider,
-        authoring_provider=bound_authoring_provider if authoring_provider is not None else None)
+        authoring_provider=bound_authoring_provider if authoring_provider is not None else None,
+        transport_security=transport_security)
 
 
-def _build_catalog_app(server: MCPServer, provider, *, authoring_provider=None) -> Starlette:
+def _build_catalog_app(server: MCPServer, provider, *, authoring_provider=None, transport_security=None) -> Starlette:
+    register_catalog_tools(server,provider,authoring_provider=authoring_provider)
+    return server.streamable_http_app(
+        streamable_http_path="/mcp",json_response=True,stateless_http=True,
+        max_request_body_size=16 * 1024,host="127.0.0.1",transport_security=transport_security,
+    )
+
+
+def register_catalog_tools(server,provider,*,authoring_provider=None,local_host=False):
+    """Reuse bounded read catalog independently of the SDK transport."""
     from app.native_mcp.catalog import (
         Operation, Page, ConnectorItem, SourceItem, StreamItem, DestinationItem,
         RouteItem, TemplateItem, Capabilities, SupportedTypes, page_from_backend, capabilities, supported_types,
@@ -225,10 +235,11 @@ def _build_catalog_app(server: MCPServer, provider, *, authoring_provider=None) 
         except Exception:
             raise ToolError("Current product identity unavailable or not authorized.") from None
 
-    @server.tool(annotations=annotations)
-    async def get_control_capabilities() -> Capabilities:
-        """Current product capabilities, not grants to unregistered MCP writes."""
-        return await current_capabilities()
+    if not local_host:
+        @server.tool(annotations=annotations)
+        async def get_control_capabilities() -> Capabilities:
+            """Current product capabilities, not grants to unregistered MCP writes."""
+            return await current_capabilities()
 
     @server.tool(annotations=annotations)
     async def get_supported_types() -> SupportedTypes:
@@ -338,8 +349,3 @@ def _build_catalog_app(server: MCPServer, provider, *, authoring_provider=None) 
         async def validate_http_discovery(draft: HttpDiscoveryDraft) -> bool:
             """Check a GET discovery request against the current saved revisions and product schema. No request is sent."""
             return await authoring("validate_discovery", draft)
-
-    return server.streamable_http_app(
-        streamable_http_path="/mcp", json_response=True, stateless_http=True,
-        max_request_body_size=16 * 1024, host="127.0.0.1",
-    )

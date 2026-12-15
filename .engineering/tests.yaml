@@ -384,6 +384,7 @@ scenarios:
       - "Signed-login numeric cursor qualification: reject ignored query, exact suffix, disabled persistence, scheduler after=0/12, actual receiver 24 events, stale response rejected and cursor held."
       - "Existing saved credential reference, authenticated discovery/runtime and TCP actual receiver; 24 runtime events after MCP closes, Source revision drift rejects further I/O without credential rotation."
       - "Deploy and Run Now retain independent source/sync/receiver gates; only exact host-approved operation UUID and actual runtime admission can reach existing effect services."
+      - "Actual local SDK ClientSession reviews, independent human host decisions, cursor probe, mapping, destination Test Send, runtime probe and Deploy receipt; after host closes Scheduler receives 12 events and cursor 12; stale review instance, other login and replay rejected."
     origin: "docs/architecture/control-native-mcp-08-revision-design.md"
     release_gate: false
 
@@ -667,6 +668,20 @@ scenarios:
       - "Bounded short-lived request, browser-proof and actual product access-JTI binding; explicit review precedes completion."
       - "Consent consumption and code issuance commit atomically; rejection, concurrent completion and transaction rollback cannot duplicate grants."
       - "Exact same-origin authenticated POST, approved redirect and no product JWT in cookies or redirect; no public mounting."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-COMPOSED-READ-HOST
+    name: Optional SDK composed read-only OAuth host and browser consent
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_read_host.py"
+    invariants:
+      - "One canonical issuer, persistent approved client, browser consent, actual code exchange and authenticated SDK catalog; control.read only."
+      - "Exact configured Host/Origin, disabled grant rejection, no mutation tools or default registration/activation."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

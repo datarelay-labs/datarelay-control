@@ -27,12 +27,16 @@ class ProductReadDispatcher:
         """Internal only: binding must originate from the verified GrantStore."""
         if type(binding) is not Binding or binding.scope != "control.read":
             raise GrantRejected()
-        self.authority.authorize_read(binding.identity, operation, offset=offset, limit=limit)
+        return self._read_identity(binding.identity,operation,offset,limit)
+
+    def _read_identity(self, identity, operation, offset, limit):
+        """Internal read dispatch after the caller verifies a real current proof."""
+        self.authority.authorize_read(identity, operation, offset=offset, limit=limit)
         if operation is Operation.IDENTITY:
             return {"authenticated": True, "must_change_password": False,
-                    "role": binding.identity.role, "capabilities": build_capabilities(binding.identity.role)}
+                    "role": identity.role, "capabilities": build_capabilities(identity.role)}
 
-        from app.connectors.router import read_connectors_catalog
+        from app.connectors.router import read_connectors_catalog, _list_connectors_rows
         from app.sources.router import read_sources_catalog
         from app.streams.router import read_streams_catalog
         from app.destinations.router import read_destinations_catalog
@@ -42,7 +46,11 @@ class ProductReadDispatcher:
         page = CatalogPage(offset, limit)
         response = Response()
         if operation is Operation.CONNECTORS:
-            rows = read_connectors_catalog(response, page)
+            if self.read_session is get_db_read_bounded:
+                rows = read_connectors_catalog(response, page)
+            else:
+                with contextmanager(self.read_session)() as db:
+                    rows = _list_connectors_rows(db,page=page,response=response)
         elif operation is Operation.TEMPLATES:
             rows = read_templates_catalog(response, page)
         else:
@@ -64,7 +72,10 @@ class ProductReadDispatcher:
         """Read-only planning and revision metadata, not execution authority."""
         if type(binding) is not Binding or binding.scope != "control.read":
             raise GrantRejected()
-        identity = binding.identity
+        return self._authoring_identity(binding.identity,operation,argument)
+
+    def _authoring_identity(self,identity,operation,argument):
+        """Same bounded read/planning services for a separately verified host identity."""
         self.authority.authorize_read(identity, Operation.IDENTITY, offset=None, limit=None)
         if operation in ("runtime_health", "runtime_metrics", "runtime_logs") and type(argument) is RuntimeRead:
             self.authority.authorize_runtime_read(identity, operation, argument.stream_id)
@@ -125,7 +136,7 @@ class ProductReadDispatcher:
             return True
 
 
-def build_product_catalog_probe(*, store, authority):
+def build_product_catalog_probe(*, store, authority, transport_security=None):
     """Bind fresh exact access proof to each read in an isolated SDK app."""
     from mcp.server.auth.middleware.auth_context import get_access_token
     dispatcher = ProductReadDispatcher(authority)
@@ -157,4 +168,4 @@ def build_product_catalog_probe(*, store, authority):
 
     return build_resource_catalog_probe(verifier=PersistentGrantVerifier(store),
         provider=provider, issuer_url=store.issuer, resource_url=store.resource,
-        authoring_provider=authoring_provider)
+        authoring_provider=authoring_provider,transport_security=transport_security)

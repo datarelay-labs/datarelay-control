@@ -50,7 +50,7 @@ def register_configuration_tools(server, *, create_connector, discover, apply_to
             raise ToolError("Source discovery unavailable or not authorized.") from None
 
     @server.tool(annotations=write)
-    async def apply_disabled_topology(draft: TopologyDraft) -> TopologyReceipt:
+    async def apply_disabled_topology(draft: Annotated[TopologyDraft, BeforeValidator(_wire_model(TopologyDraft))]) -> TopologyReceipt:
         """Save explicitly approved Stream and Routes without activating delivery."""
         try:
             return await apply_topology(draft)
@@ -322,7 +322,7 @@ def register_reviewed_lifecycle_tools(server, *, review_update, review_rollback,
         """Read historical exact actor/draft/fingerprint-bound rollback evidence."""
         return await call(read_rollback, draft, review)
 
-def register_product_effect_tools(server, *, session, request_provider):
+def register_product_effect_tools(server, *, session, request_provider, prepare_provider=None):
     """Concrete trusted-host binding, deliberately not called by the read resource.
 
     request_provider obtains the current authenticated human request from the
@@ -337,6 +337,14 @@ def register_product_effect_tools(server, *, session, request_provider):
 
     if type(session) is not ProductEffectSession or not callable(request_provider):
         raise ValueError("trusted product effect context required")
+
+    if prepare_provider is not None and not callable(prepare_provider):
+        raise ValueError("explicit host prepare provider required")
+
+    async def prepare_exact(kind,draft,**kwargs):
+        if prepare_provider is not None:
+            return await prepare_provider(kind,draft,**kwargs)
+        return await invoke(session.prepare,kind,draft,**kwargs)
 
     async def invoke(method, *args, **kwargs):
         # Blocking DB and network work stays off the MCP event loop.
@@ -368,13 +376,13 @@ def register_product_effect_tools(server, *, session, request_provider):
     register_execution_tools(server, test_delivery=existing_effect("fixture.test_delivery"))
 
     async def review_update(draft):
-        return await invoke(session.prepare, "topology.update", draft)
+        return await prepare_exact("topology.update",draft)
 
     async def review_rollback(draft):
-        return await invoke(session.prepare, "revision.scalar_rollback", draft)
+        return await prepare_exact("revision.scalar_rollback",draft)
 
     async def review_deployment(reference, operation, checkpoint):
-        return await invoke(session.prepare, operation, reference, checkpoint=checkpoint)
+        return await prepare_exact(operation,reference,checkpoint=checkpoint)
 
     async def deploy(reference, operation):
         return await invoke(session.execute, "deploy", reference, operation.review_fingerprint,
@@ -404,7 +412,7 @@ def register_product_effect_tools(server, *, session, request_provider):
 
     async def prepare(kind, draft):
         try:
-            return _review_summary(await invoke(session.prepare, kind, draft), operation=kind)
+            return _review_summary(await prepare_exact(kind,draft), operation=kind)
         except Exception:
             raise ToolError("Configuration review unavailable or stale.") from None
 
@@ -451,3 +459,84 @@ def register_product_effect_tools(server, *, session, request_provider):
             return await invoke(session.plan_checkpoint, reference, selection, choice)
         except Exception:
             raise ToolError("Checkpoint candidate unavailable or unsupported.") from None
+
+    from app.native_mcp.vendor_cursor import CursorProbeDraft
+    from app.native_mcp.deployment_preflight import DeploymentReference
+
+    class CursorProbeSummary(BaseModel):
+        record_count: int
+        suffix_count: int
+        vendor_request_tested: Literal[True] = True
+        persisted: Literal[False] = False
+        checkpoint_advanced: Literal[False] = False
+
+    class RuntimeProbeSummary(BaseModel):
+        record_count: int
+        profile: Literal["STATIC_FULL_POLL","EXCLUSIVE_NUMERIC_CURSOR"]
+        request_observed: Literal[True] = True
+        sync_position_verified: Literal[True] = True
+        persisted: Literal[False] = False
+
+    class PendingReviewStatus(BaseModel):
+        kind: str
+        review_fingerprint: str
+        approved: bool
+        operation_id: str | None
+
+    @server.tool(annotations=read)
+    async def get_pending_effect_review() -> PendingReviewStatus | None:
+        """Read correlation/status only. A separate authenticated human host decides."""
+        return await invoke(session.pending_status)
+
+    @server.tool(annotations=read)
+    async def review_http_source_discovery(draft: HttpDiscoveryDraft) -> ReviewSummary:
+        """Review bounded source discovery using an independently host-approved target."""
+        return await prepare("source.discover",draft)
+
+    @server.tool(annotations=read)
+    async def review_vendor_cursor(draft: Annotated[CursorProbeDraft,BeforeValidator(_wire_model(CursorProbeDraft))]) -> ReviewSummary:
+        """Review actual numeric-cursor requests; the host supplies network authority."""
+        return await prepare("source.cursor_probe",draft)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True,destructive_hint=False,
+                    idempotent_hint=False,open_world_hint=True))
+    async def test_reviewed_vendor_cursor(
+        draft: Annotated[CursorProbeDraft,BeforeValidator(_wire_model(CursorProbeDraft))],
+        review: ReviewedOperationInput
+    ) -> CursorProbeSummary:
+        """Execute the separately approved bounded vendor test, never save a checkpoint."""
+        try:
+            result=await invoke(session.execute,"source.cursor_probe",draft,review.review_fingerprint)
+            return CursorProbeSummary(record_count=result.record_count,suffix_count=result.suffix_count)
+        except Exception:
+            raise ToolError("Vendor cursor test rejected or unconfirmed.") from None
+
+    @server.tool(annotations=read)
+    async def review_runtime_source_probe(
+        reference: Annotated[DeploymentReference,BeforeValidator(_wire_model(DeploymentReference))],
+        operation: Literal["deploy","run_once"]
+    ) -> ReviewSummary:
+        """Review an actual saved Runtime request at its current position."""
+        kind="source.runtime_probe" if operation=="deploy" else "source.runtime_probe_run_once"
+        return await prepare(kind,reference)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True,destructive_hint=False,
+                    idempotent_hint=False,open_world_hint=True))
+    async def test_reviewed_runtime_source(
+        reference: Annotated[DeploymentReference,BeforeValidator(_wire_model(DeploymentReference))],
+        operation: Literal["deploy","run_once"], review: ReviewedOperationInput
+    ) -> RuntimeProbeSummary:
+        """Run the separately approved exact source request; no delivery or checkpoint write."""
+        kind="source.runtime_probe" if operation=="deploy" else "source.runtime_probe_run_once"
+        try:
+            result=await invoke(session.execute,kind,reference,review.review_fingerprint)
+            return RuntimeProbeSummary(record_count=result.record_count,profile=result.profile)
+        except Exception:
+            raise ToolError("Runtime source probe rejected or unconfirmed.") from None
+
+    @server.tool(annotations=read)
+    async def review_destination_test_delivery(
+        draft: Annotated[TestDeliveryDraft,BeforeValidator(_wire_model(TestDeliveryDraft))]
+    ) -> ReviewSummary:
+        """Review synthetic test send to a saved, independently host-owned receiver."""
+        return await prepare("fixture.test_delivery",draft)

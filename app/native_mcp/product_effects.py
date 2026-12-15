@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import socket
 from threading import RLock
 from time import monotonic
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import Request
 from sqlalchemy import select, text
@@ -81,6 +81,8 @@ class _Pending:
     approved: bool = False
     operation_id: str | None = None
     receiver_socket: object | None = None
+    review_id: str = field(default_factory=lambda: uuid4().hex)
+    probe_route: ApprovedProbeRoute | None = None
 
 
 def _reference_paths(ref):
@@ -305,7 +307,8 @@ class ProductEffectSession:
                     run_probe_route=approved_probe_route if kind == "run_once" else None)
                 review = detail.review
             self._pending = _Pending(kind, draft, review, detail, monotonic() + REVIEW_TTL_SECONDS,
-                receiver_socket=fixture_receiver_socket if kind == "fixture.test_delivery" else None)
+                receiver_socket=fixture_receiver_socket if kind == "fixture.test_delivery" else None,
+                probe_route=approved_probe_route)
             # Internal trusted host only; public projection must exclude private review bytes.
             return detail if type(detail) is DeploymentActionReview else review
 
@@ -347,6 +350,72 @@ class ProductEffectSession:
             elif operation_id is not None:
                 raise TopologyRejected("EFFECT_OPERATION_ID_UNEXPECTED")
             p.approved = True
+
+    def pending_status(self, *, request):
+        """Correlation only; safe for an already bound local MCP client."""
+        with self._lock:
+            self._authorize(request, [])
+            p=self._pending
+            if p is None or monotonic()>=p.expires:
+                return None
+            self._authorize(request,_paths(p.kind,p.draft))
+            return {"kind":p.kind,"review_fingerprint":p.review.fingerprint,
+                    "approved":p.approved,"operation_id":p.operation_id}
+
+    def pending_for_human(self, *, request):
+        """Host-only display data, never an MCP tool or public HTTP response.
+
+        Exact model-authored draft and target, not private prepared config,
+        credential values, sample payloads or bearer tokens.
+        """
+        from app.native_mcp.configuration_tools import _review_summary
+        with self._lock:
+            status=self.pending_status(request=request)
+            if status is None:
+                return None
+            p=self._pending
+            summary=_review_summary(p.detail if type(p.detail) is DeploymentActionReview else p.review,
+                                    operation=p.kind)
+            targets={}
+            if p.probe_route is not None:
+                targets["source"]={"url":p.probe_route.url,"address":p.probe_route.address,
+                    "timeout_seconds":p.probe_route.timeout_seconds,
+                    "max_response_bytes":p.probe_route.max_response_bytes}
+            if type(p.detail) is ReviewedFixtureDelivery:
+                targets["destination"]={"host":"127.0.0.1","port":p.detail._receiver.port,
+                    "type":p.detail._receiver.destination_type}
+            if type(p.detail) is DeploymentActionReview:
+                targets["checkpoint"]=(None if p.detail.checkpoint is None else
+                    p.detail.checkpoint.model_dump(mode="json"))
+                targets["selected_route_ids"]=list(p.detail.selected_route_ids)
+                targets["unselected_route_ids"]=list(p.detail.unselected_route_ids)
+                targets["receivers"]=[{"destination_id":proof.destination_id,
+                    "type":proof.destination_type,"host":"127.0.0.1","port":proof.receiver_port}
+                    for proof in p.detail._receiver_proofs]
+                if p.detail._scheduled_network_digest is not None:
+                    from app.runtime.scheduled_network import require_current_profile
+                    profile=require_current_profile(p.detail.stream_id,p.detail._scheduled_network_digest)
+                    targets["source"]={"url":profile.source.url,"address":profile.source.address,
+                        "timeout_seconds":profile.source.timeout_seconds,
+                        "max_response_bytes":profile.source.max_response_bytes}
+            return {**status,"review_id":p.review_id,"draft":p.draft.model_dump(mode="json"),
+                    "review":summary.model_dump(mode="json"),"targets":targets}
+
+    def decide_pending(self, review_id, fingerprint, *, request, approve):
+        """Host-only authenticated human event for the exact displayed instance."""
+        with self._lock:
+            self._authorize(request,[])
+            p=self._pending
+            if (type(approve) is not bool or p is None or p.review_id!=review_id
+                    or p.review.fingerprint!=fingerprint or monotonic()>=p.expires):
+                raise TopologyRejected("PRODUCT_REVIEW_UNAVAILABLE_OR_CHANGED")
+            if not approve:
+                self._pending=None
+                return None
+            operation_id=str(uuid4()) if p.kind in {"deploy","run_once"} else None
+            self.approve(p.kind,p.draft,fingerprint,request=request,explicitly_approved=True,
+                         operation_id=operation_id)
+            return self.pending_status(request=request)
 
     def discard_review(self, *, request):
         with self._lock:
