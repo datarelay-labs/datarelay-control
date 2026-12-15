@@ -339,6 +339,21 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-INSTALL-POSTGRES-CONTRACT
+    name: Native PostgreSQL provisioning and external admission
+    level: unit
+    cost: cheap
+    domains: [release, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_pg_provision_contract.py"
+    invariants:
+      - "Dedicated configuration restricts the listener, uses SCRAM and creates a non-superuser database owner."
+      - "External admission is read-only; PostgreSQL 16, pg_stat_statements and empty schema or exact reuse revision are required."
+      - "Actual restricted-role migration and negative missing-extension control require a fresh isolated native PostgreSQL 16 fixture."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
   - id: E2E-NATIVE-RUNTIME
     name: Native Linux runtime E2E (venv + datarelay-dataplane wheel + native PostgreSQL)
     level: e2e
