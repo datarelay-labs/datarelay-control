@@ -119,3 +119,49 @@ consolidated regression/performance/client phase. Keep targeted safety
 smoke checks for changed contracts; run full matrix once the feature
 candidate stabilizes. Production deployment and new authorization
 grants remain subject to the existing explicit approval requirements.
+
+### Product-owned effect provider
+
+Reuse the current signed Control human session and existing route RBAC.
+One unmounted host-owned session holds at most one exact reviewed
+operation and one short-lived discovery sample. The host obtains review
+from existing product services and independently presents the exact
+intent for explicit human approval; the approval entry point is not
+an MCP tool. Every review, approval, apply and read rechecks the current
+JWT and binds the original session JTI. No bearer credential, approval
+flag, pinned network route or fixture receiver comes from MCP arguments.
+A consumed review is never automatically retried, including on failure.
+This is an internal execution adapter, not an OAuth write scope or new
+product-wide approval service. No DB migration, public mount or new grant.
+
+Only the existing bounded HTTP, stopped topology, transform, governance,
+scalar rollback and owned fixture send profiles are eligible. Deploy/Run
+Now reviews and historical evidence reads use the existing contracts;
+unresolved source/sync/receiver evidence must reject effects. No synthetic
+positive evidence or removal of existing readiness blockers. Test with
+private PostgreSQL and real signed fixture accounts, including denial
+without explicit approval, changed actor/session, stale draft, revocation,
+and single consumption. Broader client and performance qualification
+remains WP-III.
+
+
+The host binding registers the existing tool families with the concrete
+ProductEffectSession and offloads blocking operations to the worker
+pool. The previous unbound Run Now tool is omitted. The exact review,
+operation UUID and checkpoint are bound before reviewed Deploy/Run Now.
+Deploy rechecks under the existing locked catalog transaction and stages
+the atomic receipt; Run Now reuses the existing capacity semaphore,
+admitted context loader, durable reservation and lifecycle evidence.
+The provider refuses to authorize either while independent evidence
+is unresolved. These guarded positive branches are not yet qualified.
+The human approval UI/host transport, general egress admission and
+external client write access remain unmounted.
+
+Private SDK/product smoke: real Control fixture login, owned loopback
+HTTP source, Connector creation, discovery and schema selection, disabled
+topology creation, transform and governance, actual SDK topology update
+and scalar rollback, historical receipt; negative exact draft, session,
+role, token epoch, duplicate consumption and deployment evidence checks.
+Tests are in the optional MCP probe suite so the product backend does
+not require the optional MCP SDK at import time. Full user E2E and
+performance tuning remain deferred.

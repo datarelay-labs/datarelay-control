@@ -366,6 +366,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-PRODUCT-EFFECT-PROVIDER
+    name: Host-owned exact reviewed effects through existing Control services
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_product_effects.py"
+    invariants:
+      - "Current signed human login, existing RBAC, exact draft/session JTI, independent host approval, one pending review and single consumption."
+      - "Reuse existing stopped Connector/topology, bounded owned source sample, transform/governance, revision rollback and SDK tool adapters; no public write scope or new grant."
+      - "Deploy and Run Now retain independent source/sync/receiver gates; only exact host-approved operation UUID and actual runtime admission can reach existing effect services."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-LIFECYCLE-TOOL-CONTRACT
     name: Explicit reviewed lifecycle and optional cross-product handoff contracts
     level: unit

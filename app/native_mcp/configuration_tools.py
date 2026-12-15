@@ -121,9 +121,9 @@ class ManualRunDraft(BaseModel):
     stream_updated_at: AwareDatetime
 
 
-def register_execution_tools(server, *, test_delivery, run_once):
+def register_execution_tools(server, *, test_delivery, run_once=None):
     """Explicit authorized callbacks only; no default activation or write grant."""
-    if not all(callable(fn) for fn in (test_delivery, run_once)):
+    if not callable(test_delivery) or (run_once is not None and not callable(run_once)):
         raise ValueError("explicit authorized execution providers required")
     effect = ToolAnnotations(read_only_hint=False, destructive_hint=False,
                              idempotent_hint=False, open_world_hint=True)
@@ -136,13 +136,14 @@ def register_execution_tools(server, *, test_delivery, run_once):
         except Exception:
             raise ToolError("Test delivery rejected or outcome unconfirmed.") from None
 
-    @server.tool(annotations=effect)
-    async def run_saved_stream_once(draft: Annotated[ManualRunDraft, BeforeValidator(_wire_model(ManualRunDraft))]) -> RuntimeStreamRunOnceResponse:
-        """Execute one approved cycle through the existing Runtime. Does not enable scheduling."""
-        try:
-            return await run_once(draft)
-        except Exception:
-            raise ToolError("Manual run rejected or outcome unconfirmed.") from None
+    if run_once is not None:
+        @server.tool(annotations=effect)
+        async def run_saved_stream_once(draft: Annotated[ManualRunDraft, BeforeValidator(_wire_model(ManualRunDraft))]) -> RuntimeStreamRunOnceResponse:
+            """Execute one approved cycle through the existing Runtime. Does not enable scheduling."""
+            try:
+                return await run_once(draft)
+            except Exception:
+                raise ToolError("Manual run rejected or outcome unconfirmed.") from None
 
 
 class ReviewedOperationInput(BaseModel):
@@ -161,17 +162,24 @@ class ReviewChangeSummary(BaseModel):
     field: str
 
 
+class ReviewImpactSummary(BaseModel):
+    scope: str
+    scope_id: int | None
+    action: str
+
+
 class ReviewSummary(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     review_fingerprint: str
     changes: tuple[ReviewChangeSummary, ...]
+    impacts: tuple[ReviewImpactSummary, ...] = ()
     blockers: tuple[str, ...] = ()
     executable: Literal[False] = False
     persisted: Literal[False] = False
 
 
 def _review_summary(result, *, operation):
-    from app.native_mcp.configuration_review import ConfigurationReview, FieldChange
+    from app.native_mcp.configuration_review import ConfigurationReview, FieldChange, ConfigurationImpact
     from app.native_mcp.deployment_action_review import DeploymentActionReview
     blockers = ()
     if type(result) is DeploymentActionReview:
@@ -182,13 +190,15 @@ def _review_summary(result, *, operation):
         operation = "deployment"
     if type(result) is not ConfigurationReview or result.operation != operation or result.persisted:
         raise ValueError("invalid configuration review")
-    if any(type(c) is not FieldChange for c in result.changes):
+    if any(type(c) not in (FieldChange, ConfigurationImpact) for c in result.changes):
         raise ValueError("unsupported review change")
     # Never serialize the trusted review's private draft/prepared/factory
     # fields, or generic before/after text from live configuration.
     return ReviewSummary(review_fingerprint=result.fingerprint,
         changes=tuple(ReviewChangeSummary(entity_type=c.entity_type, entity_id=c.entity_id,
-                                         field=c.field) for c in result.changes),
+                                         field=c.field) for c in result.changes if type(c) is FieldChange),
+        impacts=tuple(ReviewImpactSummary(scope=c.scope, scope_id=c.scope_id, action=c.action)
+                      for c in result.changes if type(c) is ConfigurationImpact),
         blockers=blockers)
 
 
@@ -311,3 +321,133 @@ def register_reviewed_lifecycle_tools(server, *, review_update, review_rollback,
     ) -> RollbackReceipt | None:
         """Read historical exact actor/draft/fingerprint-bound rollback evidence."""
         return await call(read_rollback, draft, review)
+
+def register_product_effect_tools(server, *, session, request_provider):
+    """Concrete trusted-host binding, deliberately not called by the read resource.
+
+    request_provider obtains the current authenticated human request from the
+    host, not from MCP arguments or read-grant claims. Host UI/approval event
+    is separate and calls session.approve on the exact displayed draft.
+    """
+    import anyio
+    from functools import partial
+    from app.native_mcp.product_effects import ProductEffectSession
+    from app.native_mcp.discovery_analysis import RecordSelection, SelectedSample
+    from app.native_mcp.discovery_session import EventCheckpointChoice, EventCheckpointPlan
+
+    if type(session) is not ProductEffectSession or not callable(request_provider):
+        raise ValueError("trusted product effect context required")
+
+    async def invoke(method, *args, **kwargs):
+        # Blocking DB and network work stays off the MCP event loop.
+        request = await request_provider()
+        return await anyio.to_thread.run_sync(partial(method, *args, request=request, **kwargs))
+
+    def existing_effect(kind):
+        async def run(draft):
+            return await invoke(session.execute_approved, kind, draft)
+        return run
+
+    def reviewed_effect(kind):
+        async def run(draft, review):
+            return await invoke(session.execute, kind, draft, review.review_fingerprint)
+        return run
+
+    async def preview(reference):
+        result = (await invoke(session.preview, reference)).result
+        return RoutePreviewSummary(route_id=reference.route_id,
+            preview_event_count=result.preview_event_count,
+            preview_message_count=len(result.preview_messages),
+            delivery_allowed=result.delivery_allowed)
+
+    register_configuration_tools(server, create_connector=existing_effect("connector.create"),
+        discover=existing_effect("source.discover"), apply_topology=existing_effect("topology.create"))
+    register_processing_tools(server, apply_transform=existing_effect("transform.configure"),
+        apply_governance=existing_effect("governance.create"), preview=preview)
+    # Never expose the older unbound Run Now adapter from the product session.
+    register_execution_tools(server, test_delivery=existing_effect("fixture.test_delivery"))
+
+    async def review_update(draft):
+        return await invoke(session.prepare, "topology.update", draft)
+
+    async def review_rollback(draft):
+        return await invoke(session.prepare, "revision.scalar_rollback", draft)
+
+    async def review_deployment(reference, operation, checkpoint):
+        return await invoke(session.prepare, operation, reference, checkpoint=checkpoint)
+
+    async def deploy(reference, operation):
+        return await invoke(session.execute, "deploy", reference, operation.review_fingerprint,
+                            operation_id=operation.operation_id)
+
+    async def run_reviewed(reference, checkpoint, operation):
+        return await invoke(session.execute, "run_once", reference, operation.review_fingerprint,
+                            operation_id=operation.operation_id, checkpoint=checkpoint)
+
+    async def read_deploy(reference, operation):
+        return await invoke(session.read_deploy, reference, operation.operation_id, operation.review_fingerprint)
+
+    async def read_run(stream_id, operation):
+        return await invoke(session.read_run, stream_id, operation.operation_id, operation.review_fingerprint)
+
+    async def read_rollback(draft, review):
+        return await invoke(session.read_rollback, draft, review.review_fingerprint)
+
+    register_reviewed_lifecycle_tools(server, review_update=review_update,
+        review_rollback=review_rollback, review_deployment=review_deployment,
+        update_topology=reviewed_effect("topology.update"),
+        rollback=reviewed_effect("revision.scalar_rollback"), deploy=deploy, run_reviewed=run_reviewed,
+        read_deploy=read_deploy, read_run=read_run, read_rollback=read_rollback)
+
+    read = ToolAnnotations(read_only_hint=True, destructive_hint=False,
+                           idempotent_hint=False, open_world_hint=False)
+
+    async def prepare(kind, draft):
+        try:
+            return _review_summary(await invoke(session.prepare, kind, draft), operation=kind)
+        except Exception:
+            raise ToolError("Configuration review unavailable or stale.") from None
+
+    @server.tool(annotations=read)
+    async def review_http_connector(draft: HttpConnectorDraft) -> ReviewSummary:
+        """Prepare stopped Connector creation for separate host approval."""
+        return await prepare("connector.create", draft)
+
+    @server.tool(annotations=read)
+    async def review_disabled_topology(
+        draft: Annotated[TopologyDraft, BeforeValidator(_wire_model(TopologyDraft))]
+    ) -> ReviewSummary:
+        """Review the exact stopped topology and existing owned sample."""
+        return await prepare("topology.create", draft)
+
+    @server.tool(annotations=read)
+    async def review_transform_configuration(
+        draft: Annotated[TransformDraft, BeforeValidator(_wire_model(TransformDraft))]
+    ) -> ReviewSummary:
+        """Review global/per-Route configuration impact without writing."""
+        return await prepare("transform.configure", draft)
+
+    @server.tool(annotations=read)
+    async def review_governance_configuration(
+        draft: Annotated[GovernanceDraft, BeforeValidator(_wire_model(GovernanceDraft))]
+    ) -> ReviewSummary:
+        """Review explicit rule creation and structural impact without writing."""
+        return await prepare("governance.create", draft)
+
+    @server.tool(annotations=read)
+    async def select_discovered_records(reference: SavedHttpConnectorReference,
+                                        selection: RecordSelection) -> SelectedSample:
+        """Select record paths and Union Schema from the host-owned bounded sample."""
+        try:
+            return await invoke(session.select_records, reference, selection)
+        except Exception:
+            raise ToolError("Owned discovery sample unavailable or stale.") from None
+
+    @server.tool(annotations=read)
+    async def plan_discovered_checkpoint(reference: SavedHttpConnectorReference,
+                                         selection: RecordSelection, choice: EventCheckpointChoice) -> EventCheckpointPlan:
+        """Validate a declared per-event checkpoint candidate; no vendor execution."""
+        try:
+            return await invoke(session.plan_checkpoint, reference, selection, choice)
+        except Exception:
+            raise ToolError("Checkpoint candidate unavailable or unsupported.") from None
