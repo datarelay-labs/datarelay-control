@@ -214,7 +214,8 @@ class StreamRunner(BaseRunner):
     def _db_write(fn: Any) -> Any:
         return run_with_db(fn, commit=True)
 
-    def run(self, stream: Any, db: Session | None = None) -> dict[str, Any]:
+    def run(self, stream: Any, db: Session | None = None, *,
+            context_loader: Any | None = None) -> dict[str, Any]:
         """Execute one stream cycle.
 
         The argument may be a stream object or dict that contains at least:
@@ -225,6 +226,10 @@ class StreamRunner(BaseRunner):
         - Remaining delivery logs / checkpoint commit at run end on success paths.
         - Exception path persists ``run_failed`` in a separate transaction, then re-raises.
         - Lock acquisition failure returns ``skipped_lock`` with ``error_code`` (HTTP layer must not 2xx).
+
+        A trusted internal context_loader, when supplied, runs only after acquiring
+        both existing run locks and before entering the runtime lifecycle.
+        Loader rejection releases ownership without dispatch or run_started.
 
         Returns a summary dict (API / observability); raises on exception path after failure telemetry.
         """
@@ -254,10 +259,32 @@ class StreamRunner(BaseRunner):
         cross_lock_acquired = False
         if lock_acquired:
             # Same-host cross-process ownership so sibling API workers / stop can observe runs.
-            cross_lock_acquired = stream_runtime_lock.try_acquire("run", stream_id)
+            try:
+                cross_lock_acquired = stream_runtime_lock.try_acquire("run", stream_id)
+            except BaseException:
+                lock.release()
+                raise
             if not cross_lock_acquired:
                 lock.release()
                 lock_acquired = False
+
+        if lock_acquired and context_loader is not None:
+            try:
+                loaded = context_loader()
+                if not isinstance(loaded, StreamContext) or int(_get(loaded.stream, "id")) != stream_id:
+                    raise ValueError("loaded stream context mismatch")
+                stream = loaded
+                runtime_stream = stream.stream
+                runtime_checkpoint = stream.checkpoint
+                self._runtime_stream = runtime_stream if isinstance(runtime_stream, dict) else None
+            except BaseException:
+                self._flush_db = None
+                self._runtime_stream = None
+                try:
+                    stream_runtime_lock.release("run", stream_id)
+                finally:
+                    lock.release()
+                raise
 
         if isinstance(stream, StreamContext):
             run_opts = StreamRunOptions(

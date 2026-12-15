@@ -291,6 +291,20 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 
+  - id: RUNTIME-RUN-NOW-ADMISSION
+    name: Manual run loads current context under existing runtime ownership
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: 'python3 -m pytest -q tests/test_run_once_silent_noop_guard.py -k "lock_failure or context_rejection"'
+    invariants:
+      - "Contended run does not load context; rejected context releases both locks before lifecycle entry."
+      - "Uses the existing process and same-host cross-process run locks; no alternate execution engine."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-RUNTIME-RECEIPT
     name: Product Run Now HTTP receipt and checkpoint isolation
     level: integration

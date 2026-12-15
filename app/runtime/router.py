@@ -3790,9 +3790,20 @@ def _run_stream_once_blocking(stream_id: int, request: Request, db: Session) -> 
     from app.runners.stream_loader import load_stream_context
     from app.runners.stream_runner import StreamRunner
 
+    class ContextUnavailable(Exception):
+        pass
+
+    def load_current_context():
+        try:
+            db.expire_all()
+            return load_stream_context(db, stream_id, require_enabled_stream=False)
+        except ValueError as exc:
+            raise ContextUnavailable(str(exc)) from exc
+
+    runner = StreamRunner()
     try:
-        context = load_stream_context(db, stream_id, require_enabled_stream=False)
-    except ValueError as exc:
+        summary = runner.run({"id": stream_id}, db=db, context_loader=load_current_context)
+    except ContextUnavailable as exc:
         raise HTTPException(
             status_code=400,
             detail={
@@ -3801,10 +3812,6 @@ def _run_stream_once_blocking(stream_id: int, request: Request, db: Session) -> 
                 "stream_id": stream_id,
             },
         ) from exc
-
-    runner = StreamRunner()
-    try:
-        summary = runner.run(context, db=db)
     except SourceFetchError as exc:
         # Refresh posture before raising so persistent source outages are visible
         # immediately (mirrors success-path refresh; fail-open to scheduler).

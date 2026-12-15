@@ -297,3 +297,17 @@ it does not itself activate, dispatch, establish runtime admission,
 establish vendor synchronization or authorize a mutation. A future
 executor needs the existing staged product Route/Stream services and
 separately established authority and evidence before committing effects.
+
+## Product Run Now admission order
+
+The existing StreamRunner owns the same process-local and same-host
+cross-process run locks. The REST Run Now path supplies an internal
+context loader, invoked only after both locks are acquired, before
+runtime lifecycle entry. Context rejection releases ownership without
+source fetch or run_started. This removes the pre-lock snapshot
+window for manual runs. The ordinary preloaded-context runner path
+remains supported. This is not a distributed lock or a Native MCP
+execution grant. A future reviewed dispatch must still bind the
+locked catalog recheck to its loaded context, establish current
+authority and evidence, and durably reconcile uncertain external
+effects without retaining catalog locks across network I/O.

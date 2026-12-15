@@ -13,10 +13,22 @@ from tests.test_stream_runner_e2e import _seed_stream_runtime, _checkpoint_value
 
 
 @pytest.mark.parametrize("failure",[False,True])
-def test_actual_run_once_receiver_and_checkpoint(client,db_session,failure):
+def test_actual_run_once_receiver_and_checkpoint(client,db_session,failure,monkeypatch):
     seed=_seed_stream_runtime(db_session,failure_policies=[
         "LOG_AND_CONTINUE","PAUSE_STREAM_ON_FAILURE"])
     sid=seed["stream_id"]
+    from app.runners import stream_runtime_lock, stream_loader
+    from app.runners.stream_runner import StreamRunner
+
+    original_load = stream_loader.load_stream_context
+    loaded = []
+    def observed_load(*args, **kwargs):
+        assert StreamRunner.is_lock_held(sid)
+        assert stream_runtime_lock.is_held("run", sid)
+        context = original_load(*args, **kwargs)
+        loaded.append(context.stream["id"])
+        return context
+    monkeypatch.setattr(stream_loader, "load_stream_context", observed_load)
     received={0:[],1:[]}
     source_paths=[]
     class Fixture(BaseHTTPRequestHandler):
@@ -63,6 +75,7 @@ def test_actual_run_once_receiver_and_checkpoint(client,db_session,failure):
         assert res.status_code==200,res.text
         body=res.json()
         assert body["runtime_run_id"] and body["transaction_committed"]
+        assert loaded == [sid]
         assert source_paths==["/events"]
         assert [e["event_id"] for e in received[0]]==["evt-10","evt-11"]
         assert [e["event_id"] for e in received[1]]==([] if failure else ["evt-10","evt-11"])
