@@ -323,6 +323,21 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-INSTALL-PROTECTION-SALT-PLAN
+    name: Protection salt lifecycle planning
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_protection_salt_plan.py"
+    invariants:
+      - "Fresh installations generate unique salts and may not inherit the legacy exception."
+      - "Existing salts are never rotated; absent historical salts preserve HMAC and vault lookup outputs."
+      - "Planning is pure; lifecycle integration and production startup enforcement are separate acceptance criteria."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
   - id: E2E-NATIVE-RUNTIME
     name: Native Linux runtime E2E (venv + datarelay-dataplane wheel + native PostgreSQL)
     level: e2e
