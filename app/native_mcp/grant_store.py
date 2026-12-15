@@ -10,6 +10,7 @@ import base64
 from dataclasses import dataclass, field
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
@@ -18,7 +19,7 @@ from collections.abc import Callable
 
 from sqlalchemy import (
     BigInteger, Boolean, CheckConstraint, Column, ForeignKey, Integer,
-    MetaData, String, Table, delete, insert, select, update,
+    MetaData, String, Table, delete, func, insert, select, update,
 )
 from sqlalchemy.engine import Engine
 
@@ -53,6 +54,39 @@ proofs = Table(
     Column("used", Boolean, nullable=False),
     CheckConstraint("kind IN ('code', 'access', 'refresh')"),
 )
+
+# Persistent tombstone survives grant expiry cleanup. Scope is exact.
+client_revocations = Table(
+    "mcp_resource_client_revocations", grant_metadata,
+    Column("key", String(64), primary_key=True),
+    Column("issuer", String(2048), nullable=False),
+    Column("resource", String(2048), nullable=False),
+    Column("client_id", String(255), nullable=False),
+)
+
+
+def client_scope_key(issuer, resource, client_id):
+    return hashlib.sha256(json.dumps([issuer, resource, client_id],
+        separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def lock_client(conn, issuer, resource, client_id, *, exclusive=False):
+    # Shared for grant operations, exclusive for lifecycle changes.
+    # Transaction lock is acquired before any grant row lock.
+    key = int.from_bytes(bytes.fromhex(client_scope_key(
+        issuer, resource, client_id))[:8], "big", signed=True)
+    lock = func.pg_advisory_xact_lock if exclusive else func.pg_advisory_xact_lock_shared
+    conn.execute(select(lock(key)))
+
+
+def is_client_revoked(conn, issuer, resource, client_id):
+    return conn.execute(select(client_revocations.c.key).where(
+        client_revocations.c.key == client_scope_key(issuer, resource, client_id),
+        client_revocations.c.issuer == issuer,
+        client_revocations.c.resource == resource,
+        client_revocations.c.client_id == client_id,
+    )).scalar_one_or_none() is not None
+
 
 class GrantRejected(ValueError):
     """Fixed rejection message; no token or account details."""
@@ -176,6 +210,9 @@ class GrantStore:
         now = int(self.clock())
         grant_id = str(uuid.uuid4())
         with self.engine.begin() as conn:
+            lock_client(conn, self.issuer, self.resource, client_id)
+            if is_client_revoked(conn, self.issuer, self.resource, client_id):
+                raise GrantRejected()
             conn.execute(insert(grants).values(id=grant_id, issuer=self.issuer,
                 resource=self.resource, client_id=client_id, subject=identity.subject,
                 token_epoch=identity.token_epoch, role=identity.role,
@@ -185,13 +222,19 @@ class GrantStore:
             return self._issue(conn, grant_id, "code", 0, now+self.lifetime.code)
 
     def _locked(self, conn, digest, kind):
-        initial = conn.execute(select(proofs.c.grant_id).where(
-            proofs.c.digest == digest, proofs.c.kind == kind)).scalar_one_or_none()
+        initial = conn.execute(select(grants.c.id, grants.c.client_id).join(
+            proofs, proofs.c.grant_id == grants.c.id).where(
+            proofs.c.digest == digest, proofs.c.kind == kind,
+            grants.c.issuer == self.issuer, grants.c.resource == self.resource,
+        )).one_or_none()
         if initial is None:
+            raise GrantRejected()
+        lock_client(conn, self.issuer, self.resource, initial.client_id)
+        if is_client_revoked(conn, self.issuer, self.resource, initial.client_id):
             raise GrantRejected()
         # All mutations serialize on the parent row. Re-read the proof AFTER
         # the lock, so concurrent consumption is visible at READ COMMITTED.
-        row = conn.execute(select(grants).where(grants.c.id == initial).with_for_update()).one_or_none()
+        row = conn.execute(select(grants).where(grants.c.id == initial.id).with_for_update()).one_or_none()
         proof = conn.execute(select(proofs).where(proofs.c.digest == digest)).one_or_none()
         if row is None or proof is None:
             raise GrantRejected()

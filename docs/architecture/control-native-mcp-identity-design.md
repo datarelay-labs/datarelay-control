@@ -345,3 +345,34 @@ duplicate without second fetch, false/non-boolean authority, authority
 loss during retrieval, and denied registration approval. The separate
 three-case TLS suite qualifies actual TLS, not an integrated external
 network/product login flow.
+
+### Client revocation and grant invalidation candidate
+
+The unmounted registry exposes an explicit trusted revocation operation.
+An exact boolean authorization is required. A revoked registered client
+retains its immutable registry row and a persistent issuer/resource/client
+tombstone. The tombstone and revocation of existing grant families commit
+in one transaction. Unknown or already revoked clients return false.
+There is no public administrative endpoint, tombstone removal or
+re-enrollment path. Revocation applies to the exact registered identifier,
+not to every independently registered identifier controlled by a publisher.
+
+Grant operations acquire a shared PostgreSQL transaction advisory lock
+for the scoped client before acquiring any grant row lock. Registry
+registration and revocation acquire the corresponding exclusive lock.
+Under READ COMMITTED, grant operations observe committed tombstones and
+deny new codes, code exchange, refresh and access verification. If a
+grant operation completes before revocation, its output is unusable
+after revocation commits. A previously admitted operation already in
+flight is not cancelled by this store; product dispatch must define
+the boundary for in-flight execution. Grant retention does not remove
+the tombstone. Advisory lock key collisions can serialize unrelated
+clients, not grant them authority. Lock contention/timeouts and tombstone
+retention policy require production qualification.
+
+Native isolated PostgreSQL registry and grant suite: 74/74 PASS,
+including six new revocation cases (authority rejection, all proof
+types, issuer/resource isolation, no re-enrollment or discovery fetch,
+and concurrent code issuance/exchange/refresh/access verification).
+No production migration, product authorization change or public
+activation is performed by this candidate.

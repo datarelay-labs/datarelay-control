@@ -150,3 +150,114 @@ def test_discover_still_requires_registration_approval(registry, monkeypatch):
     with pytest.raises(ValueError, match="registration not approved"):
         asyncio.run(make().discover_cimd(CIMD, authorize_retrieval=lambda: True))
     assert make().lookup(CIMD) is None
+
+
+def test_client_revocation_invalidates_all_proofs_and_is_scoped(registry, db_engine):
+    from app.native_mcp.grant_store import GrantStore, GrantRejected, Identity, Lifetime, pkce_s256, grants
+    from sqlalchemy import select
+    make, _ = registry
+    first = make().import_cimd(CIMD, raw(client_id=CIMD))
+    other = make().register_public(raw())
+    cross = make(resource=RESOURCE+"/other").import_cimd(CIMD, raw(client_id=CIMD))
+    actor = Identity(7, 1, "VIEWER", True)
+    verifier = "a"*43
+    def store(resource=RESOURCE):
+        return GrantStore(db_engine, issuer=ISSUER, resource=resource,
+                          lifetime=Lifetime(30,60,300), current_identity=lambda x: x==actor,
+                          enabled=lambda: True)
+    def issue(client, resource=RESOURCE):
+        redirect = client.redirect_uris[0]
+        return store(resource).start_code(identity=actor, client_id=client.client_id,
+            redirect_uri=redirect, registered_redirect_uri=redirect, challenge=pkce_s256(verifier),
+            resource=resource, consented=True)
+    def exchange(client, code, resource=RESOURCE):
+        return store(resource).exchange_code(code, client_id=client.client_id,
+            resource=resource, redirect_uri=client.redirect_uris[0], verifier=verifier)
+    pending = issue(first)
+    tokens = exchange(first, issue(first))
+    other_tokens = exchange(other, issue(other))
+    cross_tokens = exchange(cross, issue(cross, RESOURCE+"/other"), RESOURCE+"/other")
+    with pytest.raises(ValueError, match="not approved"):
+        make().revoke_client(CIMD, authorize_revocation=lambda: False)
+    assert store().verify_access(tokens.access_token).client_id == CIMD
+    assert make().revoke_client(CIMD, authorize_revocation=lambda: True)
+    assert not make().revoke_client(CIMD, authorize_revocation=lambda: True)
+    assert not make().revoke_client("unknown", authorize_revocation=lambda: True)
+    assert make().lookup(CIMD) is None
+    for operation in (lambda: issue(first), lambda: exchange(first,pending),
+                      lambda: store().verify_access(tokens.access_token),
+                      lambda: store().refresh(tokens.refresh_token, client_id=CIMD, resource=RESOURCE)):
+        with pytest.raises(GrantRejected):
+            operation()
+    with pytest.raises(ValueError, match="already registered"):
+        make().import_cimd(CIMD, raw(client_id=CIMD))
+    assert store().verify_access(other_tokens.access_token).client_id == other.client_id
+    assert store(RESOURCE+"/other").verify_access(cross_tokens.access_token).client_id == CIMD
+    with db_engine.connect() as conn:
+        rows = conn.execute(select(grants).where(grants.c.client_id==CIMD,
+                            grants.c.resource==RESOURCE)).all()
+        assert len(rows)==2 and all(row.revoked for row in rows)
+
+
+def test_revoked_client_discovery_does_not_fetch(registry, monkeypatch):
+    make, _ = registry
+    make().import_cimd(CIMD, raw(client_id=CIMD))
+    assert make().revoke_client(CIMD, authorize_revocation=lambda: True)
+    async def fetch(*args, **kwargs):
+        pytest.fail("revoked client must not be fetched")
+    monkeypatch.setattr(client_registry, "fetch_cimd", fetch)
+    with pytest.raises(ValueError, match="already registered"):
+        asyncio.run(make().discover_cimd(CIMD, authorize_retrieval=lambda: True))
+
+
+@pytest.mark.parametrize("operation", ["issue","exchange","refresh","verify"])
+def test_concurrent_revocation_and_grant_operation(registry, db_engine, operation):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.native_mcp.grant_store import GrantStore, GrantRejected, Identity, Lifetime, pkce_s256
+    make, _ = registry
+    client=make().import_cimd(CIMD, raw(client_id=CIMD))
+    actor=Identity(7,1,"VIEWER",True)
+    verifier="a"*43
+    redirect=client.redirect_uris[0]
+    def store():
+        return GrantStore(db_engine, issuer=ISSUER, resource=RESOURCE,
+            lifetime=Lifetime(30,60,300), current_identity=lambda x:x==actor, enabled=lambda:True)
+    def issue():
+        return store().start_code(identity=actor, client_id=CIMD, redirect_uri=redirect,
+            registered_redirect_uri=redirect, challenge=pkce_s256(verifier),
+            resource=RESOURCE, consented=True)
+    def exchange(value):
+        return store().exchange_code(value, client_id=CIMD, resource=RESOURCE,
+                                    redirect_uri=redirect, verifier=verifier)
+    pending=issue()
+    tokens=exchange(issue())
+    barrier=Barrier(2)
+    def grant_operation():
+        barrier.wait(timeout=5)
+        try:
+            return {"issue":issue, "exchange":lambda:exchange(pending),
+                    "refresh":lambda:store().refresh(tokens.refresh_token,client_id=CIMD,resource=RESOURCE),
+                    "verify":lambda:store().verify_access(tokens.access_token)}[operation]()
+        except GrantRejected:
+            return None
+    def revoke():
+        barrier.wait(timeout=5)
+        return make().revoke_client(CIMD, authorize_revocation=lambda:True)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        action=pool.submit(grant_operation)
+        revoked=pool.submit(revoke)
+        result=action.result(timeout=15)
+        assert revoked.result(timeout=15)
+    for invoke in (issue, lambda:exchange(pending),lambda:store().verify_access(tokens.access_token),
+                   lambda:store().refresh(tokens.refresh_token,client_id=CIMD,resource=RESOURCE)):
+        with pytest.raises(GrantRejected):
+            invoke()
+    if operation=="issue" and result:
+        with pytest.raises(GrantRejected):
+            exchange(result)
+    if operation in ("exchange","refresh") and result:
+        with pytest.raises(GrantRejected):
+            store().verify_access(result.access_token)
+        with pytest.raises(GrantRejected):
+            store().refresh(result.refresh_token,client_id=CIMD,resource=RESOURCE)

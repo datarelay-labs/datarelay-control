@@ -132,6 +132,7 @@ scenarios:
       - "CIMD import validates explicitly obtained metadata; isolated discovery checks current caller authority before and after fetching, and registration still requires explicit approval."
       - "Unsupported grant/auth profiles, malformed metadata and conflicting registration fail closed."
       - "Registration grants no Control authority; no public product route, implicit enrollment or production schema change."
+      - "Client revocation persists a scoped tombstone and denies all grant operations including concurrent issuance; revoked identifiers cannot be re-enrolled."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
