@@ -169,7 +169,7 @@ def test_client_revocation_invalidates_all_proofs_and_is_scoped(registry, db_eng
         redirect = client.redirect_uris[0]
         return store(resource).start_code(identity=actor, client_id=client.client_id,
             redirect_uri=redirect, registered_redirect_uri=redirect, challenge=pkce_s256(verifier),
-            resource=resource, consented=True)
+            resource=resource, consented=True, client_revision=client.revision)
     def exchange(client, code, resource=RESOURCE):
         return store(resource).exchange_code(code, client_id=client.client_id,
             resource=resource, redirect_uri=client.redirect_uris[0], verifier=verifier)
@@ -226,7 +226,7 @@ def test_concurrent_revocation_and_grant_operation(registry, db_engine, operatio
     def issue():
         return store().start_code(identity=actor, client_id=CIMD, redirect_uri=redirect,
             registered_redirect_uri=redirect, challenge=pkce_s256(verifier),
-            resource=RESOURCE, consented=True)
+            resource=RESOURCE, consented=True, client_revision=client.revision)
     def exchange(value):
         return store().exchange_code(value, client_id=CIMD, resource=RESOURCE,
                                     redirect_uri=redirect, verifier=verifier)
@@ -261,3 +261,114 @@ def test_concurrent_revocation_and_grant_operation(registry, db_engine, operatio
             store().verify_access(result.access_token)
         with pytest.raises(GrantRejected):
             store().refresh(result.refresh_token,client_id=CIMD,resource=RESOURCE)
+
+
+def test_refresh_cimd_revision_and_grant_binding(registry, db_engine, monkeypatch):
+    from app.native_mcp.grant_store import GrantStore, GrantRejected, Identity, Lifetime, pkce_s256
+    make, _ = registry
+    original = make().import_cimd(CIMD, raw(client_id=CIMD))
+    assert original.revision == 1
+    actor = Identity(7,1,"VIEWER",True)
+    verifier = "a"*43
+    store = GrantStore(db_engine, issuer=ISSUER, resource=RESOURCE,
+        lifetime=Lifetime(30,60,300), current_identity=lambda x:x==actor, enabled=lambda:True)
+    def issue(client, redirect=None):
+        redirect = redirect or client.redirect_uris[0]
+        return store.start_code(identity=actor, client_id=CIMD, redirect_uri=redirect,
+            registered_redirect_uri=redirect, challenge=pkce_s256(verifier),
+            resource=RESOURCE, consented=True, client_revision=client.revision)
+    def exchange(code, client):
+        return store.exchange_code(code, client_id=CIMD, resource=RESOURCE,
+            redirect_uri=client.redirect_uris[0], verifier=verifier)
+    pending=issue(original)
+    tokens=exchange(issue(original),original)
+    new_uri="https://client.fixture.invalid/new"
+    async def fetch(identifier, *, authenticated):
+        return parse_metadata(raw(client_id=identifier,redirect_uris=[new_uri]),client_id=identifier,cimd=True)
+    monkeypatch.setattr(client_registry,"fetch_cimd",fetch)
+    with pytest.raises(ValueError,match="change not approved"):
+        asyncio.run(make().refresh_cimd(CIMD,authorize_retrieval=lambda:True,approve_change=lambda old,new:False))
+    assert make().lookup(CIMD)==original
+    assert store.verify_access(tokens.access_token).client_id==CIMD
+    seen=[]
+    def approve(old,new):
+        seen.append((old.client, new.client))
+        return old.client==original and new.client.redirect_uris==(new_uri,)
+    refreshed=asyncio.run(make().refresh_cimd(CIMD,authorize_retrieval=lambda:True,approve_change=approve))
+    assert len(seen)==1 and refreshed.revision==2 and make().lookup(CIMD)==refreshed
+    for operation in (lambda:issue(original),lambda:issue(refreshed,original.redirect_uris[0]),
+                      lambda:exchange(pending,original),lambda:store.verify_access(tokens.access_token),
+                      lambda:store.refresh(tokens.refresh_token,client_id=CIMD,resource=RESOURCE)):
+        with pytest.raises(GrantRejected):
+            operation()
+    assert store.verify_access(exchange(issue(refreshed),refreshed).access_token).client_id==CIMD
+
+
+def test_refresh_cimd_unchanged_does_not_revise(registry, monkeypatch):
+    make,_=registry
+    uris=["https://client.fixture.invalid/a","https://client.fixture.invalid/b"]
+    first=make().import_cimd(CIMD,raw(client_id=CIMD,redirect_uris=uris))
+    async def fetch(identifier,*,authenticated):
+        return parse_metadata(raw(client_id=identifier,redirect_uris=list(reversed(uris))),
+                              client_id=identifier,cimd=True)
+    monkeypatch.setattr(client_registry,"fetch_cimd",fetch)
+    def approve(*args):
+        pytest.fail("unchanged profile does not need change approval")
+    assert asyncio.run(make().refresh_cimd(CIMD,authorize_retrieval=lambda:True,approve_change=approve))==first
+    assert make().lookup(CIMD)==first
+
+
+@pytest.mark.parametrize("condition",["lost_authority","revoked","registration_denied"])
+def test_refresh_cimd_fails_closed(registry,monkeypatch,condition):
+    make,approved=registry
+    original=make().import_cimd(CIMD,raw(client_id=CIMD))
+    current=[True]
+    async def fetch(identifier,*,authenticated):
+        if condition=="lost_authority":
+            current[0]=False
+        elif condition=="revoked":
+            make().revoke_client(CIMD,authorize_revocation=lambda:True)
+        else:
+            approved[0]=False
+        return parse_metadata(raw(client_id=identifier,client_name="Changed"),client_id=identifier,cimd=True)
+    monkeypatch.setattr(client_registry,"fetch_cimd",fetch)
+    with pytest.raises(ValueError):
+        asyncio.run(make().refresh_cimd(CIMD,authorize_retrieval=lambda:current[0],approve_change=lambda a,b:True))
+    assert make().lookup(CIMD)==(None if condition=="revoked" else original)
+
+
+def test_refresh_concurrent_review_only_one_winner(registry,monkeypatch):
+    from threading import Barrier
+    make,_=registry
+    make().import_cimd(CIMD,raw(client_id=CIMD))
+    barrier=Barrier(2)
+    async def fetch(identifier,*,authenticated):
+        return parse_metadata(raw(client_id=identifier,client_name="Changed"),client_id=identifier,cimd=True)
+    monkeypatch.setattr(client_registry,"fetch_cimd",fetch)
+    def approve(old,new):
+        barrier.wait(timeout=5)
+        return True
+    async def call():
+        try:
+            return await make().refresh_cimd(CIMD,authorize_retrieval=lambda:True,approve_change=approve)
+        except ValueError as e:
+            assert str(e)=="metadata revision changed"
+            return None
+    async def scenario():
+        return await asyncio.gather(call(),call())
+    results=asyncio.run(scenario())
+    assert results.count(None)==1
+    assert make().lookup(CIMD).revision==2
+
+
+def test_refresh_unknown_or_revoked_never_fetches(registry,monkeypatch):
+    make,_=registry
+    async def fetch(*args,**kwargs):
+        pytest.fail("inactive client must not be fetched")
+    monkeypatch.setattr(client_registry,"fetch_cimd",fetch)
+    with pytest.raises(ValueError,match="not active"):
+        asyncio.run(make().refresh_cimd(CIMD,authorize_retrieval=lambda:True,approve_change=lambda a,b:True))
+    make().import_cimd(CIMD,raw(client_id=CIMD))
+    make().revoke_client(CIMD,authorize_revocation=lambda:True)
+    with pytest.raises(ValueError,match="not active"):
+        asyncio.run(make().refresh_cimd(CIMD,authorize_retrieval=lambda:True,approve_change=lambda a,b:True))

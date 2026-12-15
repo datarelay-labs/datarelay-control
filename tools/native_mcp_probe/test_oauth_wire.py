@@ -174,7 +174,7 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         denied=await http.get(issuer+"/authorize",params=params)
                         assert denied.status_code==403
                         assert "location" not in denied.headers
-                        binding=ConsentRequest(client_id,REDIRECT,resource,params["code_challenge"],params["state"])
+                        binding=ConsentRequest(client_id,REDIRECT,resource,params["code_challenge"],params["state"],client_revision=registry.lookup(client_id).revision)
                         receipt=make_consent().approve(binding=binding,identity=identity,
                             session_proof=session_proof,explicitly_approved=True)
                         cookie={"Cookie":"fixture_consent="+receipt+"; fixture_session="+session_proof}

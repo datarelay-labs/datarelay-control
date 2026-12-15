@@ -42,9 +42,11 @@ def _secure_url(url: str) -> bool:
 class RegisteredClient:
     client_id: str
     redirect_uris: tuple[str, ...]
+    revision: int = 0
 
     def __post_init__(self):
-        if (not isinstance(self.client_id,str) or not (re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", self.client_id) or is_cimd_id(self.client_id))
+        if (type(self.revision) is not int or self.revision < 0
+                or not isinstance(self.client_id,str) or not (re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", self.client_id) or is_cimd_id(self.client_id))
                 or type(self.redirect_uris) is not tuple or not 1 <= len(self.redirect_uris) <= 16
                 or any(type(uri) is not str for uri in self.redirect_uris)
                 or len(set(self.redirect_uris)) != len(self.redirect_uris)):

@@ -140,14 +140,14 @@ provided, is delegated to the trusted provisioning adapter.
             if len(values["state"])>512 or not store.enabled():
                 raise WireError("access_denied",403)
             binding=ConsentRequest(registered.client_id,values["redirect_uri"],values["resource"],
-                                   values["code_challenge"],values["state"])
+                                   values["code_challenge"],values["state"],client_revision=registered.revision)
             identity=await consume_consent(request,binding)
             if not isinstance(identity,Identity):
                 raise WireError("access_denied",403)
             code=await anyio.to_thread.run_sync(partial(store.start_code,identity=identity,
                 client_id=binding.client_id,redirect_uri=binding.redirect_uri,
                 registered_redirect_uri=binding.redirect_uri,challenge=binding.challenge,
-                resource=binding.resource,consented=True))
+                resource=binding.resource,consented=True,client_revision=binding.client_revision))
             parts=urlsplit(binding.redirect_uri)
             # Preserve the exact registered URI, appending only server-generated
             # code, echoed state, and configured issuer.

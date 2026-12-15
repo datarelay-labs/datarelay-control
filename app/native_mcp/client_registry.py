@@ -5,32 +5,21 @@ Registration identifies a client; it never grants product access.
 """
 import secrets
 import anyio
+from dataclasses import replace
 from collections.abc import Callable
-from sqlalchemy import Column, JSON, String, Table, insert, select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from app.native_mcp.client_contract import ClientMetadata, RegisteredClient, parse_metadata
-from app.native_mcp.grant_store import (grant_metadata, grants, client_revocations,
+from app.native_mcp.grant_store import (clients, grants, client_revocations,
     client_scope_key, is_client_revoked, lock_client)
 from app.native_mcp.cimd_resolver import fetch_cimd
 
-clients = Table(
-    "mcp_resource_clients", grant_metadata,
-    Column("key", String(64), primary_key=True),
-    Column("issuer", String(2048), nullable=False),
-    Column("resource", String(2048), nullable=False),
-    Column("client_id", String(255), nullable=False),
-    Column("client_name", String(128), nullable=False),
-    Column("kind", String(16), nullable=False),
-    Column("redirect_uris", JSON, nullable=False),
-)
-
-
 class ClientRegistry:
-    """Immutable registration records scoped to one issuer/resource.
+    """Versioned registration records scoped to one issuer/resource.
 
-    Revocation retains immutable registration and persistent tombstone. CIMD may be imported from an
-    already obtained document or discovered by an explicit trusted caller.
+    Revocation retains the last approved registration and persistent tombstone.
+    CIMD discovery and versioned refresh are separate trusted operations.
     """
     def __init__(self, engine: Engine, *, issuer: str, resource: str,
                  approve_metadata: Callable[[ClientMetadata], bool]):
@@ -57,10 +46,10 @@ class ClientRegistry:
                     raise ValueError("client identifier already registered")
                 conn.execute(insert(clients).values(key=self._key(client.client_id),issuer=self.issuer,resource=self.resource,
                     client_id=client.client_id,client_name=metadata.name,kind=metadata.kind,
-                    redirect_uris=list(client.redirect_uris)))
+                    redirect_uris=list(client.redirect_uris),revision=1))
         except IntegrityError:
             raise ValueError("client identifier already registered") from None
-        return client
+        return replace(client, revision=1)
 
     def register_public(self, raw: bytes) -> RegisteredClient:
         return self._persist(parse_metadata(raw,client_id=secrets.token_urlsafe(24),cimd=False))
@@ -74,7 +63,7 @@ class ClientRegistry:
 
         The caller must bind the authority callback to the verified human
         session. Registration approval remains separate. Existing records
-        are immutable; discovery never refreshes or replaces them.
+        are not changed by discovery; refresh is a separate reviewed operation.
         """
         def require_authority():
             try:
@@ -102,6 +91,72 @@ class ClientRegistry:
                 or metadata.client.client_id != client_id):
             raise ValueError("metadata client identifier mismatch")
         return await anyio.to_thread.run_sync(persist, metadata)
+
+    async def refresh_cimd(self, client_id: str, *,
+                           authorize_retrieval: Callable[[], bool],
+                           approve_change: Callable[[ClientMetadata, ClientMetadata], bool]) -> RegisteredClient:
+        """Review exact metadata changes; require explicit approval of a new revision."""
+        def require_authority():
+            try:
+                allowed = authorize_retrieval() is True
+            except Exception:
+                allowed = False
+            if not allowed:
+                raise ValueError("metadata retrieval not permitted")
+
+        def snapshot(conn):
+            if is_client_revoked(conn, self.issuer, self.resource, client_id):
+                raise ValueError("client not active")
+            row = conn.execute(select(clients).where(
+                clients.c.key == self._key(client_id), clients.c.issuer == self.issuer,
+                clients.c.resource == self.resource, clients.c.client_id == client_id,
+                clients.c.kind == "cimd",
+            )).one_or_none()
+            if row is None:
+                raise ValueError("client not active")
+            return ClientMetadata(RegisteredClient(row.client_id, tuple(row.redirect_uris),
+                                                   row.revision), row.client_name, row.kind)
+
+        def preflight():
+            require_authority()
+            with self.engine.begin() as conn:
+                lock_client(conn, self.issuer, self.resource, client_id)
+                return snapshot(conn)
+
+        def apply(old, proposed):
+            require_authority()
+            changed = (old.name != proposed.name or
+                       set(old.client.redirect_uris) != set(proposed.client.redirect_uris))
+            if changed:
+                try:
+                    allowed = approve_change(old, proposed) is True and self.approve_metadata(proposed) is True
+                except Exception:
+                    allowed = False
+                if not allowed:
+                    raise ValueError("metadata change not approved")
+            with self.engine.begin() as conn:
+                lock_client(conn, self.issuer, self.resource, client_id, exclusive=True)
+                require_authority()
+                if snapshot(conn) != old:
+                    raise ValueError("metadata revision changed")
+                if not changed:
+                    return old.client
+                revision = old.client.revision + 1
+                conn.execute(update(clients).where(clients.c.key == self._key(client_id)).values(
+                    client_name=proposed.name, redirect_uris=list(proposed.client.redirect_uris),
+                    revision=revision))
+                conn.execute(update(grants).where(grants.c.issuer == self.issuer,
+                    grants.c.resource == self.resource, grants.c.client_id == client_id).values(revoked=True))
+                return replace(proposed.client, revision=revision)
+
+        if type(client_id) is not str or not 0 < len(client_id) <= 255:
+            raise ValueError("invalid client identifier")
+        old = await anyio.to_thread.run_sync(preflight)
+        proposed = await fetch_cimd(client_id, authenticated=True)
+        if (type(proposed) is not ClientMetadata or proposed.kind != "cimd"
+                or proposed.client.client_id != client_id or proposed.client.revision != 0):
+            raise ValueError("metadata client identifier mismatch")
+        return await anyio.to_thread.run_sync(apply, old, proposed)
 
     def revoke_client(self, client_id: str, *, authorize_revocation: Callable[[], bool]) -> bool:
         """Trusted isolated lifecycle operation, not a public endpoint."""
@@ -141,4 +196,4 @@ class ClientRegistry:
                 clients.c.resource==self.resource,clients.c.client_id==client_id)).one_or_none()
         if row is None:
             return None
-        return RegisteredClient(row.client_id,tuple(row.redirect_uris))
+        return RegisteredClient(row.client_id,tuple(row.redirect_uris),row.revision)

@@ -53,7 +53,7 @@ def test_persistent_hash_only_and_single_use(fixture_consent,db_engine):
 
 @pytest.mark.parametrize("field,value",[
     ("client_id","other"),("redirect_uri","https://other.fixture.invalid/cb"),
-    ("resource",RESOURCE+"/other"),("challenge","b"*43),("state","other"),("scope","control.write")])
+    ("resource",RESOURCE+"/other"),("challenge","b"*43),("state","other"),("scope","control.write"),("client_revision",2)])
 def test_all_request_fields_bound(fixture_consent,field,value):
     make,session,_,_,_=fixture_consent
     receipt=approve(make(),session)

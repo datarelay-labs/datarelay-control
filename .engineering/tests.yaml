@@ -133,6 +133,7 @@ scenarios:
       - "Unsupported grant/auth profiles, malformed metadata and conflicting registration fail closed."
       - "Registration grants no Control authority; no public product route, implicit enrollment or production schema change."
       - "Client revocation persists a scoped tombstone and denies all grant operations including concurrent issuance; revoked identifiers cannot be re-enrolled."
+      - "CIMD refresh requires explicit review of changed approved metadata; a new revision atomically revokes earlier grants and rejects stale consent/redirect bindings."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

@@ -9,3 +9,4 @@ class ConsentRequest:
     challenge: str
     state: str
     scope: str = "control.read"
+    client_revision: int = 0

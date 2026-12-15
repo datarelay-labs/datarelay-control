@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Callable
 
 from sqlalchemy import (
-    BigInteger, Boolean, CheckConstraint, Column, ForeignKey, Integer,
+    BigInteger, Boolean, JSON, CheckConstraint, Column, ForeignKey, Integer,
     MetaData, String, Table, delete, func, insert, select, update,
 )
 from sqlalchemy.engine import Engine
@@ -53,6 +53,18 @@ proofs = Table(
     Column("expires_at", BigInteger, nullable=False),
     Column("used", Boolean, nullable=False),
     CheckConstraint("kind IN ('code', 'access', 'refresh')"),
+)
+
+clients = Table(
+    "mcp_resource_clients", grant_metadata,
+    Column("key", String(64), primary_key=True),
+    Column("issuer", String(2048), nullable=False),
+    Column("resource", String(2048), nullable=False),
+    Column("client_id", String(255), nullable=False),
+    Column("client_name", String(128), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("redirect_uris", JSON, nullable=False),
+    Column("revision", BigInteger, nullable=False),
 )
 
 # Persistent tombstone survives grant expiry cleanup. Scope is exact.
@@ -195,8 +207,9 @@ class GrantStore:
 
     def start_code(self, *, identity: Identity, client_id: str, redirect_uri: str,
                    registered_redirect_uri: str, challenge: str,
-                   resource: str, consented: bool) -> str:
-        if (consented is not True or resource != self.resource
+                   resource: str, consented: bool, client_revision: int = 0) -> str:
+        if (type(client_revision) is not int or client_revision < 0
+                or consented is not True or resource != self.resource
                 or not isinstance(identity, Identity)
                 or type(identity.subject) is not int or identity.subject <= 0
                 or type(identity.token_epoch) is not int or identity.token_epoch <= 0
@@ -212,6 +225,16 @@ class GrantStore:
         with self.engine.begin() as conn:
             lock_client(conn, self.issuer, self.resource, client_id)
             if is_client_revoked(conn, self.issuer, self.resource, client_id):
+                raise GrantRejected()
+            registered = conn.execute(select(clients.c.revision, clients.c.redirect_uris).where(
+                clients.c.key == client_scope_key(self.issuer, self.resource, client_id),
+                clients.c.issuer == self.issuer, clients.c.resource == self.resource,
+                clients.c.client_id == client_id,
+            )).one_or_none()
+            if registered is None:
+                if client_revision != 0:
+                    raise GrantRejected()
+            elif client_revision != registered.revision or redirect_uri not in registered.redirect_uris:
                 raise GrantRejected()
             conn.execute(insert(grants).values(id=grant_id, issuer=self.issuer,
                 resource=self.resource, client_id=client_id, subject=identity.subject,

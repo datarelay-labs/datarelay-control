@@ -376,3 +376,45 @@ types, issuer/resource isolation, no re-enrollment or discovery fetch,
 and concurrent code issuance/exchange/refresh/access verification).
 No production migration, product authorization change or public
 activation is performed by this candidate.
+
+### Reviewed CIMD metadata refresh and version-bound consent
+
+This supersedes the initial immutable-only CIMD registration policy for
+active records. The isolated registry exposes a separate explicit
+refresh_cimd operation. It requires a current trusted caller, fetches
+through the bounded resolver, and reviews the exact validated client
+name and redirect URI set against the approved snapshot. Reordering
+identical URI strings is not a material change. Unsupported protocol
+metadata fails validation; ignored descriptive fields remain unused.
+An unchanged document keeps the current revision. A changed document
+requires both a specific old/new review and the existing provisioning
+approval. Rejected changes or retrieval failures leave the previously
+approved profile unchanged; no automatic drift suspension, polling,
+or reactivation of revoked clients is implemented.
+
+A persisted client starts at revision 1; static fixture clients use
+revision 0. Refresh commits the next revision and revokes all prior
+grant families in one transaction under the existing exclusive scoped
+client advisory lock. The snapshot is compared again under that lock
+to reject stale/concurrent approvals. Grant issuance checks the
+registered revision and current exact redirect under its shared lock.
+Consent request digests include the client revision; the isolated
+OAuth adapter passes that revision to grant issuance. Existing consent
+from a prior revision cannot authorize a new revision. Revocation
+remains permanent for that identifier. A new approved revision requires
+fresh consent, including name-only changes (conservative candidate policy).
+This does not cancel an already admitted in-flight product operation.
+
+The approval and authority callbacks remain trusted integration
+boundaries; they must not re-enter the same client lock. No product
+session transaction, production migration, public endpoint or automatic
+refresh is enabled. Rate/capacity, lock deadlines, refresh cadence,
+drift handling and production operator UI remain qualification work.
+
+Private PostgreSQL registry/grant/consent pytest output: 98 passed
+(including seven new registry refresh cases and one consent revision
+binding case). The 30-second tool wrapper timed out after pytest printed
+its passing summary, before capturing its exit code or automatic
+fixture teardown. The exact private PostgreSQL process was identified
+and stopped separately; no fabricated exit status. Evidence:
+cimd-revision.93icpr/test.log and qualification-note.txt.
