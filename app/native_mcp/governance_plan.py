@@ -22,6 +22,9 @@ from app.connectors.models import Connector
 from app.connectors.source_reference import PositiveId, SavedHttpConnectorReference, require_current_http_reference
 from app.enrichments.models import Enrichment
 from app.mappings.models import Mapping
+from app.native_mcp.configuration_review import (
+    ConfigurationReview, ConfigurationImpact, build_review, read_only_review, verify_review,
+)
 from app.native_mcp.topology_plan import DraftModel, MAX_DESTINATIONS, TopologyRejected, _label
 from app.native_mcp.topology_transaction import _lock_rows
 from app.native_mcp.transform_plan import MemberPath, RowRevision, TransformRevision, _row, _check_revision
@@ -169,6 +172,7 @@ class GovernanceReceipt:
     effective: tuple[GovernanceEffect, ...]
     persisted: bool = True
     activated: bool = False
+    review_fingerprint: str | None = None
 
 
 def _validated(draft):
@@ -291,7 +295,37 @@ def _create_bundle(db, bundle, scope, scope_id, actor):
             for family,row in created]
 
 
-def persist_governance(factory: sessionmaker, draft: GovernanceDraft, *, request: Request):
+def _review_impacts(draft, plan):
+    result = []
+    for scope, scope_id, bundle in (("STREAM", draft.stream_id, draft.create),
+                                     *(("ROUTE", r.route_id, r.create) for r in draft.routes)):
+        for family in FAMILIES:
+            entries = getattr(bundle, family)
+            if entries:
+                result.append(ConfigurationImpact(scope, scope_id, "CREATE_" + family.upper(),
+                    tuple(r.field_path if family == "protection" else r.name for r in entries)))
+    result.extend(ConfigurationImpact("ROUTE", route_id, "REPLACE_INHERITED_" + family.upper())
+                  for route_id, family in plan.inherited_replacements)
+    return tuple(result)
+
+
+def review_governance(factory: sessionmaker, draft: GovernanceDraft, *, request: Request):
+    draft = _validated(draft)
+    def review(db):
+        plan = prepare_governance(db, draft)
+        return build_review(factory, "governance.create", draft, plan, _review_impacts(draft, plan), request)
+    return read_only_review(factory, review)
+
+
+def apply_reviewed_governance(factory: sessionmaker, draft: GovernanceDraft, *,
+                              request: Request, review: ConfigurationReview):
+    if type(review) is not ConfigurationReview:
+        raise TopologyRejected("REVIEW_REQUIRED")
+    return persist_governance(factory, draft, request=request, review=review)
+
+
+def persist_governance(factory: sessionmaker, draft: GovernanceDraft, *, request: Request,
+                       review: ConfigurationReview | None = None):
     """Trusted caller with established exact-draft mutation approval only."""
     if not isinstance(factory, sessionmaker) or not isinstance(request, Request):
         raise TopologyRejected()
@@ -308,6 +342,10 @@ def persist_governance(factory: sessionmaker, draft: GovernanceDraft, *, request
             plan = _prepare(db, draft, True)
             if is_stream_runtime_active(enabled=False, status="STOPPED", stream_id=draft.stream_id):
                 raise TopologyRejected("STREAM_RUNTIME_OWNER_ACTIVE")
+            fingerprint = None
+            if review is not None:
+                fingerprint = verify_review(factory, review, "governance.create", draft, plan,
+                                            _review_impacts(draft, plan), request)
             actor = audit_actor_from_request(request).actor_username or "system"
             created = _create_bundle(db,draft.create,"stream",draft.stream_id,actor)
             for route in sorted(draft.routes,key=lambda r:r.route_id):
@@ -327,7 +365,7 @@ def persist_governance(factory: sessionmaker, draft: GovernanceDraft, *, request
                 "created_rules":[{"scope":r.scope,"scope_id":r.scope_id,
                                    "family":r.family,"rule_id":r.rule_id} for r in created],
                 "inherited_replacements":list(plan.inherited_replacements)})
-            receipt = GovernanceReceipt(draft.stream_id,tuple(created),tuple(effects))
+            receipt = GovernanceReceipt(draft.stream_id,tuple(created),tuple(effects), review_fingerprint=fingerprint)
         return receipt
     except TopologyRejected:
         raise

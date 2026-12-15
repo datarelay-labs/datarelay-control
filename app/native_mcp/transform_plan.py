@@ -24,6 +24,9 @@ from app.enrichments.models import Enrichment
 from app.enrichers.rule_validation import is_valid_field_path
 from app.mappers.full_event_mapping import FIELD_MAPPINGS_META_KEYS
 from app.mappings.models import Mapping
+from app.native_mcp.configuration_review import (
+    ConfigurationReview, ConfigurationImpact, build_review, read_only_review, verify_review,
+)
 from app.native_mcp.topology_plan import DraftModel, MAX_DESTINATIONS, TopologyRejected
 from app.native_mcp.topology_transaction import _lock_rows
 from app.platform_admin import journal
@@ -180,6 +183,7 @@ class TransformReceipt:
     effective: tuple[EffectiveTransformReceipt, ...]
     persisted: bool = True
     activated: bool = False
+    review_fingerprint: str | None = None
 
 
 def _row(db, model, key, value, lock=False):
@@ -327,7 +331,37 @@ def prepare_transform(db, draft):
         raise TopologyRejected("TRANSFORM_PLAN_REJECTED") from None
 
 
-def persist_transform(factory: sessionmaker, draft: TransformDraft, *, request: Request) -> TransformReceipt:
+def _review_impacts(plan):
+    changes = []
+    for name in ("mapping", "enrichment"):
+        if getattr(plan.global_payload, name) is not None:
+            changes.append(ConfigurationImpact("STREAM", plan.stream_id, "REPLACE_" + name.upper()))
+    for route in plan.routes:
+        for name in ("mapping", "enrichment"):
+            payload = getattr(route, name)
+            if payload is not None:
+                changes.append(ConfigurationImpact("ROUTE", route.route_id,
+                    ("INHERIT_" if payload.inherit else "REPLACE_") + name.upper()))
+    return tuple(changes)
+
+
+def review_transform(factory: sessionmaker, draft: TransformDraft, *, request: Request):
+    draft = _check_draft(draft)
+    def review(db):
+        plan = prepare_transform(db, draft)
+        return build_review(factory, "transform.configure", draft, plan, _review_impacts(plan), request)
+    return read_only_review(factory, review)
+
+
+def apply_reviewed_transform(factory: sessionmaker, draft: TransformDraft, *,
+                             request: Request, review: ConfigurationReview):
+    if type(review) is not ConfigurationReview:
+        raise TopologyRejected("REVIEW_REQUIRED")
+    return persist_transform(factory, draft, request=request, review=review)
+
+
+def persist_transform(factory: sessionmaker, draft: TransformDraft, *, request: Request,
+                      review: ConfigurationReview | None = None) -> TransformReceipt:
     """Commit one exact typed draft via shared product stages.
 
     Trusted caller must establish mutation authority and exact approval.
@@ -348,6 +382,10 @@ def persist_transform(factory: sessionmaker, draft: TransformDraft, *, request: 
             plan = _prepare(db, draft, lock=True)
             if is_stream_runtime_active(enabled=False, status="STOPPED", stream_id=plan.stream_id):
                 raise TopologyRejected("STREAM_RUNTIME_OWNER_ACTIVE")
+            fingerprint = None
+            if review is not None:
+                fingerprint = verify_review(factory, review, "transform.configure", draft, plan,
+                                            _review_impacts(plan), request)
             if plan.global_payload.mapping is not None or plan.global_payload.enrichment is not None:
                 stage_runtime_mapping_ui_config(db, plan.stream_id, plan.global_payload)
             for r in plan.routes:
@@ -373,7 +411,8 @@ def persist_transform(factory: sessionmaker, draft: TransformDraft, *, request: 
                     "global_enrichment":plan.global_payload.enrichment is not None,
                     "route_ids":[r.route_id for r in plan.routes if r.mapping is not None or r.enrichment is not None]},
                 request=request)
-            receipt = TransformReceipt(plan.stream_id, _transform_revision(gm, ge), tuple(effective))
+            receipt = TransformReceipt(plan.stream_id, _transform_revision(gm, ge), tuple(effective),
+                                       review_fingerprint=fingerprint)
         return receipt
     except TopologyRejected:
         raise

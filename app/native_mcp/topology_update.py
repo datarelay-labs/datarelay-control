@@ -24,6 +24,9 @@ from app.destinations.schemas import DestinationUpdate
 from app.destinations.service import lock_destination_name, stage_destination_update
 from app.dynamic_routing.models import StreamDynamicRoute
 from app.failover_routing.models import StreamFailoverRoute
+from app.native_mcp.configuration_review import (
+    ConfigurationReview, FieldChange, build_review, read_only_review, verify_review,
+)
 from app.native_mcp.topology_plan import (
     DraftModel, Label, MAX_DESTINATIONS, TopologyRejected, _label, _revision_matches,
 )
@@ -118,6 +121,7 @@ class TopologyUpdateReceipt:
     changes: tuple[UpdatedEntity, ...]
     persisted: bool = True
     activated: bool = False
+    review_fingerprint: str | None = None
 
 
 def _draft(value):
@@ -206,13 +210,55 @@ def prepare_topology_update(db, draft: TopologyUpdateDraft) -> PreparedTopologyU
         raise TopologyRejected() from None
 
 
+def _field_diff(db, plan):
+    result = []
+    def append(kind, table, entity_id, payload):
+        if payload is None:
+            return
+        values = payload.model_dump(exclude_unset=True, exclude={"expected_updated_at"})
+        names = sorted(values)
+        if not names or any(n not in {"name", "polling_interval", "failure_policy"} for n in names):
+            raise TopologyRejected("REVIEW_INVALID")
+        row = db.execute(select(*(table.c[n] for n in names)).where(
+            table.c.id == entity_id)).one()
+        for n, before in zip(names, row):
+            after = values[n]
+            if (before is not None and type(before) not in (str, int, bool)
+                    or type(after) not in (str, int, bool)):
+                raise TopologyRejected("REVIEW_INVALID")
+            result.append(FieldChange(kind, entity_id, n, before, after))
+    append("STREAM", Stream.__table__, plan.stream_id, plan.stream)
+    for edit in plan.routes:
+        append("DESTINATION", Destination.__table__, edit.destination_id, edit.destination)
+        append("ROUTE", Route.__table__, edit.route_id, edit.route)
+    return tuple(result)
+
+
+def review_topology_update(factory: sessionmaker, draft: TopologyUpdateDraft, *,
+                           request: Request) -> ConfigurationReview:
+    """Exact internal dry run. The returned review confers no permission."""
+    draft = _draft(draft)
+    def review(db):
+        plan = prepare_topology_update(db, draft)
+        return build_review(factory, "topology.update", draft, plan, _field_diff(db, plan), request)
+    return read_only_review(factory, review)
+
+
+def apply_reviewed_topology_update(factory: sessionmaker, draft: TopologyUpdateDraft, *,
+                                   review: ConfigurationReview, request: Request) -> TopologyUpdateReceipt:
+    """Trusted caller supplies the exact reviewed draft after approval."""
+    if type(review) is not ConfigurationReview:
+        raise TopologyRejected("REVIEW_REQUIRED")
+    return persist_topology_update(factory, draft, request=request, review=review)
+
+
 def _receipt(kind, row, payload):
     return UpdatedEntity(kind, row.id, as_utc(row.updated_at),
                          tuple(sorted(payload.model_fields_set - {"expected_updated_at"})))
 
 
 def persist_topology_update(factory: sessionmaker, draft: TopologyUpdateDraft, *,
-                            request: Request) -> TopologyUpdateReceipt:
+                            request: Request, review: ConfigurationReview | None = None) -> TopologyUpdateReceipt:
     """Trusted caller only; revalidate under locks and commit all or none."""
     if not isinstance(factory, sessionmaker) or not isinstance(request, Request):
         raise TopologyRejected()
@@ -234,6 +280,10 @@ def persist_topology_update(factory: sessionmaker, draft: TopologyUpdateDraft, *
             plan = prepare_topology_update(db, draft)
             if is_stream_runtime_active(enabled=False, status="STOPPED", stream_id=plan.stream_id):
                 raise TopologyRejected("STREAM_RUNTIME_OWNER_ACTIVE")
+            fingerprint = None
+            if review is not None:
+                fingerprint = verify_review(factory, review, "topology.update", draft, plan,
+                                            _field_diff(db, plan), request)
             changed = []
             if plan.stream is not None:
                 row = stage_stream_update(db, plan.stream_id, plan.stream, request)
@@ -245,7 +295,7 @@ def persist_topology_update(factory: sessionmaker, draft: TopologyUpdateDraft, *
                 if edit.route is not None:
                     row = stage_route_update(db, edit.route_id, edit.route, request)
                     changed.append(_receipt("ROUTE", row, edit.route))
-            receipt = TopologyUpdateReceipt(plan.stream_id, tuple(changed))
+            receipt = TopologyUpdateReceipt(plan.stream_id, tuple(changed), review_fingerprint=fingerprint)
         return receipt
     except TopologyRejected:
         raise

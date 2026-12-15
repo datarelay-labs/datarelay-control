@@ -18,6 +18,9 @@ from app.config_concurrency import as_utc
 from app.connectors.models import Connector
 from app.destinations.models import Destination
 from app.destinations.service import lock_destination_name, stage_destination_create
+from app.native_mcp.configuration_review import (
+    ConfigurationReview, ConfigurationImpact, build_review, read_only_review, verify_review,
+)
 from app.native_mcp.discovery_session import BoundDiscoverySample
 from app.native_mcp.topology_plan import (
     ExistingDestination, ExistingStream, MAX_SOURCE_STREAMS, TopologyDraft, TopologyRejected,
@@ -47,6 +50,7 @@ class TopologyReceipt:
     # A receipt is returned only after the transaction commits.
     persisted: bool = True
     activated: bool = False
+    review_fingerprint: str | None = None
 
 
 def _lock_rows(db, table, ids):
@@ -87,9 +91,40 @@ def _lock_dependencies(db, draft):
         lock_destination_name(db, name)
 
 
+def _review_impacts(plan):
+    result = [ConfigurationImpact("STREAM", plan.stream_id,
+                                  "CREATE_DISABLED" if plan.stream_create is not None else "REUSE")]
+    for route in plan.routes:
+        result.append(ConfigurationImpact("DESTINATION", route.destination_id,
+            "CREATE_DISABLED" if route.destination_create is not None else "REUSE"))
+        result.append(ConfigurationImpact("ROUTE", plan.stream_id, "CREATE_DISABLED",
+                                          ("destination", "name", "failure_policy")))
+    return tuple(result)
+
+
+def review_disabled_topology(factory: sessionmaker, draft: TopologyDraft, *, request: Request,
+                             sample: BoundDiscoverySample | None = None) -> ConfigurationReview:
+    if type(draft) is not TopologyDraft:
+        raise TopologyRejected()
+    draft = TopologyDraft.model_validate(draft.model_dump())
+    def review(db):
+        plan = prepare_topology(db, draft, sample=sample)
+        return build_review(factory, "topology.create", draft, plan, _review_impacts(plan), request)
+    return read_only_review(factory, review)
+
+
+def apply_reviewed_disabled_topology(factory: sessionmaker, draft: TopologyDraft, *,
+                                     request: Request, review: ConfigurationReview,
+                                     sample: BoundDiscoverySample | None = None) -> TopologyReceipt:
+    if type(review) is not ConfigurationReview:
+        raise TopologyRejected("REVIEW_REQUIRED")
+    return persist_disabled_topology(factory, draft, request=request, sample=sample, review=review)
+
+
 def persist_disabled_topology(factory: sessionmaker, draft: TopologyDraft, *,
                               request: Request,
-                              sample: BoundDiscoverySample | None = None) -> TopologyReceipt:
+                              sample: BoundDiscoverySample | None = None,
+                              review: ConfigurationReview | None = None) -> TopologyReceipt:
     """One new transaction, shared product staging, no effects on failure.
 
     The caller supplies the existing product audit request and an explicit
@@ -109,6 +144,10 @@ def persist_disabled_topology(factory: sessionmaker, draft: TopologyDraft, *,
             db.execute(text("SET LOCAL statement_timeout = '15s'"))
             _lock_dependencies(db, draft)
             plan = prepare_topology(db, draft, sample=sample)
+            fingerprint = None
+            if review is not None:
+                fingerprint = verify_review(factory, review, "topology.create", draft, plan,
+                                            _review_impacts(plan), request)
             if plan.stream_create is not None:
                 stream = stage_stream_create(db, plan.stream_create, request)
                 if stream.enabled or stream.status != "STOPPED":
@@ -134,7 +173,7 @@ def persist_disabled_topology(factory: sessionmaker, draft: TopologyDraft, *,
                     prepared.destination_create is not None,
                     as_utc(route.updated_at), as_utc(dest.updated_at)))
             receipt = TopologyReceipt(stream.id, plan.stream_create is not None,
-                                      as_utc(stream.updated_at), tuple(routes))
+                                      as_utc(stream.updated_at), tuple(routes), review_fingerprint=fingerprint)
         return receipt
     except TopologyRejected:
         raise

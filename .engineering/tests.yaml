@@ -231,6 +231,22 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-04-topology-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-CONFIGURATION-REVIEW
+    name: Exact dry-run review and revision-bound configuration apply
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_configuration_review.py"
+    invariants:
+      - "Read-only consistent snapshot and actual restricted topology field diff; structural create/transform/governance impacts."
+      - "Same trusted caller context, canonical typed draft, prepared payload and impact must match inside the existing locked transaction."
+      - "Changed discovery projection, stale revision, changed before value, changed actor/context/draft/impact and competing applies rejected."
+      - "Post-commit receipt correlates reviewed configuration; no authorization, activation, delivery or durable replay guarantee."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-GOVERNANCE-PLAN
     name: Revision-bound Global and Route governance rule creation
     level: integration
