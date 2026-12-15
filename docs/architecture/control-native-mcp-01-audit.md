@@ -75,3 +75,51 @@ RED: missing app.native_mcp module, pytest exit 2 after isolating from product D
 ## Next action
 
 Complete the MCP-01 security design and prove an authenticated, read-only tool against actual Control services using isolated test identities and database, including current role/revocation and safe field projection. Only then admit more MCP-02 tools. Keep the existing public product service and Claude worktree intact. Real external-client E2E, public transport authentication, actual data receipt and all later MCP work remain NOT_PASS.
+
+
+## 2026-12-15 — WP-MCP-A product integration slice
+
+Owner directed large work packages and immediate execution of the first
+package. Preserve the ten normative MCP acceptance items; group the execution
+queue into A (01–02), B (03–05), C (06–08), D (09–10). Native Installer and
+formal UX/BFS/FUE are independent existing lanes, not retired by this request.
+
+The MCP candidate is based on the exact #470 transport probe merged with
+the qualified Rust integration candidate #472. The single WBS append conflict
+retains both amendments. No deployed product, authentication implementation,
+permissions, product requirements, UI or Rust runtime changes.
+
+- Inventory projection: typed connector/source IDs, supported connector/source
+  types and stream count only. Bounded output (max 100 items); existing catalog
+  read still loads its complete result, so scalable source pagination is a
+  subsequent requirement, not a qualified performance claim. No free text,
+  endpoints, authentication or samples exported.
+- The SDK inventory factory is deliberately unmounted and has no default
+  provider. The integration fixture binds a TEST product identity internally,
+  exercises the actual existing Control GET /connectors/ route and middleware
+  for each call, and projects the result before returning it. No incoming
+  MCP bearer is passed to the product. No production OAuth mechanism is
+  implemented or asserted. Provider errors are replaced with a fixed message.
+- Isolated native PostgreSQL with test-only catalog and dedicated venv; actual
+  SDK Streamable HTTP calls exercise current product auth. Revoke/token epoch,
+  role change, MFA, missing/forged identity and disabled account checks run
+  while retaining the same client session. No exposed write tools.
+- Remaining A: resource-bound OAuth/current principal binding and reviewed
+  per-operation dispatch, explicit fail-closed mount and disable behavior,
+  typed schemas/capabilities/knowledge and bounded product inventory beyond
+  the first connector projection. Separate approval required for actual
+  credential/permission boundary changes; no public activation.
+
+Run projection tests without MCP SDK in the product test environment:
+```bash
+python -m pytest --noconftest -q tests/test_native_mcp_inventory_projection.py
+```
+
+For SDK integration use a separate Python 3.12 venv with the product
+requirements including the qualified Rust wheel and pinned probe SDK.
+Use a fresh allowlisted native PostgreSQL test catalog, never operator data.
+Set both TEST_DATABASE_URL and DATABASE_URL to that fixture before importing
+product code, with isolated GDC_RUNTIME_DIR and GDC_STREAM_RUN_LOCK_DIR:
+```bash
+PYTHONPATH=. python -m pytest -q -c /dev/null tools/native_mcp_probe/test_transport.py tools/native_mcp_probe/test_inventory_integration.py
+```

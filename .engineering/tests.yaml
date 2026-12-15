@@ -19,6 +19,8 @@ paths:
     domains: [backend]
   "tests/**":
     domains: [backend]
+  "tools/native_mcp_probe/**":
+    domains: [backend, e2e]
   "alembic/**":
     domains: [persistence]
   "e2e/**":
@@ -41,6 +43,20 @@ paths:
     domains: [documentation]
 
 scenarios:
+  - id: NATIVE-MCP-INVENTORY-PROJECTION
+    name: Native MCP bounded connector inventory projection
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_inventory_projection.py"
+    invariants:
+      - "Only typed identifier/count/type fields are returned; raw names, descriptions, URLs, auth, headers and samples never cross the projection."
+      - "Page size and offset are bounded; no production authentication or mount is implied."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+
   - id: FRONTEND-BUILD-AFFECTED
     name: Frontend affected build
     level: static

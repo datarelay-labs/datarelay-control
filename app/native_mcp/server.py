@@ -51,3 +51,40 @@ def build_contract_probe() -> Starlette:
         max_request_body_size=16 * 1024,
         host="127.0.0.1",
     )
+
+
+def build_inventory_probe(provider) -> Starlette:
+    """Unpublished MCP-01 integration fixture for an already authorized read.
+
+    The provider must enforce current Control identity and target GET RBAC
+    on EVERY call; it is not an authentication mechanism. No default provider,
+    token passthrough, public product mount or mutation is implemented here.
+    """
+    from app.native_mcp.inventory import (
+        ConnectorInventoryPage, PageOffset, PageSize, project_connector_inventory,
+    )
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    server = MCPServer(
+        "DataRelay Control",
+        instructions="Isolated connector inventory qualification. No write or runtime tools.",
+    )
+
+    @server.tool(annotations=ToolAnnotations(
+        read_only_hint=True, destructive_hint=False,
+        idempotent_hint=True, open_world_hint=False,
+    ))
+    async def list_connector_inventory(offset: PageOffset = 0, limit: PageSize = 50) -> ConnectorInventoryPage:
+        """List bounded connector identifiers and supported types. No credentials or free text."""
+        try:
+            rows = await provider()
+            return project_connector_inventory(rows, offset=offset, limit=limit)
+        except Exception:
+            # An upstream HTTP error, SQL exception or schema failure may
+            # contain configuration or credentials. Never forward its text.
+            raise ToolError("Connector inventory unavailable or not authorized.") from None
+
+    return server.streamable_http_app(
+        streamable_http_path="/mcp", json_response=True, stateless_http=True,
+        max_request_body_size=16 * 1024, host="127.0.0.1",
+    )

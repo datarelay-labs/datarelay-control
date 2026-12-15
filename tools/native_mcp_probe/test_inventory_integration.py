@@ -1,0 +1,130 @@
+"""Real MCP SDK -> existing Control REST read, isolated fixture binding only.
+
+The test binds a signed TEST product identity inside its fixture; no web JWT
+is accepted at the MCP endpoint or forwarded from an MCP caller. Resource
+OAuth binding and public mount remain separate production design gates.
+"""
+import asyncio
+import socket
+import threading
+import time
+
+import anyio
+import uvicorn
+from tests.conftest import db_session, reset_db, db_engine, test_db_url, project_root
+from fastapi.testclient import TestClient
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from app.auth.jwt_service import issue_access_token
+from app.config import settings
+from app.connectors.models import Connector
+from app.connectors.schemas import ConnectorRead
+from app.main import app
+from app.native_mcp.server import build_inventory_probe
+from app.platform_admin.models import PlatformUser, PlatformUserMfa
+from app.sources.models import Source
+
+
+def test_actual_inventory_transport_rechecks_product_identity(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "REQUIRE_AUTH", True)
+    monkeypatch.setattr(settings, "AUTH_DEV_HEADER_TRUST", False)
+    user = PlatformUser(username="mcp-fixture-reader", password_hash="fixture",
+                        role="VIEWER", status="ACTIVE", token_version=1)
+    connector = Connector(name="PRIVATE_SENTINEL_NAME", description="PRIVATE_SENTINEL_DESCRIPTION",
+                          status="STOPPED")
+    db_session.add_all([user, connector])
+    db_session.flush()
+    source = Source(connector_id=connector.id, source_type="HTTP_API_POLLING",
+                    config_json={"base_url": "https://private-sentinel.invalid", "common_headers": {"X-Fixture": "PRIVATE_SENTINEL_HEADER"}},
+                    auth_json={"auth_type": "bearer", "token": "PRIVATE_SENTINEL_TOKEN"})
+    db_session.add(source)
+    db_session.commit()
+    uid, cid, sid = user.id, connector.id, source.id
+    token, _ = issue_access_token(username=user.username, user_id=uid, role="VIEWER", token_version=1)
+    headers = {"Authorization": "Bearer " + token}
+    client = TestClient(app)
+    path = settings.API_PREFIX.rstrip("/") + "/connectors/"
+    observed = []
+
+    def fetch():
+        # All per-operation auth and actual catalog read happen in Control.
+        response = client.get(path, headers=headers)
+        observed.append(response.status_code)
+        response.raise_for_status()
+        return [ConnectorRead.model_validate(row) for row in response.json()]
+
+    async def provider():
+        return await anyio.to_thread.run_sync(fetch)
+
+    probe = build_inventory_probe(provider)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(probe, log_level="warning", access_log=False))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started and thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert server.started
+            async def exercise():
+                async with streamable_http_client(f"http://127.0.0.1:{port}/mcp") as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        tools = await session.list_tools()
+                        assert [t.name for t in tools.tools] == ["list_connector_inventory"]
+                        assert tools.tools[0].annotations.read_only_hint
+                        async def call():
+                            return await session.call_tool("list_connector_inventory", {})
+                        async def denied(expected_status):
+                            result = await call()
+                            assert result.is_error
+                            text = result.model_dump_json()
+                            assert "PRIVATE_SENTINEL" not in text and token not in text
+                            assert observed[-1] == expected_status
+                        first = await call()
+                        assert not first.is_error, first
+                        assert observed[-1] == 200
+                        assert first.structured_content == {"items": [
+                            {"id": cid, "connector_type": "generic_http", "source_type": "HTTP_API_POLLING",
+                             "source_id": sid, "stream_count": 0}], "total": 1, "next_offset": None}
+                        assert "PRIVATE_SENTINEL" not in first.model_dump_json()
+                        assert "private-sentinel" not in first.model_dump_json()
+                        assert (await session.call_tool("deploy_stream", {"stream_id": 1})).is_error
+                        assert (await session.call_tool("list_connector_inventory", {"limit": 101})).is_error
+                        # Changes take effect even while the same MCP client stays connected.
+                        headers.clear()
+                        await denied(401)
+                        headers["X-GDC-Role"] = "ADMINISTRATOR"
+                        await denied(401)
+                        headers.clear()
+                        headers["Authorization"] = "Bearer " + token + "invalid"
+                        await denied(401)
+                        headers["Authorization"] = "Bearer " + token
+                        user.role = "OPERATOR"
+                        db_session.commit()
+                        await denied(401)
+                        user.role = "VIEWER"
+                        user.token_version = 2
+                        db_session.commit()
+                        await denied(401)
+                        refreshed, _ = issue_access_token(username=user.username, user_id=uid, role="VIEWER", token_version=2)
+                        headers["Authorization"] = "Bearer " + refreshed
+                        db_session.add(PlatformUserMfa(user_id=uid, required=True))
+                        db_session.commit()
+                        await denied(401)
+                        verified, _ = issue_access_token(username=user.username, user_id=uid, role="VIEWER",
+                                                          token_version=2, mfa_verified=True)
+                        headers["Authorization"] = "Bearer " + verified
+                        assert not (await call()).is_error
+                        user.status = "DISABLED"
+                        db_session.commit()
+                        await denied(401)
+            asyncio.run(exercise())
+        finally:
+            server.should_exit = True
+            thread.join(10)
+            assert not thread.is_alive()
+            client.close()
