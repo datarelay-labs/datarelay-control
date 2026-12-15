@@ -149,3 +149,29 @@ change was implemented. Projection paging bounds output only; backend
 source pagination, template inventory, detail/schema and knowledge contracts
 remain open. The proposed resource-bound design is documented separately in
 control-native-mcp-identity-design.md.
+
+
+## 2026-12-15 — WP-MCP-A template/schema/knowledge qualification
+
+Normal retry of the preceding blocked DataRelay request succeeded on owner
+continuation. Three read-only tools extend the isolated catalog to ten:
+list_template_inventory, get_authoring_schema and get_product_knowledge.
+Template summaries are retrieved through the existing Control GET route
+and positively projected to validated identifiers and source/auth types.
+Eight static Pydantic model references cover stream, route and destination
+create/update and protection/classification rules. They are bounded schema
+metadata, not complete validation contracts or executable mutation tools.
+The knowledge reference records the current MCP charter architecture;
+no external vendor text or customer configuration is used.
+
+Actual SDK -> existing Control REST fixture: 2/2 scenarios PASS on the
+private native PostgreSQL fixture, including the ten tools, static template
+registry equality, eight schema references, unknown schema rejection,
+and all ten tools denied after token-epoch invalidation. Unit tests cover
+schema equivalence, bounded outputs, template identifier validation,
+and charter invariants. No public resource OAuth issuer, authentication
+or permission change, deployment, or product mount. The fixture database
+and owned processes were shut down. Remaining: real resource-bound
+identity and per-operation dispatch, backend pagination, further detailed
+connector/config schemas and live authorization/role matrix, external-client
+and installed-runtime qualification. This is not MCP-02 final acceptance.

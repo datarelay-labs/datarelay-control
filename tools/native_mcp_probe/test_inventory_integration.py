@@ -190,7 +190,8 @@ def test_catalog_actual_control_api(db_session, monkeypatch):
                     async with ClientSession(read,write) as session:
                         await session.initialize()
                         tools = (await session.list_tools()).tools
-                        assert {t.name for t in tools} == set(expected) | {"get_control_capabilities","get_supported_types"}
+                        extra = {"get_control_capabilities","get_supported_types","list_template_inventory","get_product_knowledge","get_authoring_schema"}
+                        assert {t.name for t in tools} == set(expected) | extra
                         assert all(t.annotations.read_only_hint for t in tools)
                         for name,(op,ident) in expected.items():
                             result = await session.call_tool(name,{})
@@ -205,12 +206,31 @@ def test_catalog_actual_control_api(db_session, monkeypatch):
                         assert result.structured_content["workspace_mutations"] is False
                         assert result.structured_content["configuration_mutations_exposed"] is False
                         assert not (await session.call_tool("get_supported_types",{})).is_error
+                        templates = await session.call_tool("list_template_inventory",{})
+                        assert not templates.is_error, templates
+                        assert observed[-1] == (Operation.TEMPLATES,200)
+                        from app.templates.registry import list_template_summaries
+                        assert templates.structured_content["items"] == [
+                            {k:r.model_dump()[k] for k in ("template_id","source_type","auth_type")}
+                            for r in list_template_summaries()]
+                        knowledge = await session.call_tool("get_product_knowledge",{})
+                        assert not knowledge.is_error, knowledge
+                        assert knowledge.structured_content["execution_unit"] == "Stream"
+                        assert knowledge.structured_content["write_tools_exposed"] is False
+                        for name in knowledge.structured_content["schema_references"]:
+                            schema = await session.call_tool("get_authoring_schema",{"name":name})
+                            assert not schema.is_error, schema
+                            assert schema.structured_content["name"] == name
+                            assert schema.structured_content["executable"] is False
+                        assert (await session.call_tool("get_authoring_schema",{"name":"unknown"})).is_error
                         assert (await session.call_tool("deploy_stream",{"stream_id":stream.id})).is_error
                         user.token_version = 2
                         db_session.commit()
-                        for name in [*expected,"get_control_capabilities","get_supported_types"]:
+                        for name in [*expected,*sorted(extra-{"get_authoring_schema"})]:
                             assert (await session.call_tool(name,{})).is_error
                             assert observed[-1][1] == 401
+                        assert (await session.call_tool("get_authoring_schema",{"name":"stream_create"})).is_error
+                        assert observed[-1][1] == 401
             asyncio.run(exercise())
         finally:
             server.should_exit = True

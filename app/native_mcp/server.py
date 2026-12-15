@@ -98,10 +98,14 @@ def build_catalog_probe(provider) -> Starlette:
     """
     from app.native_mcp.catalog import (
         Operation, Page, ConnectorItem, SourceItem, StreamItem, DestinationItem,
-        RouteItem, Capabilities, SupportedTypes, page, capabilities, supported_types,
+        RouteItem, TemplateItem, Capabilities, SupportedTypes, page, capabilities, supported_types,
         PageOffset, PageSize,
     )
     from mcp.server.mcpserver.exceptions import ToolError
+
+    from app.native_mcp.knowledge import (
+        SchemaName, SchemaReference, ProductKnowledge, schema_reference, product_knowledge,
+    )
 
     server = MCPServer("DataRelay Control", instructions="Read-only isolated product catalog. No mutations.")
     annotations = ToolAnnotations(read_only_hint=True, destructive_hint=False,
@@ -133,6 +137,11 @@ def build_catalog_probe(provider) -> Starlette:
     async def list_route_inventory(offset: PageOffset = 0, limit: PageSize = 50) -> Page[RouteItem]:
         return await read(Operation.ROUTES, offset, limit)
 
+    @server.tool(annotations=annotations)
+    async def list_template_inventory(offset: PageOffset = 0, limit: PageSize = 50) -> Page[TemplateItem]:
+        """List static integration template identifiers and types, excluding defaults and credentials."""
+        return await read(Operation.TEMPLATES, offset, limit)
+
     async def current_capabilities():
         try:
             return capabilities(await provider(Operation.IDENTITY))
@@ -149,6 +158,21 @@ def build_catalog_probe(provider) -> Starlette:
         """Product schema enum vocabulary, not full authoring schema."""
         await current_capabilities()
         return supported_types()
+
+    @server.tool(annotations=annotations)
+    async def get_authoring_schema(name: SchemaName) -> SchemaReference:
+        """Read static REST model schema metadata; this is not an executable tool or complete validation."""
+        await current_capabilities()
+        try:
+            return schema_reference(name)
+        except Exception:
+            raise ToolError("Schema reference unavailable.") from None
+
+    @server.tool(annotations=annotations)
+    async def get_product_knowledge() -> ProductKnowledge:
+        """Read the existing Control architecture contract and available schema references."""
+        await current_capabilities()
+        return product_knowledge()
 
     return server.streamable_http_app(
         streamable_http_path="/mcp", json_response=True, stateless_http=True,

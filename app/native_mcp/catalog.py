@@ -4,7 +4,7 @@ A trusted provider must execute existing authenticated Control GET operations.
 The operation enum is internal, never a caller-supplied URL or HTTP method.
 """
 from enum import StrEnum
-from typing import Literal, get_args
+from typing import Literal, get_args, Annotated
 from pydantic import BaseModel, ConfigDict, Field
 from app.connectors.schemas import AuthType, ConnectorType, SourceType
 from app.destinations.schemas import DestinationTypeLiteral
@@ -18,6 +18,7 @@ class Operation(StrEnum):
     DESTINATIONS = "destinations"
     ROUTES = "routes"
     IDENTITY = "identity"
+    TEMPLATES = "templates"
 
 _PATHS = {
     Operation.CONNECTORS: "/connectors/",
@@ -26,6 +27,7 @@ _PATHS = {
     Operation.DESTINATIONS: "/destinations/",
     Operation.ROUTES: "/routes/",
     Operation.IDENTITY: "/auth/whoami",
+    Operation.TEMPLATES: "/templates/",
 }
 
 def target_path(operation: Operation, prefix: str) -> str:
@@ -64,6 +66,12 @@ class RouteItem(Item):
     enabled: bool
     failure_policy: RouteFailurePolicy
 
+class TemplateItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    template_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=128)]
+    source_type: SourceType
+    auth_type: AuthType
+
 class Page[T: BaseModel](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     items: list[T]
@@ -76,6 +84,7 @@ _MODELS = {
     Operation.STREAMS: StreamItem,
     Operation.DESTINATIONS: DestinationItem,
     Operation.ROUTES: RouteItem,
+    Operation.TEMPLATES: TemplateItem,
 }
 
 def page(operation: Operation, rows: object, offset: int, limit: int):

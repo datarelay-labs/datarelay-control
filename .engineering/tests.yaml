@@ -66,10 +66,25 @@ scenarios:
     platforms: [linux]
     command: "python3 -m pytest --noconftest -q tests/test_native_mcp_catalog.py"
     invariants:
-      - "Five inventory families use positive typed projections with bounded page output."
+      - "Six inventory families use positive typed projections with bounded page output."
       - "Operation targets are fixed; current capabilities are descriptive, not MCP mutation grants."
       - "Supported type vocabulary is derived from existing product schema enums."
       - "Actual Control API and SDK integration requires the isolated probe environment."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-KNOWLEDGE
+    name: Native MCP static template schema and knowledge reference
+    level: unit
+    cost: cheap
+    domains: [backend, documentation]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_knowledge.py"
+    invariants:
+      - "Static template inventory exposes only validated template identifiers and product types."
+      - "Eight explicitly registered authoring model schemas match the product Pydantic source and fit the output budget."
+      - "Knowledge preserves the current charter; references do not authorize writes or claim complete runtime validation."
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false
 
