@@ -27,6 +27,7 @@ from app.sources.models import Source
 from app.streams.repository import get_stream_by_id
 from app.checkpoints.repository import get_checkpoint_by_stream_id
 from app.pollers.http_query_params import coerce_stream_body_fields_to_json_objects
+from app.http.shared_request_builder import merge_saved_http_source_config
 
 
 def _get(data: Any, key: str, default: Any = None) -> Any:
@@ -104,6 +105,8 @@ def _extract_source_config(source: Any) -> dict[str, Any]:
     if st in {"DATABASE_QUERY", "REMOTE_FILE_POLLING", "REMOTE_FILE"}:
         return dict(config)
     auth = source.auth_json or {}
+    if st == "HTTP_API_POLLING":
+        return merge_saved_http_source_config(config, auth)
     if auth:
         merged = dict(config)
         merged.update(auth)

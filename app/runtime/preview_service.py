@@ -53,6 +53,8 @@ from app.http.shared_request_builder import (
     build_shared_http_request,
     join_base_url_endpoint,
     merge_shared_header_layers,
+    merge_saved_http_source_config,
+    resolve_http_request_timeout,
 )
 from app.routes.models import Route
 from app.streams.models import Stream
@@ -207,15 +209,20 @@ def _is_s3_connector_auth_config(cfg: dict[str, Any]) -> bool:
 
 
 def _flatten_source_row(source: Source | HttpSourceSnapshot) -> dict[str, Any]:
-    cfg = dict(source.config_json or {})
     auth = dict(source.auth_json or {})
+    cfg = merge_saved_http_source_config(source.config_json, auth)
+    # Keep the preview projection narrow. Only saved HTTP transport fields
+    # and the existing auth block are carried into the preview service.
     out: dict[str, Any] = {
         "base_url": str(cfg.get("base_url") or "").strip(),
         "verify_ssl": bool(cfg.get("verify_ssl", True)),
         "http_proxy": cfg.get("http_proxy"),
-        "headers": dict(cfg.get("common_headers") or {}),
     }
     out.update(auth)
+    out["headers"] = dict(_lookup(cfg, ["headers", "common_headers"], {}) or {})
+    for key in ("timeout_seconds", "timeout"):
+        if key in cfg:
+            out[key] = cfg[key]
     return out
 
 
@@ -2132,9 +2139,7 @@ def _run_http_api_test(
 
     verify_ssl = bool(_lookup(source_config, ["verify_ssl"], True))
     proxy_url = _lookup(source_config, ["http_proxy", "proxy_url"], None)
-    timeout_seconds = float(
-        _lookup(stream_config, ["timeout", "timeout_seconds"], _lookup(source_config, ["timeout", "timeout_seconds"], 30)),
-    )
+    timeout_seconds = resolve_http_request_timeout(source_config, stream_config)
 
     auth_type, auth_cfg = _auth_config_for_lab(source_config)
     origin = (api_origin or "").rstrip("/") or "http://127.0.0.1:8000"

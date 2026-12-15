@@ -8,7 +8,9 @@ from typing import Any
 import httpx
 
 from app.http.outbound_httpx_timeout import outbound_httpx_timeout
-from app.http.shared_request_builder import build_outbound_debug_detail, build_shared_http_request
+from app.http.shared_request_builder import (
+    build_outbound_debug_detail, build_shared_http_request, resolve_http_request_timeout,
+)
 from app.http_util.retry_after import parse_retry_after_seconds
 from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
 from app.connectors.auth import apply_auth_to_http_request, normalize_connector_auth
@@ -56,7 +58,7 @@ class HttpPoller:
         if method not in {"GET", "POST"}:
             raise SourceFetchError(f"Unsupported HTTP method: {method}")
 
-        timeout_seconds = float(_get(stream_config, "timeout_seconds", _get(source_config, "timeout_seconds", 30)))
+        timeout_seconds = resolve_http_request_timeout(source_config, stream_config)
         retries = int(_get(stream_config, "retry_count", _get(source_config, "retry_count", 2)))
         initial_backoff = float(_get(stream_config, "retry_backoff_seconds", 1.0))
 
