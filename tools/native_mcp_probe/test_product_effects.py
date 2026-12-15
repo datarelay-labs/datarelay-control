@@ -79,19 +79,29 @@ def apply(session, kind, draft, request, **kwargs):
     return result
 
 
-@pytest.mark.parametrize("scheduled,incremental", [(False,False),(True,False),(True,True)], ids=["run-once","scheduled","cursor"])
-def test_real_login_provider_connector_discovery_topology(login, monkeypatch, scheduled, incremental):
+@pytest.mark.parametrize("scheduled,incremental,credential_tcp", [(False,False,False),(True,False,False),(True,True,False),(True,False,True)], ids=["run-once","scheduled","cursor","credential-tcp"])
+def test_real_login_provider_connector_discovery_topology(login, monkeypatch, scheduled, incremental, credential_tcp):
     factory, authenticate = login
     request = authenticate()
     session = ProductEffectSession(ProductAuthority(factory), request)
     received = []
     payload_start = 1 if incremental else 0
     ignore_cursor = False
+    credential="fixture-test-only-bearer-20261216"
+    credential_matches=[]
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
         def do_GET(self):
             received.append(self.path)
+            if credential_tcp:
+                valid=self.headers.get("Authorization")=="Bearer "+credential
+                credential_matches.append(valid)
+                if not valid:
+                    self.send_response(401)
+                    self.send_header("Content-Length","0")
+                    self.end_headers()
+                    return
             from urllib.parse import urlsplit,parse_qs
             after=int(parse_qs(urlsplit(self.path).query).get("after",["0"])[0])
             body = json.dumps({"items":[{"id":i, "email":"fixture@example.invalid"} for i in range(payload_start,payload_start+12)
@@ -104,12 +114,29 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
     server = ThreadingHTTPServer(("127.0.0.1",0), Fixture)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    receiver=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+    receiver=socket.socket(socket.AF_INET,socket.SOCK_STREAM if credential_tcp else socket.SOCK_DGRAM)
     receiver.bind(("127.0.0.1",0))
+    if credential_tcp:
+        receiver.listen(4)
+    dtype="SYSLOG_TCP" if credential_tcp else "SYSLOG_UDP"
+    binding=OwnedFixtureReceiver(dtype,receiver.getsockname()[1])
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        draft = HttpConnectorDraft(name="provider connector",base_url=base)
-        reference = apply(session, "connector.create", draft, request)
+        if credential_tcp:
+            # An existing credential-bearing Source is created via the
+            # ordinary product service, using a synthetic fixture secret.
+            from app.connectors.router import create_connector
+            from app.connectors.schemas import ConnectorCreate
+            from app.connectors.source_reference import read_saved_http_reference
+            with factory() as db:
+                saved=asyncio.run(create_connector(ConnectorCreate(name="existing credential fixture",
+                    base_url=base,auth_type="bearer",bearer_token=credential,status="STOPPED",
+                    verify_ssl=True,auth_health_check_interval="disabled"),request,db))
+                reference=read_saved_http_reference(db,saved.id)
+            assert credential not in reference.model_dump_json()
+        else:
+            draft = HttpConnectorDraft(name="provider connector",base_url=base)
+            reference = apply(session, "connector.create", draft, request)
         discovery = HttpDiscoveryDraft(reference=reference,endpoint="/events")
         candidates = apply(session, "source.discover", discovery, request,
             approved_probe_route=ApprovedProbeRoute(base+"/events", "127.0.0.1"))
@@ -140,7 +167,7 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
             assert received==["/events","/events?after=0","/events?after=6","/events?after=0","/events?after=6"]
         selected = session.select_records(reference, stream_draft.selection, request=request)
         assert selected.total_events == 12 and "fixture@example.invalid" not in selected.model_dump_json()
-        destination=NewSyslogDestination(name="provider receiver",destination_type="SYSLOG_UDP",
+        destination=NewSyslogDestination(name="provider receiver",destination_type=dtype,
             host="127.0.0.1",port=receiver.getsockname()[1],timeout_seconds=1)
         topology = TopologyDraft(reference=reference, stream=stream_draft,
             routes=(new_route().model_copy(update={"destination":destination}),))
@@ -194,7 +221,7 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
         delivery=DeliveryDraft(destination_id=route.destination_id,
             destination_updated_at=route.destination_updated_at,count=3)
         sent=apply(session,"fixture.test_delivery",delivery,request,
-            fixture_receiver=OwnedFixtureReceiver("SYSLOG_UDP",receiver.getsockname()[1]),
+            fixture_receiver=binding,
             fixture_receiver_socket=receiver)
         assert sent.receiver_confirmed and sent.send_status=="ADAPTER_COMPLETED"
         proof=apply(session,"source.runtime_probe",ref,request,
@@ -246,6 +273,10 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
                     "port":receiver.getsockname()[1]}]}}
             if incremental:
                 policy[str(ref.stream_id)]["cursor"]={"field_path":"$.id","parameter":"after"}
+            if credential_tcp:
+                policy[str(ref.stream_id)]["credential"]={"source_updated_at":reference.source_updated_at.isoformat(),
+                    "auth_type":"BEARER"}
+                policy[str(ref.stream_id)]["routes"][0]["destination_type"]="SYSLOG_TCP"
             # Only the isolated test process has this policy; never change
             # server settings on the development or production service.
             monkeypatch.setattr(settings,"APP_ENV","test")
@@ -271,8 +302,9 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
                 scheduler=Scheduler(streams_provider=lambda: [])
                 result=scheduler.run_stream_by_id(ref.stream_id)
                 assert result["checkpoint_updated"] and result["transaction_committed"]
-                receiver.settimeout(2)
-                packets=[json.loads((packet:=receiver.recvfrom(16384)[0])[packet.index(b"{"):]) for _ in range(12)]
+                from app.native_mcp.test_delivery import receive_owned_syslog_packets
+                packets=[json.loads(packet[packet.index(b"{"):]) for packet in
+                    receive_owned_syslog_packets(binding,receiver,12)]
                 assert {e["event_id"] for e in packets}==set(range(payload_start,payload_start+12))
                 assert all(e["email"]!="fixture@example.invalid" for e in packets)
                 if incremental:
@@ -294,6 +326,18 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
                 with factory() as db:
                     assert db.scalar(select(Checkpoint).where(Checkpoint.stream_id==ref.stream_id)).checkpoint_value_json["next_cursor"]==24
                 ignore_cursor=False
+            if credential_tcp:
+                assert credential_matches==[True]*4
+                # Revision drift invalidates the existing credential binding,
+                # without mutating the credential itself or issuing a request.
+                from app.sources.models import Source
+                from datetime import timedelta
+                with factory.begin() as db:
+                    row=db.get(Source,reference.source_id)
+                    row.updated_at=as_utc(row.updated_at)+timedelta(seconds=1)
+                with pytest.raises(ScheduledNetworkRejected):
+                    Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
+                assert received==expected_requests
             monkeypatch.setattr(settings,"GDC_MCP_SCHEDULED_NETWORK",{})
             with pytest.raises(ScheduledNetworkRejected):
                 Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)

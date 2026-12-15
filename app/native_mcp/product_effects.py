@@ -47,7 +47,7 @@ from app.native_mcp.revision_rollback import (
 )
 from app.native_mcp.test_delivery import (
     TestDeliveryDraft, OwnedFixtureReceiver, ReviewedFixtureDelivery,
-    review_fixture_delivery, send_reviewed_fixture, observe_owned_udp_receipt,
+    review_fixture_delivery, send_reviewed_fixture, observe_owned_syslog_receipt, require_owned_receiver_socket,
 )
 from app.native_mcp.topology_plan import TopologyDraft, ExistingDestination, ExistingStream, TopologyRejected
 from app.native_mcp.topology_transaction import review_disabled_topology, apply_reviewed_disabled_topology
@@ -280,13 +280,8 @@ class ProductEffectSession:
             elif kind == "fixture.test_delivery":
                 if type(fixture_receiver) is not OwnedFixtureReceiver:
                     raise TopologyRejected("OWNED_FIXTURE_RECEIVER_REQUIRED")
-                if fixture_receiver_socket is not None and (
-                    fixture_receiver.destination_type != "SYSLOG_UDP"
-                    or type(fixture_receiver_socket) is not socket.socket
-                    or fixture_receiver_socket.family != socket.AF_INET
-                    or fixture_receiver_socket.type != socket.SOCK_DGRAM
-                    or fixture_receiver_socket.getsockname() != ("127.0.0.1", fixture_receiver.port)):
-                    raise TopologyRejected("OWNED_UDP_RECEIVER_CONTEXT_REQUIRED")
+                if fixture_receiver_socket is not None:
+                    require_owned_receiver_socket(fixture_receiver,fixture_receiver_socket)
                 detail = review_fixture_delivery(f, draft, request=request, receiver=fixture_receiver)
                 review = detail.review
             else:
@@ -452,7 +447,7 @@ class ProductEffectSession:
                 if p.receiver_socket is None or receipt.send_status != "ADAPTER_COMPLETED":
                     return receipt
                 try:
-                    proof = observe_owned_udp_receipt(f, draft, p.detail, receipt, p.receiver_socket, request=request)
+                    proof = observe_owned_syslog_receipt(f, draft, p.detail, receipt, p.receiver_socket, request=request)
                 except (TopologyRejected, OSError, ValueError):
                     # Adapter completion remains distinct from receiver
                     # observation; never retry the consumed test send.
@@ -498,14 +493,9 @@ class ProductEffectSession:
             raise TopologyRejected("RUN_NOW_OWNED_RECEIVERS_REQUIRED")
         for proof in review._receiver_proofs:
             sock = self._receiver_sockets.get(proof.destination_id)
-            try:
-                if (self._receiver_proofs.get(proof.destination_id) != proof
-                        or type(sock) is not socket.socket or sock.fileno() < 0
-                        or sock.family != socket.AF_INET or sock.type != socket.SOCK_DGRAM
-                        or sock.getsockname() != ("127.0.0.1", proof.receiver_port)):
-                    raise TopologyRejected("RUN_NOW_OWNED_RECEIVER_CHANGED")
-            except (OSError, ValueError):
-                raise TopologyRejected("RUN_NOW_OWNED_RECEIVER_CHANGED") from None
+            if self._receiver_proofs.get(proof.destination_id)!=proof:
+                raise TopologyRejected("RUN_NOW_OWNED_RECEIVER_CHANGED")
+            require_owned_receiver_socket(OwnedFixtureReceiver(proof.destination_type,proof.receiver_port),sock)
 
     def _run_once(self, pending, request):
         from app.runners.stream_runner import StreamRunner

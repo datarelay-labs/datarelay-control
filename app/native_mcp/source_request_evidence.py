@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import math
 
-from app.connectors.auth.normalize import normalize_connector_auth
+from app.http.saved_credential import require_saved_resource_auth, require_resource_headers
 from app.connectors.source_reference import HttpSourceSnapshot
 from app.http.shared_request_builder import (
     build_shared_http_request, merge_saved_http_source_config,
@@ -10,7 +10,7 @@ from app.http.shared_request_builder import (
 )
 from app.runtime.preview_service import _flatten_source_row
 
-# Initial evidence profile: no alternate authentication, proxy or transport.
+# Static resource request: only saved, non-refreshing authentication; no proxy.
 _SOURCE_KEYS = frozenset({
     "base_url", "headers", "common_headers", "verify_ssl", "http_proxy",
     "timeout", "timeout_seconds", "retry_count", "connector_type", "operational",
@@ -38,7 +38,6 @@ def compare_static_source_request(source: HttpSourceSnapshot, config: dict,
     """
     try:
         if (set(source.config_json) - _SOURCE_KEYS
-                or set(source.auth_json) - {"auth_type"}
                 or set(config) - _STREAM_KEYS
                 or config.get("method") != "GET"
                 or config.get("pagination", {"type": "none"}) != {"type": "none"}):
@@ -56,9 +55,10 @@ def compare_static_source_request(source: HttpSourceSnapshot, config: dict,
             return SourceRequestEvidence()
         runtime = merge_saved_http_source_config(source.config_json, source.auth_json)
         preview = _flatten_source_row(source)
-        if (normalize_connector_auth(runtime)["auth_type"] != "NO_AUTH"
-                or normalize_connector_auth(preview)["auth_type"] != "NO_AUTH"
-                or runtime.get("http_proxy") or runtime.get("verify_ssl", True) is not True):
+        auth = require_saved_resource_auth(runtime,exact_auth=source.auth_json)
+        preview_auth = require_saved_resource_auth(preview,exact_auth=source.auth_json)
+        if (auth != preview_auth or runtime.get("http_proxy")
+                or runtime.get("verify_ssl", True) is not True):
             return SourceRequestEvidence()
         # Static profile excludes templates even if this particular cursor happens
         # to render to the same value as a neutral preview.
@@ -79,6 +79,7 @@ def compare_static_source_request(source: HttpSourceSnapshot, config: dict,
             stream_config=probe_config, mode="api_test")
         current = build_shared_http_request(source_config=runtime,
             stream_config=config, mode="runtime", checkpoint_value=checkpoint)
+        require_resource_headers(current.connector_headers,current.stream_headers,auth)
         baseline = build_shared_http_request(source_config=runtime,
             stream_config=config, mode="runtime", checkpoint_value=None)
         timeout = resolve_http_request_timeout(runtime, config)

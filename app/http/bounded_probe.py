@@ -7,6 +7,7 @@ a public endpoint. The legacy product HTTP client remains unchanged.
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass
 import ipaddress
 import math
@@ -87,7 +88,7 @@ class BoundedProbeClient:
     to connect, TLS, response headers and body, including slow trickles.
     No redirects, ambient proxy, DNS re-resolution, or automatic retry.
     """
-    def __init__(self, route: ApprovedProbeRoute, *, approved_numeric_query=None):
+    def __init__(self, route: ApprovedProbeRoute, *, approved_numeric_query=None, reject_credential_echo=False):
         if type(route) is not ApprovedProbeRoute:
             raise ProbeRejected()
         if approved_numeric_query is not None:
@@ -101,6 +102,7 @@ class BoundedProbeClient:
                        if approved_numeric_query is not None else {})
         self._route = route
         self._used = False
+        self._reject_credential_echo = reject_credential_echo is True
 
     def request(self, method, url, *, headers=None, params=None,
                 auth=None, follow_redirects=False, **kwargs):
@@ -130,11 +132,27 @@ class BoundedProbeClient:
                 pass
             else:
                 raise ProbeRejected()
-            return asyncio.run(self._fetch(outgoing, auth))
+            secrets = set()
+            if self._reject_credential_echo:
+                for key,value in outgoing.items():
+                    if key.lower() not in {"accept","content-type"}:
+                        secrets.add(value)
+                        if key.lower()=="authorization" and " " in value:
+                            scheme,token=value.split(" ",1)
+                            secrets.add(token)
+                            if scheme.lower()=="basic":
+                                decoded=base64.b64decode(token,validate=True).decode("utf-8")
+                                if ":" not in decoded:
+                                    raise ProbeRejected()
+                                secrets.add(decoded.split(":",1)[1])
+                if auth is not None:
+                    secrets.add(auth[1])
+                    secrets.add(base64.b64encode(f"{auth[0]}:{auth[1]}".encode()).decode())
+            return asyncio.run(self._fetch(outgoing, auth, secrets))
         except (OSError, ValueError, TypeError, TimeoutError, httpx.HTTPError):
             raise ProbeRejected() from None
 
-    async def _fetch(self, headers, auth):
+    async def _fetch(self, headers, auth, secrets):
         route = self._route
         original = httpx.URL(route.url)
         if self._query:
@@ -170,7 +188,27 @@ class BoundedProbeClient:
                     if 200 <= response.status_code < 300:
                         # Bound structure and reject duplicate keys before the
                         # shared auth executor or legacy preview parses JSON.
-                        parse_bounded_json(body)
+                        parsed = parse_bounded_json(body)
+                        if secrets:
+                            # Fail closed on known credential echoes even in
+                            # arbitrary event fields or keys. Not a general DLP.
+                            def check(value):
+                                if isinstance(value,dict):
+                                    for k,v in value.items():
+                                        check(k)
+                                        check(v)
+                                elif isinstance(value,list):
+                                    for item in value:
+                                        check(item)
+                                elif isinstance(value,(str,int,float)):
+                                    text=str(value)
+                                    if any(secret and (text==secret or
+                                           len(secret)>=8 and secret in text) for secret in secrets):
+                                        raise ProbeRejected()
+                            check(parsed)
+                            check(dict(response.headers))
+                    if secrets and not 200 <= response.status_code < 300:
+                        raise ProbeRejected()
                     return httpx.Response(
                         response.status_code, headers=response.headers, content=body,
                         request=httpx.Request("GET", original),

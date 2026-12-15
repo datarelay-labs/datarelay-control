@@ -324,3 +324,57 @@ holds the raw cursor, and the recovery sends only the failed Route and
 advances without depending on mapped event ID. This is isolated vendor
 fixture qualification, not verification of an actual external vendor
 deployment or opaque pagination contract.
+
+### Existing Source credential and TCP receiver integration
+
+SavedHttpConnectorReference is the existing credential handle: the
+Connector/Source identity and both revisions select the current saved
+Source, never a credential value or a new grant. Bounded discovery
+and the existing HttpPoller support the same non-refreshing product
+Basic, Bearer and header API-key strategies. Accept canonical product
+fields and the existing unambiguous legacy normalization aliases.
+Credential-bearing resource calls use the saved target, standard
+nonsecret common headers, no stream header override, no query-carried
+credentials, redirects, proxies, session login or token acquisition.
+The existing authentication executor and strategy registry supply
+the credential; no credential is returned in discovery, source or
+deployment results. Known credential literals echoed in JSON keys,
+values or response headers are rejected by bounded transport before
+preview or runtime consumption; credential-bearing error response
+bodies are not returned. This is not a general data loss prevention
+claim for arbitrarily transformed secrets. HTTPS verification and
+existing literal loopback test-only HTTP restrictions remain intact.
+
+For independently approved scheduled execution the server owner may
+add a credential object to the existing per-Stream restricted network
+profile, containing only source_updated_at and auth_type. The exact
+Source revision and strategy must match at reviewed deployment and
+each execution. A revision change requires a fresh policy decision,
+rather than automatically consuming a different credential. Existing
+unauthenticated policies keep their prior fingerprint. No credential
+value or credential digest is stored in the new policy.
+
+The previous UDP observation also supports the existing legacy TCP
+Syslog sender. A trusted host supplies the original bound listening
+socket; the observer reads bounded newline-framed messages and checks
+the exact synthetic attempt, sequence and saved Destination revision
+against the committed adapter audit. The same restricted scheduler
+profile may explicitly select SYSLOG_TCP per Route, with the original
+UDP default preserved. Both transports currently require an owned
+loopback receiver in the development/test profile. No external SIEM
+readback authority, external network permission, production settings,
+TLS receiver or public write transport was installed.
+
+Actual private signed-login qualification used an existing
+Bearer-authenticated Source created by the ordinary product service
+with a synthetic fixture secret, metadata-only reference, approved
+discovery and runtime probe, independently observed TCP test sequence,
+and committed Deploy. After MCP closed, two real Scheduler invocations
+delivered 24 distinct mapped/protected events and updated checkpoints.
+All four HTTP requests used the fixture's expected authentication.
+Source revision drift stopped additional requests without rotating a
+credential. Separate real HTTP transport tests verify Basic, Bearer
+and header API-key wire headers, known secret echo rejection and
+unsupported-auth/override rejection. This is actual transport and
+product-service qualification in a private catalog, not an external
+customer or production qualification.

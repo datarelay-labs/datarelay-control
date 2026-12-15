@@ -115,7 +115,8 @@ def _prepare(db, ref, sample, operation, expected_checkpoint, *, runtime_probe=N
                 source = load_current_http_source_snapshot(db, ref.reference)
                 profile.require_source(merge_saved_http_source_config(source.config_json, source.auth_json),
                     db.get(Stream,ref.stream_id).config_json,
-                    checkpoint.checkpoint_value_json if checkpoint is not None else None)
+                    checkpoint.checkpoint_value_json if checkpoint is not None else None,
+                    source_updated_at=ref.reference.source_updated_at)
                 for r in ref.routes:
                     if r.selected:
                         dest = db.get(Destination,r.destination_id)

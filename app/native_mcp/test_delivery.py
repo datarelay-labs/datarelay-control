@@ -1,7 +1,7 @@
 """Internal reviewed synthetic delivery candidate, restricted to owned fixtures.
 
 No public dispatch, egress authorization or production destination send.
-The trusted test caller supplies its own literal loopback receiver binding.
+The trusted test caller supplies its own literal loopback UDP/TCP receiver binding.
 """
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -243,6 +243,7 @@ class ObservedFixtureReceipt:
     actor: tuple
     _expires_at: float
     receiver_confirmed: bool = True
+    destination_type: str = "SYSLOG_UDP"
 
 
 def _check_observed_adapter_receipt(db, draft, attempt_id, fingerprint, actor):
@@ -266,8 +267,78 @@ def _check_observed_adapter_receipt(db, draft, attempt_id, fingerprint, actor):
             raise TopologyRejected("RECEIVER_ADAPTER_CONTEXT_MISMATCH")
 
 
-def observe_owned_udp_receipt(factory, draft, attempt, receipt, receiver_socket, *, request):
-    """Observe exact synthetic events from a trusted host's bound UDP socket.
+def require_owned_receiver_socket(receiver, sock):
+    """Validate the host-owned actual listener without binding a new socket."""
+    try:
+        expected=socket.SOCK_DGRAM if receiver.destination_type=="SYSLOG_UDP" else socket.SOCK_STREAM
+        if (receiver.destination_type not in {"SYSLOG_UDP","SYSLOG_TCP"}
+                or type(sock) is not socket.socket or sock.fileno()<0
+                or sock.family!=socket.AF_INET or sock.type!=expected
+                or sock.getsockname()!=("127.0.0.1",receiver.port)
+                or expected==socket.SOCK_STREAM and not sock.getsockopt(socket.SOL_SOCKET,socket.SO_ACCEPTCONN)):
+            raise TopologyRejected("OWNED_RECEIVER_CONTEXT_REQUIRED")
+    except (OSError,ValueError,AttributeError):
+        raise TopologyRejected("OWNED_RECEIVER_CONTEXT_REQUIRED") from None
+
+
+def receive_owned_syslog_packets(receiver, sock, count, *, timeout=2):
+    """Read bounded datagrams or newline-framed TCP messages from owned listener.
+
+    Close only accepted TCP connections, never the host's listening socket.
+    The existing product connection pool detects receiver EOF on reuse.
+    """
+    require_owned_receiver_socket(receiver,sock)
+    if type(count) is not int or not 1<=count<=100:
+        raise TopologyRejected("RECEIVER_OBSERVATION_INVALID")
+    deadline=monotonic()+timeout
+    original_timeout=sock.gettimeout()
+    conn=None
+    try:
+        if receiver.destination_type=="SYSLOG_UDP":
+            for _ in range(count):
+                remaining=deadline-monotonic()
+                if remaining<=0:
+                    raise TopologyRejected("RECEIVER_OBSERVATION_INCOMPLETE")
+                sock.settimeout(remaining)
+                packet,address=sock.recvfrom(16385)
+                if address[0]!="127.0.0.1" or len(packet)>16384:
+                    raise TopologyRejected("RECEIVER_OBSERVATION_INVALID")
+                yield packet
+        else:
+            # Product legacy TCP adapter sends newline-delimited JSON.
+            # The bounded test service admits only that exact format.
+            pending=bytearray()
+            sock.settimeout(max(0.001,deadline-monotonic()))
+            conn,address=sock.accept()
+            if address[0]!="127.0.0.1":
+                raise TopologyRejected("RECEIVER_OBSERVATION_INVALID")
+            for _ in range(count):
+                while b"\n" not in pending:
+                    remaining=deadline-monotonic()
+                    if remaining<=0 or len(pending)>16384:
+                        raise TopologyRejected("RECEIVER_OBSERVATION_INCOMPLETE")
+                    conn.settimeout(remaining)
+                    chunk=conn.recv(4096)
+                    if not chunk:
+                        raise TopologyRejected("RECEIVER_OBSERVATION_INCOMPLETE")
+                    pending.extend(chunk)
+                line,_,rest=pending.partition(b"\n")
+                pending=bytearray(rest)
+                if not line or len(line)>16384:
+                    raise TopologyRejected("RECEIVER_OBSERVATION_INVALID")
+                yield bytes(line)
+            if pending:
+                raise TopologyRejected("RECEIVER_OBSERVATION_MISMATCH")
+    except OSError:
+        raise TopologyRejected("RECEIVER_OBSERVATION_UNCONFIRMED") from None
+    finally:
+        if conn is not None:
+            conn.close()
+        sock.settimeout(original_timeout)
+
+
+def observe_owned_syslog_receipt(factory, draft, attempt, receipt, receiver_socket, *, request):
+    """Observe exact synthetic events from a trusted host's bound receiver.
 
     Not a general external SIEM ingestion claim. No caller-provided message
     body or success boolean accepted, no receiver is bound by this function.
@@ -280,29 +351,18 @@ def observe_owned_udp_receipt(factory, draft, attempt, receipt, receiver_socket,
             or receipt.destination_id != draft.destination_id or receipt.requested_count != draft.count
             or receipt.attempt_id != attempt._attempt_id or receipt.test_delivery_id != receipt.attempt_id
             or receipt.review_fingerprint != attempt.review.fingerprint
-            or receipt.send_status != "ADAPTER_COMPLETED"
-            or attempt._receiver.destination_type != "SYSLOG_UDP"
-            or type(receiver_socket) is not socket.socket or receiver_socket.family != socket.AF_INET
-            or receiver_socket.type != socket.SOCK_DGRAM
-            or receiver_socket.getsockname() != ("127.0.0.1", attempt._receiver.port)):
-        raise TopologyRejected("OWNED_UDP_RECEIVER_CONTEXT_REQUIRED")
+            or receipt.send_status != "ADAPTER_COMPLETED"):
+        raise TopologyRejected("OWNED_RECEIVER_CONTEXT_REQUIRED")
+    require_owned_receiver_socket(attempt._receiver,receiver_socket)
 
     def check(db):
         _prepare(db, draft, attempt._receiver)
         _check_observed_adapter_receipt(db, draft, receipt.attempt_id, receipt.review_fingerprint, actor)
     read_only_review(factory, check)
-    deadline = monotonic() + 2
     seen = {}
-    old_timeout = receiver_socket.gettimeout()
+    packets = receive_owned_syslog_packets(attempt._receiver,receiver_socket,draft.count)
     try:
-        for _ in range(draft.count):
-            remaining = deadline - monotonic()
-            if remaining <= 0:
-                raise TopologyRejected("RECEIVER_OBSERVATION_INCOMPLETE")
-            receiver_socket.settimeout(remaining)
-            packet, address = receiver_socket.recvfrom(16385)
-            if address[0] != "127.0.0.1" or len(packet) > 16384:
-                raise TopologyRejected("RECEIVER_OBSERVATION_INVALID")
+        for packet in packets:
             event = json.loads(packet[packet.index(b"{"):])
             seq = event.get("sequence")
             if (type(event) is not dict or type(seq) is not int or not 1 <= seq <= draft.count
@@ -316,11 +376,18 @@ def observe_owned_udp_receipt(factory, draft, attempt, receipt, receiver_socket,
     except (OSError, ValueError, TypeError, AttributeError):
         raise TopologyRejected("RECEIVER_OBSERVATION_UNCONFIRMED") from None
     finally:
-        receiver_socket.settimeout(old_timeout)
+        packets.close()
     read_only_review(factory, check)
     return ObservedFixtureReceipt(draft.destination_id, draft.destination_updated_at, attempt._receiver.port,
         receipt.attempt_id, receipt.review_fingerprint, draft.count,
-        sha256(_canonical([seen[i] for i in sorted(seen)])).hexdigest(), actor, monotonic()+120)
+        sha256(_canonical([seen[i] for i in sorted(seen)])).hexdigest(), actor, monotonic()+120,
+        destination_type=attempt._receiver.destination_type)
+
+
+def observe_owned_udp_receipt(factory,draft,attempt,receipt,receiver_socket,*,request):
+    if type(attempt) is not ReviewedFixtureDelivery or attempt._receiver.destination_type!="SYSLOG_UDP":
+        raise TopologyRejected("OWNED_UDP_RECEIVER_CONTEXT_REQUIRED")
+    return observe_owned_syslog_receipt(factory,draft,attempt,receipt,receiver_socket,request=request)
 
 
 def verify_observed_fixture_receipt(db, proof, *, destination_id, destination_updated_at, actor):
@@ -331,11 +398,11 @@ def verify_observed_fixture_receipt(db, proof, *, destination_id, destination_up
     draft = TestDeliveryDraft(destination_id=destination_id,
         destination_updated_at=destination_updated_at,count=proof.count)
     dest = db.get(Destination, destination_id)
-    if dest is None or not dest.enabled or dest.destination_type != "SYSLOG_UDP":
+    if dest is None or not dest.enabled or dest.destination_type != proof.destination_type:
         raise TopologyRejected("RECEIVER_OBSERVATION_STALE")
     port = (dest.config_json or {}).get("port")
     if port != proof.receiver_port:
         raise TopologyRejected("RECEIVER_OBSERVATION_STALE")
-    _prepare(db,draft,OwnedFixtureReceiver("SYSLOG_UDP",port))
+    _prepare(db,draft,OwnedFixtureReceiver(proof.destination_type,port))
     _check_observed_adapter_receipt(db,draft,proof.attempt_id,proof.review_fingerprint,actor)
     return proof

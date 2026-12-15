@@ -238,3 +238,54 @@ def test_numeric_query_exact_and_single_use(local_http):
     with pytest.raises(ProbeRejected):
         client.request("GET",route.url,params={"after":"7"})
     assert [r[0] for r in requests]==["/ok?after=7"]
+
+@pytest.mark.parametrize("kind,auth,expected",[
+    ("basic",{"basic_username":"fixture-user","basic_password":"fixture-pass-123"},"Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtcGFzcy0xMjM="),
+    ("bearer",{"bearer_token":"fixture-token-123"},"Bearer fixture-token-123"),
+    ("api_key",{"api_key_name":"Authorization","api_key_value":"fixture-key-123","api_key_location":"headers"},"fixture-key-123"),
+])
+def test_saved_credential_runtime_exact_header(local_http,kind,auth,expected):
+    from app.pollers.http_poller import HttpPoller
+    base,requests=local_http
+    route=ApprovedProbeRoute(base+"/ok","127.0.0.1")
+    cfg={"base_url":base,"auth_type":kind,**auth}
+    assert HttpPoller(approved_probe_route=route).fetch(cfg,{"method":"GET","endpoint":"/ok"},None)
+    assert requests==[("/ok",base.removeprefix("http://"),expected,"identity")]
+
+def test_credential_echo_rejected_in_actual_response():
+    import json
+    secret="fixture-secret-echo-123"
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def do_GET(self):
+            raw=json.dumps({"items":[{"arbitrary":self.headers.get("Authorization")}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+    with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+        worker=Thread(target=server.serve_forever,kwargs={"poll_interval":.02},daemon=True)
+        worker.start()
+        try:
+            url=f"http://127.0.0.1:{server.server_port}/events"
+            with pytest.raises(ProbeRejected) as exc:
+                BoundedProbeClient(ApprovedProbeRoute(url,"127.0.0.1"),reject_credential_echo=True).request(
+                    "GET",url,headers={"Authorization":"Bearer "+secret})
+            assert secret not in str(exc.value)
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+
+@pytest.mark.parametrize("override",[
+    {"auth_type":"session_login"},
+    {"auth_type":"api_key","api_key_name":"token","api_key_value":"fixture-only","api_key_location":"query_params"},
+    {"auth_type":"bearer","bearer_token":"fixture-only","common_headers":{"Authorization":"override"}},
+])
+def test_runtime_saved_credential_rejects_unsupported_without_io(local_http,override):
+    from app.pollers.http_poller import HttpPoller
+    from app.runtime.errors import SourceFetchError
+    base,requests=local_http
+    with pytest.raises(SourceFetchError):
+        HttpPoller(approved_probe_route=ApprovedProbeRoute(base+"/ok","127.0.0.1")).fetch(
+            {"base_url":base,**override},{"method":"GET","endpoint":"/ok"},None)
+    assert not requests

@@ -282,6 +282,7 @@ def load_stream_context(
         "polling_interval": int(stream.polling_interval or 60),
         "source_id": int(stream.source_id),
         "source_type": str(source.source_type),
+        "source_updated_at": getattr(source,"updated_at",None),
         "stream_config": coerce_stream_body_fields_to_json_objects(_extract_stream_config(stream)),
         "event_array_path": mapping_snap.get("event_array_path") if mapping_snap else None,
         "event_root_path": mapping_snap.get("event_root_path") if mapping_snap else None,

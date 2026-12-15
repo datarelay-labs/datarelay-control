@@ -14,10 +14,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.connectors.source_reference import (
-    ConnectorReferenceRejected, require_current_http_reference,
+    ConnectorReferenceRejected, require_current_http_reference, load_current_http_source_snapshot,
 )
 from app.http.bounded_probe import ApprovedProbeRoute
-from app.http.shared_request_builder import build_shared_http_request, checkpoint_timestamp_ms
+from app.http.shared_request_builder import build_shared_http_request, checkpoint_timestamp_ms, merge_saved_http_source_config
+from app.http.saved_credential import require_saved_resource_auth, require_resource_headers
 from app.native_mcp.connector_reference import HttpDiscoveryDraft, prepare_discovery_requests
 from app.native_mcp.discovery_analysis import (
     RecordSelection, _bounded_payload, _member,
@@ -81,6 +82,10 @@ def fetch_bound_sample(db, draft: HttpDiscoveryDraft, route: ApprovedProbeRoute)
         raise DiscoverySessionRejected()
     try:
         _, request = prepare_discovery_requests(db, draft)
+        source=load_current_http_source_snapshot(db,draft.reference)
+        config=merge_saved_http_source_config(source.config_json,source.auth_json)
+        auth=require_saved_resource_auth(config,exact_auth=source.auth_json)
+        require_resource_headers(config.get("headers",config.get("common_headers")) or {},{},auth)
         result = run_http_api_test(request, db, expected_source_reference=draft.reference,
                                    approved_probe_route=route)
         discover_candidates(result)

@@ -1312,9 +1312,14 @@ def run_stream_api_authenticated_request(
                 or (normalized == "api_key" and str(auth_config.get("api_key_location") or "headers").lower()
                     not in {"header", "headers"})):
             raise ProbeRejected()
+        from app.http.saved_credential import resource_auth_for_executor, SavedCredentialRejected
+        try:
+            bounded_auth=resource_auth_for_executor({**dict(auth_config or {}),"auth_type":normalized})
+        except SavedCredentialRejected:
+            raise ProbeRejected() from None
         return execute_authenticated_http(
-            BoundedProbeClient(approved_probe_route),
-            auth_type=normalized, auth_cfg=dict(auth_config or {}),
+            BoundedProbeClient(approved_probe_route, reject_credential_echo=normalized!="no_auth"),
+            auth_type=normalized, auth_cfg=bounded_auth,
             target_method=target_method, target_url=target_url,
             target_headers=target_headers, target_params=target_params,
             target_body=target_body, path_origin=path_origin,

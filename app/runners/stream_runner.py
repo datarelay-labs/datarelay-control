@@ -2991,7 +2991,8 @@ class StreamRunner(BaseRunner):
         else:
             from app.runtime.scheduled_network import require_current_profile
             current = require_current_profile(profile.stream_id, profile.fingerprint)
-            approved_query = current.require_source(source_config, stream_config, fetch_checkpoint)
+            approved_query = current.require_source(source_config, stream_config, fetch_checkpoint,
+                source_updated_at=_get(runtime_stream,"source_updated_at"))
             raw_response = HttpPoller(approved_probe_route=current.source,
                 approved_numeric_query=approved_query).fetch(source_config, stream_config, fetch_checkpoint)
         fetch_ms = max(0, int((time.monotonic() - t_fetch) * 1000))

@@ -232,7 +232,8 @@ def stage_selected_stream_start(
         from app.checkpoints.repository import get_checkpoint_by_stream_id
         checkpoint = get_checkpoint_by_stream_id(db, stream_id)
         profile.require_source(merge_saved_http_source_config(source.config_json,source.auth_json),
-            stream.config_json,checkpoint.checkpoint_value_json if checkpoint is not None else None)
+            stream.config_json,checkpoint.checkpoint_value_json if checkpoint is not None else None,
+            source_updated_at=source.updated_at)
         stream.mcp_scheduled_network_digest = scheduled_network_digest
     for route in routes:
         if route.id in selected:

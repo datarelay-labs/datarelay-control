@@ -82,12 +82,19 @@ class HttpPoller:
             # Reuse the actual Runtime request construction. No login,
             # token refresh, proxy, body or retries. A numeric query
             # must exactly match the independent bounded-client approval.
-            if (auth.get("auth_type") != "NO_AUTH" or method != "GET"
-                    or plan.normalized_json_body is not None
+            if (method != "GET" or plan.normalized_json_body is not None
                     or proxy_url is not None or verify_ssl is not True):
                 raise SourceFetchError("Bounded runtime source profile rejected")
-            headers.update(plan.stream_headers)
             try:
+                from app.http.saved_credential import require_saved_resource_auth, require_resource_headers
+                auth = require_saved_resource_auth(source_config)
+                require_resource_headers(headers,plan.stream_headers,auth)
+                self._bounded_client._reject_credential_echo = auth["auth_type"]!="NO_AUTH"
+                headers, authenticated_params = apply_auth_to_http_request(
+                    auth,headers,dict(params_dict),True,None,timeout_seconds,base_url_raw)
+                if authenticated_params != params_dict:
+                    raise ValueError("credential query override")
+                headers.update(plan.stream_headers)
                 response = self._bounded_client.request(method, url, headers=headers, params=params_dict,
                                                         follow_redirects=False)
                 if not 200 <= response.status_code < 300:
