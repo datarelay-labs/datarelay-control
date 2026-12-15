@@ -583,3 +583,53 @@ semantics, route guard or production permissions without applicable
 review/approval. Actual page, request lifecycle, endpoint, and browser
 E2E remain open; the existing probe's bearer-bearing GET is not a
 deployable browser flow.
+
+### Browser request lifecycle implementation gate
+
+Implement only an unmounted request store and same-origin HTTP candidate.
+A validated registered-client request is retained for a short explicit
+lifetime with a bounded per-resource capacity. An opaque reference and
+independent browser proof are hashed in storage. The browser proof is
+not human authority. First authenticated review binds the request to
+the actual product user/access-JTI; completion requires that same
+session, exact browser proof, current client revision and explicit
+decision. Approval consumes the request and inserts the code/grant
+in one PostgreSQL transaction; denial consumes without a grant.
+No code returned after failed commit, no replay on lost response.
+No new product authentication or permission semantics, public mount,
+production schema, or SPA activation. Candidate HTTP endpoints use
+exact configured origin, no-store, bounded forms, HttpOnly SameSite
+browser proof and fixed consent page path; no JWT in URLs or cookies.
+Browser review/decision require actual access bearer and same-origin
+POST. Browser UI integration is a distinct gate. Tests use private
+PostgreSQL, actual product JWTs, concurrent completion, stale review,
+scope isolation and redirect verification. Production policy, audit,
+retention, ingress and browser E2E remain separate.
+
+The unmounted BrowserConsent and browser_consent_http modules now
+implement the bounded request lifecycle. Request reference and browser
+proof are stored only as hashes; the full validated OAuth binding
+(including state) is retained until completion or expiry. Review binds
+the request to the current verified product access-JTI digest.
+Approval requires review and the same browser/JTI; client revision and
+redirect are checked under the existing client lock. Request deletion
+and grant/code insertion share the same transaction. Denial deletes
+without creating a grant; lost response requires a fresh request.
+Capacity is checked under a scoped advisory lock, expired requests
+are pruned on admission, and no implicit authorization is granted by
+the browser cookie. The HTTP candidate redirects only to a fixed
+same-origin consent page fragment and requires the configured exact
+Origin and current product bearer for review and decision.
+The cookie is HttpOnly, SameSite=Lax and Secure on HTTPS; loopback HTTP
+is fixture-only. No product token is placed in the cookie or redirect.
+The pending-request capacity bounds storage, not anonymous ingress
+rate/fairness; production admission, active cleanup, audit, and browser
+UI routing remain open. Same-browser tabs share a non-authority proof;
+concurrent first visits without a cookie may require restarting a flow.
+No actual SPA page or public mount is included in this commit.
+
+Private PG browser-consent/grant/consent suite 50/50 PASS, exit 0,
+including five new browser lifecycle/HTTP cases and existing 45
+grant/consent regressions; private PG stopped. Evidence:
+browser-consent.Zmn3xN/test.log and test.exit. The HTTP test uses
+TestClient, not Chromium or real external client acceptance.

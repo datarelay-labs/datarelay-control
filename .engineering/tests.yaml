@@ -154,6 +154,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-BROWSER-CONSENT
+    name: Unmounted browser authorization and atomic consent completion
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_browser_consent.py"
+    invariants:
+      - "Bounded short-lived request, browser-proof and actual product access-JTI binding; explicit review precedes completion."
+      - "Consent consumption and code issuance commit atomically; rejection, concurrent completion and transaction rollback cannot duplicate grants."
+      - "Exact same-origin authenticated POST, approved redirect and no product JWT in cookies or redirect; no public mounting."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-PRODUCT-AUTHORITY
     name: Unmounted native MCP product identity and OAuth integration
     level: integration

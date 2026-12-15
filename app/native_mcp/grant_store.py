@@ -214,6 +214,16 @@ class GrantStore:
     def start_code(self, *, identity: Identity, client_id: str, redirect_uri: str,
                    registered_redirect_uri: str, challenge: str,
                    resource: str, consented: bool, client_revision: int = 0) -> str:
+        with self.engine.begin() as conn:
+            return self._start_code_in_transaction(conn, identity=identity,
+                client_id=client_id, redirect_uri=redirect_uri,
+                registered_redirect_uri=registered_redirect_uri, challenge=challenge,
+                resource=resource, consented=consented, client_revision=client_revision)
+
+    def _start_code_in_transaction(self, conn, *, identity: Identity, client_id: str,
+                   redirect_uri: str, registered_redirect_uri: str, challenge: str,
+                   resource: str, consented: bool, client_revision: int) -> str:
+        """Internal shared issuance, caller owns transaction and consent proof."""
         if (type(client_revision) is not int or client_revision < 0
                 or consented is not True or resource != self.resource
                 or not isinstance(identity, Identity)
@@ -228,27 +238,26 @@ class GrantStore:
         self._admit(identity)
         now = int(self.clock())
         grant_id = str(uuid.uuid4())
-        with self.engine.begin() as conn:
-            lock_client(conn, self.issuer, self.resource, client_id)
-            if is_client_revoked(conn, self.issuer, self.resource, client_id):
+        lock_client(conn, self.issuer, self.resource, client_id)
+        if is_client_revoked(conn, self.issuer, self.resource, client_id):
+            raise GrantRejected()
+        registered = conn.execute(select(clients.c.revision, clients.c.redirect_uris).where(
+            clients.c.key == client_scope_key(self.issuer, self.resource, client_id),
+            clients.c.issuer == self.issuer, clients.c.resource == self.resource,
+            clients.c.client_id == client_id,
+        )).one_or_none()
+        if registered is None:
+            if client_revision != 0:
                 raise GrantRejected()
-            registered = conn.execute(select(clients.c.revision, clients.c.redirect_uris).where(
-                clients.c.key == client_scope_key(self.issuer, self.resource, client_id),
-                clients.c.issuer == self.issuer, clients.c.resource == self.resource,
-                clients.c.client_id == client_id,
-            )).one_or_none()
-            if registered is None:
-                if client_revision != 0:
-                    raise GrantRejected()
-            elif client_revision != registered.revision or redirect_uri not in registered.redirect_uris:
-                raise GrantRejected()
-            conn.execute(insert(grants).values(id=grant_id, issuer=self.issuer,
-                resource=self.resource, client_id=client_id, subject=identity.subject,
-                token_epoch=identity.token_epoch, role=identity.role,
-                mfa_verified=identity.mfa_verified, scope="control.read",
-                redirect_uri=redirect_uri, challenge=challenge,
-                expires_at=now+self.lifetime.absolute, revoked=False, generation=0))
-            return self._issue(conn, grant_id, "code", 0, now+self.lifetime.code)
+        elif client_revision != registered.revision or redirect_uri not in registered.redirect_uris:
+            raise GrantRejected()
+        conn.execute(insert(grants).values(id=grant_id, issuer=self.issuer,
+            resource=self.resource, client_id=client_id, subject=identity.subject,
+            token_epoch=identity.token_epoch, role=identity.role,
+            mfa_verified=identity.mfa_verified, scope="control.read",
+            redirect_uri=redirect_uri, challenge=challenge,
+            expires_at=now+self.lifetime.absolute, revoked=False, generation=0))
+        return self._issue(conn, grant_id, "code", 0, now+self.lifetime.code)
 
     def _locked(self, conn, digest, kind):
         initial = conn.execute(select(grants.c.id, grants.c.client_id).join(
