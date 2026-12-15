@@ -388,6 +388,32 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-08-revision-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-CROSS-PRODUCT-HANDOFF
+    name: Optional typed client-side Reach and Link observations matched to Control request
+    level: unit
+    cost: low
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_cross_product.py"
+    invariants:
+      - "Exact shared product URL; documentation mismatch requires correction; Link status advisory; no raw instructions, credentials, external proof or authority."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-PUBLIC-HANDOFF-LIVE
+    name: Opt-in actual public fake-data client handoff and one-shot Runtime
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [manual]
+    platforms: [linux]
+    command: "GDC_MCP_LIVE_HANDOFF_RECEIPT=<actual-observation-receipt> python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_cross_product_live.py"
+    invariants:
+      - "Explicit fixed public fixture, independently observed Reach/Link metadata; actual signed-login SDK, source probe, private receiver 100 distinct events, checkpoint and stopped Stream; no recurring policy."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-EXCLUSIVE-NUMERIC-CURSOR
     name: Verified exclusive numeric incremental request and checkpoint contract
     level: unit

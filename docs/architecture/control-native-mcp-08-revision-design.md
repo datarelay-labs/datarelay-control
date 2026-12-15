@@ -378,3 +378,66 @@ and header API-key wire headers, known secret echo rejection and
 unsupported-auth/override rejection. This is actual transport and
 product-service qualification in a private catalog, not an external
 customer or production qualification.
+
+### MCP-09 client-side Reach / Control / Link handoff
+
+The existing plan_cross_product_http_onboarding tool accepts optional
+typed Reach documentation facts and Link connectivity result metadata.
+Both are caller-transferred hints, not remote attestation or product
+authority. Compare their exact target URL with the shared product HTTP
+request builder (including base path). A conflicting documentation
+target requires candidate correction; a different Link target, HTTP
+error, or absent response is explicitly advisory, not a product grant
+or a substitute for Control's own test. Neither optional product is
+a dependency. No external credentials, commands, raw page text,
+response bodies, approval fields or generic remote dispatch enter
+the handoff. The result never claims external_evidence_verified,
+network_tested, persisted or deploy_ready. No new product-side MCP
+client, scheduler, credential store or cross-product grant.
+
+Actual client-orchestrated public fake-data qualification, 2026-12-16 KST:
+Reach public browser navigation to the JSONPlaceholder guide reported
+a redirect/destination mismatch; an actual content observation of the
+returned root page confirmed its no-API-key contract, GET /posts and
+100 posts. Link's independently authorized dev-drcontrol executor
+performed an HTTPS GET to https://jsonplaceholder.typicode.com/posts:
+HTTP 200, 100 objects, 27,520 bytes, 230 ms, fields body/id/title/userId,
+response SHA-256
+35d44a4bde6d5614da88808ee6bd5a10a0414cf13c17645dbc3019a51064e87d.
+Control's existing bounded TLS client independently returned the same
+body digest and record count. The AI client transferred those observed
+metadata facts into the Control handoff tool; it did not forward an
+authorization token or trust the Link result as egress approval.
+
+The opt-in private PostgreSQL SDK test uses a fixed, independently
+selected public test endpoint with a validated public pinned address
+and actual signed product login. It creates the stopped Connector,
+discovers the root array, selects the bounded 20-event sample from 100
+available records, saves disabled topology, configures existing
+Mapping, enables the private Destination, and independently observes
+three synthetic UDP events. Ordinary product Route activation occurs
+only in the isolated test. An independently approved Runtime source
+probe and reviewed one-shot Run Now deliver all 100 distinct actual
+public records to the private receiver. Exact mapped event_id,
+user_id and title and preserved unmapped body agree with the fetched
+sample (existing basic Mapping default pass-through). Actual durable
+run receipt readback and Checkpoint creation succeed; Stream remains
+disabled. No recurring external network policy, production deployment,
+credential, external receiver or live customer configuration changes.
+The test is opt-in through GDC_MCP_LIVE_HANDOFF_RECEIPT, fixed to the
+public fake-data source, and excluded from ordinary offline CI.
+
+Evidence for this qualification is in the existing private dev-control
+evidence directory scheduled-network.9XyWOq:
+cross-product-observations.json, cross-product-live-final.log/exit.
+Final result 1/1 PASS, exit 0, run
+d62141c7-c672-4e70-a639-cd23d5318f3e. Deterministic handoff and SDK
+registration tests 14/14 PASS. The first integrated attempt received
+all 100 distinct records, but a test assertion wrongly assumed the
+existing basic Mapping drops unmapped fields. The final test verifies
+the established pass-through behavior and exact content instead;
+no mapping or delivery semantics changed to satisfy the test.
+This is an actual independent three-product client workflow and a
+bounded development source qualification, not real remote Control
+client installation, production/external scheduled delivery, or
+independent customer acceptance.

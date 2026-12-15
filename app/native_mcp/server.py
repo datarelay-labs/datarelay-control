@@ -332,7 +332,7 @@ def register_catalog_tools(server,provider,*,authoring_provider=None,local_host=
 
         @server.tool(annotations=annotations)
         async def plan_cross_product_http_onboarding(candidate: HttpOnboardingCandidate) -> HttpOnboardingPlan:
-            """Validate a vendor-derived candidate and return optional client-side handoff steps."""
+            """Match optional Reach/Link hints to the exact product request; hints never authorize I/O."""
             return await authoring("plan_http_onboarding", candidate)
 
         @server.tool(annotations=annotations)
