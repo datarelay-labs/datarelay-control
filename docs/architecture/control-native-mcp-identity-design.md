@@ -633,3 +633,39 @@ including five new browser lifecycle/HTTP cases and existing 45
 grant/consent regressions; private PG stopped. Evidence:
 browser-consent.Zmn3xN/test.log and test.exit. The HTTP test uses
 TestClient, not Chromium or real external client acceptance.
+
+### Isolated SPA consent screen gate
+
+Reuse the existing PlatformLoginPage, readSession, isSessionExpired
+and product Button/Card styles. Keep the request reference in the
+same-origin fragment, never put a JWT in navigation or a redirect.
+Review/decision use fixed same-origin endpoints and the current access
+JWT, no automatic token refresh; changed/expired sessions require a
+new authorization flow after review. Display server-returned client
+name, identifier, exact destination, resource, scope and revision.
+Explicit approve/deny, one in-flight decision, no automatic replay.
+Stop on password-change gate (normal product flow must finish first).
+Reject a malformed or mismatched completion destination in the UI as
+defense in depth; the server remains authoritative. No existing SPA
+router modification or public mount while the candidate is unapproved.
+Use an ephemeral loopback app with actual existing login/MFA endpoints,
+existing login component and disposable data for Chromium qualification.
+
+Candidate NativeMcpConsentPage uses the existing PlatformLoginPage and
+stored-session access API, existing Button/Card, exact same-origin
+review and completion POST, server-returned metadata, explicit decisions,
+single in-flight completion, password-change stop and fail-closed
+session/redirect checks. It does not refresh tokens or retry a decision.
+No existing route, login flow, role guard, or production config changed.
+The isolated entry point is not registered in the product SPA.
+
+Isolated esbuild bundle using the installed rc.50-compatible frontend
+dependencies: exit 0, 789912 bytes; evidence
+consent-ui-final-build.OFrZQk/build.log and build.exit. This is a
+transpile/bundle result, not a full TypeScript or production build.
+The proposed Chromium E2E fixture creation/execution request was
+rejected by the platform safety inspection before execution; the
+fixture files were not created. No browser pass is claimed and the
+rejected operation was not rerouted. Next: retry the same intended
+authorized isolated browser qualification under the current approval
+and safety conditions; complete UI/login/MFA/redirect and exact-head CI.
