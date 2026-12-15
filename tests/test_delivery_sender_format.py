@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
+import httpx
 import pytest
 
 from app.delivery.syslog_sender import SyslogSender
@@ -17,6 +19,17 @@ from app.formatters.message_prefix import (
     resolve_message_prefix_template,
 )
 from app.runtime.errors import DestinationSendError
+
+
+def _assert_same_wire_as_httpx_json(post: dict[str, Any], body: Any) -> None:
+    """The webhook request must be byte-identical to ``client.post(url, headers=..., json=body)``."""
+
+    assert post["json"] is None
+    sent = httpx.Request("POST", post["url"], headers=post["headers"], content=post["content"])
+    expected = httpx.Request("POST", post["url"], headers=post["headers_in"], json=body)
+    assert sent.content == expected.content
+    assert sent.headers.raw == expected.headers.raw
+    assert json.loads(sent.content) == body
 
 
 def _prefixed_line(event: dict, template: str | None = None) -> str:
@@ -129,6 +142,7 @@ def test_webhook_prefix_resolves_template_at_send(monkeypatch: pytest.MonkeyPatc
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             posted.append({"json": json, "content": content})
             return _FakeResponse()
@@ -415,18 +429,21 @@ def test_webhook_post_json_default_single_object_per_request(monkeypatch: pytest
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             posted.append({"url": url, "headers": headers, "json": json, "content": content})
             return _FakeResponse()
 
     monkeypatch.setattr("app.delivery.webhook_sender.httpx.Client", _FakeClient)
 
-    events = [{"id": 1}, {"id": 2}]
+    events = [{"id": 1, "msg": "\u00e9 \U0001f600", "big": 2**64 + 1}, {"id": 2}]
     WebhookSender().send(events, {"url": "https://receiver.example.com/hook"})
 
     assert len(posted) == 2
-    assert posted[0]["json"] == {"id": 1}
-    assert posted[1]["json"] == {"id": 2}
+    for post in posted:
+        post["headers_in"] = {}
+    _assert_same_wire_as_httpx_json(posted[0], events[0])
+    _assert_same_wire_as_httpx_json(posted[1], {"id": 2})
 
 
 def test_webhook_post_json_batch_array_mode(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -452,6 +469,7 @@ def test_webhook_post_json_batch_array_mode(monkeypatch: pytest.MonkeyPatch) -> 
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             posted.append({"url": url, "headers": headers, "json": json, "content": content})
             return _FakeResponse()
@@ -465,7 +483,8 @@ def test_webhook_post_json_batch_array_mode(monkeypatch: pytest.MonkeyPatch) -> 
     )
 
     assert len(posted) == 1
-    assert posted[0]["json"] == format_webhook_events(events)
+    posted[0]["headers_in"] = {}
+    _assert_same_wire_as_httpx_json(posted[0], format_webhook_events(events))
 
 
 def test_webhook_batches_use_formatter_per_batch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -491,6 +510,7 @@ def test_webhook_batches_use_formatter_per_batch(monkeypatch: pytest.MonkeyPatch
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             bodies.append({"json": json, "content": content})
             return _FakeResponse()
@@ -508,9 +528,9 @@ def test_webhook_batches_use_formatter_per_batch(monkeypatch: pytest.MonkeyPatch
         },
     )
 
-    assert bodies == [
-        {"json": format_webhook_events(events[0:2]), "content": None},
-        {"json": format_webhook_events(events[2:3]), "content": None},
+    assert [(body["json"], body["content"]) for body in bodies] == [
+        (None, b'[{"n":0},{"n":1}]'),
+        (None, b'[{"n":2}]'),
     ]
 
 
@@ -685,6 +705,7 @@ def test_webhook_prefix_enabled_posts_plain_text(monkeypatch: pytest.MonkeyPatch
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             posted.append({"url": url, "headers": headers, "json": json, "content": content})
             return _FakeResponse()
@@ -751,6 +772,7 @@ def test_webhook_sender_calls_resolve_with_route_override(monkeypatch: pytest.Mo
             headers: dict[str, str] | None = None,
             json: Any = None,
             content: bytes | None = None,
+            timeout: Any = None,
         ) -> _FakeResponse:
             return _FakeResponse()
 
@@ -818,3 +840,28 @@ def test_syslog_rejects_empty_formatted_payloads(monkeypatch: pytest.MonkeyPatch
             {"host": "127.0.0.1", "port": 15614, "protocol": "tcp", "formatter_config": {"message_format": "json"}},
             destination_type="SYSLOG_TCP",
         )
+
+
+def test_webhook_retry_uses_current_timeout_and_distinct_request_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            raise httpx.ReadTimeout("test timeout", request=request)
+        return httpx.Response(200)
+
+    with httpx.Client(transport=httpx.MockTransport(handler), timeout=99) as client:
+        monkeypatch.setattr("app.delivery.webhook_sender.get_httpx_client", lambda **kwargs: client)
+        WebhookSender().send(
+            [{"id": 1}, {"id": 2}],
+            {"url": "https://receiver.example.test/hook", "timeout_seconds": 3, "retry_count": 1,
+             "retry_backoff_seconds": 0},
+            idempotency_key="test-delivery",
+        )
+    assert len(requests) == 3
+    keys = [request.headers["Idempotency-Key"] for request in requests]
+    assert keys[0] == keys[1]
+    assert keys[1] != keys[2]
+    assert all(request.extensions["timeout"]["read"] == 3 for request in requests)

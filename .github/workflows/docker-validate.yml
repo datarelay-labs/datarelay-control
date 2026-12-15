@@ -7,6 +7,9 @@ on:
       - "deploy/**"
       - "docker/**"
       - "scripts/release/**"
+      - "native/**"
+      - "scripts/native/**"
+      - "requirements.txt"
       - ".github/workflows/docker-validate.yml"
   push:
     branches: [main, main-v2]
@@ -38,6 +41,26 @@ jobs:
           GDC_PROXY_FORWARD_TRUSTED_HOSTS: 192.0.2.200/32
         run: docker compose -f deploy/docker-compose.https.yml config -q
 
+  dataplane-image-build:
+    # Builds the Rust data-plane wheel stage of the API image (the frontend stage and
+    # its private npm secret are not needed for this target) and the full pytest
+    # runner image, then imports the wheel inside the runner image.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build API image dataplane stage (wheel + license inventory)
+        run: |
+          docker buildx build --load --target dataplane \
+            -f docker/Dockerfile.api -t drc-ci-api-dataplane:ci .
+          docker run --rm drc-ci-api-dataplane:ci sh -c \
+            'cd /out/dist && sha256sum -c SHA256SUMS && test -s /out/THIRD_PARTY_RUST_CRATES.json'
+      - name: Build pytest runner image and import the data plane
+        run: |
+          docker buildx build --load -f docker/Dockerfile.pytest-runner -t drc-ci-pytest-runner:ci .
+          docker run --rm drc-ci-pytest-runner:ci \
+            python -c "import datarelay_dataplane as d; print('datarelay_dataplane', d.__version__)"
+
   shellcheck-release:
     runs-on: ubuntu-latest
     steps:
@@ -46,7 +69,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y shellcheck
       - name: ShellCheck release scripts
         # Fail on errors only; known SC21xx/SC2034/SC2016 warnings are intentional patterns.
-        run: shellcheck -S error scripts/release/*.sh
+        run: shellcheck -S error scripts/release/*.sh scripts/native/*.sh
 
   lightweight-secret-scan:
     runs-on: ubuntu-latest

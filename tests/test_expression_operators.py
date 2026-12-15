@@ -187,8 +187,9 @@ def test_preview_supported_calculated_rule_has_no_failures() -> None:
     assert [r for r in resp.enrichment_transform_results if not r.success] == []
 
 
-def test_preview_surfaces_transform_engine_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """F-172: Route Processing preview must carry TRANSFORM_ENGINE_UNAVAILABLE for JSONata rules."""
+def test_preview_jsonata_rules_never_report_engine_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """F-172: JSONata is built into the Rust data plane, so a missing Python ``jsonata``
+    package can no longer make Route Processing preview report TRANSFORM_ENGINE_UNAVAILABLE."""
 
     import builtins
 
@@ -208,4 +209,4 @@ def test_preview_surfaces_transform_engine_unavailable(monkeypatch: pytest.Monke
         }
     )
     codes = {r.error_code for r in resp.enrichment_transform_results if not r.success}
-    assert "TRANSFORM_ENGINE_UNAVAILABLE" in codes
+    assert "TRANSFORM_ENGINE_UNAVAILABLE" not in codes

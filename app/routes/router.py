@@ -274,56 +274,57 @@ async def update_route(route_id: int, payload: RouteUpdate, request: Request, db
 
 @router.delete("/{route_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_route(route_id: int, request: Request, db: Session = Depends(get_db)) -> None:
-    row = db.query(Route).filter(Route.id == route_id).first()
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error_code": "ROUTE_NOT_FOUND", "message": f"route not found: {route_id}"},
+    with journal.audit_delete_failure(db, entity_type="ROUTE", entity_id=route_id, request=request):
+        row = db.query(Route).filter(Route.id == route_id).first()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error_code": "ROUTE_NOT_FOUND", "message": f"route not found: {route_id}"},
+            )
+        if bool(getattr(row, "enabled", True)):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "ROUTE_DELETE_WHILE_ENABLED",
+                    "message": "Disable the route before deleting it.",
+                },
+            )
+        # delivery_logs.route_id FK — detach historical rows so the route row can be removed.
+        db.query(DeliveryLog).filter(DeliveryLog.route_id == route_id).update(
+            {DeliveryLog.route_id: None},
+            synchronize_session=False,
         )
-    if bool(getattr(row, "enabled", True)):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "ROUTE_DELETE_WHILE_ENABLED",
-                "message": "Disable the route before deleting it.",
-            },
-        )
-    # delivery_logs.route_id FK — detach historical rows so the route row can be removed.
-    db.query(DeliveryLog).filter(DeliveryLog.route_id == route_id).update(
-        {DeliveryLog.route_id: None},
-        synchronize_session=False,
-    )
-    # Owned 1:1 transform rows lack ON DELETE CASCADE — remove them with the route.
-    db.query(RouteMapping).filter(RouteMapping.route_id == route_id).delete(synchronize_session=False)
-    db.query(RouteEnrichment).filter(RouteEnrichment.route_id == route_id).delete(synchronize_session=False)
-    stream = db.query(Stream).filter(Stream.id == int(row.stream_id)).first()
-    stream_name = str(stream.name) if stream is not None else None
-    stream_id = int(row.stream_id)
-    destination_id = int(row.destination_id)
-    try:
-        # Analytics buckets are keyed by plain route_id (no FK): drop them so the deleted route
-        # stops reporting metrics. Alert history belongs to the surviving stream and is kept.
-        purge_runtime_analytics(db, route_id=int(route_id))
-        db.delete(row)
-        journal.record_audit_event(
-            db,
-            action="ROUTE_DELETED",
-            entity_type="ROUTE",
-            entity_id=int(route_id),
-            entity_name=stream_name,
-            details={"stream_id": stream_id, "destination_id": destination_id},
-            request=request,
-        )
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "ROUTE_DELETE_BLOCKED_DEPENDENCY",
-                "message": (
-                    "Route cannot be deleted while dependent configuration still references it. "
-                    "Remove route-scoped dependencies first."
-                ),
-            },
-        ) from exc
+        # Owned 1:1 transform rows lack ON DELETE CASCADE — remove them with the route.
+        db.query(RouteMapping).filter(RouteMapping.route_id == route_id).delete(synchronize_session=False)
+        db.query(RouteEnrichment).filter(RouteEnrichment.route_id == route_id).delete(synchronize_session=False)
+        stream = db.query(Stream).filter(Stream.id == int(row.stream_id)).first()
+        stream_name = str(stream.name) if stream is not None else None
+        stream_id = int(row.stream_id)
+        destination_id = int(row.destination_id)
+        try:
+            # Analytics buckets are keyed by plain route_id (no FK): drop them so the deleted route
+            # stops reporting metrics. Alert history belongs to the surviving stream and is kept.
+            purge_runtime_analytics(db, route_id=int(route_id))
+            db.delete(row)
+            journal.record_audit_event(
+                db,
+                action="ROUTE_DELETED",
+                entity_type="ROUTE",
+                entity_id=int(route_id),
+                entity_name=stream_name,
+                details={"stream_id": stream_id, "destination_id": destination_id},
+                request=request,
+            )
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "ROUTE_DELETE_BLOCKED_DEPENDENCY",
+                    "message": (
+                        "Route cannot be deleted while dependent configuration still references it. "
+                        "Remove route-scoped dependencies first."
+                    ),
+                },
+            ) from exc

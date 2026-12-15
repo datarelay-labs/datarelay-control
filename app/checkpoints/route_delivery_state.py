@@ -20,14 +20,16 @@ Stored shape under ``checkpoint_value[ROUTE_DELIVERY_STATE_KEY]``::
 - Per-Route lists are bounded; dropping old fingerprints can only cause a re-send
   (at-least-once), never a lost event.
 
-This module must stay free of app imports (used by copy_utils and the checkpoint service).
+This module must stay free of app imports other than the leaf data-plane binding
+(used by copy_utils and the checkpoint service).
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
+
+from app.runtime.dataplane import checkpoint_anchor as _native_checkpoint_anchor
+from app.runtime.dataplane import event_fingerprints as _native_event_fingerprints
 
 ROUTE_DELIVERY_STATE_KEY = "route_delivery_state"
 ROUTE_DELIVERY_STATE_VERSION = 1
@@ -39,17 +41,9 @@ DYNAMIC_ROUTE_STATE_KEY_PREFIX = "dyn:"
 # re-send to that dynamic route (at-least-once), never a lost event.
 MAX_DYNAMIC_ROUTE_STATE_KEYS = 200
 
-_FINGERPRINT_HEX_LEN = 32
-# Runtime-injected metadata (e.g. stream dedup queue ids) differs between runs.
-_INTERNAL_META_PREFIX = "__gdc_"
-
-
-def _canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
-
-
-def _sha256_hex(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+# Fingerprints are the first 32 hex digits of SHA-256 over canonical JSON
+# (``sort_keys``, compact separators, ``ensure_ascii=False``, ``default=str``),
+# computed by the Rust data plane.
 
 
 def split_route_delivery_state(checkpoint: Any) -> tuple[Any, Any]:
@@ -129,7 +123,7 @@ def checkpoint_anchor(base_checkpoint: Any) -> str:
     No checkpoint and an empty checkpoint are the same (initial) window.
     """
 
-    return _sha256_hex(_canonical_json(base_checkpoint or None))[:_FINGERPRINT_HEX_LEN]
+    return _native_checkpoint_anchor(base_checkpoint)
 
 
 def event_fingerprints(events: list[Any]) -> list[str]:
@@ -137,24 +131,11 @@ def event_fingerprints(events: list[Any]) -> list[str]:
 
     Identical events in one batch get distinct fingerprints (``<hash>``, ``<hash>#1``, ...)
     so a partially delivered batch with duplicates can never skip an undelivered copy.
+    Runtime-injected ``__gdc_*`` keys (e.g. stream dedup queue ids) are excluded because
+    they differ between runs.
     """
 
-    seen: dict[str, int] = {}
-    out: list[str] = []
-    for event in events:
-        if isinstance(event, dict):
-            payload: Any = {
-                key: value
-                for key, value in event.items()
-                if not (isinstance(key, str) and key.startswith(_INTERNAL_META_PREFIX))
-            }
-        else:
-            payload = event
-        digest = _sha256_hex(_canonical_json(payload))[:_FINGERPRINT_HEX_LEN]
-        occurrence = seen.get(digest, 0)
-        seen[digest] = occurrence + 1
-        out.append(digest if occurrence == 0 else f"{digest}#{occurrence}")
-    return out
+    return _native_event_fingerprints(events)
 
 
 def load_route_fingerprints(raw_state: Any, anchor: str) -> dict[str, list[str]]:

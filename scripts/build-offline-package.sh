@@ -123,6 +123,23 @@ export_images() {
   done
 }
 
+export_dataplane_manifest() {
+  # The Rust data plane (datarelay-dataplane wheel) ships inside the API image.
+  # Record the wheel checksum and the third-party Rust crate license inventory that
+  # docker/Dockerfile.api baked under /opt/datarelay/dataplane, so they are part of
+  # the immutable package manifest.
+  local api_ref="gdc-platform-api:offline" cid rc=0
+  echo "[export] Recording Rust data-plane wheel checksum and license inventory from $api_ref ..."
+  mkdir -p "$INSTALL_DIR/licenses"
+  cid="$(docker create "$api_ref")" || die "Cannot create a container from $api_ref"
+  {
+    docker cp "$cid:/opt/datarelay/dataplane/WHEEL.SHA256SUMS" "$INSTALL_DIR/checksums/DATAPLANE-WHEEL.SHA256SUMS" \
+      && docker cp "$cid:/opt/datarelay/dataplane/THIRD_PARTY_RUST_CRATES.json" "$INSTALL_DIR/licenses/THIRD_PARTY_RUST_CRATES.json"
+  } || rc=$?
+  docker rm -f "$cid" >/dev/null 2>&1 || true
+  [[ "$rc" -eq 0 ]] || die "$api_ref has no /opt/datarelay/dataplane manifest; rebuild it from docker/Dockerfile.api"
+}
+
 write_checksums() {
   echo "[checksum] Writing offline_install/checksums/SHA256SUMS ..."
   (
@@ -161,6 +178,7 @@ main() {
 
   stage_package_tree
   export_images
+  export_dataplane_manifest
   chmod_scripts
   write_checksums
   create_archive

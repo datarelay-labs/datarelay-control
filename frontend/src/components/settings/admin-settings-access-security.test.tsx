@@ -176,6 +176,7 @@ describe('AdminSettingsPage Access & security modernization', () => {
       role: body.role ?? usersFixture[1].role,
       status: body.status ?? usersFixture[1].status,
     }))
+    vi.mocked(deleteAdminUser).mockReset()
     vi.mocked(deleteAdminUser).mockResolvedValue(undefined)
   })
 
@@ -266,6 +267,43 @@ describe('AdminSettingsPage Access & security modernization', () => {
     expect(screen.queryByText(/gdc_platform_ui_role/i)).not.toBeInTheDocument()
   })
 
+  it('includes connector and governance users in the summary and explains their roles', async () => {
+    vi.mocked(listAdminUsers).mockResolvedValue([
+      ...usersFixture,
+      ...['CONNECTOR_OPERATOR', 'GOVERNANCE_OPERATOR', 'GOVERNANCE_REVIEWER', 'GOVERNANCE_APPROVER', 'GOVERNANCE_AUDITOR'].map((role, index) => ({
+        ...usersFixture[1]!, id: index + 3, username: 'role-' + index, role,
+      })),
+    ])
+    renderPage()
+    const summary = await screen.findByTestId('admin-users-summary')
+    await waitFor(() => {
+      expect(within(summary).getByText('Connector operators').parentElement).toHaveTextContent('2')
+      expect(within(summary).getByText('Governance users').parentElement).toHaveTextContent('4')
+      expect(within(summary).getByText('Total users').parentElement).toHaveTextContent('7')
+    })
+    expect(screen.getByTestId('admin-users-role-note')).toHaveTextContent('Governance Auditor')
+    expect(screen.getByTestId('admin-users-role-note')).toHaveTextContent('activate approved policies')
+  })
+
+  it('shows create and edit validation errors in the active user dialog', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('admin-users-create'))
+    let dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Username'), 'new-user')
+    await user.type(within(dialog).getByLabelText('Password'), 'abc')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/at least 8 characters/i)
+    expect(createAdminUser).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await user.click(within(screen.getByTestId('admin-user-row-ops')).getByRole('button', { name: /Edit user ops/i }))
+    dialog = screen.getByRole('dialog')
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText('New password (optional)'), 'abc')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/at least 8 characters/i)
+  })
+
   it('preserves last-active-administrator protection and row actions', async () => {
     const user = userEvent.setup()
     renderPage()
@@ -282,6 +320,42 @@ describe('AdminSettingsPage Access & security modernization', () => {
     await user.click(within(opsRow).getByRole('button', { name: /Edit user ops/i }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByLabelText('Username')).toBeDisabled()
+  })
+
+  it('requires an explicit typed confirmation before deleting a user', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Delete user ops' }))
+    let dialog = screen.getByTestId('admin-delete-user-dialog')
+    expect(dialog).toHaveTextContent('Account deletion cannot be undone.')
+    expect(within(dialog).getByRole('button', { name: 'Delete user' })).toBeDisabled()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(deleteAdminUser).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Delete user ops' }))
+    dialog = screen.getByTestId('admin-delete-user-dialog')
+    await user.type(within(dialog).getByTestId('admin-delete-user-dialog-type-name'), 'ops')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete user' }))
+    await waitFor(() => expect(deleteAdminUser).toHaveBeenCalledWith(2))
+  })
+
+  it('requires a separate acknowledgement before disabling the signed-in administrator', async () => {
+    persistSession({
+      access_token: 'test', refresh_token: 'test', expires_at: '2099-01-01T00:00:00Z',
+      user: { username: 'admin2', role: 'ADMINISTRATOR', status: 'ACTIVE' },
+    })
+    vi.mocked(listAdminUsers).mockResolvedValue([
+      ...usersFixture, { ...usersFixture[0], id: 3, username: 'admin2' },
+    ])
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Edit user admin2' }))
+    const dialog = screen.getByRole('dialog')
+    await user.selectOptions(within(dialog).getByLabelText('Status'), 'DISABLED')
+    const save = within(dialog).getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    await user.click(within(dialog).getByRole('checkbox', { name: /disabling my own account/ }))
+    expect(save).toBeEnabled()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
   })
 
   it('protects an enrolled account MFA reset with typed target and administrator password', async () => {
@@ -405,6 +479,9 @@ describe('AdminSettingsPage Access & security modernization', () => {
     expect(screen.queryByText(/Could not load admin settings: 403/i)).not.toBeInTheDocument()
     expect(await screen.findByTestId('admin-https-unavailable')).toHaveTextContent(/Administrators only/i)
     expect(screen.getByTestId('admin-users-empty')).toHaveTextContent(/visible to Administrators only/i)
+    expect(screen.getByTestId('admin-https-status-badge')).toHaveTextContent('Not available')
+    expect(screen.getByTestId('admin-https-current-state')).not.toHaveTextContent('Inactive')
+    expect(within(screen.getByTestId('admin-users-summary')).getByText('Total users').parentElement).toHaveTextContent('—')
     expect(screen.queryByText(/Create a local account/i)).not.toBeInTheDocument()
   })
 
@@ -496,7 +573,7 @@ describe('AdminSettingsPage Access & security modernization', () => {
       await fillPasswordForm(user, 'wrong-secret', 'long-enough', 'long-enough')
       await user.click(screen.getByTestId('admin-password-submit'))
 
-      expect(await screen.findByRole('alert')).toHaveTextContent(/Current password is incorrect/i)
+      expect(await screen.findByTestId('admin-password-error')).toHaveTextContent(/Current password is incorrect/i)
       expect(localStorage.getItem('gdc_platform_session_v1')).not.toBeNull()
     })
 

@@ -1,0 +1,42 @@
+name: Set up the Rust data-plane toolchain
+description: >-
+  Installs the Rust toolchain pinned in native/rust-toolchain.toml and restores
+  the Cargo cache for the native/ workspace, so `pip install -r requirements.txt`
+  can build datarelay-dataplane (./native/crates/drc-py) and cargo checks can run.
+  Requires actions/checkout first.
+inputs:
+  cache-key:
+    description: Shared Swatinem/rust-cache key (use one per job type).
+    required: false
+    default: native
+  save-cache:
+    description: Whether this job saves the Cargo cache ("true"/"false").
+    required: false
+    default: "true"
+outputs:
+  toolchain:
+    description: The pinned Rust toolchain channel.
+    value: ${{ steps.pin.outputs.channel }}
+runs:
+  using: composite
+  steps:
+    - id: pin
+      name: Read pinned toolchain (native/rust-toolchain.toml)
+      shell: bash
+      run: |
+        set -euo pipefail
+        channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' native/rust-toolchain.toml)"
+        if [[ -z "$channel" ]]; then
+          echo "::error::native/rust-toolchain.toml has no channel"
+          exit 1
+        fi
+        echo "channel=$channel" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.pin.outputs.channel }}
+        components: rustfmt, clippy
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: native -> target
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.save-cache == 'true' }}

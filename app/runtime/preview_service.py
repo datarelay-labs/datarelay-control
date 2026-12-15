@@ -30,7 +30,7 @@ from app.formatters.message_prefix import (
     resolve_message_prefix_template,
 )
 from app.formatters.syslog_formatter import format_syslog
-from app.pollers.http_query_params import httpx_body_kwargs
+from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
 from app.enrichers.rule_executor import execute_enrichment, execute_enrichment_trace
 from app.enrichers.rule_validation import validate_enrichment_json
 from app.mappers.full_event_mapping import (
@@ -43,13 +43,12 @@ from app.mappers.mapper import (
     apply_mappings,
     compile_mappings,
 )
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import BasicMapping, extract_events, find_values
 from app.parsers.extraction_paths import (
     is_preview_only_array_path,
     normalize_event_array_path,
     normalize_event_root_path,
 )
-from app.parsers.jsonpath_parser import find_values
 from app.http.shared_request_builder import (
     build_shared_http_request,
     join_base_url_endpoint,
@@ -1054,7 +1053,7 @@ def _vendor_jwt_connector_auth_test(
                 token_method_u,
                 resolved_token_url,
                 headers=tok_headers,
-                params=tok_query if tok_query else None,
+                params=merge_url_query_params(resolved_token_url, tok_query),
                 follow_redirects=False,
                 **body_kw,
             )
@@ -1163,7 +1162,7 @@ def _vendor_jwt_connector_auth_test(
                     method_u,
                     target_url,
                     headers=final_headers,
-                    params=final_params if final_params else None,
+                    params=merge_url_query_params(target_url, final_params),
                     follow_redirects=False,
                     **resource_json_kw(method_u, json_body, final_headers),
                 )
@@ -1336,6 +1335,7 @@ def _run_connector_auth_test(
             "username": str(source_config.get("username") or "").strip(),
             "password": str(source_config.get("password") or ""),
             "ssl_mode": str(source_config.get("ssl_mode") or "PREFER").strip().upper(),
+            "ssl_ca_pem": source_config.get("ssl_ca_pem"),
             "connection_timeout_seconds": int(source_config.get("connection_timeout_seconds") or 15),
         }
         probe = probe_database_connection(flat)
@@ -1466,7 +1466,7 @@ def _run_connector_auth_test(
                         method,
                         target_url,
                         headers=hdrs,
-                        params=query_params if query_params else None,
+                        params=merge_url_query_params(target_url, query_params),
                         follow_redirects=False,
                         **httpx_body_kwargs(json_body, hdrs),
                     )
@@ -1646,7 +1646,7 @@ def _run_connector_auth_test(
                 method,
                 target_url,
                 headers=headers,
-                params=params if params else None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **httpx_body_kwargs(json_body, headers),
             )
@@ -2363,7 +2363,7 @@ def _run_mapping_draft_core(
     preview_events = events[:max_events]
     basic_mappings = extract_basic_jsonpath_mappings(field_mappings)
     try:
-        compiled = compile_mappings(basic_mappings)
+        compile_mappings(field_mappings)
         mapped_events: list[dict[str, Any]] = []
         preview_transform_results: list[MappingDraftPreviewTransformResultItem] = []
         for event_index, event in enumerate(preview_events):
@@ -2398,10 +2398,7 @@ def _run_mapping_draft_core(
     missing_fields: list[MappingDraftPreviewMissingFieldItem] = []
     for idx, event in enumerate(preview_events):
         for output_field, json_path in basic_mappings.items():
-            compiled_expr = compiled.get(output_field)
-            if compiled_expr is None:
-                continue
-            if not compiled_expr.find(event):
+            if not find_values(event, json_path):
                 missing_fields.append(
                     MappingDraftPreviewMissingFieldItem(
                         output_field=output_field,
@@ -2497,7 +2494,7 @@ def run_mapping_validate(payload: MappingValidateRequest) -> MappingValidateResp
                 seen_output[key] = out_trim
         if path_trim:
             try:
-                compile_mappings({out_trim or output_field: path_trim})
+                BasicMapping({out_trim or output_field: path_trim})
             except MappingError as exc:
                 warnings.append(
                     MappingValidationWarning(

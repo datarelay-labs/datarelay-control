@@ -77,6 +77,7 @@ export type ConnectorRead = {
   db_username?: string | null
   db_password_configured?: boolean | null
   ssl_mode?: string | null
+  ssl_ca_pem?: string | null
   connection_timeout_seconds?: number | null
   remote_username?: string | null
   remote_password_configured?: boolean | null
@@ -136,6 +137,7 @@ export type ConnectorWritePayload = {
   db_username?: string | null
   db_password?: string | null
   ssl_mode?: string | null
+  ssl_ca_pem?: string | null
   connection_timeout_seconds?: number | null
   db_password_configured?: boolean | null
   remote_username?: string | null

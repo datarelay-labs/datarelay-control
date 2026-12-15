@@ -210,7 +210,7 @@ def stop_stream(db: Session, stream_id: int, request: object | None = None) -> R
             action="stop",
             stop_phase="confirmed",
             terminal=True,
-            message="Stream stop was already confirmed.",
+            message="Scheduler is stopped. Previously sent requests may still arrive at destinations.",
         )
 
     try:
@@ -255,7 +255,7 @@ def stop_stream(db: Session, stream_id: int, request: object | None = None) -> R
                 action="stop",
                 stop_phase="confirmed",
                 terminal=True,
-                message="Stream stop confirmed; no local worker or run lock remains.",
+                message="Scheduler stop confirmed locally. Previously sent requests may still arrive at destinations.",
             )
 
         return RuntimeStreamControlResponse(

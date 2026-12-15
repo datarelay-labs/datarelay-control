@@ -1,0 +1,61 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/drc-core",
+    "crates/drc-jsonata",
+    "crates/drc-jsonpath",
+    "crates/drc-plane",
+    "crates/drc-protect",
+    "crates/drc-regex",
+    "crates/drc-py",
+]
+# Vendored third-party crates are path dependencies, not workspace members.
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+ahash = "0.8"
+indexmap = "2"
+thiserror = "2"
+fancy-regex = "0.20"
+regex-syntax = "0.8"
+pyo3 = { version = "0.30", features = ["abi3-py312", "extension-module"] }
+proptest = "1"
+hmac = "0.12"
+sha2 = "0.10"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+
+drc-core = { path = "crates/drc-core" }
+drc-jsonpath = { path = "crates/drc-jsonpath" }
+drc-jsonata = { path = "crates/drc-jsonata" }
+drc-regex = { path = "crates/drc-regex" }
+drc-plane = { path = "crates/drc-plane" }
+drc-protect = { path = "crates/drc-protect" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+debug = false
+
+[profile.dev]
+opt-level = 1
+
+# fancy-regex with a case-insensitive back-reference hook (see
+# vendor/fancy-regex/Cargo.toml); drc-regex installs Python `re` semantics.
+[patch.crates-io]
+fancy-regex = { path = "vendor/fancy-regex" }
