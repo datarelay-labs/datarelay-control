@@ -8,12 +8,11 @@ route is absent unless an explicit trusted registration adapter is supplied.
 from functools import partial
 import re
 from typing import Callable
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import anyio
 from mcp.shared.auth import OAuthMetadata, OAuthToken
 from starlette.applications import Starlette
-from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
@@ -22,56 +21,9 @@ from app.native_mcp.consent_contract import ConsentRequest
 from app.native_mcp.admission import AdmissionRejected
 from app.native_mcp.client_contract import RegisteredClient, _secure_url, MAX_METADATA_BYTES, is_cimd_id
 
-MAX_FORM = 8192
+from app.native_mcp.wire_contract import _decode, _form, _shape, _error, WireError, HEADERS
+
 SCOPE = "control.read"
-HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache",
-           "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
-
-
-
-
-class WireError(ValueError):
-    def __init__(self,error="invalid_request",status=400):
-        self.error,self.status=error,status
-
-
-def _decode(raw: bytes) -> dict[str,str]:
-    if len(raw)>MAX_FORM:
-        raise WireError(status=413)
-    try:
-        text=raw.decode("ascii")
-        if re.search(r"%(?![0-9A-Fa-f]{2})",text):
-            raise ValueError()
-        pairs=parse_qsl(text,keep_blank_values=True,strict_parsing=True,
-                        encoding="utf-8",errors="strict",max_num_fields=16)
-    except (ValueError,UnicodeError):
-        raise WireError() from None
-    values=dict(pairs)
-    if len(values)!=len(pairs):
-        raise WireError()
-    return values
-
-
-async def _form(request: Request) -> dict[str,str]:
-    if request.headers.get("content-type","").split(";",1)[0].strip().lower() != "application/x-www-form-urlencoded":
-        raise WireError(status=415)
-    body=bytearray()
-    async for chunk in request.stream():
-        if len(body)+len(chunk)>MAX_FORM:
-            raise WireError(status=413)
-        body.extend(chunk)
-    return _decode(bytes(body))
-
-
-def _shape(values, required, optional=()):
-    if not set(required)<=values.keys() or values.keys()-set(required)-set(optional):
-        raise WireError()
-    if any(not values[key] for key in required):
-        raise WireError()
-
-
-def _error(exc: WireError):
-    return JSONResponse({"error":exc.error},status_code=exc.status,headers=HEADERS)
 
 
 def build_oauth_issuer_probe(*, store: GrantStore, clients: tuple[RegisteredClient,...],

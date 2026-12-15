@@ -669,3 +669,35 @@ fixture files were not created. No browser pass is claimed and the
 rejected operation was not rerouted. Next: retry the same intended
 authorized isolated browser qualification under the current approval
 and safety conditions; complete UI/login/MFA/redirect and exact-head CI.
+
+### Frontend and stacked qualification checkpoint
+
+Actual isolated full Frontend typecheck and production build succeeded
+on 7583a900, using copied matching package-lock dependencies in the
+candidate worktree, not modifying the other worker's modules. The initial
+dependency copy hit the remote 30-second timeout; a resumed copy completed.
+npm was not installed on the host, so the same underlying commands
+(tsc -b --force and vite build, Node 18.19.1) ran directly, both exit 0.
+Vite build completed in 62 seconds; pre-existing chunk-size and browserslist
+warnings remain. Evidence consent-production-build-node.wyHoF1.
+The consent component is typechecked but remains unmounted; production
+bundle success does not prove browser consent acceptance.
+
+Normal same-tool Chromium fixture request retry was again rejected by
+platform safety inspection before execution. No alternate execution path
+or browser acceptance is claimed. Draft PR #473 is stacked against
+existing #472 integration branch (7f55af71), limiting the candidate
+diff to MCP changes instead of the 550-file combined main-v2 delta.
+Original PRs and formal UX lane remain unchanged. Ordinary PR CI only;
+the blocked Chromium fixture does not exist in this branch.
+
+A separate CI dependency defect was found by source inspection:
+browser_consent_http imported form helpers from oauth_probe, which
+imports the optional MCP SDK. The unchanged bounded parsing, shape and
+response helpers are now shared through SDK-independent wire_contract.
+Ordinary backend tests need not install the optional SDK. Seven unit
+tests pass, including fresh-process import isolation; actual existing
+OAuth wire and backend consent regression 14/14 PASS, exit 0,
+private PostgreSQL stopped (wire-contract-regression.hKaRz0).
+This is not Chromium or external-client qualification. No permission,
+authentication-policy, production, migration or deployment change.

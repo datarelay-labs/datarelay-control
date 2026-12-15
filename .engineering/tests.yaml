@@ -154,6 +154,20 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-WIRE-CONTRACT
+    name: SDK-independent bounded OAuth wire parsing
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_wire_contract.py"
+    invariants:
+      - "Duplicate, malformed and oversized form values fail closed."
+      - "Browser HTTP module does not import the optional MCP SDK."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-BROWSER-CONSENT
     name: Unmounted browser authorization and atomic consent completion
     level: integration

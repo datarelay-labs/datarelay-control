@@ -12,7 +12,7 @@ from starlette.routing import Route
 from app.native_mcp.client_contract import _secure_url
 from app.native_mcp.consent_contract import ConsentRequest
 from app.native_mcp.grant_store import GrantRejected
-from app.native_mcp.oauth_probe import _decode, _form, _shape, WireError, HEADERS
+from app.native_mcp.wire_contract import _decode, _form, _shape, WireError, HEADERS
 
 
 def build_browser_consent_probe(*, service, registry, origin: str):
