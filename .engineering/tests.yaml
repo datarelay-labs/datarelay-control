@@ -15,6 +15,10 @@ paths:
     domains: [backend, runtime, release]
   "scripts/native/**":
     domains: [backend, release]
+  "scripts/native-install/**":
+    domains: [release]
+  "requirements/runtime.*":
+    domains: [backend, release]
   "docker/Dockerfile.pytest-runner":
     domains: [backend]
   "tests/**":
@@ -94,6 +98,7 @@ scenarios:
     invariants:
       - "requirements.txt installs datarelay-dataplane from ./native/crates/drc-py; the control plane imports the Rust data plane with no Python fallback."
       - "The abi3 wheel installs into a clean CPython 3.12 virtualenv and imports outside the source tree."
+      - "The native candidate uses the explicit manylinux_2_34_x86_64 compatibility tag, auditwheel inspection and SHA-256 verification."
       - "docker/Dockerfile.api and docker/Dockerfile.pytest-runner build the wheel with the pinned toolchain in a builder stage; runtime images carry no Rust toolchain."
       - "Every third-party crate linked into the wheel declares a license that is not copyleft-only."
     origin: ".github/workflows/native-dataplane.yml"
@@ -260,7 +265,7 @@ scenarios:
     name: Native Linux installer platform preflight
     level: unit
     cost: cheap
-    domains: [release, operations]
+    domains: [release]
     triggers: [affected, pr]
     platforms: [linux]
     command: "python3 -m pytest --noconftest -q tests/test_native_install_preflight_contract.py"
@@ -275,7 +280,7 @@ scenarios:
     name: Native runtime dependency lock consistency
     level: unit
     cost: cheap
-    domains: [release, operations]
+    domains: [release]
     triggers: [affected, pr]
     platforms: [linux]
     command: "python3 -m pytest --noconftest -q tests/test_requirements_lock_drift.py"

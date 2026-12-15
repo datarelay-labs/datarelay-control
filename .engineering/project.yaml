@@ -10,6 +10,7 @@ engineering_system:
   - .github/workflows/frontend-focused.yml
   - .github/workflows/e2e-smoke.yml
   - .github/workflows/native-dataplane.yml
+  - .github/workflows/native-install-artifacts.yml
   merge_gate_status: advisory
   policy_epoch: 26
   governance_epoch: 1
