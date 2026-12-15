@@ -152,7 +152,7 @@ def review_deployment_action(factory, ref, sample, *, request, previous=None,
         raise TopologyRejected("DEPLOYMENT_ACTION_REVIEW_REJECTED") from None
 
 
-def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previous):
+def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previous, deploy_attempt=None):
     """Recheck review inside a fresh caller-owned PostgreSQL transaction.
 
     Hold catalog row locks until the caller completes its transaction.
@@ -192,6 +192,17 @@ def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previ
             evidence, blockers, prepared, changes, observed = _prepare(
                 db, ref, sample, previous.operation, previous.checkpoint)
             verify_review(factory, previous.review, "deployment", ref, prepared, changes, request)
+            if deploy_attempt is not None:
+                from app.runtime.deploy_commit import DeployCommitAttempt
+                if (type(deploy_attempt) is not DeployCommitAttempt
+                        or previous.operation != "deploy"
+                        or deploy_attempt.stream_id != ref.stream_id
+                        or deploy_attempt.selected_route_ids != prepared["selected"]
+                        or deploy_attempt.unselected_route_ids != prepared["unselected"]
+                        or deploy_attempt.review_fingerprint != previous.review.fingerprint
+                        or deploy_attempt.actor() != previous.review._actor
+                        or deploy_attempt.request is not request):
+                    raise TopologyRejected("DEPLOY_COMMIT_CONTEXT_MISMATCH")
             return DeploymentActionReview(previous.review, evidence, blockers, previous.operation,
                 ref.stream_id, prepared["selected"], prepared["unselected"], observed,
                 requires_fresh_run_now_review=previous.operation == "deploy")

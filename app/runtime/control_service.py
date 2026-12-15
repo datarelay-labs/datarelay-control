@@ -25,6 +25,7 @@ from app.runners.stream_runner import StreamRunner
 from app.scheduler import runtime_state as scheduler_runtime_state
 from app.security.secrets import mask_source_auth_json, mask_source_config_json
 from app.sources.models import Source
+from app.runtime.deploy_commit import DeployCommitAttempt, lock_unused_deploy_attempt, stage_deploy_commit_receipt
 from app.runtime.schemas import (
     ConnectorUISaveRequest,
     ConnectorUISaveResponse,
@@ -167,7 +168,7 @@ def stage_stream_start(db: Session, stream_id: int, request: object | None = Non
 def stage_selected_stream_start(
     db: Session, stream_id: int, *, expected_updated_at: datetime,
     route_revisions: dict[int, datetime], selected_route_ids: tuple[int, ...],
-    request: object,
+    request: object, attempt: DeployCommitAttempt | None = None,
 ) -> Stream:
     """Stage one explicit disabled topology activation using product services.
 
@@ -209,11 +210,16 @@ def stage_selected_stream_start(
                 or route.destination_id not in destinations
                 or not destinations[route.destination_id].enabled):
             raise ValueError("selected route requires enabled destination and no disable reason")
+    if attempt is not None:
+        lock_unused_deploy_attempt(db, attempt, stream_id, request, selected, route_revisions)
     for route in routes:
         if route.id in selected:
             stage_route_update(db, route.id, RouteUpdate(
                 expected_updated_at=route_revisions[route.id], enabled=True), request)
-    return stage_stream_start(db, stream_id, request)
+    stream = stage_stream_start(db, stream_id, request)
+    if attempt is not None:
+        stage_deploy_commit_receipt(db, attempt, stream, routes, selected)
+    return stream
 
 
 def start_stream(db: Session, stream_id: int, request: object | None = None) -> RuntimeStreamControlResponse:

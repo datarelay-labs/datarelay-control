@@ -410,3 +410,32 @@ approval/dispatch path. Retention policy, restart-safe approval storage,
 operator reconciliation of unknown effects across distinct attempt IDs,
 production executor authorization, and the exact-HEAD integration gate
 remain open.
+
+## Atomic selected Deploy commit receipt
+
+The existing stage_selected_stream_start transaction optionally records
+an internal DeployCommitAttempt. Deploy and Run Now share only the
+validated operation identity/actor contract, with separate UUIDs and
+effect-specific semantics. The locked catalog recheck binds the Deploy
+attempt to the exact actor, reviewed fingerprint, selected and unselected
+Route IDs. The existing stage checks compare the actual complete Route
+inventory and selection with that identity, and serialize the operation
+UUID using a PostgreSQL transaction advisory lock. A successful commit
+writes the product Audit Log receipt in the same transaction as all
+selected Route and Stream effects. A receipt failure rolls back the
+activation; there is no separately committed reservation for this
+pure catalog operation. The receipt contains post-effect Stream and
+Route revisions, no payload, credential or checkpoint value.
+
+Read historical evidence using a new read-only session, not the staging
+transaction. A lost response can be reconciled against the exact
+operation ID, actor, review fingerprint and selected/unselected inventory.
+A committed receipt does not imply the Stream remains running or that
+the scheduler performed delivery; it remains historical after later
+configuration changes. Same-ID replay is rejected while the audit
+record survives. No record is not authorization to retry. Existing
+audit retention and recovery policy remain authoritative; operation
+UUIDs are not authorization tokens. No public endpoint, deployed
+scheduler, approval issuance or readiness blocker clearance. Tests
+exercise an explicitly owned isolated catalog effect while the review
+still has its production blockers.

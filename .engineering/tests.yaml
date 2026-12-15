@@ -375,8 +375,8 @@ scenarios:
     platforms: [linux]
     command: "python3 -m pytest -q tests/test_native_mcp_atomic_deploy.py"
     invariants:
-      - "Explicit selected Routes and Stream start share the caller-owned transaction; unselected Routes remain disabled."
-      - "Stale inventory or failed Start rejects or rolls back all staged effects; checkpoint unchanged."
+      - "Explicit selected Routes, Stream start and optional exact operation commit receipt share the caller-owned transaction; unselected Routes remain disabled."
+      - "Stale inventory, changed reviewed selection, failed Start or failed receipt rejects or rolls back all staged effects; checkpoint unchanged. Historical receipt is readable only after commit and same operation ID cannot reapply after later stop."
       - "Private catalog qualification only; does not grant authorization, resolve readiness blockers, dispatch or mount a public endpoint."
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false

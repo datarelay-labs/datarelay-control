@@ -1,6 +1,8 @@
 """Atomic product activation primitive, private DB only, not a public executor."""
 from unittest.mock import patch
 from datetime import timedelta
+from dataclasses import replace
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -9,7 +11,9 @@ from app.config_concurrency import as_utc
 from app.destinations.models import Destination
 from app.native_mcp.deployment_action_review import review_deployment_action, recheck_locked_deployment_action
 from app.routes.models import Route
+from app.native_mcp.topology_plan import TopologyRejected
 from app.runtime.control_service import stage_selected_stream_start
+from app.runtime.deploy_commit import DeployCommitAttempt, DeployCommitRejected, read_deploy_commit_receipt
 from app.streams.models import Stream
 from app.checkpoints.models import Checkpoint
 from tests.test_native_mcp_deployment_evidence import bound_evidence
@@ -32,12 +36,12 @@ def prepared(bound_evidence):
     return factory, ref, make_sample(), fixture_request()
 
 
-def stage(db, ref, request):
+def stage(db, ref, request, attempt=None):
     return stage_selected_stream_start(db, ref.stream_id,
         expected_updated_at=ref.stream_updated_at,
         route_revisions={r.route_id: r.route_updated_at for r in ref.routes},
         selected_route_ids=tuple(r.route_id for r in ref.routes if r.selected),
-        request=request)
+        request=request, attempt=attempt)
 
 
 def test_private_atomic_selected_start(bound_evidence):
@@ -86,6 +90,104 @@ def test_stale_unselected_route_rejects_before_effects(bound_evidence):
     with pytest.raises(ValueError, match="disabled current route"):
         with factory.begin() as db:
             stage(db, ref, request)
+    with factory() as db:
+        assert not db.get(Stream, ref.stream_id).enabled
+        assert all(not db.get(Route, r.route_id).enabled for r in ref.routes)
+
+def test_commit_receipt_survives_recreated_request_and_later_configuration(bound_evidence):
+    factory, ref, sample, request = prepared(bound_evidence)
+    review = review_deployment_action(factory, ref, sample, request=request)
+    attempt = DeployCommitAttempt(ref.stream_id, str(uuid4()), review.review.fingerprint, request,
+                                  review.selected_route_ids, review.unselected_route_ids)
+    assert read_deploy_commit_receipt(factory, attempt) is None
+    with factory() as db:
+        before = db.scalar(select(Checkpoint)).checkpoint_value_json
+    with factory.begin() as db:
+        checked = recheck_locked_deployment_action(db, factory, ref, sample,
+            request=request, previous=review, deploy_attempt=attempt)
+        assert checked.blockers and not checked.executable
+        # Explicit test-owned catalog effect, not approved MCP deployment.
+        stage(db, ref, request, attempt)
+        assert read_deploy_commit_receipt(factory, attempt) is None
+    recreated = replace(attempt, request=fixture_request())
+    receipt = read_deploy_commit_receipt(factory, recreated)
+    assert receipt.catalog_committed and not receipt.runtime_delivery_confirmed
+    assert receipt.selected_route_ids == (ref.routes[0].route_id,)
+    assert receipt.unselected_route_ids == (ref.routes[1].route_id,)
+    with factory.begin() as db:
+        stream = db.get(Stream, ref.stream_id)
+        assert receipt.stream_revision == as_utc(stream.updated_at).isoformat()
+        for rid, revision in receipt.route_revisions:
+            assert revision == as_utc(db.get(Route, rid).updated_at).isoformat()
+        assert db.scalar(select(Checkpoint)).checkpoint_value_json == before
+        # Model a later stopped catalog (private fixture, no worker).
+        stream.enabled, stream.status = False, "STOPPED"
+        for choice in ref.routes:
+            route = db.get(Route, choice.route_id)
+            route.enabled, route.status = False, "DISABLED"
+        db.flush()
+        current = ref.model_copy(update={"stream_updated_at": as_utc(stream.updated_at),
+            "routes": tuple(r.model_copy(update={
+                "route_updated_at": as_utc(db.get(Route, r.route_id).updated_at)
+            }) for r in ref.routes)})
+    assert read_deploy_commit_receipt(factory, recreated) == receipt
+    with pytest.raises(DeployCommitRejected, match="ALREADY_RECORDED"):
+        with factory.begin() as db:
+            stage(db, current, recreated.request, recreated)
+    with factory() as db:
+        assert not db.get(Stream, ref.stream_id).enabled
+        assert all(not db.get(Route, r.route_id).enabled for r in ref.routes)
+        assert db.scalar(select(Checkpoint)).checkpoint_value_json == before
+    with pytest.raises(DeployCommitRejected, match="CONTEXT_MISMATCH"):
+        read_deploy_commit_receipt(factory, replace(recreated, review_fingerprint="a" * 64))
+
+
+def test_receipt_failure_rolls_back_activation(bound_evidence):
+    factory, ref, sample, request = prepared(bound_evidence)
+    review = review_deployment_action(factory, ref, sample, request=request)
+    attempt = DeployCommitAttempt(ref.stream_id, str(uuid4()), review.review.fingerprint, request,
+                                  review.selected_route_ids, review.unselected_route_ids)
+    with factory() as db:
+        before = state(db)
+    with pytest.raises(RuntimeError, match="fixture receipt failure"):
+        with factory.begin() as db:
+            recheck_locked_deployment_action(db, factory, ref, sample,
+                request=request, previous=review, deploy_attempt=attempt)
+            with patch("app.runtime.control_service.stage_deploy_commit_receipt",
+                       side_effect=RuntimeError("fixture receipt failure")):
+                stage(db, ref, request, attempt)
+    assert read_deploy_commit_receipt(factory, attempt) is None
+    with factory() as db:
+        assert state(db) == before
+        assert not db.get(Stream, ref.stream_id).enabled
+        assert all(not db.get(Route, r.route_id).enabled for r in ref.routes)
+
+
+def test_wrong_deploy_attempt_refused_under_locked_review(bound_evidence):
+    factory, ref, sample, request = prepared(bound_evidence)
+    review = review_deployment_action(factory, ref, sample, request=request)
+    attempt = DeployCommitAttempt(ref.stream_id, str(uuid4()), "f"*64, request,
+                                  review.selected_route_ids, review.unselected_route_ids)
+    with pytest.raises(TopologyRejected, match="DEPLOY_COMMIT_CONTEXT_MISMATCH"):
+        with factory.begin() as db:
+            recheck_locked_deployment_action(db, factory, ref, sample,
+                request=request, previous=review, deploy_attempt=attempt)
+    assert read_deploy_commit_receipt(factory, attempt) is None
+
+
+def test_deploy_attempt_cannot_change_selected_routes(bound_evidence):
+    factory, ref, sample, request = prepared(bound_evidence)
+    review = review_deployment_action(factory, ref, sample, request=request)
+    attempt = DeployCommitAttempt(ref.stream_id, str(uuid4()), review.review.fingerprint, request,
+                                  review.unselected_route_ids, review.selected_route_ids)
+    with pytest.raises(TopologyRejected, match="DEPLOY_COMMIT_CONTEXT_MISMATCH"):
+        with factory.begin() as db:
+            recheck_locked_deployment_action(db, factory, ref, sample,
+                request=request, previous=review, deploy_attempt=attempt)
+    with pytest.raises(DeployCommitRejected, match="CONTEXT_MISMATCH"):
+        with factory.begin() as db:
+            stage(db, ref, request, attempt)
+    assert read_deploy_commit_receipt(factory, attempt) is None
     with factory() as db:
         assert not db.get(Stream, ref.stream_id).enabled
         assert all(not db.get(Route, r.route_id).enabled for r in ref.routes)

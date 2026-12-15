@@ -5,16 +5,15 @@ the exact reviewed intent and retain its operation identity across retries.
 """
 from dataclasses import dataclass, field
 from typing import Literal
-from uuid import UUID
 
 from fastapi import Request
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.audit.models import AuditLog
-from app.audit.service import audit_actor_from_request
 from app.logs.models import DeliveryLog
 from app.platform_admin import journal
+from app.runtime.reviewed_operation import ReviewedStreamOperation, ReviewedOperationRejected
 
 RESERVED = "MCP_RUN_NOW_RESERVED"
 
@@ -29,35 +28,23 @@ class ManualRunAttempt:
     run_id: str
     review_fingerprint: str
     request: Request = field(repr=False)
-    _identity: tuple[int, str, str] = field(init=False, repr=False)
+    _identity: ReviewedStreamOperation = field(init=False, repr=False)
 
     def __post_init__(self):
-        if type(self.stream_id) is not int or self.stream_id <= 0:
-            raise ManualRunRejected("RUN_NOW_ATTEMPT_INVALID")
         try:
-            if type(self.run_id) is not str or str(UUID(self.run_id)) != self.run_id:
-                raise ValueError()
-        except (ValueError, TypeError, AttributeError):
-            raise ManualRunRejected("RUN_NOW_ATTEMPT_INVALID") from None
-        digest = self.review_fingerprint
-        if type(digest) is not str or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
-            raise ManualRunRejected("RUN_NOW_ATTEMPT_INVALID")
-        object.__setattr__(self, '_identity', self._current_actor())
-
-    def _current_actor(self):
-        if not isinstance(self.request, Request):
-            raise ManualRunRejected("RUN_NOW_ACTOR_REQUIRED")
-        actor = audit_actor_from_request(self.request)
-        ctx = getattr(self.request.state, "auth", None)
-        if (type(actor.actor_user_id) is not int or actor.actor_user_id <= 0
-                or not actor.actor_username or not isinstance(getattr(ctx, "role", None), str)):
-            raise ManualRunRejected("RUN_NOW_ACTOR_REQUIRED")
-        return actor.actor_user_id, actor.actor_username, ctx.role
+            identity = ReviewedStreamOperation(self.stream_id, self.run_id,
+                                               self.review_fingerprint, self.request)
+        except ReviewedOperationRejected as exc:
+            raise ManualRunRejected("RUN_NOW_ACTOR_REQUIRED" if str(exc) == "REVIEWED_OPERATION_ACTOR_REQUIRED"
+                                    else "RUN_NOW_ATTEMPT_INVALID") from exc
+        object.__setattr__(self, "_identity", identity)
 
     def actor(self):
-        if self._current_actor() != self._identity:
-            raise ManualRunRejected("RUN_NOW_ATTEMPT_CONTEXT_MISMATCH")
-        return self._identity
+        try:
+            return self._identity.actor()
+        except ReviewedOperationRejected as exc:
+            raise ManualRunRejected("RUN_NOW_ACTOR_REQUIRED" if str(exc) == "REVIEWED_OPERATION_ACTOR_REQUIRED"
+                                    else "RUN_NOW_ATTEMPT_CONTEXT_MISMATCH") from exc
 
 
 def _reservations(db: Session, run_id: str):
