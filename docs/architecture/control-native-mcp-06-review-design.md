@@ -207,3 +207,17 @@ No configuration revision, checkpoint, Stream or Route activation.
 All private PostgreSQL test instances stopped. No real external
 destination or production delivery, TLS/Webhook or public MCP
 authority qualified.
+
+## Deployment action review (no execution)
+
+Reuse the existing configuration-review contract and the exact deployment
+evidence snapshot. Bind the checkpoint row identity, revision, type and
+internal value to the reviewed configuration; do not expose its value.
+Describe the selected Route and Stream state changes separately. A disabled
+Destination requires a separate explicit configuration decision, never an
+implicit enable. Start and Run Now are distinct effects: after any future
+approved deployment a fresh runtime review is required, not a chained send.
+This review has no mutation, authority, idempotency or execution semantics.
+
+The internal review also binds the exact bounded sample digest and original
+expiry; equivalent counts from a different sample cannot reuse the review.
