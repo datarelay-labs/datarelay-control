@@ -125,7 +125,7 @@ class RouteChoice(DraftModel):
 class TopologyDraft(DraftModel):
     reference: SavedHttpConnectorReference
     stream: StreamChoice
-    routes: Annotated[tuple[RouteChoice, ...], Field(min_length=1, max_length=MAX_DESTINATIONS)]
+    routes: Annotated[tuple[RouteChoice, ...], Field(strict=False, min_length=1, max_length=MAX_DESTINATIONS)]
 
 
 @dataclass(frozen=True, repr=False)

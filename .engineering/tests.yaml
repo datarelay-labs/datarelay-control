@@ -553,6 +553,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-CONFIGURATION-WIRE
+    name: Isolated SDK configuration journey through existing product services
+    level: integration
+    cost: medium
+    domains: [backend, persistence, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_configuration_wire.py"
+    invariants:
+      - "Explicit fixture-only provider uses existing signed operator login and role guard; no write tools mounted on read grants."
+      - "Create stopped Connector, actual bounded loopback sample, atomic one Stream/two Route and Destination creation, persisted REST readback, duplicate rejection, unchanged Checkpoint."
+      - "JSON arrays are accepted for the typed Route inventory; scalar validation remains strict."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-GRANT-LIFECYCLE
     name: Unmounted persistent MCP grant lifecycle
     level: integration

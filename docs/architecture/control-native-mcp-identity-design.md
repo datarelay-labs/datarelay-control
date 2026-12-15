@@ -715,3 +715,17 @@ The initial generic HTTP no-auth validation profile is not the final
 supported authoring scope. A validation result is not a network test,
 mutation grant, or executable approval. No product route is mounted;
 the existing read grant cannot authorize saving or deploying.
+
+### Isolated configuration write journey
+
+The typed registration function exposes Connector create, saved Source
+discovery and disabled topology apply only to a host supplying explicit
+trusted callbacks. It is not called by the read-grant resource server.
+The disposable SDK test uses a real existing Control operator login,
+existing REST Connector create and role middleware for exact fixture
+operations, a single owned loopback HTTP sample, existing topology
+review and atomic apply, and REST/SQL readback. Approval is test-specific
+and bound to the exact fixture draft. The local test host is not an
+authenticated public MCP endpoint. It establishes neither production
+write authority nor an external-client deployment. No network sends
+to configured Destinations or checkpoint advancement occur.
