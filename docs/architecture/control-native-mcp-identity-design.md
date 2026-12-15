@@ -242,3 +242,47 @@ production schema migration exists yet. No registration endpoint or
 CIMD integration. The remaining production-owned authority/dispatch,
 client registration, real interactive login/consent, installed
 enable/disable and external-client/exact-HEAD CI remain open.
+
+
+## Approved client registration and CIMD import — 2026-12-15
+
+Reviewed Link registration handler (3ce588a9), pinned MCP SDK 2.3.0
+OAuthClientMetadata/OAuthMetadata, and IETF Client ID Metadata Document
+draft-ietf-oauth-client-id-metadata-document-03:
+https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03
+The draft requires the client identifier to match the document URL and
+exact registered redirect validation. It remains an Internet-Draft.
+
+The unmounted ClientRegistry requires an explicit metadata approval
+callback, persists public PKCE client identifiers and exact redirect strings
+under issuer/resource, and refuses duplicate registration rather than
+silently replacing an approved CIMD document. DCR assigns a random opaque
+client ID. CIMD imports already obtained and independently approved JSON
+bytes, checking the exact HTTPS document identifier and a restricted public
+client profile. The parser is bounded to 16 KiB and 16 redirect URIs and
+rejects duplicate fields, unsupported auth/grants/scope, client secrets,
+invalid redirects and untrusted IDs. Display metadata is untrusted and is
+not fetched or used as permission. Existing grants and human consent are
+separate from registration. Registry storage is separate candidate metadata,
+not a product migration.
+
+The existing isolated OAuth probe can use a trusted persisted lookup and
+optionally register_client callback. Only when the latter is explicitly
+supplied is /register exposed and advertised in issuer metadata; the
+callback owns provisioning approval. The fixture approves only its known
+test redirect. No unrestricted registration, production route, actual
+operator policy or automatic external document retrieval is enabled.
+Pre-imported CIMD identifiers can be used through authorize/token/revoke;
+client_id_metadata_document_supported is intentionally not advertised.
+No claim of full DCR/CIMD conformance: actual network retrieval including
+DNS/IP/redirect/egress policy, document refresh/change review, client
+revocation and grant invalidation, registration rate/capacity limits,
+production approval/UI and public external client qualification remain
+open. The candidate uses exact loopback redirect ports, explicit scope,
+and a restricted public-client profile; interoperability needs review.
+
+Actual OAuth SDK wire tests: 8/8 PASS with six redirect rejection cases,
+a normal Control login flow using HTTP DCR and a Control MFA flow using
+pre-imported CIMD, each with persistent consent, code exchange, SDK read,
+refresh and revoke. No credentials or authorization granted by registration
+alone. Private fixture only.

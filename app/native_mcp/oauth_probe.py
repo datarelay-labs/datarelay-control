@@ -1,10 +1,10 @@
 """Unmounted OAuth wire qualification adapter, not a product login endpoint.
 
 Only explicitly provisioned public PKCE clients and a trusted consent adapter
-are supported. No default identity, credential issuance route in Control,
-remote metadata fetch, dynamic registration or public mount.
+are supported. Registry lookups may resolve approved persisted clients.
+No default identity, remote metadata fetch or product mount. Registration
+route is absent unless an explicit trusted registration adapter is supplied.
 """
-from dataclasses import dataclass
 from functools import partial
 import re
 from typing import Callable
@@ -19,39 +19,13 @@ from starlette.routing import Route
 
 from app.native_mcp.grant_store import GrantRejected, GrantStore, Identity
 from app.native_mcp.consent_contract import ConsentRequest
+from app.native_mcp.client_contract import RegisteredClient, _secure_url, MAX_METADATA_BYTES, is_cimd_id
 
 MAX_FORM = 8192
 SCOPE = "control.read"
 HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache",
            "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
 
-
-def _secure_url(url: str) -> bool:
-    try:
-        parsed = urlsplit(url)
-        port = parsed.port
-        return bool(parsed.hostname and not parsed.username and not parsed.password
-                    and not parsed.fragment and not any(c.isspace() or ord(c)<32 for c in url)
-                    and (parsed.scheme == "https" or (
-                        parsed.scheme == "http" and parsed.hostname in {"127.0.0.1","::1","localhost"})))
-    except (ValueError, TypeError):
-        return False
-
-
-@dataclass(frozen=True)
-class RegisteredClient:
-    client_id: str
-    redirect_uris: tuple[str, ...]
-
-    def __post_init__(self):
-        if (not isinstance(self.client_id,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", self.client_id)
-                or not self.redirect_uris or len(set(self.redirect_uris)) != len(self.redirect_uris)):
-            raise ValueError("invalid registered client")
-        for url in self.redirect_uris:
-            if not _secure_url(url) or len(url)>2048:
-                raise ValueError("invalid registered redirect")
-            if {k for k,_ in parse_qsl(urlsplit(url).query)} & {"code","state","iss","error","error_description"}:
-                raise ValueError("reserved redirect parameter")
 
 
 
@@ -100,16 +74,22 @@ def _error(exc: WireError):
 
 
 def build_oauth_issuer_probe(*, store: GrantStore, clients: tuple[RegisteredClient,...],
-                             consume_consent: Callable) -> Starlette:
+                             consume_consent: Callable, lookup_client: Callable | None = None,
+                             register_client: Callable | None = None) -> Starlette:
     """Consent adapter must atomically consume a verified human approval.
 
     The adapter receives the validated entire request binding and HTTP request.
     It must return a current Identity only for a matching, approved, single-use
     consent; it must never derive identity from caller-supplied role/user fields.
-    This factory intentionally cannot render login/consent or register clients.
+    This factory cannot render login/consent. Registration, when explicitly
+provided, is delegated to the trusted provisioning adapter.
     """
+    if lookup_client is not None and not callable(lookup_client):
+        raise ValueError("explicit client lookup required")
+    if register_client is not None and (not callable(register_client) or lookup_client is None):
+        raise ValueError("registration requires an explicit persistent lookup")
     registry={c.client_id:c for c in clients}
-    if not registry or len(registry)!=len(clients) or not callable(consume_consent):
+    if (not registry and lookup_client is None) or len(registry)!=len(clients) or not callable(consume_consent):
         raise ValueError("explicit registry and consent authority required")
     issuer=store.issuer
     if (not _secure_url(issuer) or urlsplit(issuer).query or urlsplit(issuer).path
@@ -117,6 +97,7 @@ def build_oauth_issuer_probe(*, store: GrantStore, clients: tuple[RegisteredClie
         raise ValueError("explicit canonical root issuer and resource required")
     meta=OAuthMetadata(
         issuer=issuer, authorization_endpoint=issuer+"/authorize",
+        registration_endpoint=issuer+"/register" if register_client is not None else None,
         token_endpoint=issuer+"/token",revocation_endpoint=issuer+"/revoke",
         scopes_supported=[SCOPE],response_types_supported=["code"],
         grant_types_supported=["authorization_code","refresh_token"],
@@ -126,8 +107,13 @@ def build_oauth_issuer_probe(*, store: GrantStore, clients: tuple[RegisteredClie
         authorization_response_iss_parameter_supported=True,
     )
 
-    def client(values):
-        found=registry.get(values.get("client_id"))
+    async def client(values):
+        client_id=values.get("client_id")
+        found=registry.get(client_id)
+        if found is None and lookup_client is not None and isinstance(client_id,str):
+            found=await anyio.to_thread.run_sync(lookup_client,client_id)
+        if found is not None and (type(found) is not RegisteredClient or found.client_id!=client_id):
+            raise WireError("invalid_client",401)
         if found is None:
             raise WireError("invalid_client",401)
         return found
@@ -140,7 +126,7 @@ def build_oauth_issuer_probe(*, store: GrantStore, clients: tuple[RegisteredClie
             values=_decode(request.scope["query_string"])
             _shape(values,("client_id","redirect_uri","response_type","code_challenge",
                            "code_challenge_method","state","scope","resource"))
-            registered=client(values)
+            registered=await client(values)
             if values["redirect_uri"] not in registered.redirect_uris:
                 raise WireError()
             if values["response_type"]!="code":
@@ -178,7 +164,7 @@ def build_oauth_issuer_probe(*, store: GrantStore, clients: tuple[RegisteredClie
     async def token(request):
         try:
             values=await _form(request)
-            registered=client(values)
+            registered=await client(values)
             kind=values.get("grant_type")
             if kind=="authorization_code":
                 _shape(values,("grant_type","client_id","resource","code","redirect_uri","code_verifier"))
@@ -211,7 +197,7 @@ def build_oauth_issuer_probe(*, store: GrantStore, clients: tuple[RegisteredClie
         try:
             values=await _form(request)
             _shape(values,("client_id","resource","token"),("token_type_hint",))
-            registered=client(values)
+            registered=await client(values)
             if values["resource"]!=store.resource:
                 raise WireError("invalid_target")
             try:
@@ -226,9 +212,41 @@ def build_oauth_issuer_probe(*, store: GrantStore, clients: tuple[RegisteredClie
         except Exception:
             return _error(WireError("temporarily_unavailable",503))
 
-    return Starlette(routes=[
+    async def register(request):
+        try:
+            if not store.enabled():
+                raise WireError("temporarily_unavailable",503)
+            if request.headers.get("content-type","").split(";",1)[0].strip().lower()!="application/json":
+                raise WireError(status=415)
+            body=bytearray()
+            async for chunk in request.stream():
+                if len(body)+len(chunk)>MAX_METADATA_BYTES:
+                    raise WireError(status=413)
+                body.extend(chunk)
+            try:
+                registered=await anyio.to_thread.run_sync(register_client,bytes(body))
+            except ValueError:
+                raise WireError("invalid_client_metadata") from None
+            if (type(registered) is not RegisteredClient or is_cimd_id(registered.client_id)
+                    or registered.client_id in registry
+                    or await anyio.to_thread.run_sync(lookup_client,registered.client_id)!=registered):
+                raise WireError("temporarily_unavailable",503)
+            return JSONResponse({
+                "client_id":registered.client_id,"redirect_uris":list(registered.redirect_uris),
+                "token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],
+                "response_types":["code"],"scope":SCOPE,
+            },status_code=201,headers=HEADERS)
+        except WireError as exc:
+            return _error(exc)
+        except Exception:
+            return _error(WireError("temporarily_unavailable",503))
+
+    routes=[
         Route("/.well-known/oauth-authorization-server",metadata,methods=["GET"]),
         Route("/authorize",authorize,methods=["GET"]),
         Route("/token",token,methods=["POST"]),
         Route("/revoke",revoke,methods=["POST"]),
-    ])
+    ]
+    if register_client is not None:
+        routes.append(Route("/register",register,methods=["POST"]))
+    return Starlette(routes=routes)

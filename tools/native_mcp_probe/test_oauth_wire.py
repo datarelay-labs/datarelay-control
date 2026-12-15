@@ -1,5 +1,6 @@
 """Unpublished OAuth wire contract with disposable consent and product identities."""
 import asyncio
+import json
 import secrets
 import socket
 import threading
@@ -24,6 +25,7 @@ from app.main import app
 from app.native_mcp.catalog import Operation, ProviderPage, target_path
 from app.native_mcp.grant_store import GrantStore, Identity, Lifetime, GrantRejected, grant_metadata, pkce_s256
 from app.native_mcp.consent_store import ConsentStore
+from app.native_mcp.client_registry import ClientRegistry
 from app.native_mcp.grant_verifier import PersistentGrantVerifier
 from app.native_mcp.oauth_probe import RegisteredClient, ConsentRequest, build_oauth_issuer_probe
 from app.native_mcp.server import build_resource_catalog_probe
@@ -119,9 +121,17 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                 return response.json() if operation is Operation.IDENTITY else ProviderPage(response.json(),int(response.headers[TOTAL_HEADER]))
             async def provider(principal,operation,offset,limit):
                 return await anyio.to_thread.run_sync(fetch,principal,operation,offset,limit)
-            oauth=build_oauth_issuer_probe(store=store,clients=(
-                RegisteredClient(CLIENT,(REDIRECT,)),RegisteredClient(OTHER,(OTHER_REDIRECT,))),
-                consume_consent=consume)
+            registry=ClientRegistry(db_engine,issuer=issuer,resource=resource,
+                approve_metadata=lambda metadata: metadata.client.redirect_uris==(REDIRECT,))
+            metadata_document={"client_name":"fixture client","redirect_uris":[REDIRECT],
+                "token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],
+                "response_types":["code"],"scope":"control.read"}
+            cimd_id="https://client.fixture.invalid/oauth/client.json"
+            if mfa_required:
+                registry.import_cimd(cimd_id,json.dumps(metadata_document|{"client_id":cimd_id}).encode())
+            oauth=build_oauth_issuer_probe(store=store,clients=(RegisteredClient(OTHER,(OTHER_REDIRECT,)),),
+                consume_consent=consume,lookup_client=registry.lookup,
+                register_client=None if mfa_required else registry.register_public)
             probe=build_resource_catalog_probe(verifier=PersistentGrantVerifier(store),
                 provider=provider,issuer_url=issuer,resource_url=resource)
             # Only this ephemeral loopback ASGI app combines both route sets.
@@ -142,16 +152,29 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         assert info["issuer"]==issuer and info["token_endpoint"]==issuer+"/token"
                         assert info["token_endpoint_auth_methods_supported"]==["none"]
                         assert info["code_challenge_methods_supported"]==["S256"]
-                        assert "registration_endpoint" not in info
+                        if mfa_required:
+                            assert "registration_endpoint" not in info
+                            client_id=cimd_id
+                        else:
+                            assert info["registration_endpoint"]==issuer+"/register"
+                            rejected=await http.post(issuer+"/register",json=metadata_document|{"redirect_uris":[OTHER_REDIRECT]})
+                            assert rejected.status_code==400
+                            registered=await http.post(issuer+"/register",json=metadata_document)
+                            assert registered.status_code==201,registered.text
+                            client_id=registered.json()["client_id"]
+                            assert registered.json()["redirect_uris"]==[REDIRECT]
+                            assert "client_secret" not in registered.json()
+                        assert not info.get("client_id_metadata_document_supported")
+                        assert registry.lookup(client_id).redirect_uris==(REDIRECT,)
                         protected=await http.get(issuer+"/.well-known/oauth-protected-resource/mcp")
                         assert protected.json()["resource"]==resource
-                        params=dict(client_id=CLIENT,redirect_uri=REDIRECT,response_type="code",
+                        params=dict(client_id=client_id,redirect_uri=REDIRECT,response_type="code",
                                     code_challenge=pkce_s256(VERIFIER),code_challenge_method="S256",
                                     scope="control.read",state=secrets.token_urlsafe(24),resource=resource)
                         denied=await http.get(issuer+"/authorize",params=params)
                         assert denied.status_code==403
                         assert "location" not in denied.headers
-                        binding=ConsentRequest(CLIENT,REDIRECT,resource,params["code_challenge"],params["state"])
+                        binding=ConsentRequest(client_id,REDIRECT,resource,params["code_challenge"],params["state"])
                         receipt=make_consent().approve(binding=binding,identity=identity,
                             session_proof=session_proof,explicitly_approved=True)
                         cookie={"Cookie":"fixture_consent="+receipt+"; fixture_session="+session_proof}
@@ -175,7 +198,7 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         assert fields["context"]==["fixture"]
                         code=fields["code"][0]
                         assert (await http.get(issuer+"/authorize",params=params,headers=cookie)).status_code==403
-                        payload=dict(grant_type="authorization_code",client_id=CLIENT,resource=resource,
+                        payload=dict(grant_type="authorization_code",client_id=client_id,resource=resource,
                                      code=code,redirect_uri=REDIRECT,code_verifier=VERIFIER)
                         for changed,error in [
                             ({"client_id":OTHER,"redirect_uri":OTHER_REDIRECT},"invalid_grant"),
@@ -216,7 +239,7 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                                 "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}})
                             assert result.status_code==401
                         await allowed(pair["access_token"])
-                        refresh=dict(grant_type="refresh_token",client_id=CLIENT,resource=resource,
+                        refresh=dict(grant_type="refresh_token",client_id=client_id,resource=resource,
                                      refresh_token=pair["refresh_token"])
                         assert (await http.post(issuer+"/token",data=refresh|{"scope":"control.write"})).json()["error"]=="invalid_scope"
                         renewed=await http.post(issuer+"/token",data=refresh)
@@ -228,11 +251,11 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         revoke=dict(client_id=OTHER,resource=resource,token=second["refresh_token"])
                         assert (await http.post(issuer+"/revoke",data=revoke)).status_code==200
                         await allowed(second["access_token"])
-                        revoke["client_id"]=CLIENT
+                        revoke["client_id"]=client_id
                         assert (await http.post(issuer+"/revoke",data=revoke)).status_code==200
                         await denied_access(second["access_token"])
                         assert (await http.post(issuer+"/revoke",data=revoke|{"token":"unknown"})).status_code==200
-                        assert (await http.post(issuer+"/register",json={})).status_code==404
+                        assert (await http.post(issuer+"/register",json={})).status_code==(404 if mfa_required else 400)
                 asyncio.run(exercise())
             finally:
                 server.should_exit=True

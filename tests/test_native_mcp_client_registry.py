@@ -1,0 +1,94 @@
+"""Approved client metadata and persisted registration qualification."""
+import json
+import pytest
+from app.native_mcp.client_contract import parse_metadata, is_cimd_id
+from app.native_mcp.client_registry import ClientRegistry
+from app.native_mcp.grant_store import grant_metadata
+from tests.conftest import _guard_destructive_db_ops
+
+ISSUER="https://issuer.fixture.invalid"
+RESOURCE="https://control.fixture.invalid/mcp"
+CIMD="https://client.fixture.invalid/oauth/client.json"
+META={"client_name":"Fixture client","redirect_uris":["https://client.fixture.invalid/cb"],
+      "token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],
+      "response_types":["code"],"scope":"control.read"}
+
+def raw(**changes):
+    return json.dumps(META|changes).encode()
+
+@pytest.mark.parametrize("changes",[
+    {"client_id":"chosen"},{"client_name":""},{"client_name":"x"+" "*128},{"redirect_uris":[]},
+    {"redirect_uris":["https://client.fixture.invalid/cb#"]},
+    {"redirect_uris":["https://client.fixture.invalid/cb","https://client.fixture.invalid/cb"]},
+    {"redirect_uris":["http://client.fixture.invalid/cb"]},
+    {"redirect_uris":["https://client.fixture.invalid/cb?code=prior"]},
+    {"redirect_uris":[{}]},{"grant_types":["client_credentials"]},
+    {"grant_types":["authorization_code","authorization_code"]},
+    {"response_types":["token"]},{"scope":"control.write"},
+    {"token_endpoint_auth_method":"client_secret_post"},{"client_secret":"not-supported"},
+    {"jwks_uri":"https://client.fixture.invalid/jwks"},{"application_type":"unknown"},
+])
+def test_registration_rejects_unsupported_metadata(changes):
+    with pytest.raises(ValueError):
+        parse_metadata(raw(**changes),client_id="fixture-assigned",cimd=False)
+
+@pytest.mark.parametrize("document",[b"",b"{}",b"[]",b'{"client_name":"a","client_name":"b"}',b"x"*16385,b"\xff"])
+def test_malformed_metadata(document):
+    with pytest.raises(ValueError):
+        parse_metadata(document,client_id="fixture-assigned",cimd=False)
+
+@pytest.mark.parametrize("identifier",[
+    "http://client.fixture.invalid/meta","https://127.0.0.1/meta",
+    "https://localhost/meta","https://client.fixture.invalid/",
+    "https://user@client.fixture.invalid/meta","https://client.fixture.invalid/meta#x",
+    "https://client.fixture.invalid/meta?x=1","https://client.fixture.invalid/\\meta",
+])
+def test_cimd_identifier_restrictions(identifier):
+    assert not is_cimd_id(identifier)
+    with pytest.raises(ValueError):
+        parse_metadata(raw(client_id=identifier),client_id=identifier,cimd=True)
+
+def test_exact_cimd_id_and_uris():
+    value=parse_metadata(raw(client_id=CIMD),client_id=CIMD,cimd=True)
+    assert value.client.client_id==CIMD
+    assert value.client.redirect_uris==tuple(META["redirect_uris"])
+    for document in (raw(),raw(client_id=CIMD.upper()),raw(client_id=CIMD+"/")):
+        with pytest.raises(ValueError):
+            parse_metadata(document,client_id=CIMD,cimd=True)
+
+@pytest.fixture
+def registry(db_engine,test_db_url):
+    _guard_destructive_db_ops(test_db_url)
+    assert db_engine.url.database=="gdc_pytest"
+    grant_metadata.create_all(db_engine)
+    approved=[True]
+    def make(**overrides):
+        return ClientRegistry(db_engine,**(dict(issuer=ISSUER,resource=RESOURCE,
+            approve_metadata=lambda metadata:approved[0])|overrides))
+    try: yield make,approved
+    finally: grant_metadata.drop_all(db_engine)
+
+def test_persistence_and_scope(registry):
+    make,_=registry
+    first=make().register_public(raw())
+    second=make().import_cimd(CIMD,raw(client_id=CIMD))
+    assert first.client_id!=second.client_id and first.client_id!="fixture-assigned"
+    assert make().lookup(first.client_id)==first and make().lookup(CIMD)==second
+    assert make(resource=RESOURCE+"/other").lookup(CIMD) is None
+    assert make(issuer=ISSUER+"/other").lookup(CIMD) is None
+    with pytest.raises(ValueError):
+        make().import_cimd(CIMD,raw(client_id=CIMD,redirect_uris=["https://other.fixture.invalid/cb"]))
+    assert make().lookup(CIMD)==second
+
+def test_approval_required(registry):
+    make,approved=registry
+    approved[0]=False
+    with pytest.raises(ValueError):
+        make().register_public(raw())
+    with pytest.raises(ValueError):
+        make().import_cimd(CIMD,raw(client_id=CIMD))
+    assert make().lookup(CIMD) is None
+    def unavailable(_):
+        raise RuntimeError("fixture authority unavailable")
+    with pytest.raises(ValueError):
+        make(approve_metadata=unavailable).import_cimd(CIMD,raw(client_id=CIMD))

@@ -273,3 +273,16 @@ exchange, MCP SDK read, refresh and revocation. No production auth code
 or schema change. Consent approval and authenticated browser-session
 establishment remain fixture-owned; actual interactive UI and CSRF
 integration, client registration and exact CI remain unqualified.
+
+
+## 2026-12-15 — approved client registry slice
+
+Persistent explicit approval registry and bounded public metadata
+contract with pre-obtained CIMD import. Optional isolated DCR wire route
+and persistent lookup used in the existing normal-login/MFA integration
+fixtures; HTTP/SDK 8/8 PASS. Exact registered redirect binding and CIMD
+identifier equality checked; metadata/registration grants no product access.
+Automatic CIMD discovery, outbound fetch policy, metadata change and
+revocation lifecycle, rate limiting, production registration consent/UI,
+mount and exact HEAD CI are not qualified. No existing product auth
+implementation or production schema change.
