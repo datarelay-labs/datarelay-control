@@ -65,3 +65,87 @@ def test_legacy_plan_preserves_actual_rust_hmac_and_vault_fingerprint(monkeypatc
     assert bootstrap.plan_protection_salt(changes, existing_install=True) == {}
     monkeypatch.setattr(settings, SALT, bootstrap.plan_protection_salt({}, existing_install=False)[SALT])
     assert all(a != b for a, b in zip(outputs(), before))
+
+
+
+def test_fresh_native_file_bootstrap_and_idempotence(tmp_path):
+    import stat
+    env = tmp_path / "native.env"
+    original = b"# keep comments\nGDC_PLUGINS_DIR=/var/lib/datarelay-control/plugins\n"
+    env.write_bytes(original)
+    env.chmod(0o640)
+    assert bootstrap.bootstrap_native_env(env, existing_install=False)
+    data = env.read_bytes()
+    assert data.startswith(original)
+    values = bootstrap.parse_native_env(data.decode())
+    assert re.fullmatch(r"[A-Za-z0-9_-]{64}", values[SALT])
+    assert all(len(values[key]) >= 32 for key in bootstrap._SECRET_LENGTHS)
+    assert stat.S_IMODE(env.stat().st_mode) == 0o640
+    assert not bootstrap.bootstrap_native_env(env, existing_install=False)
+    assert env.read_bytes() == data
+    assert list(tmp_path.iterdir()) == [env]
+
+
+def test_existing_native_file_backup_first_preserves_values(tmp_path):
+    import stat
+    env = tmp_path / "native.env"
+    backup = tmp_path / "backups"
+    backup.mkdir(mode=0o700)
+    original = b"# retained\nSECRET_KEY=existing-value\nGDC_IDENTITY_VAULT_HASH_SALT='legacy-vault'"
+    env.write_bytes(original)
+    env.chmod(0o600)
+    with pytest.raises(ValueError, match="backup directory"):
+        bootstrap.bootstrap_native_env(env, existing_install=True)
+    assert env.read_bytes() == original
+    assert bootstrap.bootstrap_native_env(env, existing_install=True, backup_dir=backup)
+    assert env.read_bytes().startswith(original + b"\n")
+    values = bootstrap.parse_native_env(env.read_text())
+    assert values[SALT] == bootstrap.LEGACY_SALT and values[LEGACY] == "true"
+    assert values["SECRET_KEY"] == "existing-value"
+    assert values["GDC_IDENTITY_VAULT_HASH_SALT"] == "legacy-vault"
+    (saved,) = list(backup.iterdir())
+    assert saved.read_bytes() == original and stat.S_IMODE(saved.stat().st_mode) == 0o600
+    assert not bootstrap.bootstrap_native_env(env, existing_install=True, backup_dir=backup)
+    assert list(backup.iterdir()) == [saved]
+
+
+@pytest.mark.parametrize("content", [
+    "GDC_PROTECTION_HASH_SALT=one\nGDC_PROTECTION_HASH_SALT=two\n",
+    "export GDC_PROTECTION_HASH_SALT=value\n",
+    "GDC_PROTECTION_HASH_SALT='unterminated\n",
+])
+def test_ambiguous_native_file_is_unchanged(tmp_path, content):
+    env = tmp_path / "native.env"
+    env.write_text(content)
+    env.chmod(0o600)
+    with pytest.raises(ValueError):
+        bootstrap.bootstrap_native_env(env, existing_install=False)
+    assert env.read_text() == content
+
+
+def test_insecure_mode_and_symlink_refused(tmp_path):
+    env = tmp_path / "native.env"
+    env.write_text("# fixture\n")
+    env.chmod(0o644)
+    with pytest.raises(ValueError, match="private regular file"):
+        bootstrap.bootstrap_native_env(env, existing_install=False)
+    env.chmod(0o600)
+    symlink = tmp_path / "link"
+    symlink.symlink_to(env)
+    with pytest.raises(OSError):
+        bootstrap.bootstrap_native_env(symlink, existing_install=False)
+    assert env.read_text() == "# fixture\n"
+
+
+def test_backup_failure_leaves_existing_env_untouched(tmp_path, monkeypatch):
+    env = tmp_path / "native.env"
+    env.write_text("# existing\n")
+    env.chmod(0o600)
+    backup = tmp_path / "backups"
+    backup.mkdir(mode=0o700)
+    def fail(*args, **kwargs):
+        raise OSError("fixture backup write failure")
+    monkeypatch.setattr(bootstrap, "_write_private_file", fail)
+    with pytest.raises(OSError, match="backup write failure"):
+        bootstrap.bootstrap_native_env(env, existing_install=True, backup_dir=backup)
+    assert env.read_text() == "# existing\n"

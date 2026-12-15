@@ -334,7 +334,8 @@ scenarios:
     invariants:
       - "Fresh installations generate unique salts and may not inherit the legacy exception."
       - "Existing salts are never rotated; absent historical salts preserve HMAC and vault lookup outputs."
-      - "Planning is pure; lifecycle integration and production startup enforcement are separate acceptance criteria."
+      - "Existing env updates are backup-first and atomic; ambiguous or unsafe input is refused without rewriting existing secrets."
+      - "Native lifecycle integration and common production startup enforcement remain separate acceptance criteria."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
