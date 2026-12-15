@@ -72,3 +72,50 @@ behavior and disabled-enrichment resolver semantics are not changed.
   Transform-stage payload differentiation is not a full policy or
   delivery preview. Protection/classification/policy effective proof
   and safe non-delivering complete pipeline preview remain next.
+
+## Saved disabled-route pipeline preview
+
+The existing E2E draft preview already evaluates the saved native
+pipeline in preview_only mode, but the runtime loader selected enabled
+Routes only and the final formatting API rejected disabled Route or
+Destination. An internal-only explicit selected Route ID now allows
+the existing loader to supply a single saved Route, retaining its
+actual disabled state, with dry_run true and persist_checkpoint false.
+The shared formatter permits that same no-send preview mode only
+through a server-side keyword; the public REST request schemas and
+default runtime/REST gates are unchanged. No scheduler or sender is
+called. Unsupported AI/other destination kinds are rejected.
+
+The unmounted native MCP candidate requires a trusted caller with
+product read authority and ownership of the caller-supplied JSON.
+A fresh PostgreSQL REPEATABLE READ READ ONLY transaction binds current
+saved Connector/Source and Stream/Route/Destination identities and
+timestamps, associations, stopped Stream and disabled Route. A saved
+Mapping row is required so extraction follows the actual runner paths,
+not a caller override or guessed draft fallback. Existing sample
+structural bounds apply (128 KiB, 4000 nodes, depth 12); at most 10
+events are evaluated. The current product preview captures its masked
+display projection, not a guarantee of secret detection or identical
+unredacted wire bytes. A policy-allowed preview is not authorization
+to send; actual activation flags and explicit no-effect evidence are
+retained. Existing tokenization persistence-required response is
+preserved; preview cannot create tokens or quarantine records.
+
+One coherent read snapshot is not a durable approval or apply token;
+transform and governance row revisions can change after preview.
+Aggregate admission, wall-clock CPU bounds for advanced stored
+expressions, public output/sample ownership, broader runtime stages
+(e.g. source fetch, schema drift, replay/dedup and dynamic/failover)
+and client acceptance remain open. No new privilege or public tool.
+
+Qualification: 4/4 private PostgreSQL tests exit 0. Actual inherited
+Protection (mask), Classification (CONFIDENTIAL), Policy (audit) versus
+Route override Protection (drop), Classification (RESTRICTED), Policy
+(quarantine). Allowed policy produced a formatted preview; quarantined
+policy produced no outbound preview messages. Both Routes/Destinations
+remained disabled, no delivery, token, quarantine, journal or checkpoint
+change; tokenization failed closed. Reference, sample limits, and
+existing runtime selection tested. Three selected existing REST
+regressions exit 0, including enabled saved pipeline and disabled
+formatter rejection. Private PostgreSQL shutdown verified. Fixture
+rules and sample are synthetic; no production or external client test.

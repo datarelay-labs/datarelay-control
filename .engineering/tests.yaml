@@ -231,6 +231,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-04-topology-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-SAVED-PIPELINE-PREVIEW
+    name: Disabled saved Route native pipeline preview
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_pipeline_preview.py"
+    invariants:
+      - "Read-only coherent PostgreSQL snapshot, exact stopped Stream and disabled Route references, one selected Route and bounded sample."
+      - "Existing native transform/protection/classification/policy stages and formatter; inherited and overridden decisions; no sender or persistence."
+      - "Tokenization requiring persistence rejected; existing runtime and public formatter gates unchanged."
+    origin: "docs/architecture/control-native-mcp-05-transform-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-TRANSFORM-PLAN
     name: Revision-bound Global and Route transform authoring
     level: integration

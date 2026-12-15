@@ -20,6 +20,7 @@ from app.route_policy.models import RoutePolicyRule
 from app.classification.models import StreamClassificationRule
 from app.protection.models import StreamPolicyRule
 from app.route_transform.models import RouteEnrichment, RouteMapping
+from app.routes.models import Route
 from app.routes.repository import get_enabled_routes_by_stream_id
 from app.runtime.stream_context import StreamContext
 from app.sources.models import Source
@@ -119,6 +120,7 @@ def load_stream_context(
     preloaded_source: Any | None = None,
     preloaded_ai_provider: Any | None = None,
     ai_stream_id: int | None = None,
+    preview_route_id: int | None = None,
 ) -> StreamContext:
     """Load stream/source/mapping/enrichment/routes/destinations/checkpoint."""
 
@@ -142,7 +144,13 @@ def load_stream_context(
     mapping_snap = _mapping_snapshot(mapping)
     enrichment_snap = _enrichment_snapshot(enrichment)
 
-    routes = get_enabled_routes_by_stream_id(db, stream_id)
+    if preview_route_id is not None:
+        if require_enabled_stream:
+            raise ValueError("explicit preview-only route selection required")
+        routes = db.query(Route).filter(Route.stream_id == stream_id,
+                                       Route.id == preview_route_id).all()
+    else:
+        routes = get_enabled_routes_by_stream_id(db, stream_id)
     if not routes:
         raise ValueError(f"no enabled routes for stream {stream_id}")
 
@@ -216,6 +224,10 @@ def load_stream_context(
             raise ValueError(f"destination row missing for route {route_id} (destination_id={_get(route, 'destination_id')})")
         dest_config = dict(destination.config_json or {})
         dest_type = str(destination.destination_type or "").strip().upper()
+        if preview_route_id is not None and dest_type not in {
+            "SYSLOG_UDP", "SYSLOG_TCP", "SYSLOG_TLS", "WEBHOOK_POST",
+        }:
+            raise ValueError("unsupported saved route preview destination")
         if dest_type == "AI_PROVIDER_POST":
             if preloaded_ai_provider is not None:
                 if not bool(preloaded_ai_provider.enabled):
@@ -292,8 +304,8 @@ def load_stream_context(
         routes=runtime_routes,
         destinations_by_route=destination_by_route,
         checkpoint=checkpoint,
-        persist_checkpoint=True,
+        persist_checkpoint=preview_route_id is None,
         replay_start=None,
         replay_end=None,
-        dry_run=False,
+        dry_run=preview_route_id is not None,
     )

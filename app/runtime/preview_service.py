@@ -3383,6 +3383,8 @@ def run_delivery_format_draft_preview(
 def run_e2e_draft_preview(
     payload: E2EDraftPreviewRequest,
     db: Any | None = None,
+    *,
+    include_disabled_route: bool = False,
 ) -> E2EDraftPreviewResponse:
     try:
         sample_bytes = len(json.dumps(payload.payload, allow_nan=False).encode("utf-8"))
@@ -3391,6 +3393,8 @@ def run_e2e_draft_preview(
     if sample_bytes > 1_048_576:
         raise PreviewRequestError(413, {"error_code": "PREVIEW_SAMPLE_TOO_LARGE", "message": "Preview samples are limited to 1 MiB; select fewer or smaller events."})
 
+    if include_disabled_route and payload.route_id is None:
+        raise PreviewRequestError(400, {"code": "ROUTE_PREVIEW_CONTEXT_REQUIRED", "message": "Explicit saved route required"})
     if payload.route_id is not None:
         if db is None or payload.stream_id is None:
             raise PreviewRequestError(400, {"code": "ROUTE_PREVIEW_CONTEXT_REQUIRED", "message": "route_id preview requires stream_id and database context"})
@@ -3412,7 +3416,8 @@ def run_e2e_draft_preview(
                 {"code": "EVENT_EXTRACTION_FAILED", "message": str(exc)},
             ) from exc
 
-        loaded_stream = load_stream_context(db, int(payload.stream_id), require_enabled_stream=False)
+        loaded_stream = load_stream_context(db, int(payload.stream_id), require_enabled_stream=False,
+            **({"preview_route_id": int(payload.route_id)} if include_disabled_route else {}))
         runtime_stream = loaded_stream.stream
         route_contexts, _ = build_route_runtime_contexts(runtime_stream)
         route_ctx = next((ctx for ctx in route_contexts if int(ctx.route_id) == int(payload.route_id)), None)
@@ -3520,7 +3525,7 @@ def run_e2e_draft_preview(
         final_events = stage_previews.get("policy", [])
         formatted = run_route_delivery_preview(db, RouteDeliveryPreviewRequest(
             route_id=int(payload.route_id), events=final_events if result.delivery_allowed else [],
-        ))
+        ), **({"include_disabled_route": True} if include_disabled_route else {}))
         stage_previews["destination"] = formatted.preview_messages
         if len(json.dumps(stage_previews, allow_nan=False).encode("utf-8")) > 2_097_152:
             raise PreviewRequestError(413, {"error_code": "PREVIEW_RESULT_TOO_LARGE", "message": "Stage evidence exceeds 2 MiB; preview fewer or smaller events."})
@@ -3751,6 +3756,8 @@ def build_route_delivery_preview_messages(
 def run_route_delivery_preview(
     db: Session,
     payload: RouteDeliveryPreviewRequest,
+    *,
+    include_disabled_route: bool = False,
 ) -> RouteDeliveryPreviewResponse:
     route = db.query(Route).filter(Route.id == payload.route_id).first()
     if route is None:
@@ -3759,7 +3766,7 @@ def run_route_delivery_preview(
             {"error_code": "ROUTE_NOT_FOUND", "message": f"route not found: {payload.route_id}"},
         )
 
-    if not bool(route.enabled):
+    if not include_disabled_route and not bool(route.enabled):
         raise PreviewRequestError(
             400,
             {"error_code": "ROUTE_DISABLED", "message": "route is disabled"},
@@ -3775,7 +3782,7 @@ def run_route_delivery_preview(
             },
         )
 
-    if not bool(destination.enabled):
+    if not include_disabled_route and not bool(destination.enabled):
         raise PreviewRequestError(
             400,
             {"error_code": "DESTINATION_DISABLED", "message": "destination is disabled"},
