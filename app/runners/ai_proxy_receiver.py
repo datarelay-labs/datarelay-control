@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.ai_providers.models import AiProvider
 from app.ai_streams.models import AiStream
 from app.runners.stream_loader import load_stream_context
+from app.runtime.dataplane import json_loads
 from app.runners.stream_runner import StreamRunner
 from app.sources.adapters.ai_proxy_receiver import AI_PROXY_PAYLOAD_CONFIG_KEY
 from app.sources.models import Source
@@ -168,7 +169,7 @@ def parse_chat_completions_payload(body: bytes, content_type: str | None) -> dic
     if not body.strip():
         raise AiProxyInvalidPayload("Request body is empty")
     try:
-        value = json.loads(body)
+        value = json_loads(body)
     except json.JSONDecodeError as exc:
         raise AiProxyInvalidPayload(f"Invalid JSON payload: {exc.msg}") from exc
     if not isinstance(value, dict):

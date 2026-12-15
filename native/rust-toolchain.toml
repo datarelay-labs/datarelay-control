@@ -1,0 +1,11 @@
+# Pinned Rust toolchain for the Data Relay Control data plane.
+#
+# Every build path (developer `pip install -r requirements.txt`, CI, the
+# docker/Dockerfile.api and docker/Dockerfile.pytest-runner builder stages and
+# release qualification) uses this exact version. When bumping it, also bump
+# the RUST_VERSION build argument in both Dockerfiles; the contract test
+# tests/test_native_dataplane_build_contract.py enforces that they match.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

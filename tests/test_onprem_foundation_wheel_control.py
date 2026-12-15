@@ -41,7 +41,11 @@ def test_requirements_and_container_install_exact_same_offline_wheel() -> None:
     docker = (ROOT / "docker/Dockerfile.api").read_text(encoding="utf-8")
     assert "COPY vendor/onprem-security ./vendor/onprem-security" in docker
     assert "sha256sum -c SHA256SUMS" in docker
-    assert "pip install --no-cache-dir -r requirements.txt" in docker
+    # requirements.txt (vendored wheel included) is installed verbatim except for the
+    # Rust data-plane source entry, which the image replaces with its prebuilt wheel.
+    assert "grep -vxF './native/crates/drc-py' requirements.txt > /tmp/requirements.runtime.txt" in docker
+    assert "-r /tmp/requirements.runtime.txt" in docker
+    assert "pip install --no-cache-dir /opt/datarelay/dataplane/dist/datarelay_dataplane-*.whl" in docker
 
 
 @pytest.mark.parametrize("password", [

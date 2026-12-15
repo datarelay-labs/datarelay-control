@@ -69,7 +69,8 @@ def test_runner_uses_requirements_hash_keyed_isolated_python_runtime() -> None:
     script = RUNNER.read_text(encoding="utf-8")
     requirements = REQUIREMENTS.read_text(encoding="utf-8")
 
-    assert "jsonata-python>=0.6.0,<1" in requirements
+    assert "./native/crates/drc-py" in requirements
+    assert "jsonata-python" not in requirements
     assert "ensure_python_runtime()" in script
     assert 'readlink -m "${GDC_E2E_PYTHON_CACHE_DIR:-/tmp/datarelay-control-e2e-python}"' in script
     assert "sha256sum \"$ROOT/requirements.txt\"" in script
@@ -80,7 +81,7 @@ def test_runner_uses_requirements_hash_keyed_isolated_python_runtime() -> None:
     assert 'mktemp -d "$run_root/${python_tag}-${requirements_hash:0:16}-gen-XXXXXXXX"' in script
     assert 'python_runtime_${RUN_ID}.freeze.txt' in script
     assert '.requirements-sha256' in script
-    assert "import fastapi, jsonata, psycopg2, sqlalchemy" in script
+    assert "import fastapi, datarelay_dataplane, psycopg2, sqlalchemy" in script
 
     ensure_start = script.index("ensure_python_runtime()")
     stop_scheduler = script.index('terminate_tracked_process_group "$GDC_E2E_PID_DIR/lab-scheduler.pid" "$ROOT"', ensure_start)

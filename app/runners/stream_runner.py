@@ -32,7 +32,7 @@ from app.sources.adapters.registry import SourceAdapterRegistry
 from app.formatters.message_prefix import MessagePrefixResolveContext, build_message_prefix_context
 from app.enrichers.enrichment_engine import apply_enrichments_batch
 from app.mappers.mapper import apply_mappings_with_results
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.pollers.http_poller import HttpPoller
 from app.rate_limit.destination_limiter import DestinationRateLimiter
 from app.rate_limit.udp_pacing_config import udp_paced_destination_config as _udp_paced_destination_config
@@ -63,7 +63,6 @@ from app.runners.run_timing import PhaseTimer, RunTimingTrace
 from app.runners.stream_dedup import (
     apply_stream_dedup,
     finalize_dedup_registry_summary,
-    propagate_dedup_metadata,
     record_dedup_registry_for_route_success,
 )
 from app.runners.stream_runner_db import run_with_db, short_db_session

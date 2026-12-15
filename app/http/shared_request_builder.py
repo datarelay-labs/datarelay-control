@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 import httpx
 
-from app.parsers.jsonpath_parser import find_values
+from app.runtime.dataplane import find_values
 from app.pollers.http_query_params import (
     drop_placeholder_pagination_params,
     httpx_body_kwargs,

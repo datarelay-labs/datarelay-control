@@ -1,0 +1,16 @@
+[package]
+name = "drc-protect"
+description = "Sensitive data detection and field protection (masking, hashing, tokenization, drop) for the Data Relay Control data plane"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+drc-core.workspace = true
+drc-regex.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

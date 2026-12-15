@@ -43,13 +43,12 @@ from app.mappers.mapper import (
     apply_mappings,
     compile_mappings,
 )
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import BasicMapping, extract_events, find_values
 from app.parsers.extraction_paths import (
     is_preview_only_array_path,
     normalize_event_array_path,
     normalize_event_root_path,
 )
-from app.parsers.jsonpath_parser import find_values
 from app.http.shared_request_builder import (
     build_shared_http_request,
     join_base_url_endpoint,
@@ -2363,7 +2362,7 @@ def _run_mapping_draft_core(
     preview_events = events[:max_events]
     basic_mappings = extract_basic_jsonpath_mappings(field_mappings)
     try:
-        compiled = compile_mappings(basic_mappings)
+        compile_mappings(field_mappings)
         mapped_events: list[dict[str, Any]] = []
         preview_transform_results: list[MappingDraftPreviewTransformResultItem] = []
         for event_index, event in enumerate(preview_events):
@@ -2398,10 +2397,7 @@ def _run_mapping_draft_core(
     missing_fields: list[MappingDraftPreviewMissingFieldItem] = []
     for idx, event in enumerate(preview_events):
         for output_field, json_path in basic_mappings.items():
-            compiled_expr = compiled.get(output_field)
-            if compiled_expr is None:
-                continue
-            if not compiled_expr.find(event):
+            if not find_values(event, json_path):
                 missing_fields.append(
                     MappingDraftPreviewMissingFieldItem(
                         output_field=output_field,
@@ -2497,7 +2493,7 @@ def run_mapping_validate(payload: MappingValidateRequest) -> MappingValidateResp
                 seen_output[key] = out_trim
         if path_trim:
             try:
-                compile_mappings({out_trim or output_field: path_trim})
+                BasicMapping({out_trim or output_field: path_trim})
             except MappingError as exc:
                 warnings.append(
                     MappingValidationWarning(

@@ -57,6 +57,12 @@ jobs:
         if: needs.detect-paths.outputs.migration == 'true'
         with:
           python-version: "3.12"
+      # requirements.txt builds datarelay-dataplane (Rust) from ./native/crates/drc-py.
+      - uses: ./.github/actions/setup-native-toolchain
+        if: needs.detect-paths.outputs.migration == 'true'
+        with:
+          cache-key: native-wheel
+          save-cache: "false"
       - name: Install dependencies
         if: needs.detect-paths.outputs.migration == 'true'
         run: pip install -r requirements.txt
@@ -87,6 +93,12 @@ jobs:
         if: needs.detect-paths.outputs.backend == 'true'
         with:
           python-version: "3.12"
+      # requirements.txt builds datarelay-dataplane (Rust) from ./native/crates/drc-py.
+      - uses: ./.github/actions/setup-native-toolchain
+        if: needs.detect-paths.outputs.backend == 'true'
+        with:
+          cache-key: native-wheel
+          save-cache: "false"
       - name: Install dependencies
         if: needs.detect-paths.outputs.backend == 'true'
         run: pip install -r requirements.txt

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from app.parsers.jsonpath_parser import find_values
+from app.runtime.dataplane import find_values
 
 IncrementalStrategy = Literal[
     "cursor",
