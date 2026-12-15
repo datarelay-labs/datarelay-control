@@ -744,3 +744,24 @@ events and classification results. No delivery, checkpoint advancement,
 public write endpoint, or new permission is established. The existing
 Mapping UI audit service now receives the authenticated request from both
 REST and reviewed MCP apply instead of attributing the save to system.
+
+### Isolated execution journey
+
+Two additional typed tools register synthetic Destination test delivery
+and one-cycle manual execution only when the host supplies explicit
+authorized callbacks. The isolated SDK fixture owns both ephemeral UDP
+receivers and the HTTP source. Explicit fixture approval enables the
+Destinations and Routes through existing revision-bound product REST
+updates; the Stream remains stopped. The test send uses the existing
+reviewed synthetic delivery service and independently verifies three
+receiver sequences against the delivery ID without advancing a checkpoint.
+Manual run uses the existing REST Run Now and its runtime lock admission,
+not an independent runtime. It verifies twelve actual received event IDs,
+protection of the sample email, zero messages at the quarantined sibling,
+committed quarantine and checkpoint state, and matching delivery log
+route/run IDs. Repeated send and run calls are rejected by the fixture.
+Adapter completion is not receiver attestation: independent receipt
+assertions are test-owned. The execution registration is not mounted on
+the read-grant resource. Manual Run Draft carries Stream revision;
+full public authorization, reviewed context binding, durable idempotency,
+external egress/receipt authority and scheduled Deploy remain unqualified.

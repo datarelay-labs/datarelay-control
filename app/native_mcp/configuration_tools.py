@@ -6,12 +6,12 @@ the existing product services. The registration itself grants no permission.
 """
 import json
 from typing import Annotated, Literal
-from pydantic import BaseModel, BeforeValidator, ConfigDict
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict
 
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from app.connectors.source_reference import SavedHttpConnectorReference
+from app.connectors.source_reference import PositiveId, SavedHttpConnectorReference
 from app.native_mcp.connector_plan import HttpConnectorDraft
 from app.native_mcp.connector_reference import HttpDiscoveryDraft
 from app.native_mcp.discovery_analysis import DiscoveryCandidates
@@ -20,6 +20,8 @@ from app.native_mcp.topology_transaction import TopologyReceipt
 from app.native_mcp.transform_plan import TransformDraft, TransformReceipt
 from app.native_mcp.governance_plan import GovernanceDraft, GovernanceReceipt
 from app.native_mcp.pipeline_preview import SavedRoutePreviewReference
+from app.native_mcp.test_delivery import TestDeliveryDraft, TestDeliveryReceipt
+from app.runtime.schemas import RuntimeStreamRunOnceResponse
 
 
 def register_configuration_tools(server, *, create_connector, discover, apply_topology):
@@ -111,3 +113,33 @@ def register_processing_tools(server, *, apply_transform, apply_governance, prev
             return await preview(reference)
         except Exception:
             raise ToolError("Saved processing preview rejected.") from None
+
+
+class ManualRunDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    stream_id: PositiveId
+    stream_updated_at: AwareDatetime
+
+
+def register_execution_tools(server, *, test_delivery, run_once):
+    """Explicit authorized callbacks only; no default activation or write grant."""
+    if not all(callable(fn) for fn in (test_delivery, run_once)):
+        raise ValueError("explicit authorized execution providers required")
+    effect = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                             idempotent_hint=False, open_world_hint=True)
+
+    @server.tool(annotations=effect)
+    async def test_destination_delivery(draft: Annotated[TestDeliveryDraft, BeforeValidator(_wire_model(TestDeliveryDraft))]) -> TestDeliveryReceipt:
+        """Send approved synthetic test events to one saved enabled Destination."""
+        try:
+            return await test_delivery(draft)
+        except Exception:
+            raise ToolError("Test delivery rejected or outcome unconfirmed.") from None
+
+    @server.tool(annotations=effect)
+    async def run_saved_stream_once(draft: Annotated[ManualRunDraft, BeforeValidator(_wire_model(ManualRunDraft))]) -> RuntimeStreamRunOnceResponse:
+        """Execute one approved cycle through the existing Runtime. Does not enable scheduling."""
+        try:
+            return await run_once(draft)
+        except Exception:
+            raise ToolError("Manual run rejected or outcome unconfirmed.") from None
