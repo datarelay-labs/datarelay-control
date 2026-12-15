@@ -231,6 +231,22 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-04-topology-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-TOPOLOGY-UPDATE
+    name: Revision-safe shared product configuration updates
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_topology_update.py"
+    invariants:
+      - "Stopped Stream, disabled Routes, exclusive disabled Destination rename only; no source/target address, credential or activation edits."
+      - "Exact revision and association validation under locks; no-op, stale, active, shared and malformed requests rejected."
+      - "All changed entities and product journals commit once; late failure rolls back and existing checkpoint/configuration remain intact."
+      - "Existing product REST readback and competing identical revision updates; no public mutation grant or runtime E2E."
+    origin: "docs/architecture/control-native-mcp-04-topology-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-TOPOLOGY-TRANSACTION
     name: Shared product atomic disabled topology persistence
     level: integration

@@ -127,3 +127,51 @@ Qualification:
 - All successful private runners verified shutdown. Test principal and
   Discovery sample were fixture-only; no external MCP authorization,
   actual browser or delivery acceptance.
+
+## Existing disabled configuration update candidate
+
+Existing REST PUT handlers now delegate to transaction-neutral product
+update stages as well as the previously shared create stages. Their
+optimistic concurrency preconditions, product validation, audit,
+configuration versions, masked-secret preservation and route conflict
+responses remain in use. The route conflict regression patches the
+same duplicate lookup at its new shared service location; assertions
+and simulated race are unchanged.
+
+The unmounted topology_update service exposes a restricted typed draft
+and read-only plan, then revalidates the original draft inside one
+PostgreSQL transaction under Connector, Source, Stream, Destination,
+Route and sorted destination-name locks. It uses the existing product
+update schemas and stages; only changed fields are submitted. The
+initial editable profile is Stream name/polling interval, Route
+name/failure policy, and exclusive disabled Destination name. Stream
+must be STOPPED and disabled; modified Routes must be DISABLED and
+disabled. Destination rename also requires disabled state, exclusive
+direct Route association and absence of dynamic/failover references.
+Reject stale revisions, mismatched associations, unexpected fields,
+duplicates, active objects, no-op drafts, and a detected local runtime
+owner. These are provisional internal authoring restrictions, not
+changes to existing product REST capabilities.
+
+No source, endpoint, target address, credential, routing relationship,
+activation, checkpoint or other arbitrary config change is authorized
+by this profile. No runtime operation or public MCP grant is installed.
+The local runtime owner check is not distributed execution exclusion
+or production/live-worker acceptance. Trusted caller authority and
+exact draft approval, durable idempotency/unknown-commit reconciliation,
+broader configuration editing, and final client/UI E2E remain open.
+
+Qualification: 12/12 private PostgreSQL tests on final code with
+exit-zero receipts across focused groups. Initial core group printed
+3/3 passed but hit the managed tool 30-second limit; the exact isolated
+database was stopped and the three cases rerun in two smaller groups
+with exit 0. Confirmed read-only preparation, real product REST GET
+readback, three updated product journal/version entries, unchanged
+checkpoint value and revision, unchanged endpoint and masked
+destination configuration, late failure rollback, stale/active/shared
+rejection, identical revision concurrent single commit, strict schema
+and no-op rejection. Runtime-owner rejection uses injected test state.
+Six selected existing Stream/Route/Destination REST regressions passed
+with exit 0, including the simulated unique-constraint race. Private
+test instances were shut down; no production service or live data
+access, browser/client E2E or external connection.

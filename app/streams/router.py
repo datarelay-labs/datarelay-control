@@ -6,20 +6,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.catalog_pagination import CatalogPage, catalog_page
-from app.config_concurrency import pop_expected_updated_at, require_fresh_updated_at
-from app.connectors.models import Connector
-from app.database import get_db, get_db_read_bounded, utcnow
-from app.sources.models import Source
+from app.database import get_db, get_db_read_bounded
 from app.streams import repository as streams_repository
 from app.streams.delete_scope import delete_stream_and_dependencies, stream_delete_impact
 from app.streams.models import Stream
 from app.platform_admin import journal
-from app.platform_admin.config_entity_snapshots import serialize_stream_config
 from app.runners.stream_runner import StreamRunner
 from app.runtime import control_service
 from app.runtime.schemas import RuntimeStreamControlResponse
 from app.scheduler import runtime_state as scheduler_runtime_state
-from app.streams.service import stage_stream_create
+from app.streams.service import stage_stream_create, stage_stream_update
 from app.streams.schemas import StreamCreate, StreamDeleteImpact, StreamRead, StreamUpdate
 
 router = APIRouter()
@@ -86,73 +82,7 @@ async def get_stream(stream_id: int, db: Session = Depends(get_db)) -> StreamRea
 
 @router.put("/{stream_id}", response_model=StreamRead)
 async def update_stream(stream_id: int, payload: StreamUpdate, request: Request, db: Session = Depends(get_db)) -> StreamRead:
-    # Row lock makes the expected_updated_at precondition authoritative for concurrent writers.
-    row = db.query(Stream).filter(Stream.id == stream_id).with_for_update().first()
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error_code": "STREAM_NOT_FOUND", "message": f"stream not found: {stream_id}"},
-        )
-
-    update = payload.model_dump(exclude_unset=True)
-    expected_updated_at = pop_expected_updated_at(update)
-    require_fresh_updated_at(
-        entity_label="Stream",
-        error_code="STREAM_STALE_WRITE",
-        current_updated_at=getattr(row, "updated_at", None),
-        expected_updated_at=expected_updated_at,
-    )
-    # Defense in depth: status / source_type must never mutate via configuration PUT.
-    update.pop("status", None)
-    update.pop("source_type", None)
-    if "connector_id" in update:
-        connector = db.query(Connector).filter(Connector.id == int(update["connector_id"])).first()
-        if connector is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"error_code": "CONNECTOR_NOT_FOUND", "message": f"connector not found: {update['connector_id']}"},
-            )
-
-    if "source_id" in update:
-        source = db.query(Source).filter(Source.id == int(update["source_id"])).first()
-        if source is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"error_code": "SOURCE_NOT_FOUND", "message": f"source not found: {update['source_id']}"},
-            )
-
-    connector_id = int(update.get("connector_id", row.connector_id))
-    source_id = int(update.get("source_id", row.source_id))
-    source = db.query(Source).filter(Source.id == source_id).first()
-    if source is None or int(source.connector_id) != connector_id:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"error_code": "SOURCE_CONNECTOR_MISMATCH", "message": "source does not belong to connector"},
-        )
-
-    before_snap = serialize_stream_config(row)
-    for key, value in update.items():
-        setattr(row, key, value)
-    row.updated_at = utcnow()
-    after_snap = serialize_stream_config(row)
-    journal.record_audit_event(
-        db,
-        action="STREAM_UPDATED",
-        entity_type="STREAM",
-        entity_id=stream_id,
-        entity_name=str(row.name),
-        details={"updated_fields": sorted(update.keys())},
-        request=request,
-    )
-    journal.record_config_version(
-        db,
-        entity_type="STREAM_CONFIG",
-        entity_id=stream_id,
-        entity_name=str(row.name),
-        summary=f"Stream fields: {','.join(sorted(update.keys()))}",
-        snapshot_before=before_snap,
-        snapshot_after=after_snap,
-    )
+    row = stage_stream_update(db, stream_id, payload, request)
     db.commit()
     db.refresh(row)
     return StreamRead.model_validate(row)

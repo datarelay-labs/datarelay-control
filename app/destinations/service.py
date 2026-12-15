@@ -1,11 +1,14 @@
-"""Shared product Destination creation, with caller-owned transaction."""
+"""Shared product Destination mutations, with caller-owned transaction."""
 from fastapi import HTTPException, Request, status
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
+from app.database import utcnow
+from app.config_concurrency import pop_expected_updated_at, require_fresh_updated_at
 from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
+from app.security.secrets import preserve_masked_secrets
 from app.destinations.config_validation import validate_destination_config
 from app.destinations.models import Destination
-from app.destinations.schemas import DestinationCreate
+from app.destinations.schemas import DestinationCreate, DestinationUpdate
 from app.platform_admin import journal
 from app.platform_admin.config_entity_snapshots import serialize_destination_config
 
@@ -76,4 +79,69 @@ def stage_destination_create(db: Session, payload: DestinationCreate, request: R
         snapshot_before=None,
         snapshot_after=serialize_destination_config(row),
     )
+    return row
+
+
+def stage_destination_update(db: Session, destination_id: int, payload: DestinationUpdate, request: Request) -> Destination:
+    """Stage product update and journal; caller owns commit/rollback."""
+    # Row lock makes the expected_updated_at precondition authoritative for concurrent writers.
+    row = db.query(Destination).filter(Destination.id == destination_id).with_for_update().first()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error_code": "DESTINATION_NOT_FOUND", "message": f"destination not found: {destination_id}"},
+        )
+
+    update = payload.model_dump(exclude_unset=True)
+    expected_updated_at = pop_expected_updated_at(update)
+    require_fresh_updated_at(
+        entity_label="Destination",
+        error_code="DESTINATION_STALE_WRITE",
+        current_updated_at=getattr(row, "updated_at", None),
+        expected_updated_at=expected_updated_at,
+    )
+    if "name" in update and str(update["name"] or "").strip().lower() != str(row.name or "").strip().lower():
+        _ensure_destination_name_free(db, str(update["name"]), exclude_id=destination_id)
+    merged_type = str(update.get("destination_type", row.destination_type))
+    merged_cfg = dict(row.config_json or {})
+    if "config_json" in update and update["config_json"] is not None:
+        update["config_json"] = preserve_masked_secrets(
+            dict(update["config_json"]),
+            dict(row.config_json or {}),
+        )
+        merged_cfg = dict(update["config_json"])
+    try:
+        validate_destination_config(merged_type, merged_cfg)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"error_code": "INVALID_DESTINATION_CONFIG", "message": str(exc)},
+        ) from exc
+
+    dest_before = serialize_destination_config(row)
+    for key, value in update.items():
+        if key in {"config_json", "rate_limit_json"} and value is not None:
+            setattr(row, key, dict(value))
+        else:
+            setattr(row, key, value)
+    row.updated_at = utcnow()
+    journal.record_audit_event(
+        db,
+        action="DESTINATION_UPDATED",
+        entity_type="DESTINATION",
+        entity_id=destination_id,
+        entity_name=str(row.name),
+        details={"updated_fields": sorted(update.keys())},
+        request=request,
+    )
+    journal.record_config_version(
+        db,
+        entity_type="DESTINATION_CONFIG",
+        entity_id=destination_id,
+        entity_name=str(row.name),
+        summary=f"Destination updated ({','.join(sorted(update.keys()))})",
+        snapshot_before=dest_before,
+        snapshot_after=serialize_destination_config(row),
+    )
+    db.flush()
     return row
