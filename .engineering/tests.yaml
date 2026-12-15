@@ -242,8 +242,8 @@ scenarios:
     invariants:
       - "Existing bounded product sender, exact saved enabled Destination and reviewed fixture binding, no arbitrary sample payload."
       - "Actual private TCP and UDP receiver event IDs and sequence; adapter completion does not attest ingestion."
-      - "Stale or changed configuration, disabled destination and changed count/receiver rejected; one process-local attempt even on uncertain failure."
-      - "No external destination, runtime activation, checkpoint advance, durable replay guarantee or public authority."
+      - "Stale or changed configuration, disabled destination and changed count/receiver rejected; committed audit reservation prevents same-ID replay across separate factories and concurrent requests, including uncertain failure."
+      - "No external destination, runtime activation, checkpoint advance, permanent replay guarantee or public authority; protection is bounded by audit retention."
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 

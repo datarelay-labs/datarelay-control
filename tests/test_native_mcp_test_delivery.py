@@ -15,7 +15,7 @@ from app.delivery.syslog_sender import _invalidate_tcp_socket
 from app.destinations.models import Destination
 from app.native_mcp.test_delivery import (
     OwnedFixtureReceiver, TestDeliveryDraft as DeliveryDraft,
-    review_fixture_delivery, send_reviewed_fixture,
+    review_fixture_delivery, send_reviewed_fixture, read_fixture_delivery_outcome,
 )
 from app.native_mcp.topology_plan import TopologyRejected
 from tests.test_native_mcp_topology_transaction import fixture_request, counts
@@ -51,9 +51,11 @@ def test_actual_receiver_matches_adapter_receipt(db_session,dtype):
         with factory() as db: before=counts(db)
         attempt=review_fixture_delivery(factory,draft,request=fixture_request(),receiver=target)
         with factory() as db: assert counts(db)==before
+        assert read_fixture_delivery_outcome(factory,attempt,request=fixture_request())=="NOT_RECORDED"
         try:
             receipt=send_reviewed_fixture(factory,draft,request=fixture_request(),attempt=attempt,receiver=target)
             assert receipt.send_status=="ADAPTER_COMPLETED" and not receipt.receiver_confirmed
+            assert read_fixture_delivery_outcome(factory,attempt,request=fixture_request())=="ADAPTER_COMPLETED"
             assert not receipt.activated and not receipt.checkpoint_advanced
             if tcp:
                 connection,_=sock.accept()
@@ -70,12 +72,12 @@ def test_actual_receiver_matches_adapter_receipt(db_session,dtype):
             assert len(events)==3
             assert [e["sequence"] for e in events]==[1,2,3]
             assert all(e["datarelay_test_delivery"] is True for e in events)
-            assert {e["test_delivery_id"] for e in events}=={receipt.test_delivery_id}
+            assert {e["test_delivery_id"] for e in events}=={receipt.test_delivery_id, receipt.attempt_id}
             with pytest.raises(TopologyRejected,match="ATTEMPT_ALREADY_USED"):
                 send_reviewed_fixture(factory,draft,request=fixture_request(),attempt=attempt,receiver=target)
             with factory() as db:
-                assert counts(db)=={**before,"audit_logs":1,"platform_audit_events":1}
-                assert db.scalar(select(AuditLog.action))=="DESTINATION_TEST_DELIVERY_SENT"
+                assert counts(db)=={**before,"audit_logs":2,"platform_audit_events":2}
+                assert db.scalar(select(AuditLog.action).where(AuditLog.action=="DESTINATION_TEST_DELIVERY_SENT"))=="DESTINATION_TEST_DELIVERY_SENT"
                 assert as_utc(db.get(Destination,draft.destination_id).updated_at)==draft.destination_updated_at
         finally:
             if tcp:
@@ -91,11 +93,12 @@ def test_closed_receiver_failure_and_no_repeat(db_session):
         attempt=review_fixture_delivery(factory,draft,request=fixture_request(),receiver=target)
         receipt=send_reviewed_fixture(factory,draft,request=fixture_request(),attempt=attempt,receiver=target)
         assert receipt.send_status=="SEND_UNCONFIRMED"
+        assert read_fixture_delivery_outcome(factory,attempt,request=fixture_request())=="SEND_UNCONFIRMED"
         assert receipt.test_delivery_id is None and not receipt.receiver_confirmed
         with pytest.raises(TopologyRejected,match="ATTEMPT_ALREADY_USED"):
             send_reviewed_fixture(factory,draft,request=fixture_request(),attempt=attempt,receiver=target)
         with factory() as db:
-            assert db.scalar(select(AuditLog.action))=="DESTINATION_TEST_DELIVERY_FAILED"
+            assert db.scalar(select(AuditLog.action).where(AuditLog.action=="DESTINATION_TEST_DELIVERY_FAILED"))=="DESTINATION_TEST_DELIVERY_FAILED"
             assert counts(db)["checkpoints"]==0
 
 
@@ -121,3 +124,64 @@ def test_review_rejects_changed_request_before_sender(db_session,kind):
                 send_reviewed_fixture(factory,draft,request=fixture_request(),attempt=attempt,receiver=target)
             send.assert_not_called()
         with factory() as db: assert counts(db)["audit_logs"]==0
+
+
+def test_durable_reservation_survives_uncertain_send_and_new_factory(db_session):
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1",0))
+        factory,draft,target=seed(db_session,sock.getsockname()[1],"SYSLOG_UDP")
+        attempt=review_fixture_delivery(factory,draft,request=fixture_request(),receiver=target)
+        with patch("app.native_mcp.test_delivery.run_bounded_destination_test_delivery",
+                   side_effect=RuntimeError("simulated uncertain effect")) as send:
+            with pytest.raises(TopologyRejected,match="OUTCOME_UNCONFIRMED"):
+                send_reviewed_fixture(factory,draft,request=fixture_request(),attempt=attempt,receiver=target)
+            send.assert_called_once()
+        recreated=sessionmaker(bind=db_session.get_bind(),autoflush=False)
+        retry=review_fixture_delivery(recreated,draft,request=fixture_request(),
+                                      receiver=target,attempt_id=attempt._attempt_id)
+        assert read_fixture_delivery_outcome(recreated,retry,request=fixture_request())=="SEND_UNCONFIRMED"
+        with patch("app.native_mcp.test_delivery.run_bounded_destination_test_delivery") as send:
+            with pytest.raises(TopologyRejected,match="ATTEMPT_ALREADY_USED"):
+                send_reviewed_fixture(recreated,draft,request=fixture_request(),attempt=retry,receiver=target)
+            send.assert_not_called()
+        with recreated() as db:
+            rows=db.scalars(select(AuditLog).where(
+                AuditLog.metadata_json["attempt_id"].astext==attempt._attempt_id)).all()
+            assert [row.action for row in rows]==["MCP_TEST_DELIVERY_RESERVED"]
+
+
+def test_concurrent_recreated_attempt_is_reserved_once(db_session):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1",0))
+        factory,draft,target=seed(db_session,sock.getsockname()[1],"SYSLOG_UDP")
+        other=sessionmaker(bind=db_session.get_bind(),autoflush=False)
+        first=review_fixture_delivery(factory,draft,request=fixture_request(),receiver=target)
+        second=review_fixture_delivery(other,draft,request=fixture_request(),
+                                       receiver=target,attempt_id=first._attempt_id)
+        barrier=Barrier(2)
+        def dispatch(pair):
+            owner,attempt=pair
+            barrier.wait(timeout=5)
+            try:
+                return send_reviewed_fixture(owner,draft,request=fixture_request(),
+                                             attempt=attempt,receiver=target).send_status
+            except TopologyRejected as exc:
+                assert "ATTEMPT_ALREADY_USED" in str(exc)
+                return "DUPLICATE"
+        def sender(*args,**kwargs):
+            with other() as db:
+                assert db.scalar(select(AuditLog.id).where(
+                    AuditLog.action=="MCP_TEST_DELIVERY_RESERVED",
+                    AuditLog.metadata_json["attempt_id"].astext==first._attempt_id)) is not None
+            assert kwargs["test_delivery_id"]==first._attempt_id
+            return {"success":True,"logical_event_count":3,"test_delivery_id":first._attempt_id}
+        with patch("app.native_mcp.test_delivery.run_bounded_destination_test_delivery",
+                   side_effect=sender) as send:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes=list(pool.map(dispatch,[(factory,first),(other,second)]))
+            assert sorted(outcomes)==["ADAPTER_COMPLETED","DUPLICATE"]
+            send.assert_called_once()
+        assert read_fixture_delivery_outcome(other,second,request=fixture_request())=="ADAPTER_COMPLETED"

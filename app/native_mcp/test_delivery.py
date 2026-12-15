@@ -13,6 +13,7 @@ from pydantic import AwareDatetime, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
 
+from app.audit.models import AuditLog
 from app.config_concurrency import as_utc
 from app.connectors.source_reference import PositiveId
 from app.destinations.config_validation import validate_destination_config
@@ -107,22 +108,26 @@ def _prepare(db, draft, receiver, *, lock=False):
 
 
 def review_fixture_delivery(factory: sessionmaker, draft: TestDeliveryDraft, *,
-                            request: Request, receiver: OwnedFixtureReceiver):
+                            request: Request, receiver: OwnedFixtureReceiver,
+                            attempt_id: str | None = None):
     draft = _draft(draft)
+    if attempt_id is not None and (type(attempt_id) is not str or len(attempt_id) != 32
+                                   or any(c not in '0123456789abcdef' for c in attempt_id)):
+        raise TopologyRejected("TEST_DELIVERY_ATTEMPT_INVALID")
     def read(db):
         _, prepared, impacts = _prepare(db, draft, receiver)
         return ReviewedFixtureDelivery(build_review(factory, "fixture.test_delivery",
-            draft, prepared, impacts, request), receiver)
+            draft, prepared, impacts, request), receiver, attempt_id or uuid4().hex)
     return read_only_review(factory, read)
 
 
 def send_reviewed_fixture(factory: sessionmaker, draft: TestDeliveryDraft, *,
                           request: Request, attempt: ReviewedFixtureDelivery,
                           receiver: OwnedFixtureReceiver) -> TestDeliveryReceipt:
-    """One in-process attempt, never auto retry an uncertain effect.
+    """Reserve durably before I/O; never automatically retry uncertain effects.
 
-    The caller owns the actual isolated receiver and approval of the effect.
-    No durable replay protection or receiver attestation is implied.
+    The trusted caller must retain the same attempt ID across retries.
+    Audit retention bounds replay protection; no public authorization is implied.
     """
     if (not isinstance(factory, sessionmaker) or type(attempt) is not ReviewedFixtureDelivery
             or type(receiver) is not OwnedFixtureReceiver or receiver != attempt._receiver):
@@ -137,11 +142,34 @@ def send_reviewed_fixture(factory: sessionmaker, draft: TestDeliveryDraft, *,
             row, prepared, impacts = _prepare(db, draft, receiver, lock=True)
             fingerprint = verify_review(factory, attempt.review, "fixture.test_delivery",
                                         draft, prepared, impacts, request)
+            # Same operation-key serialization as the product import apply path.
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                       {"key": "mcp_fixture_delivery:" + attempt._attempt_id})
+            prior = db.scalar(select(AuditLog.id).where(
+                AuditLog.action.in_(("MCP_TEST_DELIVERY_RESERVED", "DESTINATION_TEST_DELIVERY_SENT",
+                                     "DESTINATION_TEST_DELIVERY_FAILED")),
+                AuditLog.metadata_json["attempt_id"].astext == attempt._attempt_id,
+            ).limit(1))
+            if prior is not None:
+                raise TopologyRejected("TEST_DELIVERY_ATTEMPT_ALREADY_USED")
             attempt.reserve()
+            journal.record_audit_event(db, action="MCP_TEST_DELIVERY_RESERVED",
+                entity_type="DESTINATION", entity_id=row.id, request=request,
+                details={"attempt_id": attempt._attempt_id,
+                         "review_fingerprint": fingerprint})
+        # Reservation is committed. Recheck the configuration in the existing
+        # sender transaction; even rejection here consumes the attempt.
+        with factory.begin() as db:
+            db.execute(text("SET LOCAL lock_timeout = '5s'"))
+            db.execute(text("SET LOCAL statement_timeout = '15s'"))
+            row, prepared, impacts = _prepare(db, draft, receiver, lock=True)
+            verify_review(factory, attempt.review, "fixture.test_delivery",
+                          draft, prepared, impacts, request)
             test_id = None
             status = "SEND_UNCONFIRMED"
             try:
-                result = run_bounded_destination_test_delivery(row, count=draft.count)
+                result = run_bounded_destination_test_delivery(row, count=draft.count,
+                                                               test_delivery_id=attempt._attempt_id)
                 if result.get("success") is True and result.get("logical_event_count") == draft.count:
                     test_id = result["test_delivery_id"]
                     status = "ADAPTER_COMPLETED"
@@ -164,3 +192,34 @@ def send_reviewed_fixture(factory: sessionmaker, draft: TestDeliveryDraft, *,
     except Exception:
         # Send may already have happened; a failed audit/commit is not retryable.
         raise TopologyRejected("TEST_DELIVERY_OUTCOME_UNCONFIRMED") from None
+
+
+def read_fixture_delivery_outcome(factory: sessionmaker, attempt: ReviewedFixtureDelivery, *,
+                                  request: Request) -> Literal["NOT_RECORDED", "ADAPTER_COMPLETED", "SEND_UNCONFIRMED"]:
+    """Read persisted adapter evidence, not receiver ingestion or retry authority."""
+    from app.native_mcp.configuration_review import _actor
+
+    if (type(attempt) is not ReviewedFixtureDelivery or attempt.review._factory is not factory
+            or attempt.review._actor != _actor(request)):
+        raise TopologyRejected("REVIEW_CONTEXT_MISMATCH")
+
+    def read(db):
+        rows = db.scalars(select(AuditLog).where(
+            AuditLog.action.in_(("MCP_TEST_DELIVERY_RESERVED", "DESTINATION_TEST_DELIVERY_SENT",
+                                 "DESTINATION_TEST_DELIVERY_FAILED")),
+            AuditLog.metadata_json["attempt_id"].astext == attempt._attempt_id,
+        ).limit(3)).all()
+        if not rows:
+            return "NOT_RECORDED"
+        if any(row.actor_user_id != attempt.review._actor[0]
+               or row.metadata_json.get("review_fingerprint") != attempt.review.fingerprint
+               for row in rows):
+            raise TopologyRejected("REVIEW_CONTEXT_MISMATCH")
+        actions = sorted(row.action for row in rows)
+        if actions == ["DESTINATION_TEST_DELIVERY_SENT", "MCP_TEST_DELIVERY_RESERVED"]:
+            return "ADAPTER_COMPLETED"
+        # Failure, orphan reservation and inconsistent evidence are never
+        # proof that no data reached the receiver.
+        return "SEND_UNCONFIRMED"
+
+    return read_only_review(factory, read)

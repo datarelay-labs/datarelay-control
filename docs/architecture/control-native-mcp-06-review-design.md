@@ -344,3 +344,28 @@ review evidence blockers, authorize activation, reserve cross-process
 runtime admission, enable a live scheduler, or mount an MCP executor.
 The future trusted executor must establish those prerequisites and hold
 the complete locked review transaction until effects commit.
+
+
+## Persisted fixture delivery reservation
+
+Reuse the existing PostgreSQL advisory-lock and product audit pattern
+for a trusted caller's stable attempt ID (32 lowercase hex characters).
+Recheck the exact reviewed Destination under its existing row lock,
+serialize the attempt key, and commit the reservation before any send.
+Recheck configuration again in the existing sender transaction. The
+existing bounded sender uses the reserved ID as the synthetic delivery
+ID. A recreated session factory or concurrent identical attempt cannot
+dispatch again while the reservation or final audit row remains.
+A fresh ID represents a distinct trusted test intent; it is not an
+automatic retry. Audit queries match exact attempt IDs, not the latest
+N events. Persisted outcome reads distinguish no record, adapter
+completion and uncertainty and verify the review fingerprint and actor.
+Missing terminal evidence, failure or inconsistent records are uncertain,
+not proof of non-delivery; never automatically retry. The reservation
+does not establish actual receiver ingestion.
+
+This is a bounded internal fixture candidate, not a permanent operation
+ledger or general Run Now/Deploy recovery. Audit retention, durable
+approval identity across process restart, recovery when the configuration
+has changed, indexing at scale and the production retention policy remain
+open. No schema, public authority, activation or production changes.
