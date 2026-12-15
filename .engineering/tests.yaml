@@ -9,6 +9,8 @@ paths:
     domains: [backend, release]
   "requirements.txt":
     domains: [backend, release]
+  "requirements-mcp.txt":
+    domains: [backend, release, e2e]
   "docker/Dockerfile.api":
     domains: [backend, release]
   "native/**":
@@ -43,6 +45,20 @@ paths:
     domains: [documentation]
 
 scenarios:
+  - id: NATIVE-MCP-INSTALLED-ROUTING
+    name: Native MCP optional same-origin installed routing
+    level: integration
+    cost: cheap
+    domains: [backend, frontend, e2e]
+    triggers: [manual]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tools/native_mcp_probe/test_installed_read_host.py"
+    invariants:
+      - "The optional pinned MCP dependency is required; ordinary product startup is unchanged."
+      - "Only fixed protocol routes and the built consent entry are owned by the read host; product API/assets retain existing routing and lifespan."
+      - "Disabled, missing-build and unknown-registration routes fail closed; no write or public deployment authority is added."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
   - id: NATIVE-MCP-INVENTORY-PROJECTION
     name: Native MCP bounded connector inventory projection
     level: unit
@@ -710,6 +726,7 @@ scenarios:
     invariants:
       - "One canonical issuer, persistent approved client, browser consent, actual code exchange and authenticated SDK catalog; control.read only."
       - "Exact configured Host/Origin, disabled grant rejection, no mutation tools or default registration/activation."
+      - "Installed factory and explicit service launcher share existing product login and API, require a ready grant schema, and retain existing read-only scope."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

@@ -838,3 +838,43 @@ control.read; wrong Host/Origin and disabled grants were rejected.
 This establishes reusable host composition and isolated end-to-end
 SDK qualification, not installed ChatGPT/Claude/Codex compatibility
 or a publicly enabled Control product endpoint.
+
+
+## Optional installed read-host candidate (WP-I)
+
+The native product remains the only API, login, scheduler and asset service.
+The optional service factory is `app.native_mcp.service:create_app` and is
+selected explicitly instead of the ordinary `app.main:app` API entry point.
+The normal product requirements/startup remain unchanged; install the pinned
+`requirements-mcp.txt` extra alongside the existing native product
+dependencies only when qualifying this optional service.
+
+A native frontend build now emits both `index.html` and
+`mcp-consent.html` with shared, same-origin Vite assets. The composed ASGI
+application serves the latter only at the fixed `/consent` route. Existing
+product login/MFA APIs, product assets and ordinary application routes remain
+under the original product middleware. The existing SDK lifespan and the
+product lifespan are each entered once. The read host exclusively owns its
+fixed OAuth/SDK protocol paths; it has no generic proxy, registration route,
+write scope, local effect tools or unauthenticated product API.
+
+The launcher requires an explicitly selected operator configuration file
+(`CONTROL_MCP_INSTALL_CONFIG`) with the following fields: `enabled` (true),
+`issuer` (exact canonical origin), `code_lifetime`, `access_lifetime`,
+`absolute_lifetime`, `browser_lifetime`, `browser_capacity`, and
+`admission` (the existing AdmissionPolicy fields). All limits are explicit;
+the candidate does not select production values. The launcher requires
+existing product authentication enforced, legacy header trust off, the built
+consent entry in the product frontend distribution, and the existing grant
+schema columns present. Schema preflight is read-only; it neither creates
+tables nor changes product permissions. Registration remains off. Existing
+approved client records are required; this entry point does not enroll clients.
+
+For an isolated, already provisioned native candidate the factory is usable
+with Uvicorn's `--factory` mode. The listener, TLS/same-origin proxy routing,
+service-manager integration, approved grant-schema provisioning/migration,
+approved client enrollment, operational disable/restart procedure and external
+client acceptance remain separate installation qualification gates. The
+configured launcher enable state is fixed for its process lifetime; the
+composition also supports an explicitly supplied live disable callback.
+No production activation, public endpoint or remote effect scope is implied.

@@ -7,7 +7,9 @@ from tests.test_native_mcp_browser_consent import flow,ISSUER,RESOURCE,REDIRECT,
 from app.native_mcp.admission import AdmissionPolicy
 
 
-def test_composed_read_host_browser_token_and_catalog(flow):
+@pytest.mark.parametrize("mode", ["composed", "installed", "launcher"])
+def test_composed_read_host_browser_token_and_catalog(flow, mode, tmp_path, monkeypatch, db_session):
+    installed = mode != "composed"
     from app.native_mcp.read_host import build_read_host
     from app.database import SessionLocal
     from app.native_mcp.grant_store import GrantStore
@@ -27,7 +29,53 @@ def test_composed_read_host_browser_token_and_catalog(flow):
         build_read_host(store=store,registry=registry,browser=service)
     app=build_read_host(store=store,registry=registered,browser=service)
     assert sum(r.path=="/authorize" for r in app.router.routes)==1
+    if installed:
+        from app.config import settings
+        from app.main import app as product
+        from app.native_mcp.installed_read_host import build_installed_read_host
+        monkeypatch.setattr(settings, "REQUIRE_AUTH", True)
+        monkeypatch.setattr(settings, "AUTH_DEV_HEADER_TRUST", False)
+        monkeypatch.setattr(settings, "GDC_ENABLE_IN_PROCESS_SCHEDULER", False)
+        (tmp_path / "mcp-consent.html").write_text("<html>consent fixture</html>")
+        if mode == "launcher":
+            import json
+            from app import main as product_main
+            from app.auth.security import get_password_hash
+            from app.platform_admin.models import PlatformUser
+            from app.native_mcp.service import create_app
+            from tools.native_mcp_probe.test_installed_read_host import install_values
+            password = "Private-fixture-password-1!"
+            user = db_session.query(PlatformUser).filter_by(username="browser-consent-fixture").one()
+            user.password_hash = get_password_hash(password)
+            db_session.commit()
+            path = tmp_path / "install.json"
+            path.write_text(json.dumps(install_values()))
+            monkeypatch.setattr(product_main, "_FRONTEND_DIST", tmp_path)
+            monkeypatch.delenv("CONTROL_MCP_INSTALL_CONFIG", raising=False)
+            with pytest.raises(ValueError, match="explicit Control MCP"):
+                create_app()
+            monkeypatch.setenv("CONTROL_MCP_INSTALL_CONFIG", str(path))
+            monkeypatch.setattr(settings, "REQUIRE_AUTH", False)
+            with pytest.raises(ValueError, match="authentication must be enforced"):
+                create_app()
+            monkeypatch.setattr(settings, "REQUIRE_AUTH", True)
+            app = create_app()
+        else:
+            app = build_installed_read_host(product=product,store=store,registry=registered,
+                                            browser=service,frontend_dist=tmp_path)
     with TestClient(app,base_url=ISSUER) as client:
+        if mode == "launcher":
+            login = client.post(settings.API_PREFIX + "/auth/login",
+                json={"username": "browser-consent-fixture", "password": password})
+            assert login.status_code == 200
+            jwt = login.json()["access_token"]
+        if installed:
+            assert client.get("/health").status_code == 200
+            assert client.get("/consent").status_code == 200
+            assert client.get("/register").status_code == 404
+            assert client.get(settings.API_PREFIX + "/connectors/").status_code == 401
+            assert client.get(settings.API_PREFIX + "/connectors/",
+                              headers={"Authorization":"Bearer "+jwt}).status_code == 200
         meta=client.get("/.well-known/oauth-authorization-server")
         assert meta.status_code==200 and meta.json()["scopes_supported"]==["control.read"]
         assert "registration_endpoint" not in meta.json()
@@ -67,5 +115,17 @@ def test_composed_read_host_browser_token_and_catalog(flow):
         assert not names & {"create_http_connector","deploy_reviewed_stream","approve","test_destination_delivery"}
         result=rpc("tools/call",{"name":"get_control_capabilities","arguments":{}})
         assert result.status_code==200 and result.json()["result"]["structuredContent"]["role"]=="VIEWER"
-        enabled[0]=False
-        assert rpc("tools/list").status_code in (401,403)
+        if mode != "launcher":
+            enabled[0]=False
+            assert rpc("tools/list").status_code in ((404,) if installed else (401,403))
+            if installed:
+                assert client.get("/consent").status_code == 404
+                assert client.get("/health").status_code == 200
+        else:
+            # The installed process requires an explicit enable config; revoke
+            # existing grants through the same issuer (no product permission change).
+            revoked = client.post("/revoke",data={"token":bearer,"client_id":binding.client_id,
+                                                "resource":RESOURCE})
+            assert revoked.status_code == 200
+            assert rpc("tools/list").status_code in (401,403)
+            assert client.get("/health").status_code == 200

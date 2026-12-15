@@ -1,4 +1,4 @@
-# Isolated MCP-01 qualification; not part of the product image.
-mcp==2.3.0
+# Isolated MCP qualification uses the same optional product dependency.
+-r ../../requirements-mcp.txt
 pytest
 uvicorn
