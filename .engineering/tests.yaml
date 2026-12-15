@@ -104,6 +104,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-CIMD-TLS
+    name: CIMD real TLS hostname and certificate qualification
+    level: integration
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_cimd_tls.py"
+    invariants:
+      - "Real loopback TLS and HTTP exchange; DNS and TCP routing are test-controlled."
+      - "The numeric address is selected before transport; original SNI and Host are preserved."
+      - "Untrusted and wrong-host certificates fail before HTTP with verification enabled."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-CLIENT-REGISTRY
     name: Unmounted public client registry and CIMD document contract
     level: integration

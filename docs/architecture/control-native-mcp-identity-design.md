@@ -309,3 +309,17 @@ existing login/MFA before invoking this resolver. Public activation,
 DNS concurrency/resource limits, network-layer egress policy, actual TLS
 integration tests, metadata refresh/revocation and registration approval
 remain open. No discovery advertisement or automatic enrollment is added.
+
+### Real TLS transport qualification
+
+The test-owned loopback server uses a generated certificate and actual
+HTTPX/httpcore TCP/TLS/HTTP implementation. Test-controlled DNS and TCP
+routing assert the selected numeric destination before connecting only to
+the owned loopback listener. A fixture-only CA is trusted for positive
+and wrong-host cases; certificate and hostname verification remain
+enabled. Three cases pass: original SNI and Host with valid certificate
+and exact metadata, trusted wrong-host certificate rejected before HTTP,
+and untrusted certificate rejected before HTTP. This establishes real
+TLS hostname handling and certificate verification in the installed
+transport, not public DNS/egress interoperability. No production trust
+configuration, resolver policy or public product endpoint changed.
