@@ -29,6 +29,7 @@ from app.native_mcp.connector_reference import HttpDiscoveryDraft, prepare_disco
 from app.native_mcp.discovery_session import fetch_bound_sample, confirm_event_checkpoint
 from app.native_mcp.discovery_analysis import RecordSelection, _bounded_payload
 from app.native_mcp.discovery_session import EventCheckpointChoice
+from app.native_mcp.vendor_cursor import CursorProbeDraft, capture_cursor_context, probe_vendor_cursor
 from app.native_mcp.deployment_action_review import (
     DeploymentActionReview, review_deployment_action, recheck_locked_deployment_action,
     capture_reviewed_run_context,
@@ -61,6 +62,7 @@ REVIEW_TTL_SECONDS = 120
 
 _TYPES = {
     "connector.create": HttpConnectorDraft, "source.discover": HttpDiscoveryDraft,
+    "source.cursor_probe": CursorProbeDraft,
     "topology.create": TopologyDraft, "topology.update": TopologyUpdateDraft,
     "transform.configure": TransformDraft, "governance.create": GovernanceDraft,
     "revision.scalar_rollback": RollbackDraft, "fixture.test_delivery": TestDeliveryDraft,
@@ -89,7 +91,7 @@ def _paths(kind, draft):
     """Exact existing product paths; no caller-supplied verb or path."""
     if kind == "connector.create":
         return [("POST", "/connectors/")]
-    if kind == "source.discover":
+    if kind in ("source.discover","source.cursor_probe"):
         return _reference_paths(draft.reference) + [("POST", "/runtime/api-test/http")]
     if kind == "fixture.test_delivery":
         return [("GET", f"/destinations/{draft.destination_id}"),
@@ -241,6 +243,17 @@ class ProductEffectSession:
                     return build_review(f, kind, draft, detail,
                         (ConfigurationImpact("SOURCE", draft.reference.source_id, "BOUNDED_DISCOVERY"),), request)
                 review = read_only_review(f, read)
+            elif kind == "source.cursor_probe":
+                if type(approved_probe_route) is not ApprovedProbeRoute:
+                    raise TopologyRejected("APPROVED_PROBE_ROUTE_REQUIRED")
+                detail = approved_probe_route
+                sample = self._sample_for(draft.reference)
+                def read(db):
+                    context,_,_,_,_,values = capture_cursor_context(db,draft,sample)
+                    return build_review(f,kind,draft,{"context":context,"route":detail,
+                        "query_positions":[0,values[len(values)//2-1]]},
+                        (ConfigurationImpact("SOURCE",draft.reference.source_id,"BOUNDED_CURSOR_TEST"),),request)
+                review=read_only_review(f,read)
             elif kind in ("source.runtime_probe", "source.runtime_probe_run_once"):
                 if type(approved_probe_route) is not ApprovedProbeRoute:
                     raise TopologyRejected("APPROVED_PROBE_ROUTE_REQUIRED")
@@ -394,6 +407,19 @@ class ProductEffectSession:
                     candidates = sample.candidates(db)
                 self._sample = sample
                 return candidates
+            if kind == "source.cursor_probe":
+                sample = replace(self._sample_for(draft.reference),_cursor_proof=None)
+                self._sample = sample
+                def read(db):
+                    context,_,_,_,_,values=capture_cursor_context(db,draft,sample)
+                    verify_review(f,p.review,kind,draft,{"context":context,"route":p.detail,
+                        "query_positions":[0,values[len(values)//2-1]]},
+                        (ConfigurationImpact("SOURCE",draft.reference.source_id,"BOUNDED_CURSOR_TEST"),),request)
+                    return context
+                expected=read_only_review(f,read)
+                proof=probe_vendor_cursor(f,draft,sample,p.detail,expected_context=expected)
+                self._sample=replace(sample,_cursor_proof=proof)
+                return proof
             if kind in ("source.runtime_probe", "source.runtime_probe_run_once"):
                 self._runtime_probe = None
                 sample = self._sample_for(draft.reference)
@@ -508,7 +534,8 @@ class ProductEffectSession:
             raise TopologyRejected("RUN_NOW_CAPACITY")
         try:
             with self._factory() as db:
-                outcome = StreamRunner(poller=HttpPoller(approved_probe_route=review._run_probe_route)).run(
+                outcome = StreamRunner(poller=HttpPoller(approved_probe_route=review._run_probe_route,
+                    approved_numeric_query=review._runtime_probe.numeric_query)).run(
                     {"id":ref.stream_id}, db=db,
                     context_loader=load, manual_attempt=attempt)
             if outcome.get("outcome") not in ("completed", "no_events"):

@@ -254,6 +254,7 @@ class StreamRunner(BaseRunner):
         self._pending_stream_status = {}
         self._pending_disabled_routes = set()
         self._pending_checkpoint = None
+        self._numeric_cursor_batch = None
         self._dedup_summary = None
         self._reset_route_delivery_state()
         should_commit = False
@@ -676,6 +677,21 @@ class StreamRunner(BaseRunner):
                         )
 
                     checkpoint_after_snapshot = None
+                    cursor_batch = getattr(self,"_numeric_cursor_batch",None)
+                    cursor_advance_allowed = (cursor_batch is None or (
+                        delivered_events == cursor_batch[0] == processed_events
+                        and not partial_success and not policy_withheld_route_ids
+                        and not fan_out.log_continue_failed_route_ids
+                        and delivery_failures == 0
+                        and bool(route_pipeline.stage_results)
+                        and all(r.delivery_result is not None
+                            and r.delivery_result.delivery_success is True
+                            and r.delivery_result.event_count == cursor_batch[0]
+                            and (r.delivery_result.confirmed_event_count == cursor_batch[0]
+                                 # The existing sender sets this stage only after
+                                 # every source fingerprint matched its held window.
+                                 or r.delivery_result.adapter_stage == "route_send_already_delivered")
+                            for r in route_pipeline.stage_results)))
                     if successful_events:
                         cand = successful_events[-1]
                         cand_preview = list(cand.keys())[:40] if isinstance(cand, dict) else None
@@ -688,7 +704,7 @@ class StreamRunner(BaseRunner):
                                 "route_dispositions": route_dispositions,
                             }
                         )
-                        if run_opts.persist_checkpoint:
+                        if run_opts.persist_checkpoint and cursor_advance_allowed:
                             with PhaseTimer(self._run_timing, "checkpoint"):
                                 update_reason = (
                                     "partial_delivery_success"
@@ -751,7 +767,7 @@ class StreamRunner(BaseRunner):
                             "checkpoint_before": checkpoint_before_snapshot,
                             "checkpoint_after": checkpoint_after_snapshot,
                             "checkpoint_type": checkpoint_type,
-                            "checkpoint_updated": bool(successful_events and run_opts.persist_checkpoint),
+                            "checkpoint_updated": summary["checkpoint_updated"],
                             "processed_events": processed_events,
                             "delivered_events": delivered_events,
                             "failed_events": failed_events,
@@ -2958,8 +2974,16 @@ class StreamRunner(BaseRunner):
             fc["gdc_backfill_end_iso"] = iso_e
             fetch_checkpoint = fc
 
+        from app.runtime.numeric_cursor import numeric_cursor, NumericCursorRejected
+        numeric = numeric_cursor(stream_config)
+        if numeric is not None:
+            if run_opts.replay_start is not None or run_opts.replay_end is not None or run_opts.backfill_job_id is not None:
+                raise NumericCursorRejected()
+            numeric.position(fetch_checkpoint)
         self._emit_obs({"stage": "http_fetch_start", "stream_id": stream_id})
         source_type = str(_get(runtime_stream, "source_type", "HTTP_API_POLLING")).strip().upper()
+        if numeric is not None and source_type != "HTTP_API_POLLING":
+            raise NumericCursorRejected()
         t_fetch = time.monotonic()
         profile = getattr(self, "_scheduled_network", None)
         if profile is None:
@@ -2967,9 +2991,9 @@ class StreamRunner(BaseRunner):
         else:
             from app.runtime.scheduled_network import require_current_profile
             current = require_current_profile(profile.stream_id, profile.fingerprint)
-            current.require_source(source_config, stream_config, fetch_checkpoint)
-            raw_response = HttpPoller(approved_probe_route=current.source).fetch(
-                source_config, stream_config, fetch_checkpoint)
+            approved_query = current.require_source(source_config, stream_config, fetch_checkpoint)
+            raw_response = HttpPoller(approved_probe_route=current.source,
+                approved_numeric_query=approved_query).fetch(source_config, stream_config, fetch_checkpoint)
         fetch_ms = max(0, int((time.monotonic() - t_fetch) * 1000))
         if self._run_timing is not None:
             self._run_timing.add_ms("source_fetch", fetch_ms)
@@ -2996,9 +3020,15 @@ class StreamRunner(BaseRunner):
         event_root_path = _get(
             runtime_stream, "event_root_path", _get(stream_config, "event_root_path")
         )
+        if numeric is not None and (
+                event_array_path != stream_config.get("event_array_path")
+                or (event_root_path or "") != (stream_config.get("event_root_path") or "")):
+            raise NumericCursorRejected()
         try:
             events = extract_events(raw_response, event_array_path, event_root_path)
         except MappingError as err:
+            if numeric is not None:
+                raise
             # Operators can edit streams with previously persisted paths before
             # fetching a fresh sample. If event_root_path no longer matches a
             # changed upstream payload, do not hard-fail the entire run.
@@ -3034,6 +3064,12 @@ class StreamRunner(BaseRunner):
                 "extracted_event_count": len(events),
             }
         )
+        if numeric is not None:
+            # Explicit array/root extraction and strict increasing raw
+            # cursor order; never advance past a malformed vendor batch.
+            values = numeric.values(events,after=numeric.position(fetch_checkpoint))
+            if values:
+                self._numeric_cursor_batch = (len(values),values[-1])
         raw_extracted = events
         events, dedup_summary = apply_stream_dedup(
             raw_extracted,
@@ -3171,6 +3207,12 @@ class StreamRunner(BaseRunner):
             checkpoint_value,
             stream_cfg if isinstance(stream_cfg, dict) else {},
         )
+        cursor_batch = getattr(self,"_numeric_cursor_batch",None)
+        if cursor_batch is not None:
+            # Raw vendor cursor is independent of mapping/protection. Keep
+            # the established delivery checkpoint and canonical aliases.
+            cursor = cursor_batch[1]
+            checkpoint_value.update(next_cursor=cursor,cursor=cursor,connector_cursor=cursor)
         after_preview = copy_json_value(checkpoint_value)
         self._pending_checkpoint = {
             "stream_id": stream_id,

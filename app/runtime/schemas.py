@@ -2571,6 +2571,7 @@ class StreamSampleDataSaveRequest(BaseModel):
     checkpoint_test_result: dict[str, Any] | None = None
 
 class StreamIncrementalFetchConfig(BaseModel):
+    cursor_semantics: Literal["exclusive_numeric"] | None = None
     strategy: IncrementalFetchStrategy | None = None
     watermark_field: str | None = None
     cursor_field: str | None = None

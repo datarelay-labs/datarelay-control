@@ -856,6 +856,8 @@ def normalize_incremental_fetch_config(payload: dict[str, Any] | None) -> dict[s
 
     raw = payload if isinstance(payload, dict) else {}
     out: dict[str, Any] = {}
+    if raw.get("cursor_semantics") == "exclusive_numeric":
+        out["cursor_semantics"] = "exclusive_numeric"
     if "strategy" in raw:
         strategy = raw.get("strategy")
         if strategy is None or str(strategy).strip() == "":

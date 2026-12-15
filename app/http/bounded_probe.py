@@ -10,6 +10,7 @@ import asyncio
 from dataclasses import dataclass
 import ipaddress
 import math
+import re
 
 import httpx
 
@@ -86,9 +87,18 @@ class BoundedProbeClient:
     to connect, TLS, response headers and body, including slow trickles.
     No redirects, ambient proxy, DNS re-resolution, or automatic retry.
     """
-    def __init__(self, route: ApprovedProbeRoute):
+    def __init__(self, route: ApprovedProbeRoute, *, approved_numeric_query=None):
         if type(route) is not ApprovedProbeRoute:
             raise ProbeRejected()
+        if approved_numeric_query is not None:
+            if (type(approved_numeric_query) is not tuple or len(approved_numeric_query) != 2
+                    or type(approved_numeric_query[0]) is not str
+                    or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", approved_numeric_query[0])
+                    or type(approved_numeric_query[1]) is not int
+                    or not 0 <= approved_numeric_query[1] <= 2**53-1):
+                raise ProbeRejected()
+        self._query = ({approved_numeric_query[0]: str(approved_numeric_query[1])}
+                       if approved_numeric_query is not None else {})
         self._route = route
         self._used = False
 
@@ -97,7 +107,7 @@ class BoundedProbeClient:
         if self._used:
             raise ProbeRejected()
         self._used = True
-        if (method != "GET" or str(url) != self._route.url or params or kwargs
+        if (method != "GET" or str(url) != self._route.url or (params or {}) != self._query or kwargs
                 or follow_redirects is not False):
             raise ProbeRejected()
         if auth is not None and (type(auth) is not tuple or len(auth) != 2
@@ -127,6 +137,8 @@ class BoundedProbeClient:
     async def _fetch(self, headers, auth):
         route = self._route
         original = httpx.URL(route.url)
+        if self._query:
+            original = original.copy_with(params=self._query)
         pinned = original.copy_with(host=str(ipaddress.ip_address(route.address)))
         headers["Host"] = original.netloc.decode("ascii")
         headers["Accept-Encoding"] = "identity"

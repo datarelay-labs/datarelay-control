@@ -79,19 +79,23 @@ def apply(session, kind, draft, request, **kwargs):
     return result
 
 
-@pytest.mark.parametrize("scheduled", [False, True])
-def test_real_login_provider_connector_discovery_topology(login, monkeypatch, scheduled):
+@pytest.mark.parametrize("scheduled,incremental", [(False,False),(True,False),(True,True)], ids=["run-once","scheduled","cursor"])
+def test_real_login_provider_connector_discovery_topology(login, monkeypatch, scheduled, incremental):
     factory, authenticate = login
     request = authenticate()
     session = ProductEffectSession(ProductAuthority(factory), request)
     received = []
-    payload_start = 0
+    payload_start = 1 if incremental else 0
+    ignore_cursor = False
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
         def do_GET(self):
             received.append(self.path)
-            body = json.dumps({"items":[{"id":i, "email":"fixture@example.invalid"} for i in range(payload_start,payload_start+12)]}).encode()
+            from urllib.parse import urlsplit,parse_qs
+            after=int(parse_qs(urlsplit(self.path).query).get("after",["0"])[0])
+            body = json.dumps({"items":[{"id":i, "email":"fixture@example.invalid"} for i in range(payload_start,payload_start+12)
+                if not incremental or ignore_cursor or i>after]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -111,6 +115,29 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
             approved_probe_route=ApprovedProbeRoute(base+"/events", "127.0.0.1"))
         assert received == ["/events"] and candidates.record_paths
         stream_draft = new_stream()
+        if incremental:
+            from app.native_mcp.discovery_session import EventCheckpointChoice
+            from app.native_mcp.vendor_cursor import CursorProbeDraft
+            checkpoint_choice=EventCheckpointChoice(field_path="$.id",strategy="cursor",
+                request_parameter="after",vendor_ordering_confirmed=True)
+            stream_draft=new_stream(checkpoint=checkpoint_choice)
+            draft_probe=CursorProbeDraft(reference=reference,selection=stream_draft.selection,
+                choice=checkpoint_choice)
+            route_probe=ApprovedProbeRoute(base+"/events","127.0.0.1")
+            # Candidate selection alone is not vendor semantics proof.
+            unverified=TopologyDraft(reference=reference,stream=stream_draft,routes=(new_route(),))
+            with pytest.raises(TopologyRejected,match="VENDOR_INCREMENTAL_TEST_REQUIRED"):
+                session.prepare("topology.create",unverified,request=request)
+            ignore_cursor=True
+            bad=session.prepare("source.cursor_probe",draft_probe,request=request,
+                approved_probe_route=route_probe)
+            session.approve("source.cursor_probe",draft_probe,bad.fingerprint,request=request,explicitly_approved=True)
+            with pytest.raises(TopologyRejected,match="VENDOR_CURSOR_SUFFIX_MISMATCH"):
+                session.execute("source.cursor_probe",draft_probe,bad.fingerprint,request=request)
+            ignore_cursor=False
+            verified=apply(session,"source.cursor_probe",draft_probe,request,approved_probe_route=route_probe)
+            assert verified.vendor_request_tested and verified.record_count==12 and verified.suffix_count==6
+            assert received==["/events","/events?after=0","/events?after=6","/events?after=0","/events?after=6"]
         selected = session.select_records(reference, stream_draft.selection, request=request)
         assert selected.total_events == 12 and "fixture@example.invalid" not in selected.model_dump_json()
         destination=NewSyslogDestination(name="provider receiver",destination_type="SYSLOG_UDP",
@@ -121,6 +148,10 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
         with factory() as db:
             row = db.get(Stream, receipt.stream_id)
             assert not row.enabled and row.status == "STOPPED"
+            if incremental:
+                assert row.config_json["incremental_fetch"]["cursor_semantics"]=="exclusive_numeric"
+                assert row.config_json["params"]=={"after":"{{checkpoint.next_cursor}}"}
+                assert db.scalar(select(Checkpoint.id).where(Checkpoint.stream_id==row.id)) is None
             assert not db.get(Route,receipt.routes[0].route_id).enabled
             assert set(db.scalars(select(AuditLog.actor_username))) == {"effect-administrator"}
         with factory() as db:
@@ -183,7 +214,8 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
         with factory() as db:
             assert not db.get(Stream,ref.stream_id).enabled
             assert db.scalar(select(Checkpoint.id).where(Checkpoint.stream_id==ref.stream_id)) is None
-        assert received == ["/events","/events"]
+        assert received == (["/events","/events?after=0","/events?after=6","/events?after=0",
+            "/events?after=6","/events?after=0"] if incremental else ["/events","/events"])
 
         # Actual locked recheck of the observation-bound review. A change
         # to the observed sync position invalidates it, without network I/O.
@@ -197,7 +229,7 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
             db.add(Checkpoint(stream_id=ref.stream_id,checkpoint_type="CUSTOM_FIELD",
                 checkpoint_value_json={"last_success_event":{"id":99}}))
             db.flush()
-            with pytest.raises(TopologyRejected,match="CONTEXT_CHANGED"):
+            with pytest.raises(TopologyRejected,match="CONTEXT_CHANGED|INITIAL_POSITION_REQUIRED"):
                 verify_runtime_source_probe(db,ref,session._sample,proof)
             db.rollback()
         if scheduled:
@@ -212,6 +244,8 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
                 "source_id":ref.reference.source_id,"source":asdict(pinned),
                 "routes":[{"route_id":route.route_id,"destination_id":route.destination_id,
                     "port":receiver.getsockname()[1]}]}}
+            if incremental:
+                policy[str(ref.stream_id)]["cursor"]={"field_path":"$.id","parameter":"after"}
             # Only the isolated test process has this policy; never change
             # server settings on the development or production service.
             monkeypatch.setattr(settings,"APP_ENV","test")
@@ -233,7 +267,7 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
             monkeypatch.setattr(stream_runner_db,"SessionLocal",factory)
             context_cache.reset_context_cache_for_tests()
             for cycle in range(2):
-                payload_start=cycle*12
+                payload_start=cycle*12+(1 if incremental else 0)
                 scheduler=Scheduler(streams_provider=lambda: [])
                 result=scheduler.run_stream_by_id(ref.stream_id)
                 assert result["checkpoint_updated"] and result["transaction_committed"]
@@ -241,11 +275,29 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
                 packets=[json.loads((packet:=receiver.recvfrom(16384)[0])[packet.index(b"{"):]) for _ in range(12)]
                 assert {e["event_id"] for e in packets}==set(range(payload_start,payload_start+12))
                 assert all(e["email"]!="fixture@example.invalid" for e in packets)
-            assert received==["/events"]*4
+                if incremental:
+                    with factory() as db:
+                        cp=db.scalar(select(Checkpoint).where(Checkpoint.stream_id==ref.stream_id))
+                        assert cp.checkpoint_value_json["next_cursor"]==payload_start+11
+            expected_requests=(["/events","/events?after=0","/events?after=6","/events?after=0",
+                "/events?after=6","/events?after=0","/events?after=0","/events?after=12"]
+                if incremental else ["/events"]*4)
+            assert received==expected_requests
+            if incremental:
+                # Upstream ignores the already delivered cursor. Reject
+                # before delivery and leave the durable position unchanged.
+                ignore_cursor=True
+                from app.runtime.numeric_cursor import NumericCursorRejected
+                with pytest.raises(NumericCursorRejected):
+                    Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
+                expected_requests.append("/events?after=24")
+                with factory() as db:
+                    assert db.scalar(select(Checkpoint).where(Checkpoint.stream_id==ref.stream_id)).checkpoint_value_json["next_cursor"]==24
+                ignore_cursor=False
             monkeypatch.setattr(settings,"GDC_MCP_SCHEDULED_NETWORK",{})
             with pytest.raises(ScheduledNetworkRejected):
                 Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
-            assert received==["/events"]*4
+            assert received==expected_requests
             with factory() as db:
                 row=db.get(Stream,ref.stream_id)
                 assert row.mcp_scheduled_network_digest==reviewed._scheduled_network_digest

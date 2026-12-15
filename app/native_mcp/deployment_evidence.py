@@ -94,9 +94,24 @@ def _evaluate(db, ref, sample, *, run_once=False):
         raise TopologyRejected("DEPLOYMENT_CONFIGURATION_REVIEW_REQUIRED")
     stream = db.get(Stream, ref.stream_id)
     config = stream.config_json
-    if (set(config) - _SUPPORTED_STREAM_KEYS
-            or config.get("pagination", {"type": "none"}) != {"type": "none"}):
-        raise TopologyRejected("RUNTIME_REQUEST_REVIEW_REQUIRED")
+    from app.runtime.numeric_cursor import numeric_cursor
+    from app.native_mcp.vendor_cursor import verified_cursor_config
+    from app.native_mcp.discovery_session import EventCheckpointChoice
+    numeric = numeric_cursor(config)
+    if numeric is None:
+        if (set(config) - _SUPPORTED_STREAM_KEYS
+                or config.get("pagination", {"type": "none"}) != {"type": "none"}):
+            raise TopologyRejected("RUNTIME_REQUEST_REVIEW_REQUIRED")
+    else:
+        if set(config) - (_SUPPORTED_STREAM_KEYS | {"incremental_fetch","params"}):
+            raise TopologyRejected("RUNTIME_REQUEST_REVIEW_REQUIRED")
+        selection=RecordSelection(event_array_path=config["event_array_path"],
+            event_root_path=config.get("event_root_path") or "$")
+        expected=verified_cursor_config(db,sample,selection,EventCheckpointChoice(
+            field_path=numeric.field_path,strategy="cursor",request_parameter=numeric.parameter,
+            vendor_ordering_confirmed=True))
+        if any(config.get(key)!=val for key,val in expected.items()):
+            raise TopologyRejected("VENDOR_CURSOR_CONTEXT_CHANGED")
     if sample._draft.reference != ref.reference or sample._draft.endpoint != config.get("endpoint"):
         raise TopologyRejected("DEPLOYMENT_SAMPLE_MISMATCH")
 

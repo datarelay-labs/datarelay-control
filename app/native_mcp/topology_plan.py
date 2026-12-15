@@ -215,10 +215,11 @@ def _new_stream(db, choice, reference, sample):
         },
     }
     if choice.checkpoint is not None:
-        # Until actual vendor incremental request semantics are verified, a
-        # sample-only checkpoint plan must not become deployable config.
+        # A sample-only checkpoint candidate must not become a persisted
+        # vendor incremental contract without the owned live observation.
         confirm_event_checkpoint(db, sample, choice.selection, choice.checkpoint)
-        raise TopologyRejected("VENDOR_INCREMENTAL_TEST_REQUIRED")
+        from app.native_mcp.vendor_cursor import verified_cursor_config
+        cfg.update(verified_cursor_config(db,sample,choice.selection,choice.checkpoint))
     return StreamCreate(name=choice.name, connector_id=reference.connector_id,
         source_id=reference.source_id, stream_type=reference.source_type,
         config_json=cfg, polling_interval=choice.polling_interval,

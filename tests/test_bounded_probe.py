@@ -225,3 +225,16 @@ def test_duplicate_case_headers_are_rejected_before_io(local_http):
     with pytest.raises(ProbeRejected):
         client.request("GET", base+"/ok", headers={"Authorization":"a", "authorization":"b"})
     assert not requests
+
+def test_numeric_query_exact_and_single_use(local_http):
+    base,requests=local_http
+    route=ApprovedProbeRoute(base+"/ok","127.0.0.1")
+    for params in ({"after":"6"},{"after":"7","extra":"1"},None):
+        with pytest.raises(ProbeRejected):
+            BoundedProbeClient(route,approved_numeric_query=("after",7)).request("GET",route.url,params=params)
+    assert not requests
+    client=BoundedProbeClient(route,approved_numeric_query=("after",7))
+    assert client.request("GET",route.url,params={"after":"7"}).status_code==200
+    with pytest.raises(ProbeRejected):
+        client.request("GET",route.url,params={"after":"7"})
+    assert [r[0] for r in requests]==["/ok?after=7"]

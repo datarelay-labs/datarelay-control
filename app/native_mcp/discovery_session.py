@@ -41,6 +41,7 @@ class BoundDiscoverySample:
     _draft: HttpDiscoveryDraft
     _result: HttpApiTestResponse
     _expires_at: float
+    _cursor_proof: object | None = None
 
     def _check(self, db):
         if time.monotonic() >= self._expires_at:

@@ -269,3 +269,58 @@ source request. This is actual scheduler-loader/StreamRunner
 qualification, not a timed supervisor, production, external-client or
 external-receiver acceptance. The profile must be supplied by the
 deployment owner and is intentionally unavailable in production.
+
+### Exclusive numeric cursor authoring
+
+Reuse the product's incremental_fetch, pagination and shared HTTP request
+builder. The first live-qualified profile explicitly declares exclusive
+positive numeric per-event cursor semantics (initial position zero).
+Two separately bounded requests to the same host-approved resource
+verify the initial response and exact suffix after a real sample
+boundary. The server-owned observation is bound to sample, Source
+revision, record selection and checkpoint choice, expires with the
+sample, and is never supplied by the MCP caller. Only a verified
+choice may be saved as disabled topology; no initial checkpoint write.
+Opaque envelope tokens, timestamps and arbitrary query parameters are
+not promoted from candidate analysis. Runtime must validate raw cursor
+ordering and hold the position on failed delivery; mapping or protection
+must not determine the fetch cursor.
+
+The current supported cursor profile is deliberately explicit:
+incremental_fetch.strategy=cursor, cursor_field (event-relative),
+cursor_semantics=exclusive_numeric, exactly one checkpoint.next_cursor
+query parameter and matching Cursor based pagination. It is not an
+envelope-token or generic page-number traversal. Initial request position
+is zero; positive safe-integer IDs must strictly increase. The bounded
+transport accepts a numeric query only when the host supplies the exact
+approved tuple; ordinary discovery still disallows query overrides.
+Existing static scheduled profile fingerprints are unchanged.
+
+The existing StreamRunner checks the raw cursor batch before mapping and
+writes the canonical cursor aliases in its normal successful-delivery
+checkpoint transaction. It requires full delivery for all required Routes
+in this profile, including a healthy Route already confirmed by the
+existing held-window source fingerprint evidence. No checkpoint is
+seeded by discovery, review or topology persistence. Runtime proof and
+scheduled deployment of the profile initially require an absent
+Checkpoint; separate fresh-position qualification of already advanced
+Streams, opaque tokens, timestamp windows and general vendor multi-page
+protocols remain outstanding. The owner-configured restricted network
+profile must additionally bind the exact cursor field and parameter.
+No production policy or credential changes.
+
+Qualification in the existing private PostgreSQL catalog: signed-login
+journey rejected the source that ignored the cursor, verified initial
+12 records and the exact six-record suffix at cursor 6, persisted a
+disabled Stream, obtained the independent destination test proof and
+committed Deploy. After the MCP session closed, two real Scheduler
+loader/StreamRunner cycles requested after=0 and after=12 and independently
+delivered all 24 distinct mapped/protected events. The persisted cursor
+advanced to 12 and 24. An upstream replay of already processed IDs at
+after=24 was rejected before delivery; the cursor stayed 24. Removing
+the profile prevented subsequent source I/O. The existing adapter
+failure-injection regression separately verified a required Route failure
+holds the raw cursor, and the recovery sends only the failed Route and
+advances without depending on mapped event ID. This is isolated vendor
+fixture qualification, not verification of an actual external vendor
+deployment or opaque pagination contract.

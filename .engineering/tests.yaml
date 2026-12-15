@@ -381,7 +381,34 @@ scenarios:
       - "Actual bounded Runtime poller request and exact static sync snapshot plus independently observed owned UDP test sequence are bound to current revisions and review; no implied ongoing egress grant."
       - "Separately host-approved one-shot Run Now uses the exact bounded route, live owned receivers, existing capacity/reservation/Runtime path and independent receiver inspection; scheduled deployment remains distinct."
       - "Restricted scheduled Deploy binds a server-owner configured profile atomically to the Stream; existing scheduler revalidates each cycle and send after MCP closes; removed policy fails closed."
+      - "Signed-login numeric cursor qualification: reject ignored query, exact suffix, disabled persistence, scheduler after=0/12, actual receiver 24 events, stale response rejected and cursor held."
       - "Deploy and Run Now retain independent source/sync/receiver gates; only exact host-approved operation UUID and actual runtime admission can reach existing effect services."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-EXCLUSIVE-NUMERIC-CURSOR
+    name: Verified exclusive numeric incremental request and checkpoint contract
+    level: unit
+    cost: low
+    domains: [backend, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_numeric_cursor.py tests/test_bounded_probe.py"
+    invariants:
+      - "Exact authorized numeric query; positive ordered raw values; no opaque cursor inference or unverified configuration."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-NUMERIC-CURSOR-RECOVERY
+    name: Raw cursor holds through required-route failure and resumes only missing delivery
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_stream_runner_e2e.py -k exclusive_numeric_cursor"
+    invariants:
+      - "Two Routes, failed delivery keeps cursor, existing source fingerprint prevents duplicate healthy delivery, successful retry advances raw numeric cursor despite mapped event ID."
     origin: "docs/architecture/control-native-mcp-08-revision-design.md"
     release_gate: false
 

@@ -8,6 +8,7 @@ from app.config import settings
 from app.http.bounded_probe import ApprovedProbeRoute
 from app.http.shared_request_builder import build_shared_http_request
 from app.connectors.auth import normalize_connector_auth
+from app.runtime.numeric_cursor import numeric_cursor, NumericCursor, PARAM, PATH
 
 _STATIC_STREAM_KEYS = frozenset({"method","endpoint","event_array_path","event_root_path",
                                  "pagination","union_schema"})
@@ -32,18 +33,24 @@ class ScheduledNetworkProfile:
     source_id: int
     source: ApprovedProbeRoute
     routes: tuple[tuple[int, int, int], ...]  # route ID, destination ID, literal UDP port
+    cursor: NumericCursor | None = None
 
     @property
     def fingerprint(self):
-        return digest(asdict(self))
+        data=asdict(self)
+        if self.cursor is None:
+            data.pop("cursor")  # preserve previously persisted static fingerprints
+        return digest(data)
 
     def require_source(self, source_config, stream_config, checkpoint):
-        # Explicit first profile: static unauthenticated request, no proxy,
-        # overrides, incremental semantics, replay window or custom headers.
+        # Restricted unauthenticated static or explicitly bound numeric
+        # cursor request: no proxy, overrides, replay or custom headers.
         try:
-            if (set(stream_config) - _STATIC_STREAM_KEYS
+            spec=numeric_cursor(stream_config)
+            if (spec != self.cursor
+                    or set(stream_config) - (_STATIC_STREAM_KEYS | ({"incremental_fetch","params"} if spec else set()))
                     or stream_config.get("method") != "GET"
-                    or stream_config.get("pagination", {"type":"none"}) != {"type":"none"}
+                    or spec is None and stream_config.get("pagination", {"type":"none"}) != {"type":"none"}
                     or source_config.get("http_proxy") or source_config.get("proxy_url")
                     or source_config.get("verify_ssl", True) is not True
                     or normalize_connector_auth(source_config).get("auth_type") != "NO_AUTH"):
@@ -52,8 +59,10 @@ class ScheduledNetworkProfile:
                 stream_config=stream_config,mode="runtime",checkpoint_value=checkpoint)
             baseline = build_shared_http_request(source_config=source_config,
                 stream_config=stream_config,mode="runtime",checkpoint_value=None)
-            if (planned != baseline or planned.url != self.source.url or planned.method != "GET"
-                    or planned.params or planned.normalized_json_body is not None
+            query=spec.query(checkpoint) if spec is not None else None
+            expected_params={query[0]:str(query[1])} if query else {}
+            if ((spec is None and planned != baseline) or planned.url != self.source.url or planned.method != "GET"
+                    or planned.params != expected_params or planned.normalized_json_body is not None
                     or planned.stream_headers):
                 raise ScheduledNetworkRejected()
             # The generic product create service supplies these fixed
@@ -64,6 +73,7 @@ class ScheduledNetworkProfile:
             if (len({k.lower() for k in headers}) != len(headers)
                     or any(safe.get(k.lower()) != v for k,v in headers.items())):
                 raise ScheduledNetworkRejected()
+            return query
         except Exception:
             raise ScheduledNetworkRejected() from None
 
@@ -107,7 +117,8 @@ def configured_profile(stream_id):
         # host-owned loopback fixture. No production policy is accepted.
         if settings.APP_ENV.lower() not in {"development","test","testing"}:
             raise ScheduledNetworkRejected()
-        if type(raw) is not dict or set(raw) != {"connector_id","source_id","source","routes"}:
+        if type(raw) is not dict or set(raw) not in ({"connector_id","source_id","source","routes"},
+                {"connector_id","source_id","source","routes","cursor"}):
             raise ScheduledNetworkRejected()
         if any(type(raw[k]) is not int or raw[k]<=0 for k in ("connector_id","source_id")):
             raise ScheduledNetworkRejected()
@@ -126,8 +137,16 @@ def configured_profile(stream_id):
             entries.append((row["route_id"],row["destination_id"],row["port"]))
         if len({r[0] for r in entries})!=len(entries):
             raise ScheduledNetworkRejected()
+        cursor=None
+        if "cursor" in raw:
+            choice=raw["cursor"]
+            if (type(choice) is not dict or set(choice)!={"field_path","parameter"}
+                    or any(type(v) is not str for v in choice.values())
+                    or not PATH.fullmatch(choice["field_path"]) or not PARAM.fullmatch(choice["parameter"])):
+                raise ScheduledNetworkRejected()
+            cursor=NumericCursor(**choice)
         return ScheduledNetworkProfile(stream_id,raw["connector_id"],raw["source_id"],
-                                       source,tuple(sorted(entries)))
+                                       source,tuple(sorted(entries)),cursor)
     except Exception:
         raise ScheduledNetworkRejected() from None
 
