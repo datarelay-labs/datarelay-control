@@ -48,3 +48,31 @@ validation and planner contracts. Evidence connector-plan-regression.V8FjF8;
 exit 0; private PostgreSQL stopped. Existing Starlette deprecation warnings
 do not change the result. Actual saved-connector reference binding and
 network discovery remain separate unimplemented gates.
+
+## Saved Connector reference and discovery request preparation
+
+The initial isolated reference supports exactly one owned HTTP polling Source.
+The Connector REST loader prefers HTTP rows, whereas the preview service
+loads the lowest Source ID. Multiple Source rows are therefore ambiguous
+for this first slice; do not silently select either row. Other product paths
+retain their existing behavior. References contain Connector ID, Source ID,
+type, and both existing updated_at revisions; they are not grants, secrets,
+or portable credentials. A single positive SQL metadata query reads no
+configuration or authentication columns. Both revisions and ownership are
+rechecked before internal request preparation.
+
+The restricted discovery draft accepts only GET and a bounded relative path
+without URL, query, fragment, traversal, or override maps. It constructs the
+existing ConnectorAuthTestRequest and HttpApiTestRequest using the saved
+connector_id, no inline source or checkpoint. This preparation is deliberately
+unmounted and non-executing: the existing product authority must be checked
+and the same source/revision bound at execution, not merely at preparation.
+Actual probe authorization, target and egress controls, bounded response
+processing and safe sample/discovery output remain required. A read grant
+does not authorize a network probe. No migration, credential change, or
+runtime or product route change.
+
+Qualification: 35 isolated SQL/request contract tests passed, including
+actual metadata query inspection, stale Connector and Source revisions,
+cross-Connector Source mismatch, unsupported/ambiguous Sources, strict
+endpoint and override rejection, and no execution/secret copying.
