@@ -231,6 +231,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-04-topology-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-GOVERNANCE-PLAN
+    name: Revision-bound Global and Route governance rule creation
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_governance_plan.py"
+    invariants:
+      - "Existing product operator and Wizard configuration services create rules; no direct rule inserts, overwrite, finding resolution or new authority."
+      - "Complete rule and transform revisions, Route inventory, stopped and disabled state, explicit inherited bundle replacement review."
+      - "One transaction and audit; late failure rollback, concurrent single commit, current effective readback and native no-send pipeline proof."
+    origin: "docs/architecture/control-native-mcp-05-transform-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-SAVED-PIPELINE-PREVIEW
     name: Disabled saved Route native pipeline preview
     level: integration

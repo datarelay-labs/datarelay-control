@@ -119,3 +119,52 @@ existing runtime selection tested. Three selected existing REST
 regressions exit 0, including enabled saved pipeline and disabled
 formatter rejection. Private PostgreSQL shutdown verified. Fixture
 rules and sample are synthetic; no production or external client test.
+
+## Global and Route governance rule creation candidate
+
+The initial create-only profile uses the existing product Wizard
+direct protection configuration service for a new Global rule (without
+a finding), and the existing Global/Route classification, policy and
+Route protection creation workflows. It does not fabricate, acknowledge
+or resolve runtime sensitive findings, edit existing rule bundles or
+change authorization. Existing rule rows, including finding-derived or
+disabled rules, are preserved. Existing governance workspace overrides
+remain inputs to the product resolvers, not replaced by this candidate.
+
+A strict typed draft binds current Connector/Source, Stream, complete
+direct Route inventory, actual Global/Route transform row references,
+and complete rule ID/timestamp inventories (including disabled rows
+and explicitly empty sets). Stopped/disabled topology is required.
+Maximum 16 direct Routes, 64 existing rows per rule family per scope,
+64 total new rules, basic member protection paths. All requested new
+rules are enabled configuration on the disabled topology; no runtime
+start. These are provisional internal authoring restrictions. Creating
+the first Route rule bundle can replace the inherited Global rule
+bundle for that family, so the draft must explicitly identify every
+affected family, including Global rules created in the same request.
+This acknowledgement is only a plan precondition, not approval.
+
+The read-only planner returns counts and inherited replacement impact.
+Persistence uses the existing shared product transaction pattern, locks
+the parent rows, all bounded Route and transform/rule rows, rechecks
+the inventory and local runtime owner, creates rules through product
+schemas/services, reads effective status/counts through existing
+product read services, records a product audit event, commits once,
+and returns created rule IDs and timestamps. Any unexpectedly existing
+Global direct-upsert outcome aborts rather than overwriting. No new
+table, rules engine or public write grant. No universal serialization
+against noncooperating legacy writers, distributed runtime exclusion,
+rule edit/delete/rollback, complete configuration-version coverage,
+durable idempotency or public approval contract is claimed.
+
+Qualification: 6/6 private PostgreSQL tests exit 0 across groups.
+Six Global/Route rules created in one transaction; product effective
+readback differentiates inherited/overridden families and actual
+saved-route native preview confirms classification and quarantine
+decisions on synthetic data. Existing checkpoint retained. Failure
+after last Route policy create rolls back every rule and journal;
+stale inventories, existing rule bundle replacement, missing explicit
+inheritance replacement acknowledgement, missing transform or Route
+references and competing empty-set requests verified. Test principal
+and samples are fixtures only. No delivery, live runtime, production,
+public authorization or browser/client acceptance.
