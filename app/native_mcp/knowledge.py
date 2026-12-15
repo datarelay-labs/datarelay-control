@@ -3,7 +3,6 @@
 These are source-code contracts, not customer configuration, complete
 validation rules, or permission to execute REST operations.
 """
-import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -13,10 +12,30 @@ from app.routes.schemas import RouteCreate, RouteUpdate
 from app.destinations.schemas import DestinationCreate, DestinationUpdate
 from app.protection.schemas import ProtectionRuleDirectEntry
 from app.classification.schemas import ClassificationRuleCreateRequest
+from app.connectors.schemas import ConnectorCreate, ConnectorUpdate
+from app.sources.schemas import SourceCreate, SourceUpdate
+from app.runtime.schemas import (
+    RuntimeMappingSaveRequest, RuntimeEnrichmentSaveRequest,
+    RouteMappingUISaveRequest, RouteEnrichmentUISaveRequest,
+    RuntimeRouteFormatterSaveRequest, StreamDeduplicationSaveRequest,
+    StreamIncrementalFetchSaveRequest,
+)
+from app.protection.policy_schemas import PolicyRuleCreateRequest
+from app.route_protection.schemas import RouteProtectionRuleCreateRequest
+from app.route_classification.schemas import RouteClassificationRuleCreateRequest
+from app.route_policy.schemas import RoutePolicyRuleCreateRequest
+
+# The largest current connector model is ~13 KiB; bound the complete
+# serialized reference, rather than truncating a schema into invalid JSON.
+MAX_SCHEMA_REFERENCE_BYTES = 16 * 1024
 
 SchemaName = Literal[
     "stream_create", "stream_update", "route_create", "route_update",
     "destination_create", "destination_update", "protection_rule", "classification_rule",
+    "connector_create", "connector_update", "source_create", "source_update",
+    "stream_mapping", "stream_enrichment", "route_mapping", "route_enrichment",
+    "route_formatter", "stream_deduplication", "stream_incremental_fetch",
+    "stream_policy", "route_protection", "route_classification", "route_policy",
 ]
 
 _MODELS = {
@@ -28,6 +47,21 @@ _MODELS = {
     "destination_update": DestinationUpdate,
     "protection_rule": ProtectionRuleDirectEntry,
     "classification_rule": ClassificationRuleCreateRequest,
+    "connector_create": ConnectorCreate,
+    "connector_update": ConnectorUpdate,
+    "source_create": SourceCreate,
+    "source_update": SourceUpdate,
+    "stream_mapping": RuntimeMappingSaveRequest,
+    "stream_enrichment": RuntimeEnrichmentSaveRequest,
+    "route_mapping": RouteMappingUISaveRequest,
+    "route_enrichment": RouteEnrichmentUISaveRequest,
+    "route_formatter": RuntimeRouteFormatterSaveRequest,
+    "stream_deduplication": StreamDeduplicationSaveRequest,
+    "stream_incremental_fetch": StreamIncrementalFetchSaveRequest,
+    "stream_policy": PolicyRuleCreateRequest,
+    "route_protection": RouteProtectionRuleCreateRequest,
+    "route_classification": RouteClassificationRuleCreateRequest,
+    "route_policy": RoutePolicyRuleCreateRequest,
 }
 
 class SchemaReference(BaseModel):
@@ -42,10 +76,10 @@ def schema_reference(name: SchemaName) -> SchemaReference:
     if type(name) is not str or name not in _MODELS:
         raise ValueError("unsupported schema reference")
     model = _MODELS[name]
-    schema = model.model_json_schema()
-    if len(json.dumps(schema, ensure_ascii=False).encode("utf-8")) > 12000:
+    reference = SchemaReference(name=name, model_name=model.__name__, json_schema=model.model_json_schema())
+    if len(reference.model_dump_json().encode("utf-8")) > MAX_SCHEMA_REFERENCE_BYTES:
         raise ValueError("schema reference exceeds output budget")
-    return SchemaReference(name=name, model_name=model.__name__, json_schema=schema)
+    return reference
 
 class ProductKnowledge(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)

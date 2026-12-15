@@ -98,7 +98,7 @@ scenarios:
     command: "python3 -m pytest --noconftest -q tests/test_native_mcp_knowledge.py"
     invariants:
       - "Static template inventory exposes only validated template identifiers and product types."
-      - "Eight explicitly registered authoring model schemas match the product Pydantic source and fit the output budget."
+      - "Twenty-three explicitly registered authoring model schemas match product Pydantic source and fit the 16 KiB reference output budget."
       - "Knowledge preserves the current charter; references do not authorize writes or claim complete runtime validation."
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false

@@ -205,3 +205,20 @@ passed, new SQL test initially failed to observe source statements with
 instance-specific listeners, then 1/1 passed using a class-scoped SQLAlchemy
 Engine listener that is removed in finally. All three private database
 fixtures stopped and were removed. Prior failure evidence retained.
+
+
+## 2026-12-15 — expanded static authoring schemas
+
+Expanded eight references to 23 existing product Pydantic models. Added
+Connector/Source create and update, stream/route mapping and enrichment,
+route formatter, deduplication, incremental-fetch and stream/route
+governance rule models. The entire serialized reference is capped at
+16 KiB (largest current connector_update reference 13,252 bytes); no
+truncation, caller-selected model import, customer data, or live credential
+default. Static schema names of credential fields are not credential values,
+and future write tooling must use existing authorized credential flows.
+The references intentionally do not claim runtime validator completeness.
+
+32/32 schema/knowledge tests PASS; actual isolated SDK/Control API
+regression 2/2 PASS including all 23 schema references and existing
+same-session revocation checks. Private native database stopped/removed.
