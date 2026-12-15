@@ -57,6 +57,10 @@ from app.http.shared_request_builder import (
 from app.routes.models import Route
 from app.streams.models import Stream
 from app.sources.models import Source
+from app.connectors.source_reference import (
+    ConnectorReferenceRejected, HttpSourceSnapshot, SavedHttpConnectorReference,
+    load_current_http_source_snapshot, valid_discovery_path,
+)
 from app.sources.database_query.discovery import discover_postgres_catalog
 from app.sources.database_query.execute import preview_limited_rows, probe_database_connection
 from app.sources.s3_probe import probe_s3_source
@@ -202,7 +206,7 @@ def _is_s3_connector_auth_config(cfg: dict[str, Any]) -> bool:
     )
 
 
-def _flatten_source_row(source: Source) -> dict[str, Any]:
+def _flatten_source_row(source: Source | HttpSourceSnapshot) -> dict[str, Any]:
     cfg = dict(source.config_json or {})
     auth = dict(source.auth_json or {})
     out: dict[str, Any] = {
@@ -234,6 +238,17 @@ def _flatten_any_source_row(source: Source) -> dict[str, Any]:
         out["auth_type"] = "no_auth"
         return out
     return _flatten_source_row(source)
+
+
+def _load_bound_http_source_config(db: Session | None, connector_id: int | None,
+                                   reference: SavedHttpConnectorReference) -> dict[str, Any]:
+    if (db is None or type(reference) is not SavedHttpConnectorReference
+            or connector_id != reference.connector_id):
+        raise PreviewRequestError(409, {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"})
+    try:
+        return _flatten_source_row(load_current_http_source_snapshot(db, reference))
+    except ConnectorReferenceRejected:
+        raise PreviewRequestError(409, {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"}) from None
 
 
 def _load_source_config_for_connector(db: Session, connector_id: int) -> dict[str, Any] | None:
@@ -1304,13 +1319,23 @@ def _vendor_jwt_connector_auth_test(
         )
 
 
-def run_connector_auth_test(payload: ConnectorAuthTestRequest, db: Session | None) -> ConnectorAuthTestResponse:
+def run_connector_auth_test(payload: ConnectorAuthTestRequest, db: Session | None, *,
+                            expected_source_reference: SavedHttpConnectorReference | None = None
+                            ) -> ConnectorAuthTestResponse:
     """Validate connector authentication with a user-defined HTTP probe (not limited to GET /).
 
     Every user-visible field is masked for query-carried secrets (E-096), whichever code path produced it.
     """
 
-    source_config = _source_config_for_connector_auth_test(payload, db)
+    if expected_source_reference is not None:
+        if (payload.inline_flat_source is not None or payload.method != "GET"
+                or not valid_discovery_path(payload.test_path) or payload.test_url is not None
+                or payload.extra_headers or payload.query_params or payload.json_body is not None
+                or payload.remote_file_stream_config is not None):
+            raise PreviewRequestError(409, {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"})
+        source_config = _load_bound_http_source_config(db, payload.connector_id, expected_source_reference)
+    else:
+        source_config = _source_config_for_connector_auth_test(payload, db)
     echo_mask = _SecretEchoMask().absorb_source_config(source_config)
     try:
         result = _run_connector_auth_test(payload, source_config, echo_mask)
@@ -1799,12 +1824,19 @@ def _session_not_acquired(lab: Any) -> bool:
     return False
 
 
-def run_http_api_test(payload: HttpApiTestRequest, db: Session | None = None, *, api_origin: str | None = None) -> HttpApiTestResponse:
+def run_http_api_test(payload: HttpApiTestRequest, db: Session | None = None, *,
+                      api_origin: str | None = None,
+                      expected_source_reference: SavedHttpConnectorReference | None = None
+                      ) -> HttpApiTestResponse:
     """HTTP poll + JSON preview; request-echo fields and error details are masked for query-carried secrets (E-096)."""
 
     echo_mask = _SecretEchoMask()
     try:
-        result = _run_http_api_test(payload, db, api_origin=api_origin, echo_mask=echo_mask)
+        if expected_source_reference is None:
+            result = _run_http_api_test(payload, db, api_origin=api_origin, echo_mask=echo_mask)
+        else:
+            result = _run_http_api_test(payload, db, api_origin=api_origin, echo_mask=echo_mask,
+                                        expected_source_reference=expected_source_reference)
     except PreviewRequestError as exc:
         raise PreviewRequestError(exc.status_code, echo_mask.sanitize(exc.detail)) from exc
     return _mask_http_api_test_response(result, echo_mask)
@@ -1816,10 +1848,17 @@ def _run_http_api_test(
     *,
     api_origin: str | None,
     echo_mask: _SecretEchoMask,
+    expected_source_reference: SavedHttpConnectorReference | None = None,
 ) -> HttpApiTestResponse:
     stream_config = dict(payload.stream_config or {})
 
-    if payload.connector_id is not None:
+    if expected_source_reference is not None:
+        if (payload.source_config or payload.checkpoint is not None or payload.fetch_sample is not True
+                or set(stream_config) != {"method", "endpoint"} or stream_config["method"] != "GET"
+                or not valid_discovery_path(stream_config["endpoint"])):
+            raise PreviewRequestError(409, {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"})
+        source_config = _load_bound_http_source_config(db, payload.connector_id, expected_source_reference)
+    elif payload.connector_id is not None:
         if db is None:
             raise PreviewRequestError(
                 400,

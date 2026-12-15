@@ -180,6 +180,7 @@ scenarios:
       - "An exact single owned HTTP Source and both current revision tokens are required; ambiguous or stale references fail closed."
       - "Only identifier, type and timestamp metadata is queried; no credential/configuration output or network execution."
       - "Internal request construction reuses existing preview schemas with GET and a restricted relative path; no authorization or execution implied."
+      - "Bound existing preview services load both revisions and configuration in one statement, reject modified request shapes before transport, and preserve the legacy unbound paths."
     origin: "docs/architecture/control-native-mcp-03-connector-design.md"
     release_gate: false
 

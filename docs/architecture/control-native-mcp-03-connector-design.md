@@ -76,3 +76,32 @@ Qualification: 35 isolated SQL/request contract tests passed, including
 actual metadata query inspection, stale Connector and Source revisions,
 cross-Connector Source mismatch, unsupported/ambiguous Sources, strict
 endpoint and override rejection, and no execution/secret copying.
+
+## Execution-time Source snapshot binding
+
+The shared product connector module now reads the owned HTTP Source,
+both revision tokens and its internal configuration in one SQL statement.
+Metadata-only reference reads still omit configuration/auth columns.
+Both existing preview service entry points accept an optional internal
+expected_source_reference; stale, missing, cross-connector, unsupported
+or ambiguous references fail with a fixed 409 before HTTP transport.
+The bound branch shares the restricted GET/path grammar and refuses
+inline source, absolute URL, headers, query/body or checkpoint overrides
+even if a prepared request was changed. The existing unbound REST
+paths and public request schemas are unchanged.
+
+This is configuration snapshot consistency at the point of loading,
+not a lock across external I/O or a new access grant. The trusted caller
+must still establish current identity, authorized probe scope, target
+and egress restrictions and bounded transport/response handling before
+any MCP dispatch can execute a real request. Existing product preview
+output is not a safe MCP response contract; it may contain customer data.
+No endpoint or live probe is enabled by this change.
+
+Qualification: combined isolated SQL metadata/request binding,
+actual existing preview/auth functions with simulated HTTP transport,
+and legacy API/auth/secret-echo/draft-overlay regression: 205/205 PASS.
+The simulated transport verified exact target and fixture authentication,
+response array discovery and no fixture-secret echo; stale references
+and invalid request shapes never reached transport. No real vendor or
+customer endpoint was contacted.

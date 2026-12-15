@@ -117,3 +117,125 @@ def test_existing_request_schemas_no_execution_or_secret_copy(isolated_db):
     assert api_request.stream_config == {"method": "GET", "endpoint": "/v1/events"}
     assert not api_request.source_config and api_request.checkpoint is None
     assert "fixture-secret" not in api_request.model_dump_json() + auth_request.model_dump_json()
+
+
+@pytest.mark.parametrize("operation", ["auth", "api"])
+def test_bound_preview_uses_exact_saved_snapshot(isolated_db, monkeypatch, operation):
+    import httpx
+    from app.runtime.preview_service import run_connector_auth_test, run_http_api_test
+
+    isolated_db.execute(S.update().where(S.c.id == 11).values(
+        auth_json={"auth_type": "bearer", "bearer_token": "fixture-secret"}))
+    isolated_db.commit()
+    reference = read_saved_http_reference(isolated_db, 1)
+    draft = HttpDiscoveryDraft(reference=reference, endpoint="/v1/events")
+    auth_request, api_request = prepare_discovery_requests(isolated_db, draft)
+    requests = []
+
+    class FixtureClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def request(self, method, url, **kwargs):
+            requests.append((method, url, kwargs.get("headers") or {}))
+            return httpx.Response(200, request=httpx.Request(method, url),
+                                  json={"data": {"events": [{"id": "fixture-1"}]}})
+
+    # Real product preview/auth logic, simulated transport only.
+    monkeypatch.setattr("app.runtime.preview_service.httpx.Client",
+                        lambda *args, **kwargs: FixtureClient())
+    if operation == "auth":
+        result = run_connector_auth_test(auth_request, isolated_db,
+                                         expected_source_reference=reference)
+    else:
+        result = run_http_api_test(api_request, isolated_db,
+                                   expected_source_reference=reference)
+        assert any(x.path == "$.data.events" for x in result.analysis.detected_arrays)
+    assert result.ok
+    assert len(requests) == 1
+    method, url, headers = requests[0]
+    assert (method, url) == ("GET", "https://fixture.invalid/v1/events")
+    assert httpx.Headers(headers)["Authorization"] == "Bearer fixture-secret"
+    assert "fixture-secret" not in result.model_dump_json()
+
+
+@pytest.mark.parametrize("operation", ["auth", "api"])
+@pytest.mark.parametrize("change", ["connector", "source", "ambiguity", "different_connector",
+                                    "inline_override", "no_database"])
+def test_bound_preview_rejects_before_transport(isolated_db, operation, change):
+    from app.runtime.preview_service import PreviewRequestError, run_connector_auth_test, run_http_api_test
+
+    reference = read_saved_http_reference(isolated_db, 1)
+    draft = HttpDiscoveryDraft(reference=reference, endpoint="/events")
+    auth_request, api_request = prepare_discovery_requests(isolated_db, draft)
+    db = isolated_db
+    if change == "connector":
+        db.execute(C.update().where(C.c.id == 1).values(updated_at=NOW + timedelta(seconds=1)))
+    elif change == "source":
+        db.execute(S.update().where(S.c.id == 11).values(updated_at=NOW + timedelta(seconds=1)))
+    elif change == "ambiguity":
+        db.execute(S.insert().values(id=12, connector_id=1, source_type="HTTP_API_POLLING",
+                   config_json={}, auth_json={}, created_at=NOW, updated_at=NOW, enabled=True))
+    elif change == "different_connector":
+        auth_request = auth_request.model_copy(update={"connector_id": 2})
+        api_request = api_request.model_copy(update={"connector_id": 2})
+    elif change == "inline_override":
+        auth_request = auth_request.model_copy(update={"inline_flat_source": {"base_url": "https://fixture.invalid"}})
+        api_request = api_request.model_copy(update={"source_config": {"base_url": "https://fixture.invalid"}})
+    elif change == "no_database":
+        db = None
+    isolated_db.commit()
+    with patch("app.runtime.preview_service.httpx.Client") as transport, \
+         patch("app.runtime.preview_service._load_source_config_for_connector") as legacy:
+        with pytest.raises(PreviewRequestError) as exc:
+            if operation == "auth":
+                run_connector_auth_test(auth_request, db, expected_source_reference=reference)
+            else:
+                run_http_api_test(api_request, db, expected_source_reference=reference)
+        assert exc.value.status_code == 409
+        assert exc.value.detail == {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"}
+        transport.assert_not_called()
+        legacy.assert_not_called()
+
+
+@pytest.mark.parametrize("patch_fields", [
+    {"method": "POST"}, {"test_path": "//fixture.invalid"}, {"test_path": "/../a"},
+    {"test_url": "https://fixture.invalid"}, {"extra_headers": {"x": "y"}},
+    {"query_params": {"q": "x"}}, {"json_body": {}}, {"remote_file_stream_config": {}},
+])
+def test_bound_auth_service_rejects_unapproved_request_shapes(isolated_db, patch_fields):
+    from app.runtime.preview_service import PreviewRequestError, run_connector_auth_test
+
+    reference = read_saved_http_reference(isolated_db, 1)
+    request, _ = prepare_discovery_requests(
+        isolated_db, HttpDiscoveryDraft(reference=reference, endpoint="/events"))
+    with patch("app.runtime.preview_service.httpx.Client") as transport:
+        with pytest.raises(PreviewRequestError) as exc:
+            run_connector_auth_test(request.model_copy(update=patch_fields), isolated_db,
+                                    expected_source_reference=reference)
+        assert exc.value.status_code == 409
+        transport.assert_not_called()
+
+
+@pytest.mark.parametrize("patch_fields", [
+    {"stream_config": {"method": "POST", "endpoint": "/events"}},
+    {"stream_config": {"method": "GET", "endpoint": "//fixture.invalid"}},
+    {"stream_config": {"method": "GET", "endpoint": "/../a"}},
+    {"stream_config": {"method": "GET", "endpoint": "/events", "query_params": {}}},
+    {"checkpoint": {}}, {"fetch_sample": False},
+])
+def test_bound_api_service_rejects_unapproved_request_shapes(isolated_db, patch_fields):
+    from app.runtime.preview_service import PreviewRequestError, run_http_api_test
+
+    reference = read_saved_http_reference(isolated_db, 1)
+    _, request = prepare_discovery_requests(
+        isolated_db, HttpDiscoveryDraft(reference=reference, endpoint="/events"))
+    with patch("app.runtime.preview_service.httpx.Client") as transport:
+        with pytest.raises(PreviewRequestError) as exc:
+            run_http_api_test(request.model_copy(update=patch_fields), isolated_db,
+                              expected_source_reference=reference)
+        assert exc.value.status_code == 409
+        transport.assert_not_called()
