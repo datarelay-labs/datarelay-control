@@ -306,6 +306,22 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-STATIC-SOURCE-REQUEST-EVIDENCE
+    name: Static HTTP source and checkpoint-dependent request comparison
+    level: unit
+    cost: low
+    domains: [backend, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_source_request_evidence.py"
+    invariants:
+      - "Compare the existing preview and runtime builders at the saved checkpoint; no source request or returned secret values."
+      - "Static request equality and masked sample metadata agreement are distinct; missing metadata cannot establish actual request evidence."
+      - "Unsupported authentication, proxy, templates, incremental settings and transport options remain unverified."
+      - "No vendor sync-position, receiver, authorization or deployment claim."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-DEPLOYMENT-EVIDENCE
     name: Existing bound sample and saved pipeline evidence
     level: integration

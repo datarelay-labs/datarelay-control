@@ -263,3 +263,22 @@ recorded. The stopped Stream remains disabled. This is a product runtime
 regression baseline, not authorization or a transaction binding a Native
 MCP review to execution. Source parity beyond this profile, sync-position
 validation, independent actual destination receipt and approval remain open.
+
+## Static saved HTTP source request evidence
+
+Within the same read-only deployment snapshot, compare the existing preview
+and runtime request builders using the current saved Source and checkpoint.
+Initial comparison covers static GET/no-pagination, no-auth, verify_ssl=true
+configuration without proxy or templates. Compare the normalized request and
+timeout at the current saved checkpoint and without it; report only fixed
+statuses and booleans, not request, header or checkpoint values. Separately
+compare available masked sample request metadata (method, URL, endpoint,
+query/body and timeout); missing or mismatched metadata is unverified.
+The metadata is not wire-level or full header/auth attestation. Unsupported
+profiles remain unverified. A static request that does not depend on the
+checkpoint is not evidence of vendor ordering, incremental correctness,
+current connectivity, receipt or execution approval. Existing runtime source
+and sync-position readiness blockers remain. No public endpoint, source
+fetch, configuration or checkpoint mutation.
+Qualification: 12/12 synthetic comparison tests and 1/1 affected private
+PostgreSQL deployment evidence test, exit 0, shutdown confirmed.

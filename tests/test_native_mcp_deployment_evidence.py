@@ -47,6 +47,9 @@ def test_selected_routes_actual_pipeline_same_snapshot(bound_evidence):
         probe.assert_not_called()
     assert result.configuration.configuration_checks_passed
     assert result.sample_records==12
+    assert result.source_request.static_plan_matched
+    assert result.source_request.checkpoint_independent_request
+    assert not result.source_request.sample_request_metadata_matched
     assert result.source_reference_and_endpoint_matched and result.record_selection_verified
     assert [r.evaluated_events for r in result.routes]==[10,10]
     assert [r.policy_allows_delivery for r in result.routes]==[True,False]

@@ -10,12 +10,15 @@ from copy import deepcopy
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
+from app.checkpoints.repository import get_checkpoint_by_stream_id
+from app.connectors.source_reference import load_current_http_source_snapshot
 from app.enrichments.models import Enrichment
 from app.mappings.models import Mapping
 from app.native_mcp.configuration_review import read_only_review
 from app.native_mcp.deployment_preflight import DeploymentReference, DeploymentPreflight, _preflight
 from app.native_mcp.discovery_analysis import RecordSelection, _bounded_payload, _member
 from app.native_mcp.discovery_session import BoundDiscoverySample
+from app.native_mcp.source_request_evidence import SourceRequestEvidence, compare_static_source_request
 from app.native_mcp.topology_plan import TopologyRejected
 from app.native_mcp.transform_plan import _basic_mapping, _basic_enrichment
 from app.route_transform.models import RouteMapping, RouteEnrichment
@@ -50,6 +53,7 @@ class DeploymentEvidence:
     record_selection_verified: bool
     routes: tuple[RouteEvidence, ...]
     unverified_evidence: tuple[str, ...]
+    source_request: SourceRequestEvidence
     deployment_ready: bool = False
     activated: bool = False
     delivery_performed: bool = False
@@ -138,8 +142,13 @@ def _evaluate(db, ref, sample, *, run_once=False):
                "DESTINATION_RECEIPT_UNVERIFIED", "EXPLICIT_DEPLOY_APPROVAL_UNVERIFIED"]
     if not all(r.evaluation_passed for r in results):
         pending.append("PIPELINE_REVIEW_REQUIRED")
+    position = get_checkpoint_by_stream_id(db, ref.stream_id)
+    source_request = compare_static_source_request(
+        load_current_http_source_snapshot(db, ref.reference), config,
+        position.checkpoint_value_json if position is not None else None, sample._result)
+    sample._check(db)
     return DeploymentEvidence(preflight, selected.total_events, True, True,
-                              tuple(results), tuple(pending))
+                              tuple(results), tuple(pending), source_request)
 
 
 def evaluate_deployment_evidence(factory: sessionmaker, ref: DeploymentReference,
