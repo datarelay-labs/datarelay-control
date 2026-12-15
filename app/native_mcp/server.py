@@ -98,6 +98,73 @@ def build_catalog_probe(provider) -> Starlette:
     Inventory providers must return an already bounded ProviderPage;
     the identity operation returns the current product identity.
     """
+    server = MCPServer("DataRelay Control", instructions="Read-only isolated product catalog. No mutations.")
+    return _build_catalog_app(server, provider)
+
+
+def build_resource_catalog_probe(*, verifier, provider, issuer_url: str, resource_url: str) -> Starlette:
+    """Isolated SDK resource-server qualification; not an OAuth issuer.
+
+    The trusted verifier must establish the grant from authoritative test
+    state. The provider receives a verified principal, not the bearer.
+    This factory is not mounted by the product and has no default verifier.
+    """
+    from dataclasses import dataclass
+    import time
+    from mcp.server.auth.provider import AccessToken
+    from mcp.server.auth.settings import AuthSettings
+    from mcp.server.auth.middleware.auth_context import get_access_token
+
+    if verifier is None or provider is None:
+        raise ValueError("explicit verifier and provider required")
+    auth = AuthSettings(
+        issuer_url=issuer_url, resource_server_url=resource_url,
+        required_scopes=["control.read"], validate_token_resource=True,
+    )
+
+    @dataclass(frozen=True)
+    class Principal:
+        issuer: str
+        resource: str
+        client_id: str
+        subject: str
+        grant_id: str
+
+    def principal_from_access(access) -> Principal:
+        claims = (access.claims or {}) if isinstance(access, AccessToken) else {}
+        grant_id = claims.get("grant_id")
+        if (not isinstance(access, AccessToken) or access.resource != resource_url
+                or claims.get("iss") != issuer_url or not access.subject or not access.client_id
+                or type(grant_id) is not str or not grant_id
+                or type(access.expires_at) is not int or access.expires_at <= time.time()):
+            raise ValueError("verified resource principal required")
+        return Principal(issuer_url, resource_url, access.client_id, access.subject, grant_id)
+
+    class BoundVerifier:
+        async def verify_token(self, token: str):
+            try:
+                access = await verifier.verify_token(token)
+                principal_from_access(access)
+                return access
+            except Exception:
+                # No verifier exception or credential contents cross transport.
+                return None
+
+    async def bound_provider(operation, offset=None, limit=None):
+        access = get_access_token()
+        principal = principal_from_access(access)
+        if "control.read" not in access.scopes:
+            raise ValueError("read scope required")
+        return await provider(principal, operation, offset, limit)
+
+    server = MCPServer(
+        "DataRelay Control", instructions="Isolated authenticated catalog qualification. No mutations.",
+        auth=auth, token_verifier=BoundVerifier(),
+    )
+    return _build_catalog_app(server, bound_provider)
+
+
+def _build_catalog_app(server: MCPServer, provider) -> Starlette:
     from app.native_mcp.catalog import (
         Operation, Page, ConnectorItem, SourceItem, StreamItem, DestinationItem,
         RouteItem, TemplateItem, Capabilities, SupportedTypes, page_from_backend, capabilities, supported_types,
@@ -109,7 +176,6 @@ def build_catalog_probe(provider) -> Starlette:
         SchemaName, SchemaReference, ProductKnowledge, schema_reference, product_knowledge,
     )
 
-    server = MCPServer("DataRelay Control", instructions="Read-only isolated product catalog. No mutations.")
     annotations = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                                   idempotent_hint=True, open_world_hint=False)
 

@@ -63,3 +63,40 @@ without demonstrated need.
 
 The existing isolated SDK provider is test-only and is not a qualified
 implementation of this boundary.
+
+
+## SDK resource-server probe — 2026-12-15
+
+Exact pinned SDK 2.3.0 source review confirms AuthSettings has explicit
+validate_token_resource, required_scopes, issuer and resource settings;
+AccessToken carries resource, client_id, subject and issuer claims, and
+the authenticated request context is exposed by get_access_token.
+Use those native SDK facilities, not a second HTTP authentication middleware.
+
+The isolated build_resource_catalog_probe reuses the same catalog tool
+registration. Its explicit trusted verifier callback must return an
+AccessToken with canonical resource/issuer, nonempty client/subject/grant
+identity and explicit future expiry. It fails closed on verifier errors;
+SDK enforces control.read before any tool operation. Tool dispatch
+revalidates the bound access context and passes only the immutable
+principal (issuer/resource/client/subject/grant ID), never the incoming
+bearer, to the trusted product adapter.
+
+Actual qualification uses random disposable fixture grants in memory and
+two test Control users with existing signed TEST product identities.
+The fixture adapter maps the verified subject to its internally bound
+test identity, and each operation executes the actual existing authenticated
+Control GET route. It is NOT a production token exchange, OAuth issuer,
+grant store, or credential bridge. No production mount/permission/auth
+policy or user credentials were modified.
+
+Real SDK and native PostgreSQL scenarios 3/3 PASS, including resource
+metadata, absent/unknown bearer, wrong resource/issuer, absent scope,
+expired/missing expiry, missing subject/grant ID, unavailable verifier,
+distinct Viewer/Operator capabilities, no mutation grant, grant removal,
+and product token-epoch invalidation during the same session. No input
+bearer reaches the product adapter. Prior unmounted catalog regressions
+also pass. The actual persistent resource grant lifecycle, authorization
+code/PKCE/consent integration, registration, refresh/revocation, identity
+binding to existing login/MFA, production dispatch and enable/disable
+remain to be implemented and qualified; no public OAuth readiness claim.

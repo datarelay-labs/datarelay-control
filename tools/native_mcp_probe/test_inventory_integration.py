@@ -250,3 +250,129 @@ def test_catalog_actual_control_api(db_session, monkeypatch):
             thread.join(10)
             assert not thread.is_alive()
             client.close()
+
+
+def test_sdk_resource_binding_with_isolated_control_principals(db_session, monkeypatch):
+    """Real protected-resource middleware, test grant lookup, existing product RBAC."""
+    import secrets
+    import httpx2
+    from mcp.server.auth.provider import AccessToken
+    from app.native_mcp.catalog import Operation, ProviderPage, target_path
+    from app.catalog_pagination import TOTAL_HEADER
+    from app.native_mcp.server import build_resource_catalog_probe
+    monkeypatch.setattr(settings, "REQUIRE_AUTH", True)
+    monkeypatch.setattr(settings, "AUTH_DEV_HEADER_TRUST", False)
+    viewer = PlatformUser(username="resource-fixture-viewer",password_hash="fixture",
+                          role="VIEWER",status="ACTIVE",token_version=1)
+    operator = PlatformUser(username="resource-fixture-operator",password_hash="fixture",
+                            role="OPERATOR",status="ACTIVE",token_version=1)
+    db_session.add_all([viewer,operator])
+    db_session.commit()
+    actors = {}
+    for user in (viewer,operator):
+        jwt,_ = issue_access_token(username=user.username,user_id=user.id,role=user.role,token_version=1)
+        actors[str(user.id)] = jwt
+    client = TestClient(app)
+    observations = []
+    issuer = "https://fixture-issuer.invalid"
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1",0))
+        port = sock.getsockname()[1]
+        resource = f"http://127.0.0.1:{port}/mcp"
+        grants = {}
+        def fixture_grant(user, **changes):
+            opaque = secrets.token_urlsafe(32)
+            values = dict(token=opaque, client_id="fixture-client-"+str(user.id),
+                          scopes=["control.read"], expires_at=int(time.time())+120,
+                          resource=resource,subject=str(user.id),
+                          claims={"iss":issuer,"grant_id":"fixture-grant-"+str(user.id)})
+            grants[opaque] = AccessToken(**(values | changes))
+            return opaque
+        viewer_grant = fixture_grant(viewer)
+        operator_grant = fixture_grant(operator)
+        wrong_resource = fixture_grant(viewer, resource="https://other-fixture.invalid/mcp")
+        missing_scope = fixture_grant(viewer, scopes=[])
+        expired = fixture_grant(viewer, expires_at=int(time.time())-10)
+        wrong_issuer = fixture_grant(viewer, claims={"iss":"https://other-issuer.invalid","grant_id":"fixture"})
+        missing_subject = fixture_grant(viewer, subject=None)
+        missing_expiry = fixture_grant(viewer, expires_at=None)
+        missing_grant_id = fixture_grant(viewer, claims={"iss":issuer})
+        unavailable = secrets.token_urlsafe(32)
+        class FixtureVerifier:
+            async def verify_token(self, token):
+                if token == unavailable:
+                    raise RuntimeError("fixture authority unavailable")
+                return grants.get(token)
+        def fetch(principal, operation, offset, limit):
+            assert principal.issuer == issuer and principal.resource == resource
+            assert principal.client_id == "fixture-client-"+principal.subject
+            assert principal.grant_id == "fixture-grant-"+principal.subject
+            assert not hasattr(principal,"token")
+            jwt = actors[principal.subject]
+            params = {"page_offset":offset,"page_limit":limit} if limit is not None else {}
+            response = client.get(target_path(operation,settings.API_PREFIX),
+                                  headers={"Authorization":"Bearer "+jwt},params=params)
+            observations.append((principal.subject,operation,response.status_code))
+            response.raise_for_status()
+            if operation is Operation.IDENTITY:
+                return response.json()
+            return ProviderPage(response.json(),int(response.headers[TOTAL_HEADER]))
+        async def provider(principal,operation,offset,limit):
+            return await anyio.to_thread.run_sync(fetch,principal,operation,offset,limit)
+        probe = build_resource_catalog_probe(verifier=FixtureVerifier(),provider=provider,
+                                              issuer_url=issuer,resource_url=resource)
+        server = uvicorn.Server(uvicorn.Config(probe,log_level="warning",access_log=False))
+        thread = threading.Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+        thread.start()
+        try:
+            deadline=time.monotonic()+10
+            while not server.started and thread.is_alive() and time.monotonic()<deadline:
+                time.sleep(.02)
+            assert server.started
+            async def exercise():
+                async with httpx2.AsyncClient(timeout=5) as raw:
+                    metadata = await raw.get(f"http://127.0.0.1:{port}/.well-known/oauth-protected-resource/mcp")
+                    assert metadata.status_code == 200, metadata.text
+                    assert metadata.json()["resource"] == resource
+                    assert metadata.json()["authorization_servers"] == [issuer]
+                    init = {"jsonrpc":"2.0","id":1,"method":"initialize",
+                            "params":{"protocolVersion":"2025-11-25","capabilities":{},
+                                      "clientInfo":{"name":"fixture","version":"1"}}}
+                    for bearer,status in [(None,401),(wrong_resource,401),(missing_scope,403),
+                        (expired,401),(wrong_issuer,401),(missing_subject,401),(missing_expiry,401),
+                        (missing_grant_id,401),(unavailable,401),("unregistered-fixture",401)]:
+                        headers={"Accept":"application/json, text/event-stream"}
+                        if bearer:
+                            headers["Authorization"]="Bearer "+bearer
+                        res=await raw.post(resource,json=init,headers=headers)
+                        assert res.status_code==status,(res.status_code,status)
+                    assert not observations
+                async def get_role(bearer,expected_role):
+                    async with httpx2.AsyncClient(headers={"Authorization":"Bearer "+bearer},timeout=10) as http:
+                        async with streamable_http_client(resource,http_client=http) as (read,write):
+                            async with ClientSession(read,write) as session:
+                                await session.initialize()
+                                result=await session.call_tool("get_control_capabilities",{})
+                                assert not result.is_error,result
+                                assert result.structured_content["role"]==expected_role
+                                assert result.structured_content["configuration_mutations_exposed"] is False
+                                assert (await session.call_tool("list_connector_inventory",{})).structured_content["total"]==0
+                                if expected_role=="VIEWER":
+                                    viewer.token_version=2
+                                    db_session.commit()
+                                    denied=await session.call_tool("get_control_capabilities",{})
+                                    assert denied.is_error and observations[-1][2]==401
+                await get_role(viewer_grant,"VIEWER")
+                await get_role(operator_grant,"OPERATOR")
+                assert {row[0] for row in observations}=={str(viewer.id),str(operator.id)}
+                del grants[operator_grant]
+                async with httpx2.AsyncClient(timeout=5) as raw:
+                    res=await raw.post(resource,json=init,headers={"Authorization":"Bearer "+operator_grant,
+                        "Accept":"application/json, text/event-stream"})
+                    assert res.status_code==401
+            asyncio.run(exercise())
+        finally:
+            server.should_exit=True
+            thread.join(10)
+            assert not thread.is_alive()
+            client.close()

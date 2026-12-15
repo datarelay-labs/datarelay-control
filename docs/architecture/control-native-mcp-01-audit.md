@@ -222,3 +222,15 @@ The references intentionally do not claim runtime validator completeness.
 32/32 schema/knowledge tests PASS; actual isolated SDK/Control API
 regression 2/2 PASS including all 23 schema references and existing
 same-session revocation checks. Private native database stopped/removed.
+
+
+## 2026-12-15 — SDK protected resource binding slice
+
+Reused the ten-tool catalog factory with explicit SDK AuthSettings and a
+trusted verifier/provider boundary. Test-only grant lookup; no OAuth issuer
+or actual authentication change. The same real SDK integration suite now
+has 3/3 passing scenarios. The new scenario proves protected-resource
+metadata, ten negative transport admission cases, isolated Viewer/Operator
+principal dispatch, grant removal, and current Control token epoch rejection.
+All fixture processes and the private PostgreSQL cluster stopped/removed.
+See the resource identity design for exact scope and remaining acceptance.
