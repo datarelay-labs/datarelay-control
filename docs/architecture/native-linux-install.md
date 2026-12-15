@@ -491,6 +491,21 @@ The API runs unprivileged with `NoNewPrivileges=yes`, so sudo cannot work and is
 
 The API reads the env file through its group read permission (0640) to show current ports (`GDC_PLATFORM_ENV_PATH`); it never writes it.
 
+Implementation contract for the privileged boundary: the queue parent and
+results/backup/journal directories are provisioned by the installer and
+controlled by root; only requests and sibling staging directories are
+writable by the service account. Request publication uses a no-replace
+atomic rename from staging, and the consumer validates a pinned directory
+descriptor and the opened regular file independently. The transaction core
+has no privileged host operations. The host adapter must serialize with
+lifecycle operations, keep a durable in-flight journal, revalidate trusted
+paths/listener ownership, and recover interrupted transactions before
+accepting another request. A failed recovery stops processing and must not
+be represented as a successful apply. Result TLS state is authoritative
+only when status is applied. The watcher remains disabled until that
+adapter and installed-service verification are complete.
+
+
 ## 10. Installer (D4)
 
 ### 10.1 Shape

@@ -370,6 +370,22 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-INSTALL-NGINX-PROTOCOL
+    name: Native nginx apply request and transaction contract
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_nginx_apply_protocol.py"
+    invariants:
+      - "Requests have canonical UUIDs, exact fields, strict types, bounded size and distinct nonreserved listener ports."
+      - "Publication is atomic and no-clobber; pinned-directory reads reject symlinks, hardlinks, nonregular files, wrong owners or unsafe modes."
+      - "Only certificate-specific failures allow HTTP fallback; other apply failures restore previous configuration and environment."
+      - "Unverified rollback raises RecoveryRequired; privileged host adapter, durable journal and installed lifecycle are separate acceptance criteria."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
   - id: E2E-NATIVE-RUNTIME
     name: Native Linux runtime E2E (venv + datarelay-dataplane wheel + native PostgreSQL)
     level: e2e
