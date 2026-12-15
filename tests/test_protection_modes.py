@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import pytest
-
+from app.protection.engine import apply_rule_to_event
 from app.protection.modes import (
-    apply_protection_mode,
     full_mask_value,
     hash_mask_value,
     partial_mask_value,
@@ -59,6 +57,19 @@ def test_hash_differs_by_value() -> None:
     assert a != b
 
 
+class _Rule:
+    def __init__(self, field_path: str, protection_mode: str) -> None:
+        self.id = 1
+        self.stream_id = 1
+        self.field_path = field_path
+        self.protection_mode = protection_mode
+        self.enabled = True
+
+
 def test_apply_protection_mode_unknown() -> None:
-    with pytest.raises(ValueError):
-        apply_protection_mode("x", "nope", stream_id=1, hmac_key=_KEY)
+    event = {"x": "secret"}
+    applied, warning = apply_rule_to_event(event, _Rule("$.x", "nope"))
+    assert applied == 0
+    assert warning is not None
+    assert "unsupported protection_mode: 'nope'" in warning.error_message
+    assert event == {"x": "secret"}

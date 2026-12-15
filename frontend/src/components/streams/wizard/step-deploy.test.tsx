@@ -248,10 +248,11 @@ describe('StepDeploy', () => {
 
     expect(await screen.findByTestId('deploy-route-readiness-summary')).toBeInTheDocument()
     await waitFor(() => {
-      expect(screen.getByTestId('deploy-route-ready-count')).toHaveTextContent('3 / 3')
+      expect(screen.getByTestId('deploy-route-ready-count')).toHaveTextContent('2 / 3')
     })
-    expect(screen.getByTestId('deploy-route-warning-count')).toHaveTextContent('0 / 3')
+    expect(screen.getByTestId('deploy-route-warning-count')).toHaveTextContent('1 / 3')
     expect(screen.getByTestId('deploy-route-readiness-row-r1')).toHaveTextContent('MSS Syslog')
+    expect(screen.getByTestId('deploy-route-health-card-r1')).toHaveTextContent('UDP sent — receipt unconfirmed')
     expect(screen.getByTestId('deploy-route-readiness-row-r2')).toHaveTextContent('Stellar Cyber')
     expect(screen.getByTestId('deploy-route-readiness-row-r3')).toHaveTextContent('Data Lake')
     expect(screen.getByTestId('deploy-route-health-cards')).toBeInTheDocument()
@@ -414,6 +415,21 @@ function traceSuccess(runId: string, stage = 'route_send_success') {
 }
 
 describe('StepDeploy Flow-First next actions', () => {
+  it('shows an existing active stream without a creation claim or a second start action', () => {
+    const onStart = vi.fn()
+    render(
+      <MemoryRouter>
+        <StepDeploy state={createdDeployState()} existingStreamSchedulerActive onStart={onStart} onNavigateToLegacySubstep={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Existing Stream · scheduler active')).toBeInTheDocument()
+    expect(screen.queryByText('Stream created successfully')).not.toBeInTheDocument()
+    const start = screen.getByRole('button', { name: 'Already active' })
+    expect(start).toBeDisabled()
+    fireEvent.click(start)
+    expect(onStart).not.toHaveBeenCalled()
+  })
+
   it('links a created Stream to the Data Flows topology without substituting it for runtime verification', () => {
     render(
       <MemoryRouter>

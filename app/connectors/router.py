@@ -37,6 +37,7 @@ from app.connectors.read_cache import (
 )
 from app.database import SessionLocal, get_db, get_db_read_bounded, utcnow
 from app.sources.models import Source
+from app.sources.database_query.tls import normalize_ca_pem
 from app.platform_admin import journal
 from app.security.secrets import (
     SOURCE_SECRET_FIELDS,
@@ -548,28 +549,59 @@ def _build_auth_json(
             "custom_headers",
             "none",
         }
-        uid = incoming.get("user_id", payload.user_id)
-        api_key = _merge_secret("api_key", incoming, existing_auth)
-        token_url = incoming.get("token_url", payload.token_url)
-        token_method = str(incoming.get("token_method", payload.token_method) or "POST").strip().upper()
-        token_auth_mode = str(incoming.get("token_auth_mode", payload.token_auth_mode) or "basic_user_api_key").strip().lower()
-        token_path = str(incoming.get("token_path", payload.token_path) or "$.access_token").strip()
-        token_content_type = incoming.get("token_content_type", payload.token_content_type)
-        token_body_mode = incoming.get("token_body_mode", payload.token_body_mode)
-        token_body = incoming.get("token_body", payload.token_body)
-        access_token_injection = str(incoming.get("access_token_injection", payload.access_token_injection) or "bearer_authorization").strip().lower()
-        access_token_query_name = incoming.get("access_token_query_name", payload.access_token_query_name)
-        token_custom_headers = incoming.get("token_custom_headers", payload.token_custom_headers)
-        if not (uid and str(uid).strip()):
-            raise _bad_request("user_id is required when auth_type=vendor_jwt_exchange")
-        if not api_key:
-            raise _bad_request("api_key is required when auth_type=vendor_jwt_exchange")
+        from app.connectors.auth_execute import normalize_vendor_token_auth_mode, _vendor_jwt_validate_credentials
+
+        prev = existing_auth or {}
+        def field(key: str, default: Any = None) -> Any:
+            return incoming.get(key, prev.get(key, default) if partial else default)
+
+        token_url = field("token_url")
+        token_method = str(field("token_method") or "POST").strip().upper()
+        token_auth_mode = normalize_vendor_token_auth_mode(field("token_auth_mode"))
+        token_path = str(field("token_path") or "$.access_token").strip()
+        token_content_type = field("token_content_type")
+        token_body_mode = field("token_body_mode")
+        token_body = _merge_secret("token_body", incoming, existing_auth)
+        access_token_injection = str(field("access_token_injection") or "bearer_authorization").strip().lower()
+        access_token_query_name = field("access_token_query_name")
+        token_custom_headers = field("token_custom_headers")
         if not (token_url and str(token_url).strip()):
             raise _bad_request("token_url is required when auth_type=vendor_jwt_exchange")
         if token_auth_mode not in allowed_modes:
             raise _bad_request(f"token_auth_mode must be one of {sorted(allowed_modes)} for vendor_jwt_exchange")
-        auth["user_id"] = str(uid).strip()
-        auth["api_key"] = api_key
+        # Validate the selected mode, preserving legacy explicit user/API key fields for clone fidelity.
+        text_fields = {
+            "basic_user_api_key": ("user_id",),
+            "basic_user_password": ("user_id",),
+            "basic_client_secret": ("oauth2_client_id",),
+            "api_key_header": ("api_key_name",),
+            "api_key_query": ("api_key_name",),
+        }
+        secret_fields = {
+            "basic_user_api_key": ("api_key",),
+            "basic_user_password": ("basic_password",),
+            "basic_client_secret": ("oauth2_client_secret",),
+            "bearer": ("bearer_token", "refresh_token"),
+            "api_key_header": ("api_key_value",),
+            "api_key_query": ("api_key_value",),
+        }
+        for key in text_fields.get(token_auth_mode, ()):
+            auth[key] = str(field(key) or "").strip()
+        for key in secret_fields.get(token_auth_mode, ()):
+            secret = _merge_secret(key, incoming, existing_auth)
+            if secret and secret != _MASK:
+                auth[key] = secret
+        if "user_id" not in auth and field("user_id"):
+            auth["user_id"] = str(field("user_id")).strip()
+        if "api_key" not in auth:
+            legacy_key = _merge_secret("api_key", incoming, existing_auth)
+            if legacy_key and legacy_key != _MASK:
+                auth["api_key"] = legacy_key
+        if token_auth_mode == "custom_headers" and isinstance(token_custom_headers, dict):
+            auth["token_custom_headers"] = token_custom_headers
+        err = _vendor_jwt_validate_credentials(auth, token_auth_mode)
+        if err:
+            raise _bad_request(err)
         auth["token_url"] = str(token_url).strip()
         auth["token_method"] = token_method
         auth["token_auth_mode"] = token_auth_mode
@@ -583,8 +615,9 @@ def _build_auth_json(
         auth["access_token_injection"] = access_token_injection
         if access_token_query_name is not None:
             auth["access_token_query_name"] = str(access_token_query_name).strip()
-        if isinstance(token_custom_headers, dict):
-            auth["token_custom_headers"] = token_custom_headers
+        if access_token_injection == "custom_header":
+            auth["access_token_header_name"] = str(field("access_token_header_name") or "Authorization").strip()
+            auth["access_token_header_prefix"] = str(field("access_token_header_prefix", "Bearer") or "").strip()
         return auth
 
     return auth
@@ -726,6 +759,12 @@ def _build_database_query_config_json(
         port = 5432 if db_type == "POSTGRESQL" else 3306
 
     ssl_mode = str(gv("ssl_mode") or "PREFER").strip().upper()
+    if ssl_mode not in {"DISABLE", "PREFER", "REQUIRE", "VERIFY_CA", "VERIFY_FULL"}:
+        raise _bad_request("Unsupported PostgreSQL SSL mode")
+    try:
+        ssl_ca_pem = normalize_ca_pem(gv("ssl_ca_pem"))
+    except ValueError as exc:
+        raise _bad_request(str(exc)) from exc
     cto = int(gv("connection_timeout_seconds") or 15)
 
     return {
@@ -737,6 +776,7 @@ def _build_database_query_config_json(
         "username": username,
         "password": password,
         "ssl_mode": ssl_mode,
+        **({"ssl_ca_pem": ssl_ca_pem} if ssl_ca_pem else {}),
         "connection_timeout_seconds": max(1, min(cto, 600)),
     }
 
@@ -998,6 +1038,11 @@ def _serialize(connector: Connector, source: Source | None, stream_count: int) -
         )
     elif st == "DATABASE_QUERY" and isinstance(config, dict):
         pw = config.get("password")
+        try:
+            public_ca = normalize_ca_pem(config.get("ssl_ca_pem")) or None
+        except ValueError:
+            # An imported or older raw source configuration must not expose arbitrary PEM material.
+            public_ca = _MASK
         read_kw.update(
             endpoint_url=None,
             bucket=None,
@@ -1014,6 +1059,7 @@ def _serialize(connector: Connector, source: Source | None, stream_count: int) -
             db_username=str(config.get("username") or "") or None,
             db_password_configured=bool(pw not in (None, "")),
             ssl_mode=str(config.get("ssl_mode") or "") or None,
+            ssl_ca_pem=public_ca,
             connection_timeout_seconds=int(config.get("connection_timeout_seconds") or 0) or None,
             remote_username=None,
             remote_password_configured=None,
@@ -1452,32 +1498,33 @@ async def update_connector(
 
 @router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_connector(connector_id: int, request: Request, db: Session = Depends(get_db)) -> None:
-    row = db.query(Connector).filter(Connector.id == connector_id).first()
-    if row is None:
-        raise _not_found(connector_id)
-    stream_count = int(db.query(func.count(Stream.id)).filter(Stream.connector_id == row.id).scalar() or 0)
-    if stream_count > 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "CONNECTOR_HAS_STREAMS",
-                "message": (
-                    f"Connector is still used by {stream_count} stream{'' if stream_count == 1 else 's'}. "
-                    "Delete those streams first, then delete the connector."
-                ),
-                "stream_count": stream_count,
-            },
+    with journal.audit_delete_failure(db, entity_type="CONNECTOR", entity_id=connector_id, request=request):
+        row = db.query(Connector).filter(Connector.id == connector_id).first()
+        if row is None:
+            raise _not_found(connector_id)
+        stream_count = int(db.query(func.count(Stream.id)).filter(Stream.connector_id == row.id).scalar() or 0)
+        if stream_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "CONNECTOR_HAS_STREAMS",
+                    "message": (
+                        f"Connector is still used by {stream_count} stream{'' if stream_count == 1 else 's'}. "
+                        "Delete those streams first, then delete the connector."
+                    ),
+                    "stream_count": stream_count,
+                },
+            )
+        name = str(row.name)
+        db.query(Source).filter(Source.connector_id == row.id).delete(synchronize_session=False)
+        db.delete(row)
+        journal.record_audit_event(
+            db,
+            action="CONNECTOR_DELETED",
+            entity_type="CONNECTOR",
+            entity_id=int(connector_id),
+            entity_name=name,
+            request=request,
         )
-    name = str(row.name)
-    db.query(Source).filter(Source.connector_id == row.id).delete(synchronize_session=False)
-    db.delete(row)
-    journal.record_audit_event(
-        db,
-        action="CONNECTOR_DELETED",
-        entity_type="CONNECTOR",
-        entity_id=int(connector_id),
-        entity_name=name,
-        request=request,
-    )
-    db.commit()
-    clear_connectors_read_cache()
+        db.commit()
+        clear_connectors_read_cache()

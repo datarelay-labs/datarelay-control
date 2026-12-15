@@ -14,7 +14,7 @@ from app.formatters.message_prefix import compact_event_json
 from app.mappers.mapper import apply_mappings
 from app.enrichers.enrichment_engine import apply_enrichments
 from app.mappings.models import Mapping
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.routes.models import Route
 from app.runtime.errors import EnrichmentError, MappingError, ParserError, PreviewRequestError
 from app.runtime.preview_service import build_route_delivery_preview_messages

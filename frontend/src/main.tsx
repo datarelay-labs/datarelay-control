@@ -59,7 +59,7 @@ function PlatformSessionRoot() {
     setBootstrapRefreshing(true)
     void tryRefreshSession().then((ok) => {
       if (cancelled) return
-      if (!ok) clearSession()
+      if (!ok) clearSession('reauthentication-required')
       setBootstrapRefreshing(false)
       bump()
     })
@@ -82,7 +82,7 @@ function PlatformSessionRoot() {
         if (errorIndicatesPasswordChangeRequired(err)) {
           markSessionRequiresPasswordChange()
         } else {
-          clearSession()
+          clearSession('reauthentication-required')
         }
         bump()
       }

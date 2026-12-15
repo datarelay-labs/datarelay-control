@@ -859,6 +859,122 @@ expansion -> remaining M5/M7 -> M8 full evidence. Keep Main Runtime/Governance/
 Operations milestones in the full product roadmap, paused while this program is
 unfinished; do not recreate, erase or silently reopen already finished base work.
 
+==================================================
+OWNER-REQUESTED CONTROL RUNTIME PERFORMANCE OPTIMIZATION — 2026-11-23
+C-PERF (Roadmap #354, implementation tracker #466)
+OWNER-DIRECTED RUST DATA-PLANE MIGRATION AMENDMENT — 2026-11-27
+==================================================
+
+Status: IMPLEMENTED ON BRANCH / PENDING REVIEW AND CI.
+NOT MERGED, NOT DEPLOYED, NOT RELEASED.
+
+Amendment 2026-11-27 (owner instruction): the CPU-heavy runtime data plane
+is migrated from Python to Rust as an actual migration. This supersedes the
+2026-11-23 framing "conditional fast-anything/Rust optimization" and any
+"Native NOT ADOPTED, Python candidate retained" disposition. A conditional
+proof of concept, a select-1-to-3-functions benchmark gate and a Python
+fallback are no longer part of this work packet.
+
+Binding decisions:
+- Python remains the control plane: API, UI integration, configuration,
+  validation, RBAC, governance, persistence, scheduling and orchestration.
+- Rust is the runtime data plane: every stage that reads or rewrites event
+  payloads. The runtime uses Rust with no dual Python/Rust path and no
+  runtime flag to select an engine.
+- One Stream -> Many Routes -> Many Destinations and Route Processing as
+  the only supported runtime are unchanged.
+- No production deployment or release without separate owner approval.
+
+Priority/scheduling: the owner instruction of 2026-11-27 directed this
+migration to proceed. The integrated UX program #354/#413 and its user
+acceptance gates are otherwise unchanged. This is an
+implementation-technology change of the existing Phase B runtime, not a new
+product phase, engine object, DataFlow entity or competing roadmap, and it
+does not alter current Control v1 completion, UX acceptance or release gates.
+
+Architecture reference: docs/architecture/rust-data-plane.md
+Build/test reference: docs/development/native-dataplane-build.md
+
+C-PERF-0 — Source-bound performance baseline
+- Verify runtime/deployed source and configuration, exact HEAD, worktree,
+  existing validation, per-route fanout and source/destination behaviors.
+- Baseline 1/2/5 routes and representative event payloads; collect EPS,
+  p50/p95/p99, per-stage CPU, memory, failures and delivery receipts.
+- Do not alter the required 5–20 EPS Dev Validation Lab seed behavior.
+- Role after amendment: before/after evidence for the migration, not an
+  adoption gate.
+
+C-PERF-1 — Hot-path inventory
+- Event extraction, Mapping, Enrichment, JSONPath/JSONata/regex,
+  serialization/deep copies, Sensitive Detection, Protection,
+  Classification, Policy payload conditions and delivery formatting.
+- Distinguish CPU-bound payload work (moves to Rust) from database, remote
+  I/O, backpressure, scheduler and UI work (stays in Python).
+
+C-PERF-2 — Python control-plane cleanup
+- Remove the replaced Python implementations instead of keeping them as a
+  fallback; keep orchestration, configuration resolution/validation, key
+  derivation, vault persistence, logging and DB access in Python.
+- Preserve cross-route isolation and invalidation of mutable config.
+
+C-PERF-3 — Rust data-plane migration (replaces the conditional PoC)
+- native/ Cargo workspace with pinned toolchain; one PyO3 abi3 extension
+  (datarelay_dataplane._native) imported only through
+  app/runtime/dataplane.py; one boundary crossing per batch.
+- Crates: drc-core (value model, CPython-identical JSON), drc-jsonpath,
+  drc-jsonata, drc-regex, drc-plane (extraction, mapping, transforms,
+  enrichment, expressions, payload safety), drc-protect (protection,
+  sensitive detection, AI-policy conditions), drc-py (bindings, delivery
+  formatting, route bookkeeping, ingest decoding, schema path walking).
+- Semantic parity with the replaced Python behavior, including vendored
+  JSONata conformance; documented behavior differences only.
+- jsonata-python and jsonpath-ng removed from runtime requirements; Docker
+  images build the wheel in a builder stage and ship no toolchain.
+- Implementation state: implemented on branch, pending review and CI.
+
+C-PERF-4 — Throughput/resource qualification
+- Run baseline-matched before/after for fanout, nested/big payloads,
+  distinct per-route policy, slow destinations, replay, quarantine and
+  failover.
+- Report CPU per event, p50/p95/p99, throughput, memory and failure rates
+  with real receiver/destination receipts. Results are recorded, not used
+  to reverse the migration decision.
+- Current state: NOT RUN on this branch.
+
+C-PERF-5 — Integrity, security, regression and actual user E2E
+- Exact equality of mapped fields and values (including null/large
+  numeric/unicode), error and failure behavior, audit and protection.
+- No changes to checkpoint advancement, route delivery guarantees,
+  replay/quarantine, authorization, policy outcome or source data safety.
+- Protection and AI-policy evaluation fail closed; regex and JSONata
+  evaluation are bounded.
+- Required native workspace gates (RUST-NATIVE-WORKSPACE,
+  RUST-NATIVE-DATAPLANE-PACKAGING), source-bound backend/CI and actual
+  Browser/Full User E2E gates are not replaced by microbenchmarks or
+  synthetic PASS.
+- Current state: PENDING.
+
+C-PERF-6 — Closeout and reproducibility
+- Document measured before/after, changes, behavior differences, failing
+  cases, CI/evidence, rollback (previous release image; no in-process
+  Python fallback) and remaining bottlenecks; no production/deployment/
+  release authority is inferred from this entry.
+
+Product and scheduling boundaries:
+- One Stream -> Many Routes -> Many Destinations remains authoritative.
+- Route Processing remains the only supported runtime; no parallel engine,
+  no dual Python/Rust runtime path, no alternate DataFlow entity, no
+  additional Marketplace/AI Gateway scope.
+- Existing user-defined streams, routes, checkpoints and configurations
+  must be preserved; test fixtures use isolated disposable databases.
+- Preserve active source/worker/worktree evidence of the #354/#413 UX
+  program.
+- Production, destructive, permissions/credentials and release work need
+  their applicable separate authority.
+
+Execution details and acceptance ledger:
+https://github.com/datarelay-labs/datarelay-control/issues/466
+(#354/#466 issue text predating 2026-11-27 is superseded by this amendment.)
 
 ==================================================
 DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12

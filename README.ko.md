@@ -167,7 +167,7 @@ README, architecture overview, release note, 외부 문서는 derived explanatio
 
 ## 개발
 
-Backend:
+Backend (Python 3.12+ 및 [rustup](https://rustup.rs)으로 설치한 Rust toolchain 필요. `requirements.txt`가 `native/`의 Rust data plane `datarelay-dataplane`을 `native/rust-toolchain.toml`에 고정된 toolchain으로 빌드합니다):
 
 ```bash
 python -m venv .venv
@@ -189,8 +189,11 @@ Validation:
 
 ```bash
 ./scripts/test/run-backend-full.sh
+bash scripts/native/check-workspace.sh   # Rust data plane: fmt, clippy, tests
 cd frontend && npm run validate
 ```
+
+Rust data plane 빌드 상세: [`docs/development/native-dataplane-build.md`](docs/development/native-dataplane-build.md). Docker 기반 설치는 host에 Rust toolchain이 필요하지 않습니다. 이미지가 builder stage에서 data plane을 컴파일합니다.
 
 Affected validation은 repository의 Engineering System metadata와 native CI mapping을 따릅니다.
 

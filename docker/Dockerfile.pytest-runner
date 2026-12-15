@@ -1,4 +1,38 @@
+# syntax=docker/dockerfile:1.7
 # Development-only pytest runner image for docker-compose.test.yml (not a product runtime image).
+# Rust toolchain for the data-plane builder stage. Must equal the channel pinned in
+# native/rust-toolchain.toml (enforced by tests/test_native_dataplane_build_contract.py).
+ARG RUST_VERSION=1.100.0
+ARG MATURIN_VERSION=1.16.0
+
+FROM rust:${RUST_VERSION}-slim-bookworm AS rust-toolchain
+
+# Builds the datarelay-dataplane wheel exactly like docker/Dockerfile.api. The
+# runner image installs that wheel; tests mounted at /workspace import it from
+# site-packages. Rebuild this image after changing native/.
+FROM python:3.12-slim-bookworm AS dataplane
+ARG RUST_VERSION
+ARG MATURIN_VERSION
+# Optional cargo parallelism limit for shared build hosts (empty = all cores).
+ARG CARGO_BUILD_JOBS=
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    RUSTUP_TOOLCHAIN=${RUST_VERSION} \
+    PATH=/usr/local/cargo/bin:${PATH}
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
+COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
+RUN pip install --no-cache-dir "maturin==${MATURIN_VERSION}"
+WORKDIR /src
+COPY native ./native
+COPY scripts/native ./scripts/native
+RUN --mount=type=cache,id=drc-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drc-native-target,target=/src/native/target,sharing=locked \
+    if [ -z "${CARGO_BUILD_JOBS}" ]; then unset CARGO_BUILD_JOBS; fi \
+    && bash scripts/native/build-wheel.sh --out /out/dist
+
 FROM python:3.12-bookworm
 
 RUN apt-get update \
@@ -7,7 +41,15 @@ RUN apt-get update \
 
 WORKDIR /opt/deps
 COPY requirements.txt /opt/deps/requirements.txt
-RUN pip install --no-cache-dir -r /opt/deps/requirements.txt
+COPY vendor/onprem-security /opt/deps/vendor/onprem-security
+COPY --from=dataplane /out/dist /opt/deps/dataplane
+# requirements.txt names the data-plane source tree; install the prebuilt wheel instead.
+RUN (cd /opt/deps/vendor/onprem-security && sha256sum -c SHA256SUMS) \
+    && (cd /opt/deps/dataplane && sha256sum -c SHA256SUMS) \
+    && grep -vxF './native/crates/drc-py' requirements.txt > requirements.runtime.txt \
+    && ! grep -q '^\./native/' requirements.runtime.txt \
+    && pip install --no-cache-dir /opt/deps/dataplane/datarelay_dataplane-*.whl -r requirements.runtime.txt \
+    && python -c "import datarelay_dataplane as d; print('datarelay_dataplane', d.__version__)"
 
 WORKDIR /workspace
 ENV PYTHONPATH=/workspace

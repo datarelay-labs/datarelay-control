@@ -22,6 +22,10 @@ Presence in this directory is not, by itself, an authority rule. The index defin
 
 The owner approved the Flow-First navigation and New Data Flow creation direction in roadmap #354. The existing designated UX Charter, Stream Wizard UX Charter, and Master WBS now contain explicitly dated, bounded amendments. Their filename and internal version/header metadata remain **unchanged**, including the intentional mismatches listed above. The change does not promote a new Source-of-Truth file, override the Product Charter, alter existing runtime objects, or constitute implementation/user acceptance. The authority map records this approved scope and points to the subordinate implementation contract.
 
+## Owner-directed runtime amendment (2026-11-27)
+
+On the owner's 2026-11-27 instruction, the Master WBS C-PERF entry (#354/#466) is amended in place with a dated amendment: the runtime data plane is migrated from Python to Rust as an actual migration (Python stays the control plane; no dual runtime path), superseding the earlier conditional proof-of-concept framing. Filename and internal version/header metadata remain **unchanged**. The amendment does not change the Product Charter, the delivery model or any release gate, and records implementation state only as implemented on branch, pending review and CI.
+
 ## Rules
 
 - The Product Charter is the top-level product authority.

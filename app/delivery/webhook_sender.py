@@ -18,12 +18,30 @@ from app.formatters.config_resolver import resolve_formatter_config
 from app.formatters.json_formatter import format_webhook_events
 from app.formatters.message_prefix import (
     MessagePrefixResolveContext,
-    compact_event_json,
     effective_message_prefix_enabled,
     effective_message_prefix_template,
-    resolve_message_prefix_template,
 )
+from app.runtime.dataplane import json_dumps_bytes, webhook_prefixed_body
 from app.runtime.errors import DestinationSendError, is_retryable_http_status
+
+
+def _json_post_kwargs(headers: dict[str, Any], body: Any) -> dict[str, Any]:
+    """Request kwargs equivalent to ``client.post(url, headers=headers, json=body)``.
+
+    The body is encoded by the Rust data plane with httpx's JSON settings
+    (``ensure_ascii=False``, compact separators, ``allow_nan=False``, UTF-8), and
+    the ``Content-Length`` / ``Content-Type: application/json`` defaults httpx
+    would add are applied the same way (only when absent, case-insensitively,
+    after the caller's headers), so the request bytes are unchanged.
+    """
+
+    content = json_dumps_bytes(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    post_headers = dict(headers)
+    present = {str(key).lower() for key in post_headers}
+    for key, value in (("Content-Length", str(len(content))), ("Content-Type", "application/json")):
+        if key.lower() not in present:
+            post_headers[key] = value
+    return {"headers": post_headers, "content": content}
 
 
 class WebhookSender:
@@ -88,25 +106,30 @@ class WebhookSender:
         # Leading events confirmed by the receiver; lets the runner resume a Route mid-batch.
         delivered_event_count = 0
         try:
-            for batch in batches:
+            for batch_index, batch in enumerate(batches):
                 if prefix_on:
-                    text = "\n".join(
-                        f"{resolve_message_prefix_template(prefix_template, event=event, context=prefix_context).rstrip()} "
-                        f"{compact_event_json(event)}"
-                        for event in batch
-                    )
                     post_headers = {**headers, "Content-Type": "text/plain; charset=utf-8"}
-                    post_kwargs: dict = {"headers": post_headers, "content": text.encode("utf-8")}
+                    post_kwargs: dict = {
+                        "headers": post_headers,
+                        "content": webhook_prefixed_body(batch, prefix_template, prefix_context),
+                    }
                 elif payload_mode == WEBHOOK_PAYLOAD_MODE_SINGLE:
                     assert len(batch) == 1
-                    post_kwargs = {"headers": headers, "json": dict(batch[0])}
+                    post_kwargs = _json_post_kwargs(headers, dict(batch[0]))
                 else:
-                    post_kwargs = {"headers": headers, "json": format_webhook_events(batch)}
+                    post_kwargs = _json_post_kwargs(headers, format_webhook_events(batch))
+                # A logical send may contain multiple HTTP requests. Reuse the
+                # request key on retry, but never let distinct batches share it.
+                if idempotency_key and len(batches) > 1:
+                    post_kwargs["headers"] = {
+                        **post_kwargs["headers"],
+                        "Idempotency-Key": f"{idempotency_key}-batch-{batch_index}",
+                    }
                 attempts = retries + 1
 
                 for attempt in range(1, attempts + 1):
                     try:
-                        response = client.post(url, **post_kwargs)
+                        response = client.post(url, timeout=httpx_timeout, **post_kwargs)
                         response.raise_for_status()
                         break
                     except httpx.HTTPStatusError as exc:

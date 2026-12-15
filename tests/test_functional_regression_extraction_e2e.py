@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.main import app
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.runtime.preview_service import run_mapping_draft_preview
 from app.runtime.schemas import MappingDraftPreviewRequest
 from app.templates.registry import clear_template_cache

@@ -11,6 +11,7 @@ from app.pollers.http_query_params import (
     coerce_stream_body_fields_to_json_objects,
     drop_placeholder_pagination_params,
     httpx_body_kwargs,
+    merge_url_query_params,
 )
 from app.runtime.errors import SourceFetchError
 
@@ -244,3 +245,38 @@ def test_http_poller_source_error_body_preview_is_normalized_object(monkeypatch:
     preview = str(excinfo.value.detail.get("body_preview") or "")
     assert preview.strip().startswith("{"), preview[:200]
     assert "size" in preview and "10" in preview
+
+
+def test_url_query_merge_keeps_duplicates_and_blank_values():
+    url = "https://example.test/events?tag=a&tag=b&empty=&limit=2&key=old"
+    params = merge_url_query_params(url, {"limit": 5, "key": "fixture"})
+    sent = httpx.Request("GET", url, params=params).url.params
+    assert sent.get_list("tag") == ["a", "b"]
+    assert sent["empty"] == ""
+    assert sent["limit"] == "5"
+    assert sent["key"] == "fixture"
+    assert merge_url_query_params(url, {}) is None
+
+
+def test_poller_preserves_endpoint_query_with_query_auth(monkeypatch):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"events": []})
+
+    real_client = httpx.Client
+    monkeypatch.setattr("app.pollers.http_poller.httpx.Client",
+                        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    HttpPoller().fetch(
+        {"base_url": "https://example.test", "auth_type": "api_key",
+         "api_key_name": "api_key", "api_key_value": "fixture", "api_key_location": "query_params"},
+        {"endpoint": "/events?limit=2&tag=a&tag=b", "params": {"offset": 3}, "retry_count": 0},
+        None,
+    )
+    assert len(requests) == 1
+    query = requests[0].url.params
+    assert query["limit"] == "2"
+    assert query.get_list("tag") == ["a", "b"]
+    assert query["offset"] == "3"
+    assert query["api_key"] == "fixture"

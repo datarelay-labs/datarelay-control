@@ -25,6 +25,8 @@ Options:
 
 The build downloads Docker Engine `.deb` files into `packages/docker/debs/` (Ubuntu 24.04).
 
+The API image already contains the compiled Rust data plane, so the air-gapped host needs no Rust toolchain or Python package index. The package records the installed wheel checksum in `checksums/DATAPLANE-WHEEL.SHA256SUMS` and the third-party Rust crate licenses in `licenses/THIRD_PARTY_RUST_CRATES.json` (both covered by `checksums/SHA256SUMS`).
+
 Operator validation checklist: `docs/deployment/offline-install-validation.md` (also copied into the offline package under `docs/`).
 
 ## Install (air-gapped production host)

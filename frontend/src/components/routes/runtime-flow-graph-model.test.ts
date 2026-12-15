@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { OperationalSnapshotResponse } from '../../api/operationalSnapshot'
-import { buildRuntimeFlowTopology, snapshotIsFresh } from './runtime-flow-graph-model'
+import { buildRuntimeFlowTopology, snapshotIsFresh, streamFlowStatus } from './runtime-flow-graph-model'
 
 const NOW = Date.parse('2026-10-24T01:10:00Z')
 function sample(): OperationalSnapshotResponse {
@@ -213,4 +213,20 @@ describe('runtime data-flow topology projection', () => {
     expect(row?.animated).toBe(false)
     expect(row?.data?.evidence).toBe('Delivery rate unavailable')
   })
+})
+
+describe('Stream lifecycle labels', () => {
+  it.each([['STOPPED', 'Stopped'], ['STOPPING', 'Stopping'], ['PAUSED', 'Paused'], ['STOP_FAILED', 'Stop failed']])(
+    'uses %s lifecycle rather than disabled or idle health', (status, label) => {
+      const snapshot = sample()
+      const stream = snapshot.streams[0]!
+      stream.enabled = false
+      stream.status = status
+      stream.health_status = 'IDLE'
+      expect(streamFlowStatus(stream)).toBe(label)
+      const node = buildRuntimeFlowTopology(snapshot, 1, null, NOW).nodes.find((item) => item.id === 'stream:1')
+      expect(node?.data.status).toBe(label)
+      expect(node?.data.detail).toContain(label)
+    },
+  )
 })

@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import logging
 import tempfile
 from datetime import datetime, timezone
@@ -14,6 +13,7 @@ from typing import Any
 import paramiko
 from scp import SCPClient
 
+from app.runtime.dataplane import json_loads_many
 from app.runtime.errors import SourceFetchError
 from app.sources.adapters.base import SourceAdapter
 from app.sources.adapters.s3_object_polling import parse_s3_object_records
@@ -205,7 +205,10 @@ def _ndjson_line_events_with_offsets(
 
     enc = str(encoding or "utf-8").strip() or "utf-8"
     i = _align_line_start(body, start)
-    out: list[tuple[dict[str, Any], int]] = []
+    # Split and decode lines first; a decode failure is raised only after the lines before
+    # it were handled (same order as line-by-line processing).
+    lines: list[tuple[int, str, int]] = []
+    decode_error: Exception | None = None
     line_no = 0
     while i < len(body):
         if body[i : i + 1] in (b"\n", b"\r"):
@@ -219,13 +222,21 @@ def _ndjson_line_events_with_offsets(
             chunk = body[i:nl]
             end = nl + 1
         line_no += 1
-        piece = chunk.decode(enc).strip()
-        if not piece:
-            i = end
-            continue
         try:
-            obj = json.loads(piece)
-        except Exception as exc:
+            piece = chunk.decode(enc).strip()
+        except Exception as exc:  # noqa: BLE001 - re-raised below, in line order
+            decode_error = exc
+            break
+        if piece:
+            lines.append((line_no, piece, end))
+        i = end
+
+    # One Rust data-plane call decodes every JSON line.
+    parsed = json_loads_many([piece for _, piece, _ in lines])
+    out: list[tuple[dict[str, Any], int]] = []
+    for (line_no, _, end), (ok, obj) in zip(lines, parsed):
+        if not ok:
+            exc = obj
             if lenient_ndjson:
                 logger.info(
                     "%s",
@@ -236,7 +247,6 @@ def _ndjson_line_events_with_offsets(
                         "error_type": type(exc).__name__,
                     },
                 )
-                i = end
                 continue
             raise SourceFetchError(f"remote file {object_key!r}: invalid JSON on line {line_no}") from exc
         if not isinstance(obj, dict):
@@ -245,11 +255,11 @@ def _ndjson_line_events_with_offsets(
                     "%s",
                     {"stage": "remote_file_ndjson_line_skipped_non_object", "object_key": object_key, "line_no": line_no},
                 )
-                i = end
                 continue
             raise SourceFetchError(f"remote file {object_key!r}: line {line_no} must be a JSON object")
         out.append((dict(obj), end))
-        i = end
+    if decode_error is not None:
+        raise decode_error
     return out
 
 

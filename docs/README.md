@@ -37,6 +37,7 @@
 | Document | Description |
 |----------|-------------|
 | [Route Processing Persist Roadmap](./architecture/route-processing-persist-roadmap.md) | v1.x route bundle persist backlog |
+| [Rust Data Plane](./architecture/rust-data-plane.md) | Python control plane / Rust runtime data plane split, boundary and security properties |
 | [Route Processing UX Spec](./ux/DATA-RELAY-ROUTE-PROCESSING-UX-SPEC.md) | Inherit/override UX contract |
 | [Runtime Capability Matrix](./runtime/runtime-capability-matrix.md) | Feature availability matrix |
 | [Schema Drift Runtime Spec](./ux/DATA-RELAY-SCHEMA-DRIFT-POLICY-RUNTIME-SPEC.md) | Schema drift policy behavior |
@@ -104,6 +105,7 @@
 | [Backend Full Test](./testing/backend-full-test.md) | Backend test suite guide |
 | [Dev Validation Lab](./testing/dev-validation-lab.md) | Internal lab (non-OSS) |
 | [E2E Regression](./testing/e2e-regression.md) | End-to-end test matrix |
+| [Building the Rust Data Plane](./development/native-dataplane-build.md) | Rust toolchain, wheel build, native CI gates |
 
 ---
 

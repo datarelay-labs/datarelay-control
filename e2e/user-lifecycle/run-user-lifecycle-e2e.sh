@@ -256,7 +256,7 @@ PY2
 
 activate_python_runtime() {
   local runtime_dir="$1"
-  "$runtime_dir/bin/python" -c 'import fastapi, jsonata, psycopg2, sqlalchemy' >/dev/null 2>&1 || return 1
+  "$runtime_dir/bin/python" -c 'import fastapi, datarelay_dataplane, psycopg2, sqlalchemy' >/dev/null 2>&1 || return 1
   export VIRTUAL_ENV="$runtime_dir"
   export PATH="$runtime_dir/bin:$PATH"
   export GDC_E2E_PYTHON_RUNTIME="$runtime_dir"
@@ -319,7 +319,7 @@ ensure_python_runtime() {
   printf '%s\n' "$requirements_hash" >"$marker"
   "$runtime_dir/bin/python" -m pip freeze >"$GDC_E2E_LOG_DIR/python_runtime_${RUN_ID}.freeze.txt"
   if [[ "$(tr -d '[:space:]' <"$marker")" != "$requirements_hash" ]] || \
-     ! "$runtime_dir/bin/python" -c 'import fastapi, jsonata, psycopg2, sqlalchemy' >/dev/null 2>&1; then
+     ! "$runtime_dir/bin/python" -c 'import fastapi, datarelay_dataplane, psycopg2, sqlalchemy' >/dev/null 2>&1; then
     rm -rf -- "$runtime_dir"
     echo "ERROR: staged browser-runtime validation failed; preserved runtime remains available for cleanup" >&2
     flock -u 8

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.classification.engine import classification_enabled, classify_batch
-from app.classification.field_keys import stamp_classification_level
+from app.classification.field_keys import stamp_classification_levels
 from app.classification.levels import max_level
 from app.route_classification.config import RouteClassificationConfig, RouteClassificationResult
 from app.route_classification.resolver import resolve_route_classification_config
@@ -26,9 +26,7 @@ def _findings_from_shared_batch(shared_batch: SharedBatchContext) -> list[dict[s
 
 
 def _restamp_events(events: list[dict[str, Any]], level: str) -> None:
-    for event in events:
-        if isinstance(event, dict):
-            stamp_classification_level(event, level)
+    stamp_classification_levels(events, level)
 
 
 def route_classification_stage(

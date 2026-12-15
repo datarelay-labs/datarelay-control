@@ -1,8 +1,9 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConnectorDetailPage } from './connector-detail-page'
+import * as gdcBackup from '../../api/gdcBackup'
 import { clearTestSession, persistTestSession } from '../../lib/governance-rbac'
 import { persistSession, readSession } from '../../auth/session'
 
@@ -21,6 +22,17 @@ vi.mock('../../api/gdcConnectors', () => ({
 vi.mock('../../api/gdcRuntimePreview', () => ({
   runConnectorAuthTest: runConnectorAuthTestMock,
 }))
+
+describe('ConnectorDetailPage missing resource recovery', () => {
+  it('gives an unavailable connector a link back to the catalog', async () => {
+    fetchConnectorByIdMock.mockResolvedValueOnce(null)
+    render(<MemoryRouter initialEntries={['/connectors/99999']}>
+      <Routes><Route path="/connectors/:connectorId" element={<ConnectorDetailPage />} /></Routes>
+    </MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: 'Connector not found' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Connectors' })).toHaveAttribute('href', '/connectors')
+  })
+})
 
 describe('ConnectorDetailPage auth test draft truth', () => {
   it('tests the visible unsaved bearer token instead of only the persisted connector id', async () => {
@@ -206,6 +218,51 @@ describe('ConnectorDetailPage effective role/capability view', () => {
     expect(screen.getByText('View connector')).toBeInTheDocument()
     for (const name of ['Save', 'Delete', 'Clone connector', 'Test Authentication']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+  })
+
+  it('confirms the persisted connector identity rather than the unsaved draft name', async () => {
+    persistTestSession('OPERATOR')
+    showConnector()
+    const user = userEvent.setup()
+    const name = await screen.findByDisplayValue('Observed connector')
+    await user.clear(name)
+    await user.type(name, 'Unsaved name')
+    await user.click(screen.getByRole('button', { name: 'Delete', exact: true }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete connector permanently?' })
+    expect(dialog).toHaveTextContent('Observed connector (Connector #7)')
+    const input = screen.getByTestId('connector-detail-delete-dialog-type-name')
+    const confirm = screen.getByTestId('connector-detail-delete-dialog-confirm')
+    await user.type(input, 'Unsaved name')
+    expect(confirm).toBeDisabled()
+    await user.clear(input)
+    await user.type(input, 'Observed connector')
+    expect(confirm).toBeEnabled()
+    await user.click(screen.getByTestId('connector-detail-delete-dialog-cancel'))
+    expect(screen.queryByRole('dialog', { name: 'Delete connector permanently?' })).not.toBeInTheDocument()
+  })
+
+  it('announces a completed export and clone on the resulting page', async () => {
+    persistTestSession('OPERATOR')
+    const download = vi.spyOn(gdcBackup, 'downloadBackupUrl').mockResolvedValue({
+      secretsMasked: true, maskedFieldCount: 0, issues: [],
+    })
+    const clone = vi.spyOn(gdcBackup, 'postCloneConnector').mockResolvedValue({
+      connector_id: 8, stream_ids: [], redirect_path: '/connectors/8',
+    })
+    try {
+      showConnector()
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Export JSON' }))
+      expect(await screen.findByText('Export downloaded.')).toHaveAttribute('role', 'status')
+      expect(download).toHaveBeenCalledTimes(1)
+      await user.click(screen.getByRole('button', { name: 'Clone connector' }))
+      expect(await screen.findByText('Connector cloned successfully. Review the copy before starting its streams.')).toHaveAttribute('role', 'status')
+      expect(clone).toHaveBeenCalledWith(7)
+      await waitFor(() => expect(fetchConnectorByIdMock).toHaveBeenCalledWith(8))
+    } finally {
+      download.mockRestore()
+      clone.mockRestore()
     }
   })
 
@@ -459,5 +516,47 @@ describe('ConnectorDetailPage connectivity test reflects the visible draft for n
 
     expect(await screen.findByText(/Database host and database name are required/)).toBeInTheDocument()
     expect(runConnectorAuthTestMock).not.toHaveBeenCalled()
+  })
+
+  it('never receives the saved vendor token body and keeps it unless a new body is typed (E-098)', async () => {
+    renderDetail({
+      name: 'vendor-exchange',
+      connector_type: 'generic_http',
+      source_type: 'HTTP_API_POLLING',
+      host: 'https://api.vendor.example',
+      base_url: 'https://api.vendor.example',
+      auth_type: 'vendor_jwt_exchange',
+      auth: {
+        auth_type: 'vendor_jwt_exchange',
+        user_id: 'vendor-user',
+        api_key: '********',
+        api_key_configured: true,
+        token_url: 'https://auth.vendor.example/token',
+        token_method: 'POST',
+        token_auth_mode: 'none',
+        token_body_mode: 'json',
+        token_body: '********',
+        token_body_configured: true,
+      },
+    })
+    updateConnectorMock.mockResolvedValue({ id: 10 })
+    const user = userEvent.setup()
+
+    const body = await screen.findByLabelText('Token body')
+    expect(body).toHaveValue('')
+    expect(body).toHaveAttribute('placeholder', expect.stringContaining('********'))
+    expect(screen.getByTestId('token-body-saved-hint')).toHaveTextContent(/hidden/i)
+
+    // Untouched: blank is sent, which the server reads as "keep the stored body".
+    await user.click(screen.getByRole('button', { name: 'Save', exact: true }))
+    await waitFor(() => expect(updateConnectorMock).toHaveBeenCalledTimes(1))
+    expect(updateConnectorMock.mock.calls[0][1].token_body).toBe('')
+
+    // A newly typed body replaces it.
+    updateConnectorMock.mockClear()
+    fireEvent.change(body, { target: { value: '{"vendor_key": "typed-new"}' } })
+    await user.click(screen.getByRole('button', { name: 'Save', exact: true }))
+    await waitFor(() => expect(updateConnectorMock).toHaveBeenCalledTimes(1))
+    expect(updateConnectorMock.mock.calls[0][1].token_body).toBe('{"vendor_key": "typed-new"}')
   })
 })
