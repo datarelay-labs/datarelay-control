@@ -16,6 +16,7 @@ from app.backup.export_builder import (
     build_workspace_export,
 )
 from app.backup.secret_reentry import collect_secret_reentry
+from app.backup.stream_rules import add_stream_rules, stream_rule_rows
 from app.backup.import_validator import ValidationOutcome, preview_token_for, validate_import_bundle
 from app.backup.name_conflicts import (
     existing_name_index,
@@ -463,6 +464,7 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
         )
         db.add(row)
         db.flush()
+        add_stream_rules(db, int(row.id), st)
         stream_old_to_new[old_id] = int(row.id)
         stream_rows[int(row.id)] = row
         created_streams.append(int(row.id))
@@ -742,6 +744,7 @@ def clone_stream(db: Session, stream_id: int, name_suffix: str) -> int:
     db.add(new_stream)
     db.flush()
     new_id = int(new_stream.id)
+    add_stream_rules(db, new_id, stream_rule_rows(db, [stream_id], mask=False).get(stream_id, {}))
 
     m = db.query(Mapping).filter(Mapping.stream_id == stream_id).first()
     if m:
@@ -911,28 +914,37 @@ def _add_imported_route_children(db: Session, route_row: dict[str, Any], new_rou
 
 
 def _remap_governance_route_ids(stream: Stream, route_id_map: dict[int, int]) -> None:
-    """Point cloned governance ``route_overrides`` at the clone's own Routes instead of the source Stream's."""
+    """Remap both the flattened and per-rule override representations."""
     config = stream.config_json if isinstance(stream.config_json, dict) else None
     governance = config.get("governance") if config else None
-    overrides = governance.get("route_overrides") if isinstance(governance, dict) else None
-    if not isinstance(overrides, list) or not overrides:
+    if not isinstance(governance, dict):
         return
-    remapped: list[Any] = []
-    for item in overrides:
-        if isinstance(item, dict) and item.get("route_id") is not None:
-            try:
-                old = int(item["route_id"])
-            except (TypeError, ValueError):
-                remapped.append(item)
-                continue
-            if old not in route_id_map:
-                # Override for a Route that does not belong to the cloned Stream: drop it instead of
-                # leaving a reference to another Stream's Route.
-                continue
-            item = {**item, "route_id": route_id_map[old]}
-        remapped.append(item)
-    new_governance = {**governance, "route_overrides": remapped}
-    stream.config_json = {**config, "governance": new_governance}
+
+    def remap(items: list[Any]) -> list[Any]:
+        result: list[Any] = []
+        for item in items:
+            if isinstance(item, dict) and item.get("route_id") is not None:
+                try:
+                    old = int(item["route_id"])
+                except (TypeError, ValueError):
+                    continue
+                if old not in route_id_map:
+                    continue
+                item = {**item, "route_id": route_id_map[old]}
+            result.append(item)
+        return result
+
+    updated = dict(governance)
+    if isinstance(governance.get("route_overrides"), list):
+        updated["route_overrides"] = remap(governance["route_overrides"])
+    if isinstance(governance.get("rules"), list):
+        updated["rules"] = [
+            {**rule, "route_overrides": remap(rule["route_overrides"])}
+            if isinstance(rule, dict) and isinstance(rule.get("route_overrides"), list)
+            else rule
+            for rule in governance["rules"]
+        ]
+    stream.config_json = {**config, "governance": updated}
 
 
 def _export_refused(exc: ExportNotMaskedError) -> HTTPException:

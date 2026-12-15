@@ -131,6 +131,14 @@ def verify_export_masking(bundle: dict[str, Any]) -> list[str]:
                 if not _is_marker(val):
                     issues.append(f"streams[{i}] config_json {path} must be masked or empty")
 
+        for key in ("classification_rules", "policy_rules"):
+            for j, rule in enumerate(st.get(key) or []):
+                if not isinstance(rule, dict):
+                    continue
+                for path, val in _sensitive_leaf_values(rule.get("condition_json", {})):
+                    if not _is_marker(val):
+                        issues.append(f"streams[{i}] {key}[{j}].condition_json {path} must be masked or empty")
+
     for i, d in enumerate(bundle.get("destinations") or []):
         if not isinstance(d, dict):
             continue

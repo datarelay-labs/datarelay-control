@@ -14,6 +14,7 @@ from app.backup.export_builder import canonical_bundle_json
 from app.backup.export_validation import assert_bundle_json_roundtrip
 from app.backup.name_conflicts import find_name_conflicts
 from app.backup.secret_reentry import collect_secret_reentry
+from app.backup.stream_rules import stream_rule_issues
 from app.destinations.models import Destination
 from app.destinations.adapters.registry import DestinationAdapterRegistry
 from app.sources.adapters.registry import SourceAdapterRegistry
@@ -338,6 +339,12 @@ def validate_import_bundle(
             continue
         sid = int(st["id"])
         stream_ids_export.add(sid)
+        for issue in stream_rule_issues(st):
+            conflicts.append({
+                "code": "INVALID_STREAM_CHILD_ROW",
+                "message": f"Stream {sid}: {issue}",
+                "details": {"stream_export_id": sid},
+            })
         if int(st.get("connector_id", -1)) not in conn_ids_export:
             conflicts.append(
                 {

@@ -14,6 +14,7 @@ from app.backup.export_validation import (
     redact_known_secret_literals,
 )
 from app.backup.schemas import ExportKind
+from app.backup.stream_rules import stream_rule_rows
 from app.checkpoints.models import Checkpoint
 from app.connectors.models import Connector
 from app.destinations.models import Destination
@@ -108,6 +109,11 @@ def _stream_dict(st: Stream) -> dict[str, Any]:
         "created_at": _iso(st.created_at),
         "updated_at": _iso(st.updated_at),
     }
+
+
+def _stream_rows(db: Session, streams: list[Stream]) -> list[dict[str, Any]]:
+    children = stream_rule_rows(db, [int(s.id) for s in streams], mask=True)
+    return [{**_stream_dict(s), **children.get(int(s.id), {})} for s in streams]
 
 
 def _mapping_dict(m: Mapping) -> dict[str, Any]:
@@ -292,6 +298,10 @@ def _stored_secret_literals(db: Session, payload: dict[str, Any]) -> list[str]:
     if stream_ids:
         for st in db.query(Stream).filter(Stream.id.in_(stream_ids)).all():
             literals.extend(collect_secret_literals(dict(st.config_json or {})))
+    for rules in stream_rule_rows(db, stream_ids, mask=False).values():
+        for key in ("classification_rules", "policy_rules"):
+            for rule in rules.get(key, []):
+                literals.extend(collect_secret_literals(rule["condition_json"]))
     dest_ids = [int(d["id"]) for d in payload.get("destinations") or [] if isinstance(d, dict) and d.get("id") is not None]
     if dest_ids:
         for d in db.query(Destination).filter(Destination.id.in_(dest_ids)).all():
@@ -362,7 +372,7 @@ def build_workspace_export(
     )
     payload["connectors"] = [_connector_dict(r) for r in db.query(Connector).order_by(Connector.id.asc()).all()]
     payload["sources"] = [_source_dict(r) for r in db.query(Source).order_by(Source.id.asc()).all()]
-    payload["streams"] = [_stream_dict(r) for r in db.query(Stream).order_by(Stream.id.asc()).all()]
+    payload["streams"] = _stream_rows(db, db.query(Stream).order_by(Stream.id.asc()).all())
     payload["mappings"] = [_mapping_dict(r) for r in db.query(Mapping).order_by(Mapping.id.asc()).all()]
     payload["enrichments"] = [_enrichment_dict(r) for r in db.query(Enrichment).order_by(Enrichment.id.asc()).all()]
     if include_destinations:
@@ -406,7 +416,7 @@ def build_connector_export(
         return payload
     streams = db.query(Stream).filter(Stream.connector_id == connector_id).order_by(Stream.id.asc()).all()
     stream_ids = [int(s.id) for s in streams]
-    payload["streams"] = [_stream_dict(s) for s in streams]
+    payload["streams"] = _stream_rows(db, streams)
     if stream_ids:
         payload["mappings"] = [
             _mapping_dict(m)
@@ -462,7 +472,7 @@ def build_stream_export(
     )
     payload["connectors"] = [_connector_dict(conn)]
     payload["sources"] = [_source_dict(src)]
-    payload["streams"] = [_stream_dict(st)]
+    payload["streams"] = _stream_rows(db, [st])
     m = db.query(Mapping).filter(Mapping.stream_id == stream_id).first()
     if m:
         payload["mappings"] = [_mapping_dict(m)]
