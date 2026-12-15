@@ -765,3 +765,16 @@ assertions are test-owned. The execution registration is not mounted on
 the read-grant resource. Manual Run Draft carries Stream revision;
 full public authorization, reviewed context binding, durable idempotency,
 external egress/receipt authority and scheduled Deploy remain unqualified.
+
+### Runtime diagnostics
+
+The same isolated product-bound read-grant SDK application exposes
+`get_stream_runtime_health`, `get_stream_runtime_metrics` and
+`get_stream_runtime_logs`. Each invocation revalidates the exact
+access proof and current account and applies the existing Stream detail
+and corresponding runtime GET role policy. The tools reuse the existing
+stats-health, metrics and log-search services, with bounded metadata
+projections and explicit route truncation. No payload samples, checkpoint
+values or free-text error messages are returned. Counts and EPS are
+product-derived, not new metrics. These tools do not authorize repair,
+deployment, or a product mount.

@@ -262,6 +262,23 @@ def _build_catalog_app(server: MCPServer, provider, *, authoring_provider=None) 
             except Exception:
                 raise ToolError("Authoring request unavailable, stale or not authorized.") from None
 
+        from app.native_mcp.runtime_diagnostics import RuntimeRead, RuntimeHealth, RuntimeMetrics, RuntimeLogs
+
+        @server.tool(annotations=annotations)
+        async def get_stream_runtime_health(query: RuntimeRead) -> RuntimeHealth:
+            """Read existing stream and route health and delivery counts, without customer payloads."""
+            return await authoring("runtime_health", query)
+
+        @server.tool(annotations=annotations)
+        async def get_stream_runtime_metrics(query: RuntimeRead) -> RuntimeMetrics:
+            """Read existing stream metrics and per-route EPS for a rolling window."""
+            return await authoring("runtime_metrics", query)
+
+        @server.tool(annotations=annotations)
+        async def get_stream_runtime_logs(query: RuntimeRead) -> RuntimeLogs:
+            """Read recent structured delivery outcomes for one stream, without free-text logs or payloads."""
+            return await authoring("runtime_logs", query)
+
         @server.tool(annotations=annotations)
         async def validate_http_connector(draft: HttpConnectorDraft) -> ConnectorPlanResult:
             """Validate a declarative HTTP connector using the product builder. No save or network test."""

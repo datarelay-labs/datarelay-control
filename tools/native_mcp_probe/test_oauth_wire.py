@@ -105,7 +105,14 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
     stream=Stream(connector_id=connector.id,source_id=source.id,name="dispatch-fixture",enabled=True)
     db_session.add(stream)
     db_session.flush()
-    db_session.add(Route(stream_id=stream.id,destination_id=destination.id,name="dispatch-fixture",enabled=True))
+    route=Route(stream_id=stream.id,destination_id=destination.id,name="dispatch-fixture",enabled=True)
+    db_session.add(route)
+    db_session.flush()
+    from app.logs.models import DeliveryLog
+    db_session.add(DeliveryLog(connector_id=connector.id,stream_id=stream.id,route_id=route.id,
+        destination_id=destination.id,stage="route_send_failed",level="ERROR",status="FAILED",
+        message="private fixture error text",error_code="FIXTURE_FAILURE",
+        payload_sample={"secret":"private fixture payload"}))
     db_session.commit()
     enabled=[True]
     grant_metadata.create_all(db_engine)
@@ -296,6 +303,32 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                                     assert {"validate_http_connector", "get_saved_http_connector_reference",
                                             "validate_http_discovery"} <= names
                                     assert "deploy_stream" not in names
+                                    assert {"get_stream_runtime_health","get_stream_runtime_metrics","get_stream_runtime_logs"} <= names
+                                    query={"stream_id":stream.id,"window":"1h","limit":10}
+                                    health=await session.call_tool("get_stream_runtime_health",{"query":query})
+                                    assert not health.is_error,health
+                                    assert health.structured_content["stream_id"]==stream.id
+                                    assert health.structured_content["summary"]["total_routes"]==1
+                                    metrics=await session.call_tool("get_stream_runtime_metrics",{"query":query})
+                                    assert not metrics.is_error,metrics
+                                    assert metrics.structured_content["window_seconds"]==3600
+                                    assert metrics.structured_content["stream_id"]==stream.id
+                                    logs=await session.call_tool("get_stream_runtime_logs",{"query":query})
+                                    assert not logs.is_error,logs
+                                    assert logs.structured_content["total_returned"]==1
+                                    assert logs.structured_content["logs"][0]["error_code"]=="FIXTURE_FAILURE"
+                                    assert logs.structured_content["logs"][0]["route_id"]==route.id
+                                    assert "message" not in logs.structured_content["logs"][0]
+                                    assert "private fixture" not in str(logs.structured_content)
+                                    rest=client.get(settings.API_PREFIX+f"/runtime/streams/{stream.id}/stats-health",
+                                        headers=headers,params={"window":"1h","limit":10})
+                                    assert rest.status_code==200
+                                    assert health.structured_content["summary"]==rest.json()["health"]["summary"]
+                                    assert (await session.call_tool("get_stream_runtime_health",
+                                        {"query":query|{"stream_id":2147483647}})).is_error
+                                    assert (await session.call_tool("get_stream_runtime_logs",
+                                        {"query":query|{"limit":51}})).is_error
+
                                     invalid=await session.call_tool("validate_http_connector",{"draft":{
                                         "name":"wire-fixture", "base_url":"https://bad_host!"}})
                                     assert not invalid.is_error,invalid

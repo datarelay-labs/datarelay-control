@@ -12,6 +12,7 @@ from app.connectors.source_reference import read_saved_http_reference
 from app.native_mcp.connector_plan import HttpConnectorDraft, validate_http_connector_draft
 from app.native_mcp.connector_reference import HttpDiscoveryDraft, prepare_discovery_requests
 from app.native_mcp.grant_store import Binding, GrantRejected
+from app.native_mcp.runtime_diagnostics import RuntimeRead, read_runtime
 from app.native_mcp.grant_verifier import PersistentGrantVerifier
 from app.native_mcp.server import build_resource_catalog_probe
 
@@ -64,6 +65,10 @@ class ProductReadDispatcher:
             raise GrantRejected()
         identity = binding.identity
         self.authority.authorize_read(identity, Operation.IDENTITY, offset=None, limit=None)
+        if operation in ("runtime_health", "runtime_metrics", "runtime_logs") and type(argument) is RuntimeRead:
+            self.authority.authorize_runtime_read(identity, operation, argument.stream_id)
+            with contextmanager(self.read_session)() as db:
+                return read_runtime(db, operation, argument)
         if operation == "validate_connector" and type(argument) is HttpConnectorDraft:
             return validate_http_connector_draft(argument.model_dump())
         if operation not in ("saved_reference", "validate_discovery"):

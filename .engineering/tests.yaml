@@ -565,6 +565,7 @@ scenarios:
       - "Existing target GET RBAC is checked; no public route, product session issuance, or production permission change."
       - "Every product catalog operation revalidates the exact MCP access proof and reuses the REST read implementation without a product JWT; compare all six nonempty inventory pages against REST and guard effective route dependencies."
       - "The product-bound MCP client can validate and correct a declarative HTTP Connector, obtain saved Connector/Source revision metadata, and validate discovery; stale or absent references reject without network access or writes."
+      - "Authenticated MCP runtime health, metrics/EPS and bounded structured logs reuse product GET authority and read services; exclude checkpoint values, free-text errors and payloads."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
