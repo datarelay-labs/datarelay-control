@@ -314,9 +314,24 @@ scenarios:
     platforms: [linux]
     command: "python3 -m pytest -q tests/test_native_mcp_reviewed_run_context.py"
     invariants:
-      - "The actual admitted loader rechecks the exact review and current catalog under locks, then captures the selected runtime snapshot and explicit checkpoint position."
+      - "The actual admitted loader rechecks the exact review and current catalog under locks, binds any supplied manual attempt to the review fingerprint and actor, then captures the selected runtime snapshot and explicit checkpoint position."
       - "A reviewed absent checkpoint does not trigger a second read; stale revisions and separate worker ownership reject before runtime entry."
       - "No approval or evidence blocker is cleared and no delivery or activation is authorized."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-MANUAL-RUN-ATTEMPT
+    name: Internal manual Run Now reservation and crash recovery
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_manual_run_attempt.py"
+    invariants:
+      - "Existing StreamRunner admission commits a stable attempt ID before source I/O; the same ID correlates Runtime lifecycle, route and Replay recording logs."
+      - "A recreated runner or separate abruptly terminated process cannot dispatch the same reserved attempt again; a missing terminal record remains uncertain."
+      - "Committed completion reports checkpoint and delivery evidence without asserting independent receiver ingestion; no public mutation authorization is granted."
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 
@@ -331,7 +346,7 @@ scenarios:
     invariants:
       - "Actual fixture-owned loopback HTTP source is fetched once; both selected enabled routes receive the same event IDs."
       - "Checkpoint advances only on full successful delivery; logical cursor is held on a receiver failure."
-      - "Stopped Stream remains disabled; no Native MCP authority or external destination is qualified."
+      - "Stopped Stream remains disabled; both existing REST and internal reserved runner paths retain checkpoint semantics; duplicate reserved ID makes no additional source or receiver request. No Native MCP authority or external destination is qualified."
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 

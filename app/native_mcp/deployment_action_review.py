@@ -201,7 +201,7 @@ def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previ
         raise TopologyRejected("DEPLOYMENT_LOCKED_RECHECK_REJECTED") from None
 
 
-def capture_reviewed_run_context(factory, ref, sample, *, request, previous):
+def capture_reviewed_run_context(factory, ref, sample, *, request, previous, attempt=None):
     """Capture the exact reviewed runtime snapshot inside admitted ownership.
 
     Evidence only: returned blockers remain authoritative. This function is
@@ -210,6 +210,7 @@ def capture_reviewed_run_context(factory, ref, sample, *, request, previous):
     """
     from app.runners.stream_loader import load_stream_context
     from app.runners.stream_runner import StreamRunner
+    from app.runtime.manual_run_attempt import ManualRunAttempt
 
     if (type(previous) is not DeploymentActionReview or previous.operation != "run_once"
             or type(ref) is not DeploymentReference
@@ -218,6 +219,11 @@ def capture_reviewed_run_context(factory, ref, sample, *, request, previous):
     with factory.begin() as db:
         checked = recheck_locked_deployment_action(db, factory, ref, sample,
                                                    request=request, previous=previous)
+        if attempt is not None and (
+                type(attempt) is not ManualRunAttempt or attempt.stream_id != checked.stream_id
+                or attempt.review_fingerprint != checked.review.fingerprint
+                or attempt.actor() != checked.review._actor):
+            raise TopologyRejected("RUN_NOW_ATTEMPT_CONTEXT_MISMATCH")
         context = load_stream_context(db, ref.stream_id, require_enabled_stream=False)
         if tuple(sorted(r["id"] for r in context.routes)) != checked.selected_route_ids:
             raise TopologyRejected("RUN_NOW_ROUTE_SELECTION_MISMATCH")

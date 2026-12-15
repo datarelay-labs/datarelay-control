@@ -48,6 +48,7 @@ from app.runtime.copy_utils import copy_event_dict, copy_events, copy_json_value
 from app.routes.repository import disable_route
 from app.runtime.errors import MappingError, ProtectionApplicationError, QuarantinePersistenceError, SourceFetchError
 from app.runtime.stream_context import StreamContext
+from app.runtime.manual_run_attempt import ManualRunAttempt, ManualRunRejected, stage_manual_run_reservation
 from app.streams.repository import update_stream_status
 from app.runners.base import BaseRunner
 from app.runners.route_context import RoutePipelineResult, RouteRuntimeContext
@@ -217,7 +218,8 @@ class StreamRunner(BaseRunner):
         return run_with_db(fn, commit=True)
 
     def run(self, stream: Any, db: Session | None = None, *,
-            context_loader: Any | None = None) -> dict[str, Any]:
+            context_loader: Any | None = None,
+            manual_attempt: ManualRunAttempt | None = None) -> dict[str, Any]:
         """Execute one stream cycle.
 
         The argument may be a stream object or dict that contains at least:
@@ -232,6 +234,9 @@ class StreamRunner(BaseRunner):
         A trusted internal context_loader, when supplied, runs only after acquiring
         both existing run locks and before entering the runtime lifecycle.
         Loader rejection releases ownership without dispatch or run_started.
+        An optional internal manual_attempt commits an exact operation reservation
+        under those locks before runtime entry and binds all lifecycle evidence to
+        its run ID. It does not authorize a reviewed dispatch.
 
         Returns a summary dict (API / observability); raises on exception path after failure telemetry.
         """
@@ -256,6 +261,10 @@ class StreamRunner(BaseRunner):
         self._flush_db: Session | None = db
 
         stream_id = int(_get(runtime_stream, "id"))
+        if manual_attempt is not None and (
+                type(manual_attempt) is not ManualRunAttempt or context_loader is None
+                or manual_attempt.stream_id != stream_id):
+            raise ManualRunRejected("RUN_NOW_ATTEMPT_CONTEXT_MISMATCH")
         lock = self._get_lock(stream_id)
         lock_acquired = lock.acquire(blocking=False)
         cross_lock_acquired = False
@@ -284,6 +293,14 @@ class StreamRunner(BaseRunner):
                 runtime_stream = stream.stream
                 runtime_checkpoint = stream.checkpoint
                 self._runtime_stream = runtime_stream if isinstance(runtime_stream, dict) else None
+                if manual_attempt is not None:
+                    if (loaded.dry_run or loaded.backfill_job_id is not None
+                            or loaded.replay_start is not None or loaded.replay_end is not None
+                            or not loaded.persist_checkpoint):
+                        raise ManualRunRejected("RUN_NOW_ATTEMPT_CONTEXT_MISMATCH")
+                    # The same existing short-session commit path as lifecycle entry.
+                    # A duplicate or unavailable reservation fails before any source I/O.
+                    self._db_write(lambda db: stage_manual_run_reservation(db, manual_attempt))
             except BaseException:
                 self._flush_db = None
                 self._runtime_stream = None
@@ -340,7 +357,7 @@ class StreamRunner(BaseRunner):
                 summary["run_id"] = None
                 return summary
 
-            self._run_id = str(uuid.uuid4())
+            self._run_id = manual_attempt.run_id if manual_attempt is not None else str(uuid.uuid4())
             summary["run_id"] = self._run_id
             self._run_timing = RunTimingTrace()
             conn_raw = _get(runtime_stream, "connector_id")

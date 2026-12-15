@@ -369,3 +369,44 @@ ledger or general Run Now/Deploy recovery. Audit retention, durable
 approval identity across process restart, recovery when the configuration
 has changed, indexing at scale and the production retention policy remain
 open. No schema, public authority, activation or production changes.
+
+## Internal manual Run Now attempt and lifecycle correlation
+
+The existing StreamRunner accepts an optional internal ManualRunAttempt
+only together with its admitted context loader for the same Stream.
+The current reviewed context capture can bind the exact Stream, review
+fingerprint and actor to that attempt; all review blockers remain intact.
+The caller must separately establish approval and reject unresolved
+blockers. This is not a public or REST idempotency API.
+
+After context loading under the existing process and same-host run
+locks, the existing short-session commit path serializes the operation
+UUID with a PostgreSQL transaction advisory lock and commits a product
+Audit Log reservation. Reject an ID already recorded by either the
+reservation or Delivery Log. No source I/O begins before the reservation
+commit. The same UUID becomes the existing Runtime run_id. Ordinary
+unreserved runtime calls keep generating their own UUID. Backfill, dry
+run and replay-window contexts cannot use this internal path. Replay
+event creation already carries run_id in its delivery context; the
+existing creation/failure telemetry now also records that ID.
+
+Outcome inspection binds the reserved identity, Stream and exact
+review fingerprint, without reading or returning raw configuration or
+checkpoint values to the caller. Only exactly one committed run_started
+and run_complete, without contradictory lifecycle evidence, establish
+RUNTIME_COMPLETED; this is not delivery success. Preserve the persisted
+checkpoint_updated, delivered/failed counts and retry_pending flags
+when present. A reservation without complete evidence, including a
+failed run or an abrupt process exit, is OUTCOME_UNCONFIRMED. If only
+runtime evidence survives retention, reject the unbound lookup rather
+than authorize reuse. No automatic replay, cursor rewind or checkpoint
+advance is performed by recovery. A fresh operation ID is a distinct
+intent, not a safe retry of an uncertain operation.
+
+The existing audit retention and delivery-log retention bound the
+evidence/replay guarantee. This is not exactly-once delivery, a permanent
+operation registry, a distributed scheduler lock or the production
+approval/dispatch path. Retention policy, restart-safe approval storage,
+operator reconciliation of unknown effects across distinct attempt IDs,
+production executor authorization, and the exact-HEAD integration gate
+remain open.

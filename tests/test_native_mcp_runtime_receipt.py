@@ -1,6 +1,8 @@
 """Independent exact-source audit using only private PG and loopback HTTP."""
 import json
 import threading
+from uuid import uuid4
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from app.checkpoints.route_delivery_state import strip_route_delivery_state
@@ -8,12 +10,15 @@ from app.delivery.connection_pool import invalidate_httpx_client
 from app.destinations.models import Destination
 from app.sources.models import Source
 from app.streams.models import Stream
+from app.runtime.manual_run_attempt import ManualRunAttempt, ManualRunRejected, read_manual_run_evidence
+from tests.test_native_mcp_topology_transaction import fixture_request
 from tests.test_run_once_silent_noop_guard import client
 from tests.test_stream_runner_e2e import _seed_stream_runtime, _checkpoint_value, _delivery_logs
 
 
 @pytest.mark.parametrize("failure",[False,True])
-def test_actual_run_once_receiver_and_checkpoint(client,db_session,failure,monkeypatch):
+@pytest.mark.parametrize("reserved",[False,True])
+def test_actual_run_once_receiver_and_checkpoint(client,db_session,failure,monkeypatch,reserved):
     seed=_seed_stream_runtime(db_session,failure_policies=[
         "LOG_AND_CONTINUE","PAUSE_STREAM_ON_FAILURE"])
     sid=seed["stream_id"]
@@ -71,9 +76,22 @@ def test_actual_run_once_receiver_and_checkpoint(client,db_session,failure,monke
                 "timeout_seconds":2,"retry_count":0}
         db_session.commit()
         before=_checkpoint_value(db_session,sid)
-        res=client.post(f"/api/v1/runtime/streams/{sid}/run-once")
-        assert res.status_code==200,res.text
-        body=res.json()
+        if reserved:
+            attempt=ManualRunAttempt(sid,str(uuid4()),"a"*64,fixture_request())
+            def loader():
+                return stream_loader.load_stream_context(db_session,sid,require_enabled_stream=False)
+            summary=StreamRunner().run({"id":sid},db=db_session,context_loader=loader,
+                                       manual_attempt=attempt)
+            body={**summary,"runtime_run_id":summary["run_id"]}
+            db_session.expire_all()
+            observed=read_manual_run_evidence(db_session,attempt)
+            assert observed.state=="RUNTIME_COMPLETED" and not observed.receiver_confirmed
+            assert observed.checkpoint_updated is (not failure)
+            assert body["runtime_run_id"]==attempt.run_id
+        else:
+            res=client.post(f"/api/v1/runtime/streams/{sid}/run-once")
+            assert res.status_code==200,res.text
+            body=res.json()
         assert body["runtime_run_id"] and body["transaction_committed"]
         assert loaded == [sid]
         assert source_paths==["/events"]
@@ -90,6 +108,13 @@ def test_actual_run_once_receiver_and_checkpoint(client,db_session,failure,monke
         assert {row.route_id for row in logs if row.stage=="route_send_success"}==(
             {seed["route_ids"][0]} if failure else set(seed["route_ids"]))
         assert not db_session.get(Stream,sid).enabled
+        if reserved:
+            with pytest.raises(ManualRunRejected,match="ATTEMPT_ALREADY_USED"):
+                StreamRunner().run({"id":sid},db=db_session,context_loader=loader,
+                                   manual_attempt=replace(attempt,request=fixture_request()))
+            assert source_paths==["/events"]
+            assert len(received[0])==2 and len(received[1])==(0 if failure else 2)
+            assert {row.run_id for row in logs}=={attempt.run_id}
         print("fixture evidence:",body["runtime_run_id"],"fetches",len(source_paths),
               "receipts",[len(received[i]) for i in (0,1)],"checkpoint_updated",body["checkpoint_updated"])
     finally:

@@ -1,5 +1,6 @@
 """Bind reviewed catalog and checkpoint to the existing manual-run admission."""
 from datetime import timedelta
+from uuid import uuid4
 from unittest.mock import patch
 
 import pytest
@@ -14,6 +15,7 @@ from app.native_mcp.deployment_action_review import (
 from app.native_mcp.topology_plan import TopologyRejected
 from app.routes.models import Route
 from app.runners.stream_runner import StreamRunner
+from app.runtime.manual_run_attempt import ManualRunAttempt
 from tests.test_native_mcp_deployment_evidence import bound_evidence
 from tests.test_native_mcp_deployment_preflight import deployment_fixture
 from tests.test_native_mcp_governance_plan import governance_fixture, state
@@ -54,11 +56,12 @@ def test_capture_under_actual_admission(bound_evidence, absent):
     with pytest.raises(TopologyRejected, match="RUN_NOW_ADMISSION_REQUIRED"):
         capture_reviewed_run_context(factory, ref, sample, request=request, previous=review)
     runner = StreamRunner()
+    attempt = ManualRunAttempt(ref.stream_id, str(uuid4()), review.review.fingerprint, request)
 
     def load():
         assert StreamRunner.is_loading_admitted_context(ref.stream_id)
         context, checked = capture_reviewed_run_context(factory, ref, sample,
-                                                        request=request, previous=review)
+                                                        request=request, previous=review, attempt=attempt)
         assert checked.review.fingerprint == review.review.fingerprint
         assert checked.blockers == review.blockers and not checked.executable
         assert [r["id"] for r in context.routes] == [ref.routes[0].route_id]
@@ -70,7 +73,7 @@ def test_capture_under_actual_admission(bound_evidence, absent):
         raise StopBeforeDispatch()
 
     with pytest.raises(StopBeforeDispatch):
-        runner.run({"id": ref.stream_id}, context_loader=load)
+        runner.run({"id": ref.stream_id}, context_loader=load, manual_attempt=attempt)
     assert not StreamRunner.is_loading_admitted_context(ref.stream_id)
     assert not StreamRunner.is_lock_held(ref.stream_id)
     with factory() as db:
@@ -98,3 +101,17 @@ def test_worker_ownership_not_ignored(bound_evidence):
         assert not StreamRunner.is_lock_held(ref.stream_id)
     finally:
         StreamRunner.release_worker_ownership(ref.stream_id)
+
+
+def test_wrong_attempt_fingerprint_rejected_before_reservation(bound_evidence):
+    factory, ref, sample, request, review = prepare(bound_evidence)
+    attempt = ManualRunAttempt(ref.stream_id, str(uuid4()), "f" * 64, request)
+    with factory() as db:
+        before = state(db)
+    with pytest.raises(TopologyRejected, match="RUN_NOW_ATTEMPT_CONTEXT_MISMATCH"):
+        StreamRunner().run({"id": ref.stream_id}, manual_attempt=attempt, context_loader=lambda:
+            capture_reviewed_run_context(factory, ref, sample, request=request, previous=review,
+                                         attempt=attempt))
+    assert not StreamRunner.is_lock_held(ref.stream_id)
+    with factory() as db:
+        assert state(db) == before
