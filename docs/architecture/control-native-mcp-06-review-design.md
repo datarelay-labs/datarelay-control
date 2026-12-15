@@ -161,3 +161,49 @@ catalog/checkpoint change; expired/short/wrong-endpoint sample, stale
 rule revision, request override and record path mismatch rejected.
 No external source test or receiver proof is claimed by this evidence.
 All private PostgreSQL instances shut down.
+
+## Owned fixture synthetic test delivery
+
+The earlier managed-host safety denial was retried once on the same
+tool, host and exact isolated receiver-test request on the next
+continuation. This time the platform allowed it; no alternate
+execution path or restriction bypass was used. The previously
+untracked candidate and its tests are now qualified and committed.
+
+This internal, unmounted candidate reuses the existing
+run_bounded_destination_test_delivery and product adapters. The
+trusted test caller must own a literal loopback TCP or UDP receiver
+and approve that exact effect. Restrict to an already enabled saved
+Destination matching the receiver type and port, exact simple
+127.0.0.1 config, no other config keys, credentials or rate limits,
+timeout 0.1–2 seconds, port 1024–65535, and 1–10 product-generated
+synthetic events. These are fixture restrictions, not production
+egress rules. No caller payload, arbitrary target, implicit enablement,
+DNS or external network delivery. The read-only review binds the
+same trusted factory and actor, exact typed draft, saved target and
+config, count and impact. Under a locked Destination row, recompute
+the review before reserving a single in-process attempt. Existing
+product audit records distinguish adapter completion and uncertain
+send failure; an audit or commit error after a possible send is
+unconfirmed, never automatically retried.
+
+The receipt contains logical count, attempt ID, review fingerprint,
+adapter status and product test-delivery ID, with receiver_confirmed
+false. TCP socket completion and UDP send are not receiver ingestion
+attestations. Separate test-owned receiver evidence verifies actual
+messages. Process-local reservation is not durable idempotency,
+restart recovery, aggregate admission, wall-clock deadline, public
+egress authorization or independent receiver attestation. The
+existing product public test-delivery API and sender are unchanged.
+
+Qualification: 8/8 private PostgreSQL tests exit 0 in three groups.
+Real owned TCP and UDP receivers each observed three distinct
+synthetic sequences with the same product test-delivery ID; repeated
+execution object rejected. Closed owned TCP receiver produced
+SEND_UNCONFIRMED and failure audit, no automatic repeat. Stale
+revision, same-revision config edit, disabled Destination, changed
+count and changed fixture binding all rejected before sender.
+No configuration revision, checkpoint, Stream or Route activation.
+All private PostgreSQL test instances stopped. No real external
+destination or production delivery, TLS/Webhook or public MCP
+authority qualified.
