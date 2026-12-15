@@ -376,3 +376,118 @@ def test_sdk_resource_binding_with_isolated_control_principals(db_session, monke
             thread.join(10)
             assert not thread.is_alive()
             client.close()
+
+
+def test_persistent_grant_resource_catalog(db_session, db_engine, test_db_url, monkeypatch):
+    """Unpublished SDK resource server, durable grants, actual product read path."""
+    import httpx2
+    from tests.conftest import _guard_destructive_db_ops
+    from app.native_mcp.grant_store import GrantStore, Identity, Lifetime, grant_metadata, pkce_s256
+    from app.native_mcp.grant_verifier import PersistentGrantVerifier
+    from app.native_mcp.catalog import Operation, ProviderPage, target_path
+    from app.catalog_pagination import TOTAL_HEADER
+    from app.native_mcp.server import build_resource_catalog_probe
+    _guard_destructive_db_ops(test_db_url)
+    assert db_engine.url.database == "gdc_pytest"
+    monkeypatch.setattr(settings, "REQUIRE_AUTH", True)
+    monkeypatch.setattr(settings, "AUTH_DEV_HEADER_TRUST", False)
+    user = PlatformUser(username="persistent-fixture-reader", password_hash="fixture",
+                        role="VIEWER", status="ACTIVE", token_version=1)
+    db_session.add(user)
+    db_session.commit()
+    subject = user.id
+    identity = Identity(subject, 1, "VIEWER", False)
+    jwt,_ = issue_access_token(username=user.username,user_id=subject,role="VIEWER",token_version=1)
+    headers = {"Authorization":"Bearer "+jwt}
+    client = TestClient(app)
+    enabled = [True]
+    issuer = "https://persistent-issuer.fixture.invalid"
+    grant_metadata.create_all(db_engine)
+    try:
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1",0))
+            port=sock.getsockname()[1]
+            resource=f"http://127.0.0.1:{port}/mcp"
+            def current_identity(bound):
+                if bound != identity:
+                    return False
+                result=client.get(target_path(Operation.IDENTITY,settings.API_PREFIX),headers=headers)
+                if result.status_code!=200:
+                    return False
+                data=result.json()
+                return data["authenticated"] is True and data["must_change_password"] is False and data["role"]==bound.role
+            def make_store():
+                return GrantStore(db_engine,issuer=issuer,resource=resource,
+                    lifetime=Lifetime(code=30,access=60,absolute=300),
+                    current_identity=current_identity,enabled=lambda:enabled[0])
+            store=make_store()
+            def fetch(principal,operation,offset,limit):
+                assert principal.subject==str(subject) and not hasattr(principal,"token")
+                params={"page_offset":offset,"page_limit":limit} if limit is not None else {}
+                response=client.get(target_path(operation,settings.API_PREFIX),headers=headers,params=params)
+                response.raise_for_status()
+                if operation is Operation.IDENTITY:
+                    return response.json()
+                return ProviderPage(response.json(),int(response.headers[TOTAL_HEADER]))
+            async def provider(principal,operation,offset,limit):
+                return await anyio.to_thread.run_sync(fetch,principal,operation,offset,limit)
+            verifier="p"*43
+            redirect="https://client.fixture.invalid/callback"
+            def pair():
+                value=store.start_code(identity=identity,client_id="fixture-client",redirect_uri=redirect,
+                    registered_redirect_uri=redirect,challenge=pkce_s256(verifier),resource=resource,consented=True)
+                return store.exchange_code(value,client_id="fixture-client",resource=resource,
+                                            redirect_uri=redirect,verifier=verifier)
+            first=pair()
+            # Recreate the verifier and store after issuance: no in-memory grant cache.
+            probe=build_resource_catalog_probe(verifier=PersistentGrantVerifier(make_store()),
+                provider=provider,issuer_url=issuer,resource_url=resource)
+            server=uvicorn.Server(uvicorn.Config(probe,log_level="warning",access_log=False))
+            thread=threading.Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+            thread.start()
+            try:
+                deadline=time.monotonic()+10
+                while not server.started and thread.is_alive() and time.monotonic()<deadline:
+                    time.sleep(.02)
+                assert server.started
+                async def exercise():
+                    async def successful(token):
+                        async with httpx2.AsyncClient(headers={"Authorization":"Bearer "+token},timeout=10) as http:
+                            async with streamable_http_client(resource,http_client=http) as (read,write):
+                                async with ClientSession(read,write) as session:
+                                    await session.initialize()
+                                    result=await session.call_tool("get_control_capabilities",{})
+                                    assert not result.is_error,result
+                                    assert result.structured_content["role"]=="VIEWER"
+                                    assert not result.structured_content["configuration_mutations_exposed"]
+                    async def denied(token):
+                        async with httpx2.AsyncClient(timeout=5) as http:
+                            result=await http.post(resource,headers={"Authorization":"Bearer "+token,
+                                "Accept":"application/json, text/event-stream"},
+                                json={"jsonrpc":"2.0","id":1,"method":"initialize",
+                                      "params":{"protocolVersion":"2025-11-25","capabilities":{},
+                                                "clientInfo":{"name":"fixture","version":"1"}}})
+                            assert result.status_code==401
+                    await successful(first.access_token)
+                    second=store.refresh(first.refresh_token,client_id="fixture-client",resource=resource)
+                    await denied(first.access_token)
+                    await successful(second.access_token)
+                    enabled[0]=False
+                    await denied(second.access_token)
+                    enabled[0]=True
+                    await successful(second.access_token)
+                    store.revoke(second.refresh_token,client_id="fixture-client",resource=resource)
+                    await denied(second.access_token)
+                    third=pair()
+                    await successful(third.access_token)
+                    user.token_version=2
+                    db_session.commit()
+                    await denied(third.access_token)
+                asyncio.run(exercise())
+            finally:
+                server.should_exit=True
+                thread.join(10)
+                assert not thread.is_alive()
+    finally:
+        client.close()
+        grant_metadata.drop_all(db_engine)

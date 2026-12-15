@@ -234,3 +234,18 @@ metadata, ten negative transport admission cases, isolated Viewer/Operator
 principal dispatch, grant removal, and current Control token epoch rejection.
 All fixture processes and the private PostgreSQL cluster stopped/removed.
 See the resource identity design for exact scope and remaining acceptance.
+
+
+## 2026-12-15 — persistent grant lifecycle slice
+
+Added unmounted explicit PostgreSQL GrantStore and optional SDK verifier.
+21/21 lifecycle tests and one targeted real SDK/Control REST scenario
+PASS (three previously qualified SDK scenarios were not repeated).
+Opaque proof digests, PKCE S256, bounded expiry, one-use code and rotating
+refresh/replay family revocation are proven on private native PostgreSQL.
+Adapter recreation preserves state; this is not a host/database restart
+qualification. Test consent and current-identity callbacks are explicit.
+Separate metadata is not installed into the product. No real OAuth
+issuer, production credential/permission change, product mount or migration.
+Review the identity design for provisional policy decisions and unqualified
+lifecycle/issuer/dispatch requirements. MCP-01/02 remain partial.

@@ -100,3 +100,52 @@ also pass. The actual persistent resource grant lifecycle, authorization
 code/PKCE/consent integration, registration, refresh/revocation, identity
 binding to existing login/MFA, production dispatch and enable/disable
 remain to be implemented and qualified; no public OAuth readiness claim.
+
+
+## Persistent lifecycle candidate — 2026-12-15
+
+The unmounted GrantStore uses explicit PostgreSQL engine and separate
+SQLAlchemy metadata (no production Alembic migration or bootstrap change).
+Two tables bind grant ID, issuer/resource/client, subject/epoch/role/MFA,
+one read scope, exact registered redirect, PKCE S256 challenge, expiration,
+revocation and generation. Opaque 256-bit random code/access/refresh
+proofs are stored only by SHA-256 digest. A trusted consent/registration
+adapter is mandatory; neither identity nor registered redirect is derived
+from an untrusted request. An explicit current_identity callback and
+enabled callback fail closed, with no default authority. This is storage
+and lifecycle code, not an OAuth endpoint or a replacement login system.
+
+Candidate policy choices, not owner-approved production defaults:
+- Lifetimes are explicit constructor input (fixtures use code 30 s, access
+  60 s, absolute grant 300 s). Refresh never extends absolute expiry.
+- Serialize transitions at PostgreSQL READ COMMITTED by locking the grant
+  row and re-reading the proof. Code consumes once; wrong client/resource/
+  redirect/verifier does not consume a valid code. Code reuse rejects
+  without automatic family revocation in this candidate; review policy.
+- Refresh rotates the pair, invalidates earlier access generations, and
+  a reused validly bound refresh proof revokes the entire family in a
+  committed transaction. Concurrent legitimate refreshes can therefore
+  revoke the winner; client serialization/recovery is an acceptance gate.
+- Revocation is client/resource-bound; disabling denies while disabled.
+  Re-enable allows still-valid grants in the candidate; final disable/
+  revocation semantics require review.
+- Proof retention/expired-grant cleanup, transaction timeout, multi-worker
+  load/lock contention, schema migration/backup lifecycle, login/MFA/consent,
+  client registration, HTTP OAuth endpoints, safe current-identity dispatch
+  and production activation remain unqualified. Do not activate this module.
+  The store currently locks the parent even for access verification; measure
+  and review contention before making it a production read path.
+
+Evidence: 21/21 native PostgreSQL lifecycle cases, including RFC 7636 S256
+vector, hash-only rows, object recreation, single-use code, expiry, scope,
+revocation, refresh reuse, concurrent code/refresh consumption, current
+authority/disable and exception denial. The optional SDK
+PersistentGrantVerifier bridges the stored Binding to SDK AccessToken,
+while the existing resource catalog passes principal only to the adapter.
+One additional real SDK / existing REST integration scenario passed:
+issue via trusted fixture consent, reconstruct store and verifier, read,
+rotate, deny old access, disable/re-enable, revoke, and deny after actual
+test Control user token epoch changes. No issuer wire endpoint, actual
+production login or permission change. The fixture adapter uses a
+pre-bound TEST product identity, not a deployable token-exchange design.
+Both private database fixtures shut down and were removed.

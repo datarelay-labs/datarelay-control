@@ -88,6 +88,22 @@ scenarios:
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false
 
+  - id: NATIVE-MCP-GRANT-LIFECYCLE
+    name: Unmounted persistent MCP grant lifecycle
+    level: integration
+    cost: cheap
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_grant_store.py"
+    invariants:
+      - "Only high-entropy proof digests are persisted; the resource, client, approved subject and token epoch are bound."
+      - "Authorization codes are one-use with S256 verification and exact registered redirect binding."
+      - "Concurrent proof consumption serializes on the grant row; refresh replay commits family revocation."
+      - "Expiry, disable and current-authority failure deny admission; no product auth route or production schema is changed."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-KNOWLEDGE
     name: Native MCP static template schema and knowledge reference
     level: unit
