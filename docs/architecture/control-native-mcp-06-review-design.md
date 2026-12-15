@@ -329,3 +329,18 @@ This is internal snapshot evidence, not a dispatch grant. The returned
 review retains all evidence and approval blockers. The qualification test
 deliberately stops before dispatch; a production executor must reject
 unresolved blockers, establish authority, and durably reconcile effects.
+
+## Atomic selected Route and Stream start primitive
+
+The existing runtime control service now composes the existing staged
+Route update and Stream start services in one caller-owned transaction.
+It checks stopped current Stream state, complete disabled Route inventory
+and revisions, explicit nonempty selection, enabled selected Destinations,
+and absence of a selected Route disable reason. The private database test
+exercises the staged product operation after the locked deployment review;
+a Start failure rolls back both Route and audit effects, and unselected
+Routes and checkpoint remain unchanged. This primitive does not resolve
+review evidence blockers, authorize activation, reserve cross-process
+runtime admission, enable a live scheduler, or mount an MCP executor.
+The future trusted executor must establish those prerequisites and hold
+the complete locked review transaction until effects commit.

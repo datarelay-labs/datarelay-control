@@ -164,6 +164,58 @@ def stage_stream_start(db: Session, stream_id: int, request: object | None = Non
     return stream
 
 
+def stage_selected_stream_start(
+    db: Session, stream_id: int, *, expected_updated_at: datetime,
+    route_revisions: dict[int, datetime], selected_route_ids: tuple[int, ...],
+    request: object,
+) -> Stream:
+    """Stage one explicit disabled topology activation using product services.
+
+    Trusted caller owns authorization, full catalog review, transaction and
+    rollback. No commit, network I/O or new execution grant here.
+    """
+    from app.config_concurrency import as_utc
+    from app.routes.schemas import RouteUpdate
+    from app.routes.service import stage_route_update
+
+    selected = set(selected_route_ids)
+    if (not selected or len(selected) != len(selected_route_ids)
+            or not selected.issubset(route_revisions)):
+        raise ValueError("explicit route selection required")
+    stream = db.query(Stream).filter(Stream.id == stream_id).with_for_update().first()
+    if stream is None:
+        raise StreamNotFoundError(stream_id)
+    if (stream.enabled or stream.status != "STOPPED"
+            or as_utc(stream.updated_at) != as_utc(expected_updated_at)
+            or not _stream_runtime_is_terminal(stream_id)):
+        raise ValueError("stopped current stream required")
+    # The Stream parent lock protects inserts. Match the established
+    # Stream -> Destination -> Route lock order used by catalog review.
+    routes = db.query(Route).filter(Route.stream_id == stream_id).order_by(Route.id).all()
+    if {r.id for r in routes} != set(route_revisions):
+        raise ValueError("route inventory changed")
+    destination_ids = sorted({r.destination_id for r in routes})
+    destinations = {r.id: r for r in db.query(Destination).filter(
+        Destination.id.in_(destination_ids)).order_by(Destination.id).with_for_update().populate_existing().all()}
+    routes = db.query(Route).filter(Route.stream_id == stream_id).order_by(
+        Route.id).with_for_update().populate_existing().all()
+    if {r.id for r in routes} != set(route_revisions):
+        raise ValueError("route inventory changed")
+    for route in routes:
+        if (route.enabled or route.status != "DISABLED"
+                or as_utc(route.updated_at) != as_utc(route_revisions[route.id])):
+            raise ValueError("disabled current route required")
+        if route.id in selected and (route.disable_reason is not None
+                or route.destination_id not in destinations
+                or not destinations[route.destination_id].enabled):
+            raise ValueError("selected route requires enabled destination and no disable reason")
+    for route in routes:
+        if route.id in selected:
+            stage_route_update(db, route.id, RouteUpdate(
+                expected_updated_at=route_revisions[route.id], enabled=True), request)
+    return stage_stream_start(db, stream_id, request)
+
+
 def start_stream(db: Session, stream_id: int, request: object | None = None) -> RuntimeStreamControlResponse:
     try:
         stream = stage_stream_start(db, stream_id, request)
