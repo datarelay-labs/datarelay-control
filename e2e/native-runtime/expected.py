@@ -337,18 +337,12 @@ def rfc5424_frame_parts(event: dict[str, Any]) -> tuple[bytes, bytes]:
 
 # --------------------------------------------------------------- runtime-attached keys
 #
-# Two behaviours of the scheduler-driven delivery path are modelled here explicitly
-# because they are not obvious from the configuration. Both are present unchanged in
-# the pre-migration Python implementation (verified with the oracle mode of this
-# harness), so they are product behaviour, not data-plane migration effects:
+# Scheduler-driven delivery contracts modelled independently:
 #
-# 1. Stream dedup metadata. When stream dedup is enabled, the dedup queue attaches
-#    ``__gdc_dedup_key`` (the key field value) and ``__gdc_dedup_queue_id`` (1-based
-#    position of the event in its de-duplicated poll batch) to every queued event.
-#    The keys are used after delivery to update the dedup registry and are NOT
-#    removed before the wire, so every Route delivers them after the transformed
-#    payload (they survive the ``__`` stripping of enrichment because they are
-#    re-attached after the Route transform).
+# 1. Stream dedup metadata stays internal (E-118). The queue keys and source
+#    cursor bookkeeping are used for checkpoint/registry updates but are
+#    excluded from destination payloads. The independent model therefore
+#    never inserts these keys into the expected delivered events.
 # 2. Batch classification. With GDC_CLASSIFICATION_ENABLED every Route stamps
 #    ``classification_level`` (last key). Sensitive detection runs once per batch on
 #    the stream-level events and its findings are shared by all Routes; every batch
@@ -363,52 +357,27 @@ def rfc5424_frame_parts(event: dict[str, Any]) -> tuple[bytes, bytes]:
 #    ``{{route.id}}`` and ``{{event.<field>}}`` render normally.
 PREFIX_STREAM_NAME_RENDERED = ""
 
-DEDUP_KEY_META = "__gdc_dedup_key"
-DEDUP_QUEUE_ID_META = "__gdc_dedup_queue_id"
 DEFAULT_CLASSIFICATION_LEVEL = "RESTRICTED"  # secret finding present in every batch
 ROUTE_B_CLASSIFICATION_LEVEL = scenario.ROUTE_B_CLASSIFICATION[0]["classification_level"]
-
-
-def dedup_queue_ids() -> dict[int, int]:
-    """seq -> 1-based position inside its de-duplicated poll batch."""
-
-    out: dict[int, int] = {}
-    for page in expected_pages():
-        for idx, seq in enumerate(page, start=1):
-            out[seq] = idx
-    return out
-
-
-def with_runtime_keys(event: dict[str, Any], *, dedup_key: str, queue_id: int) -> dict[str, Any]:
-    out = copy.deepcopy(event)
-    out[DEDUP_KEY_META] = dedup_key
-    out[DEDUP_QUEUE_ID_META] = queue_id
-    return out
 
 
 def expected_route_events(stream_id: int, salt: str) -> dict[str, list[dict[str, Any]]]:
     """Expected delivered events per route, in delivery order (dedup applied, one entry per event)."""
 
     events = list(dataset.ALL_EVENTS)
-    qids = dedup_queue_ids()
-    key_field = scenario.STREAM_DEDUP["key_field"]
-
-    def meta(transformed: dict[str, Any], source: dict[str, Any]) -> dict[str, Any]:
-        return with_runtime_keys(transformed, dedup_key=str(source[key_field]), queue_id=qids[source["seq"]])
-
     def classified(ev: dict[str, Any], level: str) -> dict[str, Any]:
         ev["classification_level"] = level
         return ev
 
     fm = scenario.STREAM_MAPPING["field_mappings"]
-    base = [meta(stream_enrichment(basic_mapping(e, fm)), e) for e in events]
+    base = [stream_enrichment(basic_mapping(e, fm)) for e in events]
     a = [classified(copy.deepcopy(x), DEFAULT_CLASSIFICATION_LEVEL) for x in base]
     b = []
     for e in events:
-        ev = meta(route_b_enrichment(route_b_mapping(e)), e)
+        ev = route_b_enrichment(route_b_mapping(e))
         ev = protect(ev, scenario.ROUTE_B_PROTECTION, stream_id, salt)
         b.append(classified(ev, ROUTE_B_CLASSIFICATION_LEVEL))
-    c = [classified(meta(stream_enrichment(route_c_mapping(e)), e), DEFAULT_CLASSIFICATION_LEVEL) for e in events]
+    c = [classified(stream_enrichment(route_c_mapping(e)), DEFAULT_CLASSIFICATION_LEVEL) for e in events]
     d = [
         classified(protect(x, scenario.ROUTE_D_PROTECTION, stream_id, salt), DEFAULT_CLASSIFICATION_LEVEL)
         for x in base

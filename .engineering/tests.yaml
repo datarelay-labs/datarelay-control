@@ -268,6 +268,7 @@ scenarios:
       - "Runs the customer install shape without Docker: a virtualenv with the product requirements and the datarelay-dataplane wheel, a throwaway native PostgreSQL cluster, uvicorn API and the standalone scheduler on loopback."
       - "One Stream -> five Routes -> five Destinations (webhook single/batch, syslog TCP/UDP, syslog TLS RFC 5425) configured through the public API deliver every message byte-identical to the independent expected model (only the RFC 5424 TIMESTAMP is excluded)."
       - "Every event is delivered exactly once per Route; big integers, float text forms, non-ASCII text and escapes keep their exact JSON text; protected Routes never carry raw sensitive values."
+      - "Internal dedup and source cursor metadata are absent from all destination payloads (E-118), checked independently of the complete byte comparison."
       - "The checkpoint drives source paging to the last event and delivery_logs record route_send_success for every Route with no failure stage."
       - "Optional --compare-with mode compares every delivered message with a run of another product tree (e.g. the pre-migration implementation)."
       - "Needs --venv/--pg-bin (or NRE_VENV/VIRTUAL_ENV and NRE_PG_BIN/pg_config); uses only loopback ports NRE_* and stops every process it started."

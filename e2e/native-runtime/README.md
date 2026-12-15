@@ -46,10 +46,12 @@ Checks (`report.json`, exit code 0 only when all pass):
 - `delivery_logs` hold `route_send_success` for every Route, `run_complete`, and no
   failure stage; the runtime metrics and logs APIs report the deliveries.
 
-`expected.py` documents three runtime behaviours of the scheduler-driven delivery path
-that the model reproduces on purpose (stream dedup metadata keys on the wire, batch
-classification from shared findings, `{{stream.name}}` rendering empty in message
-prefixes). They are identical in the pre-migration Python implementation.
+The independent expected model enforces E-118: dedup and source cursor
+bookkeeping remain internal and must not reach any destination. Each Route
+also receives an explicit decoded root-key check, in addition to the full
+byte comparison. Batch classification from shared findings and the existing
+scheduler-driven empty `{{stream.name}}` prefix are modelled separately.
+Older pre-E-118 captures are not wire-compatible comparison baselines.
 
 ## Prerequisites
 
