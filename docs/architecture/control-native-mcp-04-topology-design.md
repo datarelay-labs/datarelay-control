@@ -74,3 +74,56 @@ change; external write scope and trusted per-call authority remain open.
   Do not conflate that historical log with the exact final focused
   exit-zero receipt.
 - API readback is not actual browser UI or external MCP client E2E.
+
+## Shared product transaction candidate
+
+The previous independent REST commit limitation is resolved for the
+internal disabled-topology candidate. Existing REST create handlers
+delegate to the same transaction-neutral product staging functions
+in streams/service, destinations/service and routes/service. Product
+validation, audit and configuration-version snapshot logic is shared;
+REST handlers still own their individual commits and response schemas.
+The existing destination normalized-name uniqueness check now uses a
+PostgreSQL transaction advisory lock, shared by create and rename.
+
+The unmounted topology transaction takes an explicit product session
+factory and audit Request from a trusted caller. In one new PostgreSQL
+transaction it revalidates typed input, locks Connector and Source,
+existing Stream or bounded same-source Stream set, existing Destination
+IDs and sorted new Destination names, and prepares the plan again. The
+bounded same-source row locks protect against concurrent endpoint edits;
+parent locks also serialize relevant FK inserts. Existing unique route
+constraint remains the backstop. Local lock timeout is five seconds;
+statement timeout is fifteen seconds. Use the shared product staging
+functions, reject any unexpected activation, commit once, and return
+IDs/revisions only after successful commit. Journal writes participate
+in the transaction. No direct configuration insert outside the shared
+services, new tables, or separate configuration engine.
+
+This does not change authentication or grant policy. The internal
+transaction is not a public dispatch method; current caller authority
+and explicit exact-draft approval must be established before any future
+mount. No globally enforced deduplication of arbitrary REST or legacy
+writes, cross-Connector semantic deduplication, existing config update
+workflow, durable idempotency receipt, automatic retry or unknown-commit
+recovery is claimed. A commit communication error is reported as
+unconfirmed, not successful. No Stream/Route activation or checkpoint
+mutation is performed. The shared name lock changes concurrent create/
+rename coordination without changing the existing name-validation rule.
+
+Qualification:
+- Private PostgreSQL tests: five non-concurrent cases exit 0 (atomic
+  save and REST readback, failure after last route and journal rolls
+  back all seven entity/journal counts, stale Source/Destination, reuse
+  existing Stream). Three concurrency cases after final lock refinement
+  exit 0 (duplicate collection attempts, normalized Destination names,
+  concurrent existing Endpoint edit). The non-concurrent set predates
+  the final bounded existing-Stream lock refinement; final CI is required.
+- Existing product REST Stream and topology integration 4/4 exit 0;
+  selected Destination REST validation 4/4 exit 0. Route CRUD pytest
+  log 10/10 passed; managed host call reached its 30s timeout and no
+  shell exit receipt was retained. Verified process ended and stopped
+  its exact private PostgreSQL instance. No production service touched.
+- All successful private runners verified shutdown. Test principal and
+  Discovery sample were fixture-only; no external MCP authorization,
+  actual browser or delivery acceptance.

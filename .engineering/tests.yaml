@@ -231,6 +231,22 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-04-topology-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-TOPOLOGY-TRANSACTION
+    name: Shared product atomic disabled topology persistence
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_topology_transaction.py"
+    invariants:
+      - "Shared Stream/Destination/Route staging and existing journals; one PostgreSQL transaction and post-commit receipt only."
+      - "Late failure rolls back all configuration and journal writes; stale locked dependencies fail before mutation."
+      - "Competing internal creation and concurrent endpoint changes revalidate the bounded collection; product create/rename uses serialized destination-name validation."
+      - "No public MCP write, activation, checkpoint advance, permission change or idempotency receipt."
+    origin: "docs/architecture/control-native-mcp-04-topology-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-TOPOLOGY-PRODUCT
     name: Existing product REST persistence and scheduler eligibility readback
     level: integration

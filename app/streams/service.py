@@ -1,32 +1,68 @@
-"""Stream use-cases — CRUD and start/stop deferred."""
+"""Shared product Stream creation, with caller-owned transaction."""
+from fastapi import HTTPException, Request, status
+from sqlalchemy.orm import Session
+from app.connectors.models import Connector
+from app.sources.models import Source
+from app.streams.models import Stream
+from app.streams.schemas import StreamCreate
+from app.platform_admin import journal
+from app.platform_admin.config_entity_snapshots import serialize_stream_config
 
-# TODO: Implement CRUD and runtime hooks (master design §19.3, development-rules Stream start/stop).
 
+def stage_stream_create(db: Session, payload: StreamCreate, request: Request) -> Stream:
+    """Stage the existing product create and journal; never commit or rollback."""
+    connector = db.query(Connector).filter(Connector.id == payload.connector_id).first()
+    if connector is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error_code": "CONNECTOR_NOT_FOUND", "message": f"connector not found: {payload.connector_id}"},
+        )
 
-class StreamService:
-    """Placeholder for stream management and control."""
+    source = db.query(Source).filter(Source.id == payload.source_id).first()
+    if source is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error_code": "SOURCE_NOT_FOUND", "message": f"source not found: {payload.source_id}"},
+        )
 
-    def list_streams(self) -> None:
-        pass
+    if int(source.connector_id) != int(payload.connector_id):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error_code": "SOURCE_CONNECTOR_MISMATCH", "message": "source does not belong to connector"},
+        )
 
-    def get_stream(self, stream_id: int) -> None:
-        pass
-
-    def create_stream(self) -> None:
-        pass
-
-    def update_stream(self, stream_id: int) -> None:
-        pass
-
-    def delete_stream(self, stream_id: int) -> None:
-        pass
-
-    def start_stream(self, stream_id: int) -> None:
-        """TODO: register stream with scheduler / runner."""
-
-        pass
-
-    def stop_stream(self, stream_id: int) -> None:
-        """TODO: stop stream execution."""
-
-        pass
+    row = Stream(
+        name=payload.name,
+        connector_id=payload.connector_id,
+        source_id=payload.source_id,
+        stream_type=payload.stream_type or "HTTP_API_POLLING",
+        config_json=dict(payload.config_json or {}),
+        polling_interval=int(payload.polling_interval or 60),
+        # Create ≠ Start: default disabled + STOPPED so scheduler cannot deliver until /start.
+        enabled=False if payload.enabled is None else bool(payload.enabled),
+        # Runtime status is owned by /start and /stop — never forge RUNNING via create.
+        status="STOPPED",
+        rate_limit_json=dict(payload.rate_limit_json or {}),
+    )
+    db.add(row)
+    db.flush()
+    db.refresh(row)
+    journal.record_audit_event(
+        db,
+        action="STREAM_CREATED",
+        entity_type="STREAM",
+        entity_id=int(row.id),
+        entity_name=str(row.name),
+        details={"connector_id": int(row.connector_id), "source_id": int(row.source_id)},
+        request=request,
+    )
+    journal.record_config_version(
+        db,
+        entity_type="STREAM_CONFIG",
+        entity_id=int(row.id),
+        entity_name=str(row.name),
+        summary="Stream created",
+        snapshot_before=None,
+        snapshot_after=serialize_stream_config(row),
+    )
+    return row

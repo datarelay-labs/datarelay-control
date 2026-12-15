@@ -19,6 +19,7 @@ from app.runners.stream_runner import StreamRunner
 from app.runtime import control_service
 from app.runtime.schemas import RuntimeStreamControlResponse
 from app.scheduler import runtime_state as scheduler_runtime_state
+from app.streams.service import stage_stream_create
 from app.streams.schemas import StreamCreate, StreamDeleteImpact, StreamRead, StreamUpdate
 
 router = APIRouter()
@@ -66,60 +67,7 @@ def read_streams_catalog(response: Response, db: Session, page: CatalogPage) -> 
 
 @router.post("/", response_model=StreamRead, status_code=status.HTTP_201_CREATED)
 async def create_stream(payload: StreamCreate, request: Request, db: Session = Depends(get_db)) -> StreamRead:
-    connector = db.query(Connector).filter(Connector.id == payload.connector_id).first()
-    if connector is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error_code": "CONNECTOR_NOT_FOUND", "message": f"connector not found: {payload.connector_id}"},
-        )
-
-    source = db.query(Source).filter(Source.id == payload.source_id).first()
-    if source is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error_code": "SOURCE_NOT_FOUND", "message": f"source not found: {payload.source_id}"},
-        )
-
-    if int(source.connector_id) != int(payload.connector_id):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"error_code": "SOURCE_CONNECTOR_MISMATCH", "message": "source does not belong to connector"},
-        )
-
-    row = Stream(
-        name=payload.name,
-        connector_id=payload.connector_id,
-        source_id=payload.source_id,
-        stream_type=payload.stream_type or "HTTP_API_POLLING",
-        config_json=dict(payload.config_json or {}),
-        polling_interval=int(payload.polling_interval or 60),
-        # Create ≠ Start: default disabled + STOPPED so scheduler cannot deliver until /start.
-        enabled=False if payload.enabled is None else bool(payload.enabled),
-        # Runtime status is owned by /start and /stop — never forge RUNNING via create.
-        status="STOPPED",
-        rate_limit_json=dict(payload.rate_limit_json or {}),
-    )
-    db.add(row)
-    db.flush()
-    db.refresh(row)
-    journal.record_audit_event(
-        db,
-        action="STREAM_CREATED",
-        entity_type="STREAM",
-        entity_id=int(row.id),
-        entity_name=str(row.name),
-        details={"connector_id": int(row.connector_id), "source_id": int(row.source_id)},
-        request=request,
-    )
-    journal.record_config_version(
-        db,
-        entity_type="STREAM_CONFIG",
-        entity_id=int(row.id),
-        entity_name=str(row.name),
-        summary="Stream created",
-        snapshot_before=None,
-        snapshot_after=serialize_stream_config(row),
-    )
+    row = stage_stream_create(db, payload, request)
     db.commit()
     db.refresh(row)
     return StreamRead.model_validate(row)

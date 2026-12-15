@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, or_
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
@@ -11,6 +11,7 @@ from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
 from app.config_concurrency import pop_expected_updated_at, require_fresh_updated_at
 from app.catalog_pagination import CatalogPage, catalog_page
 from app.database import get_db, get_db_read_bounded, utcnow
+from app.destinations.service import _ensure_destination_name_free, stage_destination_create
 from app.destinations.config_validation import validate_destination_config
 from app.destinations.delete_impact import destination_delete_impact, detach_destination_history
 from app.destinations.models import Destination
@@ -98,64 +99,9 @@ def read_destinations_catalog(response: Response, db: Session, page: CatalogPage
     return items
 
 
-def _ensure_destination_name_free(db: Session, name: str, *, exclude_id: int | None = None) -> None:
-    """Reject a second destination with the same (case-insensitive, trimmed) name (F-139)."""
-
-    wanted = str(name or "").strip().lower()
-    if not wanted:
-        return
-    query = db.query(Destination.id).filter(func.lower(func.trim(Destination.name)) == wanted)
-    if exclude_id is not None:
-        query = query.filter(Destination.id != exclude_id)
-    if query.first() is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "DESTINATION_NAME_EXISTS",
-                "field": "name",
-                "message": f"A destination named {str(name).strip()!r} already exists. Choose a different name.",
-            },
-        )
-
-
 @router.post("/", response_model=DestinationRead, status_code=status.HTTP_201_CREATED)
 async def create_destination(payload: DestinationCreate, request: Request, db: Session = Depends(get_db)) -> DestinationRead:
-    _ensure_destination_name_free(db, payload.name)
-    try:
-        validate_destination_config(payload.destination_type, dict(payload.config_json or {}))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={"error_code": "INVALID_DESTINATION_CONFIG", "message": str(exc)},
-        ) from exc
-    row = Destination(
-        name=payload.name,
-        destination_type=payload.destination_type,
-        config_json=dict(payload.config_json or {}),
-        rate_limit_json=dict(payload.rate_limit_json or {}),
-        enabled=True if payload.enabled is None else bool(payload.enabled),
-    )
-    db.add(row)
-    db.flush()
-    db.refresh(row)
-    journal.record_audit_event(
-        db,
-        action="DESTINATION_CREATED",
-        entity_type="DESTINATION",
-        entity_id=int(row.id),
-        entity_name=str(row.name),
-        details={"destination_type": str(row.destination_type)},
-        request=request,
-    )
-    journal.record_config_version(
-        db,
-        entity_type="DESTINATION_CONFIG",
-        entity_id=int(row.id),
-        entity_name=str(row.name),
-        summary="Destination created",
-        snapshot_before=None,
-        snapshot_after=serialize_destination_config(row),
-    )
+    row = stage_destination_create(db, payload, request)
     db.commit()
     db.refresh(row)
     return _masked_read(row)
