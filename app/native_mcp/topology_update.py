@@ -1,19 +1,21 @@
 """Revision-bound edits of stopped, disabled HTTP topology configuration.
 
 Internal only. No route registration, credential mutation, source changes,
-activation, runtime operation, or authorization is implemented here.
+Stream/Route activation or runtime execution. Explicit exclusive Destination
+enablement is a separate reviewed scalar update.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Request
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import sessionmaker
 
+from app.backfill.models import BackfillJob
 from app.config_concurrency import as_utc
 from app.connectors.models import Connector
 from app.connectors.source_reference import (
@@ -31,6 +33,8 @@ from app.native_mcp.topology_plan import (
     DraftModel, Label, MAX_DESTINATIONS, TopologyRejected, _label, _revision_matches,
 )
 from app.native_mcp.topology_transaction import _lock_rows
+from app.quarantine.models import StreamQuarantineEvent
+from app.replay.models import StreamReplayEvent
 from app.routes.models import Route
 from app.routes.schemas import RouteFailurePolicy, RouteUpdate
 from app.routes.service import stage_route_update
@@ -61,6 +65,14 @@ class RouteEdit(DraftModel):
     name: Label | None = None
     failure_policy: RouteFailurePolicy | None = None
     destination_name: Label | None = None
+    destination_enabled: Literal[True] | None = None
+
+    @field_validator("destination_enabled", mode="before")
+    @classmethod
+    def explicit_enable_only(cls, value):
+        if value is not None and value is not True:
+            raise ValueError("only explicit destination enablement is supported")
+        return value
 
     @field_validator("name", "destination_name")
     @classmethod
@@ -69,7 +81,7 @@ class RouteEdit(DraftModel):
 
     @model_validator(mode="after")
     def require_change(self):
-        if self.name is None and self.failure_policy is None and self.destination_name is None:
+        if self.name is None and self.failure_policy is None and self.destination_name is None and self.destination_enabled is None:
             raise ValueError("explicit route or destination change required")
         return self
 
@@ -136,7 +148,7 @@ def _changes(row, choice, fields):
 
 
 def _exclusive_destination(db, destination_id, route_id):
-    """Do not rename a shared or dynamically referenced target."""
+    """Do not edit a shared or dynamically referenced target."""
     r = Route.__table__
     dynamic = StreamDynamicRoute.__table__
     failover = StreamFailoverRoute.__table__
@@ -148,6 +160,18 @@ def _exclusive_destination(db, destination_id, route_id):
                 failover.c.primary_destination_id == destination_id,
                 failover.c.secondary_destination_id == destination_id)).limit(1)).first()):
         raise TopologyRejected("DESTINATION_SHARED_OR_REFERENCED")
+
+
+def _require_no_retained_delivery_work(db, stream_id, destination_id):
+    # Existing held/replay/backfill work can have effects independent of
+    # the regular polling schedule. This first enablement profile excludes
+    # it rather than implicitly authorizing release or replay.
+    checks = ((StreamReplayEvent, StreamReplayEvent.destination_id, destination_id),
+              (StreamQuarantineEvent, StreamQuarantineEvent.stream_id, stream_id),
+              (BackfillJob, BackfillJob.stream_id, stream_id))
+    for model, column, value in checks:
+        if db.scalar(select(model.id).where(column == value).limit(1)) is not None:
+            raise TopologyRejected("DESTINATION_RETAINED_DELIVERY_WORK")
 
 
 def prepare_topology_update(db, draft: TopologyUpdateDraft) -> PreparedTopologyUpdate:
@@ -188,16 +212,21 @@ def prepare_topology_update(db, draft: TopologyUpdateDraft) -> PreparedTopologyU
                     raise TopologyRejected("DISABLED_ROUTE_REQUIRED")
                 route_fields = _changes(route, target, ("name", "failure_policy"))
                 route_update = RouteUpdate(expected_updated_at=target.updated_at, **route_fields) if route_fields else None
-                destination_update = None
+                destination_fields = {}
                 if target.destination_name is not None and target.destination_name != dest.name:
                     if dest.enabled:
                         raise TopologyRejected("DISABLED_DESTINATION_REQUIRED")
-                    _exclusive_destination(db, dest.id, route.id)
                     if db.execute(select(d.c.id).where(d.c.id != dest.id,
                         func.lower(func.trim(d.c.name)) == target.destination_name.lower()).limit(1)).first():
                         raise TopologyRejected("DESTINATION_NAME_EXISTS")
-                    destination_update = DestinationUpdate(
-                        expected_updated_at=target.destination_updated_at, name=target.destination_name)
+                    destination_fields["name"] = target.destination_name
+                if target.destination_enabled is True and not dest.enabled:
+                    _require_no_retained_delivery_work(db, stream.id, dest.id)
+                    destination_fields["enabled"] = True
+                if destination_fields:
+                    _exclusive_destination(db, dest.id, route.id)
+                destination_update = DestinationUpdate(expected_updated_at=target.destination_updated_at,
+                    **destination_fields) if destination_fields else None
                 if route_update or destination_update:
                     edits.append(PreparedRouteEdit(route.id, dest.id, route_update, destination_update))
             if stream_update is None and not edits:
@@ -217,7 +246,7 @@ def _field_diff(db, plan):
             return
         values = payload.model_dump(exclude_unset=True, exclude={"expected_updated_at"})
         names = sorted(values)
-        if not names or any(n not in {"name", "polling_interval", "failure_policy"} for n in names):
+        if not names or any(n not in {"name", "polling_interval", "failure_policy", "enabled"} for n in names):
             raise TopologyRejected("REVIEW_INVALID")
         row = db.execute(select(*(table.c[n] for n in names)).where(
             table.c.id == entity_id)).one()
@@ -280,6 +309,9 @@ def persist_topology_update(factory: sessionmaker, draft: TopologyUpdateDraft, *
             plan = prepare_topology_update(db, draft)
             if is_stream_runtime_active(enabled=False, status="STOPPED", stream_id=plan.stream_id):
                 raise TopologyRejected("STREAM_RUNTIME_OWNER_ACTIVE")
+            if any(edit.destination is not None and edit.destination.enabled is True
+                   for edit in plan.routes) and review is None:
+                raise TopologyRejected("DESTINATION_ENABLE_REVIEW_REQUIRED")
             fingerprint = None
             if review is not None:
                 fingerprint = verify_review(factory, review, "topology.update", draft, plan,

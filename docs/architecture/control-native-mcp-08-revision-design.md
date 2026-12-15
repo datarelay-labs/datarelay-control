@@ -165,3 +165,17 @@ role, token epoch, duplicate consumption and deployment evidence checks.
 Tests are in the optional MCP probe suite so the product backend does
 not require the optional MCP SDK at import time. Full user E2E and
 performance tuning remain deferred.
+
+### Close the disabled Destination authoring gap
+
+A newly created Destination is disabled; existing synthetic Test Send
+requires an enabled target. Permit an explicit, revision-reviewed
+Destination enable through the existing topology update and destination
+stage service, only for a single disabled Route of a stopped Stream.
+Reject shared/dynamic/failover targets and any retained replay,
+quarantine or backfill work in the affected scope. Enabling the
+Destination alone does not start the Stream or Route, send data,
+release held records or advance a checkpoint. No implicit activation
+or disabling operation. Require a review even from the legacy internal
+update entry point; the host provider separately enforces human
+approval and current RBAC.

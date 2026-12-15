@@ -198,3 +198,42 @@ def test_runtime_owner_rejected(edit_scenario,monkeypatch):
     monkeypatch.setattr(update,"is_stream_runtime_active",lambda **kw: True)
     with pytest.raises(TopologyRejected,match="STREAM_RUNTIME_OWNER_ACTIVE"):
         update.persist_topology_update(factory,draft,request=fixture_request())
+
+def test_reviewed_exclusive_destination_enable_keeps_route_and_stream_stopped(edit_scenario):
+    factory, original = edit_scenario
+    target = original.routes[0].model_copy(update={
+        "name":None,"failure_policy":None,"destination_name":None,"destination_enabled":True})
+    draft = update.TopologyUpdateDraft(reference=original.reference,
+        stream=original.stream.model_copy(update={"name":None,"polling_interval":None}),routes=(target,))
+    request = fixture_request()
+    review = update.review_topology_update(factory,draft,request=request)
+    assert len(review.changes)==1 and review.changes[0].field=="enabled"
+    assert review.changes[0].before is False and review.changes[0].after is True
+    with pytest.raises(TopologyRejected,match="DESTINATION_ENABLE_REVIEW_REQUIRED"):
+        update.persist_topology_update(factory,draft,request=request)
+    with factory() as db:
+        before=snapshot(db,draft)
+    receipt=update.apply_reviewed_topology_update(factory,draft,request=request,review=review)
+    assert receipt.persisted and not receipt.activated and receipt.changes[0].fields==("enabled",)
+    with factory() as db:
+        after=snapshot(db,draft)
+        assert after[3:5]==before[3:5] and after[8:10]==before[8:10]
+        assert after[12] is True and after[15:17]==before[15:17]
+    with pytest.raises(TopologyRejected):
+        update.apply_reviewed_topology_update(factory,draft,request=request,review=review)
+
+
+def test_destination_enable_shared_target_rejected(edit_scenario):
+    factory, original = edit_scenario
+    target = original.routes[0].model_copy(update={
+        "name":None,"failure_policy":None,"destination_name":None,"destination_enabled":True})
+    draft = update.TopologyUpdateDraft(reference=original.reference,
+        stream=original.stream.model_copy(update={"name":None,"polling_interval":None}),routes=(target,))
+    with factory.begin() as db:
+        s=Stream(name="other stream",connector_id=draft.reference.connector_id,
+            source_id=draft.reference.source_id,enabled=False,status="STOPPED")
+        db.add(s)
+        db.flush()
+        db.add(Route(stream_id=s.id,destination_id=target.destination_id,enabled=False,status="DISABLED"))
+    with pytest.raises(TopologyRejected,match="DESTINATION_SHARED_OR_REFERENCED"):
+        update.review_topology_update(factory,draft,request=fixture_request())
