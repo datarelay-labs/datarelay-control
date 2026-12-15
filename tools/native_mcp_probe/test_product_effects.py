@@ -79,17 +79,19 @@ def apply(session, kind, draft, request, **kwargs):
     return result
 
 
-def test_real_login_provider_connector_discovery_topology(login, monkeypatch):
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_real_login_provider_connector_discovery_topology(login, monkeypatch, scheduled):
     factory, authenticate = login
     request = authenticate()
     session = ProductEffectSession(ProductAuthority(factory), request)
     received = []
+    payload_start = 0
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
         def do_GET(self):
             received.append(self.path)
-            body = json.dumps({"items":[{"id":i, "email":"fixture@example.invalid"} for i in range(12)]}).encode()
+            body = json.dumps({"items":[{"id":i, "email":"fixture@example.invalid"} for i in range(payload_start,payload_start+12)]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -198,6 +200,57 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch):
             with pytest.raises(TopologyRejected,match="CONTEXT_CHANGED"):
                 verify_runtime_source_probe(db,ref,session._sample,proof)
             db.rollback()
+        if scheduled:
+            from dataclasses import asdict
+            from app.config import settings
+            from app.scheduler import context_cache
+            from app.scheduler.scheduler import Scheduler
+            from app.runners import stream_runner_db
+            from app.runtime.scheduled_network import ScheduledNetworkRejected
+            pinned=ApprovedProbeRoute(base+"/events","127.0.0.1")
+            policy={str(ref.stream_id):{"connector_id":ref.reference.connector_id,
+                "source_id":ref.reference.source_id,"source":asdict(pinned),
+                "routes":[{"route_id":route.route_id,"destination_id":route.destination_id,
+                    "port":receiver.getsockname()[1]}]}}
+            # Only the isolated test process has this policy; never change
+            # server settings on the development or production service.
+            monkeypatch.setattr(settings,"APP_ENV","test")
+            monkeypatch.setattr(settings,"GDC_MCP_SCHEDULED_NETWORK",policy)
+            reviewed=session.prepare("deploy",ref,request=request)
+            assert set(reviewed.blockers)=={"EXPLICIT_DEPLOY_APPROVAL_UNVERIFIED"}
+            op="f7667ef4-72e3-4fb1-a179-702217bdc777"
+            session.approve("deploy",ref,reviewed.review.fingerprint,request=request,
+                explicitly_approved=True,operation_id=op)
+            result=session.execute("deploy",ref,reviewed.review.fingerprint,request=request,operation_id=op)
+            assert result.catalog_committed and not result.runtime_delivery_confirmed
+            assert session.read_deploy(ref,op,reviewed.review.fingerprint,request=request)==result
+            with factory() as db:
+                row=db.get(Stream,ref.stream_id)
+                assert row.enabled and row.mcp_scheduled_network_digest==reviewed._scheduled_network_digest
+            session.close()
+            # Scheduler's real context loader and Runtime, with no retained
+            # ProductEffectSession or MCP credential.
+            monkeypatch.setattr(stream_runner_db,"SessionLocal",factory)
+            context_cache.reset_context_cache_for_tests()
+            for cycle in range(2):
+                payload_start=cycle*12
+                scheduler=Scheduler(streams_provider=lambda: [])
+                result=scheduler.run_stream_by_id(ref.stream_id)
+                assert result["checkpoint_updated"] and result["transaction_committed"]
+                receiver.settimeout(2)
+                packets=[json.loads((packet:=receiver.recvfrom(16384)[0])[packet.index(b"{"):]) for _ in range(12)]
+                assert {e["event_id"] for e in packets}==set(range(payload_start,payload_start+12))
+                assert all(e["email"]!="fixture@example.invalid" for e in packets)
+            assert received==["/events"]*4
+            monkeypatch.setattr(settings,"GDC_MCP_SCHEDULED_NETWORK",{})
+            with pytest.raises(ScheduledNetworkRejected):
+                Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
+            assert received==["/events"]*4
+            with factory() as db:
+                row=db.get(Stream,ref.stream_id)
+                assert row.mcp_scheduled_network_digest==reviewed._scheduled_network_digest
+                assert db.scalar(select(Checkpoint.id).where(Checkpoint.stream_id==ref.stream_id)) is not None
+            return
         # Fixture-only ordinary product Route enablement. No scheduler
         # start. Re-read the new saved revision and qualify Run Now anew.
         from app.routes.schemas import RouteUpdate

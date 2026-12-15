@@ -380,7 +380,21 @@ scenarios:
       - "Explicit exclusive Destination enable is revision reviewed, cannot start a Stream/Route or change Checkpoint, and rejects shared/held-work contexts."
       - "Actual bounded Runtime poller request and exact static sync snapshot plus independently observed owned UDP test sequence are bound to current revisions and review; no implied ongoing egress grant."
       - "Separately host-approved one-shot Run Now uses the exact bounded route, live owned receivers, existing capacity/reservation/Runtime path and independent receiver inspection; scheduled deployment remains distinct."
+      - "Restricted scheduled Deploy binds a server-owner configured profile atomically to the Stream; existing scheduler revalidates each cycle and send after MCP closes; removed policy fails closed."
       - "Deploy and Run Now retain independent source/sync/receiver gates; only exact host-approved operation UUID and actual runtime admission can reach existing effect services."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-SCHEDULED-NETWORK-PROFILE
+    name: Restricted scheduler profile validation and drift rejection
+    level: unit
+    cost: low
+    domains: [backend, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_scheduled_network_profile.py"
+    invariants:
+      - "No implicit target or production enablement; exact static request, route/destination, policy digest and current settings."
     origin: "docs/architecture/control-native-mcp-08-revision-design.md"
     release_gate: false
 

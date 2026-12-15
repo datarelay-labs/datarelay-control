@@ -169,6 +169,7 @@ def stage_selected_stream_start(
     db: Session, stream_id: int, *, expected_updated_at: datetime,
     route_revisions: dict[int, datetime], selected_route_ids: tuple[int, ...],
     request: object, attempt: DeployCommitAttempt | None = None,
+    scheduled_network_digest: str | None = None,
 ) -> Stream:
     """Stage one explicit disabled topology activation using product services.
 
@@ -212,6 +213,27 @@ def stage_selected_stream_start(
             raise ValueError("selected route requires enabled destination and no disable reason")
     if attempt is not None:
         lock_unused_deploy_attempt(db, attempt, stream_id, request, selected, route_revisions)
+    if scheduled_network_digest is not None:
+        from app.runtime.scheduled_network import require_current_profile
+        profile = require_current_profile(stream_id, scheduled_network_digest)
+        if (attempt is None or profile.source_id != stream.source_id
+                or profile.connector_id != stream.connector_id
+                or {r[0] for r in profile.routes} != selected):
+            raise ValueError("restricted schedule context mismatch")
+        for route in routes:
+            if route.id in selected:
+                dest = destinations[route.destination_id]
+                profile.require_destination(route.id,dest.destination_type,dest.config_json,
+                                            destination_id=dest.id)
+        source = db.get(Source, stream.source_id)
+        if source is None or source.source_type != "HTTP_API_POLLING" or not source.enabled:
+            raise ValueError("restricted schedule source mismatch")
+        from app.http.shared_request_builder import merge_saved_http_source_config
+        from app.checkpoints.repository import get_checkpoint_by_stream_id
+        checkpoint = get_checkpoint_by_stream_id(db, stream_id)
+        profile.require_source(merge_saved_http_source_config(source.config_json,source.auth_json),
+            stream.config_json,checkpoint.checkpoint_value_json if checkpoint is not None else None)
+        stream.mcp_scheduled_network_digest = scheduled_network_digest
     for route in routes:
         if route.id in selected:
             stage_route_update(db, route.id, RouteUpdate(

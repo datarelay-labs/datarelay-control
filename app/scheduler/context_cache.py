@@ -154,6 +154,7 @@ def compute_stream_config_fingerprint(db: Session, stream_id: int) -> str | None
 
     parts = [
         f"stream:{int(stream.id)}:{_iso_ts(stream.updated_at)}",
+        f"restricted_network:{getattr(stream, 'mcp_scheduled_network_digest', None)}",
         f"enabled:{int(bool(stream.enabled))}",
         f"source:{int(stream.source_id)}:{_iso_ts(source_ts)}",
         f"mapping:{_iso_ts(mapping_ts)}",

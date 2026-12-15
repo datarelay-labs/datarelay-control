@@ -275,6 +275,7 @@ def load_stream_context(
 
     stream_runtime = {
         "id": int(stream.id),
+        "mcp_scheduled_network_digest": getattr(stream, "mcp_scheduled_network_digest", None),
         "connector_id": int(stream.connector_id),
         "enabled": bool(stream.enabled),
         "status": stream.status,

@@ -246,6 +246,7 @@ class StreamRunner(BaseRunner):
         # Never hold a caller session across external I/O — short sessions only.
         self._active_db = None
         self._runtime_stream = runtime_stream if isinstance(runtime_stream, dict) else None
+        self._scheduled_network = None
         self._sensitive_detection_context = None
         self._schema_drift_policy_result = None
         self._pending_delivery_log_rows = []
@@ -358,6 +359,15 @@ class StreamRunner(BaseRunner):
                 return summary
 
             self._run_id = manual_attempt.run_id if manual_attempt is not None else str(uuid.uuid4())
+            # A restricted scheduled stream must use its current server
+            # policy even outside Scheduler (e.g. ordinary product Run Now).
+            binding = _get(runtime_stream, "mcp_scheduled_network_digest")
+            if binding is not None:
+                from app.runtime.scheduled_network import require_current_profile, ScheduledNetworkRejected
+                self._scheduled_network = require_current_profile(stream_id, binding)
+                self._scheduled_network.require_context(runtime_stream)
+                if run_opts.replay_start is not None or run_opts.replay_end is not None or run_opts.backfill_job_id is not None:
+                    raise ScheduledNetworkRejected()
             summary["run_id"] = self._run_id
             self._run_timing = RunTimingTrace()
             conn_raw = _get(runtime_stream, "connector_id")
@@ -808,6 +818,7 @@ class StreamRunner(BaseRunner):
                 self._run_id = None
                 self._connector_id = None
                 self._run_timing = None
+                self._scheduled_network = None
                 self._pending_delivery_log_rows.clear()
                 self._pending_log_payloads.clear()
                 self._reset_route_delivery_state()
@@ -2163,6 +2174,15 @@ class StreamRunner(BaseRunner):
             destination_config["_policy_db_short_sessions"] = True
             destination_config["_stream_id"] = int(_get(runtime_stream, "id", 0))
             destination_config["_ai_policy_log_fn"] = self._log
+        profile = getattr(self, "_scheduled_network", None)
+        if profile is not None:
+            from app.runtime.scheduled_network import require_current_profile, ScheduledNetworkRejected
+            try:
+                current = require_current_profile(profile.stream_id, profile.fingerprint)
+                current.require_destination((prefix_context or {}).get("route_id"),
+                                            destination_type,destination_config)
+            except ScheduledNetworkRejected:
+                raise DestinationSendError("SCHEDULED_NETWORK_PROFILE_UNAVAILABLE_OR_CHANGED") from None
         self.destination_registry.get(destination_type).send(
             events,
             destination_config,
@@ -2941,7 +2961,15 @@ class StreamRunner(BaseRunner):
         self._emit_obs({"stage": "http_fetch_start", "stream_id": stream_id})
         source_type = str(_get(runtime_stream, "source_type", "HTTP_API_POLLING")).strip().upper()
         t_fetch = time.monotonic()
-        raw_response = self.source_registry.get(source_type).fetch(source_config, stream_config, fetch_checkpoint)
+        profile = getattr(self, "_scheduled_network", None)
+        if profile is None:
+            raw_response = self.source_registry.get(source_type).fetch(source_config, stream_config, fetch_checkpoint)
+        else:
+            from app.runtime.scheduled_network import require_current_profile
+            current = require_current_profile(profile.stream_id, profile.fingerprint)
+            current.require_source(source_config, stream_config, fetch_checkpoint)
+            raw_response = HttpPoller(approved_probe_route=current.source).fetch(
+                source_config, stream_config, fetch_checkpoint)
         fetch_ms = max(0, int((time.monotonic() - t_fetch) * 1000))
         if self._run_timing is not None:
             self._run_timing.add_ms("source_fetch", fetch_ms)

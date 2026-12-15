@@ -454,9 +454,13 @@ class ProductEffectSession:
             checked = recheck_locked_deployment_action(db, self._factory, ref, sample,
                 request=request, previous=review, deploy_attempt=attempt)
             self._require_deployment_evidence(checked)
+            if checked._scheduled_network_digest is None:
+                raise TopologyRejected("RUNTIME_EGRESS_AUTHORITY_UNVERIFIED")
+            self._require_owned_receivers(ref, checked)
             stage_selected_stream_start(db, ref.stream_id, expected_updated_at=ref.stream_updated_at,
                 route_revisions={r.route_id:r.route_updated_at for r in ref.routes},
-                selected_route_ids=checked.selected_route_ids, request=request, attempt=attempt)
+                selected_route_ids=checked.selected_route_ids, request=request, attempt=attempt,
+                scheduled_network_digest=checked._scheduled_network_digest)
         receipt = read_deploy_commit_receipt(self._factory, attempt)
         if receipt is None:
             raise TopologyRejected("DEPLOY_COMMIT_UNCONFIRMED")

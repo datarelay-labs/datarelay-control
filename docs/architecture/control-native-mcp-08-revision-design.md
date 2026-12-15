@@ -233,3 +233,39 @@ Checkpoint drift rejected the previously bound evidence. Recurring
 Deploy still lacks its ongoing egress/approval host binding. TCP/TLS,
 Webhook, arbitrary external receivers and vendor incremental semantics
 remain unqualified for this profile.
+
+### Scheduled network admission
+
+Scheduled execution is not a long-lived MCP bearer or a reuse of the
+short-lived probe approval. The server owner may configure an exact
+per-Stream restricted network profile independently of MCP. Default is
+empty. The initial qualified profile is static HTTP full poll and
+literal loopback UDP receivers in development/test only. Production
+and arbitrary external profiles remain unavailable. No policy is
+installed or changed in a running environment by this work.
+
+A nullable internal Stream field persists only the selected profile
+digest in the atomic selected-Route start transaction. The scheduler and
+manual runtime share the original StreamRunner and loader; on every
+cycle the restricted context must match the current server policy,
+Source, Stream and selected Route/destination identities. The source
+uses the existing single bounded transport; each delivery checks the
+actual destination against the restricted Route target. Policy removal
+or drift fails closed. Ordinary Streams without this field retain their
+existing transport. Existing product edits cannot clear the internal
+field by replacing config_json; stop remains the ordinary product
+operation. No new scope, grant, privilege, credential, scheduler or
+approval store. Schema change is additive; downgrade refuses to drop a
+live binding. External collector and production qualification are
+separate, not asserted by a loopback result.
+
+Qualification: the existing Generic HTTP create path adds its two
+standard JSON headers; only those exact values (or no headers) are
+accepted by this profile. Independent Scheduler.run_stream_by_id
+invocations after closing ProductEffectSession observed two batches of
+12 distinct events, protected fields and committed checkpoint updates.
+Removing the test-process network policy prevented any additional
+source request. This is actual scheduler-loader/StreamRunner
+qualification, not a timed supervisor, production, external-client or
+external-receiver acceptance. The profile must be supplied by the
+deployment owner and is intentionally unavailable in production.

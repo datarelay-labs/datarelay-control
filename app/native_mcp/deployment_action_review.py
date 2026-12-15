@@ -34,6 +34,9 @@ from app.http.bounded_probe import ApprovedProbeRoute
 from app.native_mcp.runtime_source_probe import RuntimeSourceProbeEvidence, verify_runtime_source_probe
 from app.native_mcp.test_delivery import ObservedFixtureReceipt, verify_observed_fixture_receipt
 from app.routes.models import Route
+from app.runtime.scheduled_network import configured_profile, ScheduledNetworkRejected
+from app.connectors.source_reference import load_current_http_source_snapshot
+from app.http.shared_request_builder import merge_saved_http_source_config
 
 
 class CheckpointReference(DraftModel):
@@ -63,6 +66,7 @@ class DeploymentActionReview:
     _runtime_probe: RuntimeSourceProbeEvidence | None = None
     _receiver_proofs: tuple[ObservedFixtureReceipt, ...] = ()
     _run_probe_route: ApprovedProbeRoute | None = None
+    _scheduled_network_digest: str | None = None
 
 
 def _prepare(db, ref, sample, operation, expected_checkpoint, *, runtime_probe=None, receiver_proofs=(), actor=None, run_probe_route=None):
@@ -98,6 +102,30 @@ def _prepare(db, ref, sample, operation, expected_checkpoint, *, runtime_probe=N
         confirmed.add(proof.destination_id)
     if confirmed and confirmed == set(selected_destinations):
         pending.remove("DESTINATION_RECEIPT_UNVERIFIED")
+    scheduled_digest = None
+    if operation == "deploy" and runtime_probe is not None and confirmed == set(selected_destinations):
+        try:
+            profile = configured_profile(ref.stream_id)
+            if profile is not None:
+                if (profile.connector_id != ref.reference.connector_id
+                        or profile.source_id != ref.reference.source_id
+                        or runtime_probe.route_digest != hashlib.sha256(_canonical(profile.source)).hexdigest()
+                        or {r[0] for r in profile.routes} != {r.route_id for r in ref.routes if r.selected}):
+                    raise ScheduledNetworkRejected()
+                source = load_current_http_source_snapshot(db, ref.reference)
+                profile.require_source(merge_saved_http_source_config(source.config_json, source.auth_json),
+                    db.get(Stream,ref.stream_id).config_json,
+                    checkpoint.checkpoint_value_json if checkpoint is not None else None)
+                for r in ref.routes:
+                    if r.selected:
+                        dest = db.get(Destination,r.destination_id)
+                        profile.require_destination(r.route_id,dest.destination_type,dest.config_json,
+                                                    destination_id=dest.id)
+                scheduled_digest = profile.fingerprint
+                pending.remove("RUNTIME_EGRESS_AUTHORITY_UNVERIFIED")
+        except ScheduledNetworkRejected:
+            # An invalid server-owned policy is a blocker, not a fallback.
+            pass
     evidence = replace(evidence, unverified_evidence=tuple(pending),
         runtime_source_probe_verified=runtime_probe is not None,
         sync_position_verified=runtime_probe is not None,
@@ -142,7 +170,7 @@ def _prepare(db, ref, sample, operation, expected_checkpoint, *, runtime_probe=N
                 "sample_digest": sample_digest, "sample_expires_at": sample._expires_at,
                 "blockers": blockers, "requires_fresh_run_now_review": operation == "deploy",
                 "runtime_probe": runtime_probe, "receiver_proofs": receiver_proofs,
-                "run_probe_route": run_probe_route}
+                "run_probe_route": run_probe_route, "scheduled_network_digest": scheduled_digest}
     return evidence, blockers, prepared, tuple(changes), observed
 
 
@@ -183,7 +211,8 @@ def review_deployment_action(factory, ref, sample, *, request, previous=None,
                 review, evidence, blockers, operation, ref.stream_id,
                 prepared["selected"], prepared["unselected"], observed,
                 requires_fresh_run_now_review=operation == "deploy",
-                _runtime_probe=runtime_probe, _receiver_proofs=receiver_proofs, _run_probe_route=run_probe_route)
+                _runtime_probe=runtime_probe, _receiver_proofs=receiver_proofs, _run_probe_route=run_probe_route,
+                _scheduled_network_digest=prepared["scheduled_network_digest"])
 
         return read_only_review(factory, run)
     except TopologyRejected:
@@ -249,7 +278,8 @@ def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previ
                 ref.stream_id, prepared["selected"], prepared["unselected"], observed,
                 requires_fresh_run_now_review=previous.operation == "deploy",
                 _runtime_probe=previous._runtime_probe, _receiver_proofs=previous._receiver_proofs,
-                _run_probe_route=previous._run_probe_route)
+                _run_probe_route=previous._run_probe_route,
+                _scheduled_network_digest=prepared["scheduled_network_digest"])
     except TopologyRejected:
         raise
     except Exception:
