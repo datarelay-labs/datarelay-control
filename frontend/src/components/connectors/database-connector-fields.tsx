@@ -89,13 +89,31 @@ export function DatabaseConnectorFields({ form, set }: { form: ConnectorWritePay
               className={cn('mt-1 block text-[11px] font-normal', gdcUi.textMuted)}
               data-testid="db-ssl-verify-note"
             >
-              {form.ssl_mode} checks the server certificate against the root certificate installed on the
-              DataRelay server (<code>~/.postgresql/root.crt</code> of the API service account). This form cannot
-              upload a CA. If that file is missing, Test Authentication fails with a root certificate error; ask
-              your administrator to install it, or use REQUIRE for encryption without certificate verification.
+              {form.ssl_mode} checks the server certificate using a Connector CA bundle, or the root certificate
+              installed on the DataRelay server if no bundle is supplied. VERIFY_FULL additionally checks the
+              database host name. REQUIRE encrypts without requiring certificate verification.
             </span>
           ) : null}
         </label>
+        {String(form.ssl_mode ?? '').startsWith('VERIFY_') && (
+          <label className="text-[12px] font-medium text-slate-700 dark:text-slate-200 md:col-span-2">
+            CA certificate bundle (PEM)
+            <textarea
+              aria-label="CA certificate bundle (PEM)"
+              value={form.ssl_ca_pem ?? ''}
+              onChange={(e) => set('ssl_ca_pem', e.target.value)}
+              placeholder="-----BEGIN CERTIFICATE-----"
+              rows={5}
+              maxLength={131072}
+              className={cn('mt-1 w-full font-mono text-xs', gdcUi.input)}
+            />
+            <span className={cn('mt-1 block text-[11px] font-normal', gdcUi.textMuted)}>
+              Public CA certificates only. Leave blank to use the service account root certificate.
+              This bundle applies only to this Connector, not global server trust.
+              A masked bundle must be replaced or explicitly cleared.
+            </span>
+          </label>
+        )}
         <label className="text-[12px] font-medium text-slate-700 dark:text-slate-200">
           Connect timeout (seconds)
           <input

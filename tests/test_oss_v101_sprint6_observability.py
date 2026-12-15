@@ -191,3 +191,29 @@ def test_run_timing_trace_accuracy_with_synthetic_fetch_delay(db_session: Sessio
     assert rc is not None
     trace = rc.payload_sample.get("timing_trace_ms") or {}
     assert int(trace.get("source_fetch", 0)) >= 40
+
+
+def test_scheduler_context_cache_reloads_saved_protection_before_ttl(db_session: Session) -> None:
+    from app.protection.models import StreamProtectionRule
+    sid = _seed_stream_runtime(db_session)["stream_id"]
+    assert not load_scheduler_stream_context(sid, db=db_session).stream["stream_protection_rules"]
+    rule = StreamProtectionRule(stream_id=sid, field_path="$.email", sensitivity_class="pii",
+                                protection_mode="partial_mask", enabled=True, created_by="fixture")
+    db_session.add(rule)
+    db_session.commit()
+    current = load_scheduler_stream_context(sid, db=db_session)
+    assert current.stream["stream_protection_rules"][0].protection_mode == "partial_mask"
+    rule.protection_mode = "full_mask"
+    db_session.commit()
+    current = load_scheduler_stream_context(sid, db=db_session)
+    assert current.stream["stream_protection_rules"][0].protection_mode == "full_mask"
+    rule.enabled = False
+    db_session.commit()
+    assert not load_scheduler_stream_context(sid, db=db_session).stream["stream_protection_rules"]
+    rule.enabled = True
+    db_session.commit()
+    assert load_scheduler_stream_context(sid, db=db_session).stream["stream_protection_rules"]
+    db_session.delete(rule)
+    db_session.commit()
+    assert not load_scheduler_stream_context(sid, db=db_session).stream["stream_protection_rules"]
+    assert context_cache_metrics()["version_invalidations"] == 5

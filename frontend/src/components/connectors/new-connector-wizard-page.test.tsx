@@ -41,6 +41,28 @@ describe('NewConnectorWizardPage', () => {
     expect(screen.getByLabelText('Token exchange URL')).toBeInTheDocument()
   })
 
+  it.each([
+    ['basic_user_password', [['User ID', 'test-user'], ['Token exchange password', 'test-password']]],
+    ['basic_client_secret', [['Token client ID', 'test-client'], ['Token client secret', 'test-secret']]],
+    ['bearer', [['Token exchange bearer token', 'test-token']]],
+    ['api_key_header', [['Token API key name', 'X-Test-Key'], ['Token API key value', 'test-key']]],
+    ['api_key_query', [['Token API key name', 'test_key'], ['Token API key value', 'test-key']]],
+    ['none', []],
+  ] as const)('allows saving vendor token mode %s without unrelated credentials', async (mode, fields) => {
+    vi.mocked(createConnector).mockClear()
+    const user = userEvent.setup()
+    render(<MemoryRouter><NewConnectorWizardPage onCreated={vi.fn()} /></MemoryRouter>)
+    await user.type(screen.getByLabelText('Connector Name *'), 'Vendor fixture')
+    await user.type(screen.getByLabelText('Host / Base URL *'), 'https://example.test')
+    await user.selectOptions(screen.getByLabelText('Authentication Type'), 'vendor_jwt_exchange')
+    await user.click(screen.getByText('Advanced Token Exchange Options'))
+    await user.selectOptions(screen.getByLabelText('Token auth mode'), mode)
+    expect(screen.queryByLabelText('API Key', { exact: true })).not.toBeInTheDocument()
+    for (const [label, value] of fields) await user.type(screen.getByLabelText(label, { exact: true }), value)
+    await user.click(screen.getByRole('button', { name: 'Save Connector' }))
+    expect(createConnector).toHaveBeenCalledWith(expect.objectContaining({ token_auth_mode: mode }))
+  })
+
   it('completes contextual Connector creation without losing the parent Wizard', async () => {
     const user = userEvent.setup()
     const onCreated = vi.fn()

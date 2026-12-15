@@ -1076,7 +1076,22 @@ def _count_delivery_logs_in_window(
 def _webhook_recent_ingest_from_logs(logs: list[DeliveryLog]) -> WebhookIngestRecentResult:
     """Derive latest ingest outcome from recent delivery_logs (newest-first list)."""
 
+    latest_rejection = next(
+        (r for r in logs if r.error_code in (_WEBHOOK_AUTH_ERROR_CODES | _WEBHOOK_MALFORMED_ERROR_CODES)),
+        None,
+    )
     run_complete = next((r for r in logs if r.stage == "run_complete"), None)
+    run_started = next((r for r in logs if r.stage == "run_started"), None)
+    latest_pipeline = next((r for r in logs if r.stage in {"run_started", "run_complete"}), None)
+    if latest_rejection is not None and (
+        latest_pipeline is None or logs.index(latest_rejection) < logs.index(latest_pipeline)
+    ):
+        return WebhookIngestRecentResult(
+            at=latest_rejection.created_at,
+            outcome="failed",
+            stage=latest_rejection.stage,
+            message=latest_rejection.message,
+        )
     if run_complete is not None:
         payload = run_complete.payload_sample if isinstance(run_complete.payload_sample, dict) else {}
         partial = bool(payload.get("partial_success"))
@@ -1093,7 +1108,6 @@ def _webhook_recent_ingest_from_logs(logs: list[DeliveryLog]) -> WebhookIngestRe
             message=run_complete.message,
             run_id=str(run_complete.run_id) if run_complete.run_id else None,
         )
-    run_started = next((r for r in logs if r.stage == "run_started"), None)
     if run_started is not None:
         return WebhookIngestRecentResult(
             at=run_started.created_at,

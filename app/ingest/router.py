@@ -33,7 +33,12 @@ async def ingest_webhook(
 
     receiver = WebhookReceiver()
     max_bytes = receiver.max_request_bytes_for_key(db, receiver_key)
-    body = await read_request_body_capped(request, max_bytes)
+    try:
+        body = await read_request_body_capped(request, max_bytes)
+    except HTTPException as exc:
+        if exc.status_code == 413:
+            receiver.record_oversized_request(db, receiver_key)
+        raise
     loop = asyncio.get_event_loop()
     try:
         summary = await loop.run_in_executor(

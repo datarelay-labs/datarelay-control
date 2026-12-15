@@ -226,8 +226,14 @@ export function StepSource({
                   <dd className="max-w-[70%] text-right font-medium text-slate-800 dark:text-slate-200">{c.connectorName || '—'}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Auth type</dt>
-                  <dd className="font-medium text-slate-800 dark:text-slate-200">{c.authType || '—'}</dd>
+                  <dt className="text-slate-500">{c.sourceType === 'WEBHOOK_RECEIVER' ? 'Inbound authentication' : 'Auth type'}</dt>
+                  <dd className="font-medium text-slate-800 dark:text-slate-200">{
+                    c.sourceType === 'WEBHOOK_RECEIVER'
+                      ? c.webhookAuthMode === 'shared_secret_header' ? 'Shared secret header'
+                        : c.webhookAuthMode === 'bearer_token' ? 'Bearer token'
+                          : c.webhookAuthMode === 'no_auth' ? 'No auth' : 'Unknown inbound authentication'
+                      : c.authType || '—'
+                  }</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500">

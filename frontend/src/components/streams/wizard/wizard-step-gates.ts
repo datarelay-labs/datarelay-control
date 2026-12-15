@@ -3,6 +3,7 @@ import {
   findCheckpointPlaceholderNames,
   unsupportedCheckpointPlaceholderNames,
 } from './wizard-incremental-request'
+import { databaseCheckpointIssue } from './wizard-database-sample'
 import { wizardHasLinkedSource, type WizardConfigState, type WizardState, type WizardStepKey } from './wizard-state'
 
 type SampleConfirmationStream = Pick<
@@ -88,12 +89,12 @@ export function wizardApiTestHttpStatusOk(state: Pick<WizardState, 'apiTest'>): 
   return code == null || code < 400
 }
 
-/** HTTP/S3/DATABASE sample still requires record path + checkpoint; SFTP/webhook do not. */
+/** HTTP/S3 need JSON record/checkpoint selection; database, SFTP and webhook use source-specific contracts. */
 export function wizardSourceRequiresHttpRecordSelection(state: {
   connector?: Pick<WizardState['connector'], 'sourceType'>
 }): boolean {
   const sourceType = state.connector?.sourceType
-  return sourceType !== 'REMOTE_FILE_POLLING' && sourceType !== 'WEBHOOK_RECEIVER'
+  return sourceType !== 'REMOTE_FILE_POLLING' && sourceType !== 'WEBHOOK_RECEIVER' && sourceType !== 'DATABASE_QUERY'
 }
 
 /** Latest API test result is authoritative — success + ok + payload + HTTP < 400. */
@@ -251,6 +252,7 @@ export function wizardCustomExtractionReady(state: Pick<WizardState, 'stream' | 
 /** Sample step gate — latest API test + confirmed record path + confirmed sync position. */
 export function wizardSampleStepGateReady(state: WizardState): boolean {
   if (!wizardApiTestReady(state)) return false
+  if (state.connector.sourceType === 'DATABASE_QUERY') return databaseCheckpointIssue(state) == null
   if (!wizardSourceRequiresHttpRecordSelection(state)) {
     if (state.connector.sourceType === 'REMOTE_FILE_POLLING') {
       return state.stream.remoteDirectory.trim().length > 0
@@ -299,6 +301,7 @@ export function wizardSampleStepBlockReason(state: WizardState): string {
     }
     return 'Run a successful API Test on the Run Test tab.'
   }
+  if (state.connector.sourceType === 'DATABASE_QUERY') return databaseCheckpointIssue(state) ?? 'Review the SQL sample.'
   if (!wizardSourceRequiresHttpRecordSelection(state)) {
     if (
       state.connector.sourceType === 'REMOTE_FILE_POLLING' &&

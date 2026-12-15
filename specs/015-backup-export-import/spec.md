@@ -12,6 +12,9 @@ JSON workspace export/import is **configuration portability/migration only**. Da
 - Import is **additive** or **clone** only: new primary keys; existing rows are not overwritten by ID.
 - `mode=full_restore` is **retired** and must be rejected (fail closed). Do not reinterpret it as additive.
 - Routes remain `stream_id` → `destination_id`; mapping and enrichment remain separate rows.
+- Configuration transfer preserves persisted Stream protection, classification and policy rules, including their enabled state and conditions, as optional `protection_rules`, `classification_rules` and `policy_rules` arrays on each exported Stream. Older bundles without these keys remain supported.
+- Imported and cloned rules receive new database identities and never carry source finding references or historical timestamps. Both flattened and nested governance Route overrides are remapped only to the transferred Stream's own Routes; stale foreign references are omitted.
+- External export uses the existing secret masking and integrity checks. Preview and apply reject malformed, unsupported or still-masked Stream rule definitions rather than silently changing their meaning. A masked rule must be resolved and previewed again before transfer; direct Stream clone copies persisted rule configuration without external serialization.
 - Checkpoint values in exports are **metadata only**; StreamRunner still owns runtime checkpoint updates after successful delivery.
 - Secrets in `auth_json` and sensitive destination fields are **masked** in export JSON; operators re-enter credentials after import when needed.
 - Merge/replace import is out of scope for Phase 1.

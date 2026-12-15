@@ -10,7 +10,7 @@ import httpx
 from app.http.outbound_httpx_timeout import outbound_httpx_timeout
 from app.http.shared_request_builder import build_outbound_debug_detail, build_shared_http_request
 from app.http_util.retry_after import parse_retry_after_seconds
-from app.pollers.http_query_params import httpx_body_kwargs
+from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
 from app.connectors.auth import apply_auth_to_http_request, normalize_connector_auth
 from app.runtime.dataplane import json_loads
 from app.runtime.errors import PreviewRequestError, SourceFetchError
@@ -86,7 +86,7 @@ class HttpPoller:
         if auth.get("auth_type") == "SESSION_LOGIN":
             headers = {str(k): str(v) for k, v in headers.items() if str(k).lower() != "cookie"}
 
-        params = params_dict if params_dict else None
+        params = merge_url_query_params(url, params_dict)
 
         rendered_body = plan.normalized_json_body
         body_kwargs = httpx_body_kwargs(rendered_body, headers)
