@@ -27,10 +27,14 @@ from app.native_mcp.grant_store import GrantStore, Identity, Lifetime, GrantReje
 from app.native_mcp.consent_store import ConsentStore
 from app.native_mcp.client_registry import ClientRegistry
 from app.native_mcp.admission import AdmissionPolicy
+from app.native_mcp.product_authority import ProductAuthority, ProductConsentAdapter
+from app.database import SessionLocal
+from starlette.requests import Request
 from app.native_mcp.grant_verifier import PersistentGrantVerifier
 from app.native_mcp.oauth_probe import RegisteredClient, ConsentRequest, build_oauth_issuer_probe
 from app.native_mcp.server import build_resource_catalog_probe
 from app.platform_admin.models import PlatformUser
+from sqlalchemy import update
 
 CLIENT="fixture-client"
 REDIRECT="https://client.fixture.invalid/callback?context=fixture"
@@ -85,7 +89,6 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
     assert claims.mfa_verified is mfa_required
     identity=Identity(claims.user_id,claims.token_version,claims.role,claims.mfa_verified)
     headers={"Authorization":"Bearer "+jwt}
-    session_proof=secrets.token_urlsafe(32)
     enabled=[True]
     grant_metadata.create_all(db_engine)
     try:
@@ -94,9 +97,21 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
             port=sock.getsockname()[1]
             issuer=f"http://127.0.0.1:{port}"
             resource=issuer+"/mcp"
-            def current_identity(bound):
-                result=client.get(target_path(Operation.IDENTITY,settings.API_PREFIX),headers=headers)
-                return bound==identity and result.status_code==200 and result.json()["authenticated"] is True and not result.json()["must_change_password"] and result.json()["role"]==bound.role
+            authority=ProductAuthority(SessionLocal)
+            assert authority.current_identity(identity)
+            def human_request(token):
+                return Request({"type":"http","headers":[(b"authorization",("Bearer "+token).encode())]})
+            assert authority.authenticate_human(human_request(jwt)).identity==identity
+            for invalid in (response["refresh_token"], "invalid-bearer"):
+                with pytest.raises(GrantRejected):
+                    authority.authenticate_human(human_request(invalid))
+            with pytest.raises(GrantRejected):
+                authority.authenticate_human(Request({"type":"http","headers":[(b"x-gdc-role",b"ADMINISTRATOR")]}))
+            with pytest.raises(GrantRejected):
+                authority.authorize_read(identity,"connectors",offset=0,limit=1)
+            with pytest.raises(GrantRejected):
+                authority.authorize_read(identity,Operation.CONNECTORS,offset=0,limit=None)
+            current_identity=authority.current_identity
             store=GrantStore(db_engine,issuer=issuer,resource=resource,
                 lifetime=Lifetime(code=30,access=60,absolute=300),
                 current_identity=current_identity,enabled=lambda:enabled[0])
@@ -104,18 +119,18 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                 return ConsentStore(db_engine,issuer=issuer,resource=resource,lifetime=60,
                     current_identity=current_identity,enabled=lambda:enabled[0])
             async def consume(request,binding):
-                # The fixture has an authenticated product session; in a real
-                # browser the adapter must independently establish it per request.
+                # Each consent request carries an actual verified product JWT.
+                # Browser navigation/consent UI remains unmounted.
                 from functools import partial
                 try:
-                    return await anyio.to_thread.run_sync(partial(make_consent().consume,
-                        receipt=request.cookies.get("fixture_consent"),binding=binding,
-                        identity=identity,session_proof=request.cookies.get("fixture_session")))
+                    return await anyio.to_thread.run_sync(partial(consent_adapter.consume,request,binding,
+                        receipt=request.cookies.get("fixture_consent")))
                 except GrantRejected:
                     return None
             def fetch(principal,operation,offset,limit):
                 assert principal.subject==str(identity.subject)
                 assert not hasattr(principal,"token")
+                assert authority.authorize_read(identity,operation,offset=offset,limit=limit)==target_path(operation,settings.API_PREFIX)
                 params={"page_offset":offset,"page_limit":limit} if limit is not None else {}
                 response=client.get(target_path(operation,settings.API_PREFIX),headers=headers,params=params)
                 response.raise_for_status()
@@ -131,6 +146,7 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
             cimd_id="https://client.fixture.invalid/oauth/client.json"
             if mfa_required:
                 registry.import_cimd(cimd_id,json.dumps(metadata_document|{"client_id":cimd_id}).encode())
+            consent_adapter=ProductConsentAdapter(authority,registry,make_consent())
             oauth=build_oauth_issuer_probe(store=store,clients=(RegisteredClient(OTHER,(OTHER_REDIRECT,)),),
                 consume_consent=consume,lookup_client=registry.lookup,
                 register_client=None if mfa_required else registry.register_public)
@@ -177,10 +193,22 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         assert denied.status_code==403
                         assert "location" not in denied.headers
                         binding=ConsentRequest(client_id,REDIRECT,resource,params["code_challenge"],params["state"],client_revision=registry.lookup(client_id).revision)
-                        receipt=make_consent().approve(binding=binding,identity=identity,
-                            session_proof=session_proof,explicitly_approved=True)
-                        cookie={"Cookie":"fixture_consent="+receipt+"; fixture_session="+session_proof}
-                        wrong_session={"Cookie":"fixture_consent="+receipt+"; fixture_session="+secrets.token_urlsafe(32)}
+                        receipt=consent_adapter.approve(human_request(jwt),binding,explicitly_approved=True)
+                        cookie={"Cookie":"fixture_consent="+receipt,**headers}
+                        wrong_session={"Cookie":"fixture_consent="+receipt}
+                        assert (await http.get(issuer+"/authorize",params=params,headers=wrong_session)).status_code==403
+                        sibling=client.post(path+"/login",json={"username":username,"password":PASSWORD})
+                        assert sibling.status_code==200
+                        if mfa_required:
+                            sibling=client.post(path+"/mfa/verify",json={
+                                "challenge_token":sibling.json()["challenge_token"],
+                                "recovery_code":recovery_codes[1]})
+                            assert sibling.status_code==200
+                        sibling_jwt=sibling.json()["access_token"]
+                        sibling_human=authority.authenticate_human(human_request(sibling_jwt))
+                        assert sibling_human.identity==identity
+                        assert sibling_human.proof!=authority.authenticate_human(human_request(jwt)).proof
+                        wrong_session={"Cookie":"fixture_consent="+receipt,"Authorization":"Bearer "+sibling_jwt}
                         assert (await http.get(issuer+"/authorize",params=params,headers=wrong_session)).status_code==403
                         for changed,status in [
                             ({"redirect_uri":"https://unregistered.fixture.invalid/cb"},400),
@@ -248,6 +276,23 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         assert renewed.status_code==200
                         second=renewed.json()
                         await denied_access(pair["access_token"])
+                        await allowed(second["access_token"])
+                        # Actual current product account state is authoritative,
+                        # independently of the web token and existing MCP proof.
+                        for column, value, restore in (
+                            ("status","DISABLED","ACTIVE"),
+                            ("must_change_password",True,False),
+                            ("role","VIEWER" if identity.role!="VIEWER" else "OPERATOR",identity.role),
+                            ("token_version",identity.token_epoch+1,identity.token_epoch),
+                        ):
+                            with db_engine.begin() as conn:
+                                conn.execute(update(PlatformUser).where(PlatformUser.id==identity.subject).values(**{column:value}))
+                            try:
+                                assert not authority.current_identity(identity)
+                                await denied_access(second["access_token"])
+                            finally:
+                                with db_engine.begin() as conn:
+                                    conn.execute(update(PlatformUser).where(PlatformUser.id==identity.subject).values(**{column:restore}))
                         await allowed(second["access_token"])
                         # Cross-client and unknown revocations disclose nothing.
                         revoke=dict(client_id=OTHER,resource=resource,token=second["refresh_token"])

@@ -461,3 +461,53 @@ exit 0, PG stopped (client-admission.P9fx9K); actual isolated OAuth wire
 Resolver and real TLS suite 36/36 PASS including two new actual worker
 cancellation/error slot tests. No public mounting, production migration,
 permission change, release or deployment.
+
+### Product-owned identity and consent integration — candidate design gate
+
+Goal: authenticate the human with the existing Control access JWT, bind
+consent to the verified access-session JTI and current registered revision,
+and recheck actual product user status/epoch/role/password/MFA on grant
+operations without keeping or minting a product JWT. Non-goals: no public
+route/mount, SPA navigation changes, browser cookie/session authority,
+new login, permission change, production schema/config or deployment.
+Use the product JWT decoder, role vocabulary, product account/MFA tables
+(read-only security-state projection), and existing route access policy.
+Do not synthesize AuthContext or forward bearer tokens. The isolated
+adapter is not an alternate source of product permissions: final product
+integration must consolidate current-authority evaluation with the HTTP
+guard, preserving its behavior, and invoke reviewed operation services
+including route-specific authorization. Only the existing separate
+candidate tables are written by ConsentStore/GrantStore. The current
+adapter requires a verified access JWT for both consent approval and
+consumption; a new JWT JTI requires a fresh consent. No implicit cookie
+authentication or redirect navigation mechanism is added. Qualification
+uses actual disposable Control login/MFA, wrong/missing/refresh bearer,
+session mismatch, live account state, stale consent/client revision and
+existing GET RBAC; no external client or browser UI acceptance claim.
+
+The current candidate implements ProductAuthority and ProductConsentAdapter.
+The human entry uses the existing signed access JWT decoder, rejects
+non-access/ambiguous/absent bearer and developer-role fallback, compares
+the current account and MFA state with a narrow read-only security-state
+query, and binds the approval to a digest of the access JWT JTI. It does
+not persist the JWT. The internal consent adapter checks the current
+registered redirect and revision both on approval and consumption.
+Current identity checks for grants no longer depend on retaining the
+human JWT. The allowlisted read authorization preflight checks actual
+current identity, existing HTTP RBAC and bounded catalog pagination.
+The fixture still executes the existing REST route using its own
+disposable product JWT; this is not the final token-free dispatcher.
+No existing auth source, auth policy or product route is modified.
+
+Important existing lifecycle behavior: Control's ordinary JWT refresh
+increments platform_users.token_version. Because the current MCP grant
+contract binds the product token epoch, normal Web JWT refresh also
+invalidates existing MCP grants. A different access JWT at the same
+epoch cannot consume the prior JTI-bound consent. Preserve existing
+invalidation behavior; review the implications with the owner before
+selecting any independent grant/session epoch or browser handoff.
+The browser SPA stores its existing JWT in localStorage and ordinary
+navigation does not send Authorization. An actual consent UI and a
+reviewed same-origin approval/redirect protocol are still required;
+do not claim the fixture's bearer-bearing GET is a deployable browser
+OAuth flow.

@@ -154,6 +154,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-PRODUCT-AUTHORITY
+    name: Unmounted native MCP product identity and OAuth integration
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_oauth_wire.py"
+    invariants:
+      - "Disposable actual Control login/MFA JWTs, no developer-role fallback, consent bound to current registry revision and the signed access-session JTI."
+      - "Current account status, role, password-change requirement and token epoch deny access to previously issued MCP grants."
+      - "Existing target GET RBAC is checked; no public route, product session issuance, or production permission change."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-GRANT-LIFECYCLE
     name: Unmounted persistent MCP grant lifecycle
     level: integration
