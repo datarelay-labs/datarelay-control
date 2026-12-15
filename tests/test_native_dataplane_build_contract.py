@@ -145,3 +145,13 @@ def test_installed_dataplane_is_the_compiled_extension() -> None:
     native_file = Path(datarelay_dataplane._native.__file__)
     assert native_file.suffix == ".so"
     assert datarelay_dataplane.__version__
+
+def test_release_wheel_policy_is_explicit() -> None:
+    workflow = yaml.safe_load(_read(".github/workflows/native-dataplane.yml"))
+    wheel = workflow["jobs"]["dataplane-wheel"]
+    assert wheel["runs-on"] == "ubuntu-24.04"
+    commands = "\n".join(step.get("run", "") for step in wheel["steps"])
+    assert "--compatibility manylinux_2_34" in commands
+    assert "auditwheel show" in commands
+    assert "sha256sum -c SHA256SUMS" in commands
+    assert "cp312-abi3-manylinux_2_34_x86_64.whl" in commands

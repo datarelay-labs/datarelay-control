@@ -286,6 +286,20 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-INSTALL-FRONTEND-ARTIFACT
+    name: Native frontend distribution contract
+    level: unit
+    cost: cheap
+    domains: [release, frontend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_bundle_contract.py"
+    invariants:
+      - "The native build uses the existing production feature flags and a locked Node dependency install without Docker."
+      - "The distribution includes index.html and assets with an integrity checksum; customer hosts do not need npm."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
   - id: E2E-NATIVE-RUNTIME
     name: Native Linux runtime E2E (venv + datarelay-dataplane wheel + native PostgreSQL)
     level: e2e

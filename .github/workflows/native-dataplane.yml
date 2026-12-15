@@ -45,7 +45,7 @@ jobs:
 
   dataplane-wheel:
     name: datarelay-dataplane wheel
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -55,9 +55,15 @@ jobs:
         with:
           cache-key: native-wheel
       - name: Install maturin
-        run: python -m pip install "maturin==${MATURIN_VERSION}"
+        run: python -m pip install "maturin==${MATURIN_VERSION}" "auditwheel==6.4.2"
       - name: Build wheel and import it from a clean virtualenv
-        run: bash scripts/native/build-wheel.sh --out dist-native --smoke
+        run: bash scripts/native/build-wheel.sh --out dist-native --smoke --compatibility manylinux_2_34
+      - name: Inspect release wheel compatibility and checksum
+        run: |
+          test "$(find dist-native -maxdepth 1 -name '*-cp312-abi3-manylinux_2_34_x86_64.whl' | wc -l)" -eq 1
+          (cd dist-native && sha256sum -c SHA256SUMS)
+          auditwheel show dist-native/*.whl | tee dist-native/AUDITWHEEL.txt
+          grep -q 'manylinux_2_34_x86_64' dist-native/AUDITWHEEL.txt
       - name: Third-party Rust license inventory (policy check)
         run: |
           python3 scripts/native/license-inventory.py --check --output dist-native/THIRD_PARTY_RUST_CRATES.json
