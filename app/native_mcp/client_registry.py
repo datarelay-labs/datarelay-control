@@ -14,6 +14,7 @@ from app.native_mcp.client_contract import ClientMetadata, RegisteredClient, par
 from app.native_mcp.grant_store import (clients, grants, client_revocations,
     client_scope_key, is_client_revoked, lock_client)
 from app.native_mcp.cimd_resolver import fetch_cimd
+from app.native_mcp.admission import AdmissionPolicy, ClientAdmission
 
 class ClientRegistry:
     """Versioned registration records scoped to one issuer/resource.
@@ -22,11 +23,13 @@ class ClientRegistry:
     CIMD discovery and versioned refresh are separate trusted operations.
     """
     def __init__(self, engine: Engine, *, issuer: str, resource: str,
-                 approve_metadata: Callable[[ClientMetadata], bool]):
+                 approve_metadata: Callable[[ClientMetadata], bool],
+                 admission_policy: AdmissionPolicy):
         if engine.dialect.name!="postgresql" or not issuer or not resource or not callable(approve_metadata):
             raise ValueError("explicit client registry authority required")
         self.engine,self.issuer,self.resource=engine,issuer,resource
         self.approve_metadata=approve_metadata
+        self.admission=ClientAdmission(engine,issuer,resource,admission_policy)
 
     def _key(self, client_id: str) -> str:
         return client_scope_key(self.issuer, self.resource, client_id)
@@ -41,6 +44,7 @@ class ClientRegistry:
         client=metadata.client
         try:
             with self.engine.begin() as conn:
+                self.admission.require_capacity(conn)
                 lock_client(conn, self.issuer, self.resource, client.client_id, exclusive=True)
                 if is_client_revoked(conn, self.issuer, self.resource, client.client_id):
                     raise ValueError("client identifier already registered")
@@ -52,9 +56,11 @@ class ClientRegistry:
         return replace(client, revision=1)
 
     def register_public(self, raw: bytes) -> RegisteredClient:
+        self.admission.charge_registration()
         return self._persist(parse_metadata(raw,client_id=secrets.token_urlsafe(24),cimd=False))
 
     def import_cimd(self, client_id: str, raw: bytes) -> RegisteredClient:
+        self.admission.charge_registration()
         return self._persist(parse_metadata(raw,client_id=client_id,cimd=True))
 
     async def discover_cimd(self, client_id: str, *,
@@ -86,7 +92,9 @@ class ClientRegistry:
             return self._persist(metadata)
 
         await anyio.to_thread.run_sync(preflight)
-        metadata = await fetch_cimd(client_id, authenticated=True)
+        await anyio.to_thread.run_sync(self.admission.charge_registration)
+        async with self.admission.retrieval():
+            metadata = await fetch_cimd(client_id, authenticated=True)
         if (type(metadata) is not ClientMetadata or metadata.kind != "cimd"
                 or metadata.client.client_id != client_id):
             raise ValueError("metadata client identifier mismatch")
@@ -152,7 +160,8 @@ class ClientRegistry:
         if type(client_id) is not str or not 0 < len(client_id) <= 255:
             raise ValueError("invalid client identifier")
         old = await anyio.to_thread.run_sync(preflight)
-        proposed = await fetch_cimd(client_id, authenticated=True)
+        async with self.admission.retrieval():
+            proposed = await fetch_cimd(client_id, authenticated=True)
         if (type(proposed) is not ClientMetadata or proposed.kind != "cimd"
                 or proposed.client.client_id != client_id or proposed.client.revision != 0):
             raise ValueError("metadata client identifier mismatch")

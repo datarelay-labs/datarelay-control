@@ -6,7 +6,8 @@ import socket
 import httpx
 import pytest
 
-from app.native_mcp.cimd_resolver import fetch_cimd, _public_address
+from app.native_mcp.cimd_resolver import fetch_cimd, _public_address, BoundedDNS
+from app.native_mcp import cimd_resolver
 
 URL = "https://client.example/oauth.json"
 BODY = json.dumps({"client_id": URL, "client_name": "Example",
@@ -30,7 +31,8 @@ def run(monkeypatch, *, url=URL, authenticated=True, addresses=("8.8.8.8",),
     calls = []
     real_client = httpx.AsyncClient
 
-    async def dns(self, host, port, **kwargs):
+    async def dns(host):
+        port = 443
         calls.append(("dns", host, port))
         return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP,
                  "", (addr, port)) for addr in addresses]
@@ -46,7 +48,7 @@ def run(monkeypatch, *, url=URL, authenticated=True, addresses=("8.8.8.8",),
         assert kwargs["follow_redirects"] is False
         return real_client(transport=httpx.MockTransport(handle), **kwargs)
 
-    monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", dns)
+    monkeypatch.setattr(cimd_resolver._DNS, "resolve", dns)
     monkeypatch.setattr(httpx, "AsyncClient", client)
     try:
         return asyncio.run(fetch_cimd(url, authenticated=authenticated)), calls
@@ -87,3 +89,69 @@ def test_mixed_dns_rejected_before_http(monkeypatch):
 def test_bad_response_no_retry(monkeypatch, status, headers, body):
     result, calls = run(monkeypatch, status=status, headers=headers, body=body)
     assert result is None and len(calls) == 2
+
+def test_dns_cancellation_does_not_release_running_worker(monkeypatch):
+    import threading
+    started = threading.Event()
+    release = threading.Event()
+    returned = threading.Event()
+    dns = BoundedDNS(1)
+    calls = []
+
+    def resolve(host, port, **kwargs):
+        calls.append(host)
+        started.set()
+        if not release.wait(5):
+            raise RuntimeError("fixture DNS not released")
+        returned.set()
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP,
+                 "", ("8.8.8.8", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+    async def scenario():
+        first = asyncio.create_task(dns.resolve("first.example"))
+        assert await asyncio.to_thread(started.wait, 2)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        with pytest.raises(ValueError, match="DNS capacity"):
+            await dns.resolve("second.example")
+        assert calls == ["first.example"]
+        release.set()
+        assert await asyncio.to_thread(returned.wait, 2)
+        # Slot release is tied to the concurrent future completion, which
+        # follows the worker return rather than the asyncio cancellation.
+        for _ in range(100):
+            try:
+                result = await dns.resolve("third.example")
+            except ValueError as exc:
+                assert str(exc) == "metadata DNS capacity exhausted"
+                await asyncio.sleep(.01)
+            else:
+                assert result[0][4] == ("8.8.8.8", 443)
+                break
+        else:
+            pytest.fail("DNS slot was not released")
+        assert calls == ["first.example", "third.example"]
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+        dns.shutdown()
+
+
+def test_dns_worker_exception_releases_slot(monkeypatch):
+    dns = BoundedDNS(1)
+    def failed(*args, **kwargs):
+        raise OSError("fixture DNS error")
+    monkeypatch.setattr(socket, "getaddrinfo", failed)
+    async def scenario():
+        for _ in range(2):
+            with pytest.raises(OSError, match="fixture DNS error"):
+                await dns.resolve("client.example")
+    try:
+        asyncio.run(scenario())
+    finally:
+        dns.shutdown()

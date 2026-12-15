@@ -26,6 +26,7 @@ from app.native_mcp.catalog import Operation, ProviderPage, target_path
 from app.native_mcp.grant_store import GrantStore, Identity, Lifetime, GrantRejected, grant_metadata, pkce_s256
 from app.native_mcp.consent_store import ConsentStore
 from app.native_mcp.client_registry import ClientRegistry
+from app.native_mcp.admission import AdmissionPolicy
 from app.native_mcp.grant_verifier import PersistentGrantVerifier
 from app.native_mcp.oauth_probe import RegisteredClient, ConsentRequest, build_oauth_issuer_probe
 from app.native_mcp.server import build_resource_catalog_probe
@@ -122,7 +123,8 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
             async def provider(principal,operation,offset,limit):
                 return await anyio.to_thread.run_sync(fetch,principal,operation,offset,limit)
             registry=ClientRegistry(db_engine,issuer=issuer,resource=resource,
-                approve_metadata=lambda metadata: metadata.client.redirect_uris==(REDIRECT,))
+                approve_metadata=lambda metadata: metadata.client.redirect_uris==(REDIRECT,),
+                admission_policy=AdmissionPolicy(300,2,100,100,8,30))
             metadata_document={"client_name":"fixture client","redirect_uris":[REDIRECT],
                 "token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],
                 "response_types":["code"],"scope":"control.read"}
@@ -255,7 +257,7 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         assert (await http.post(issuer+"/revoke",data=revoke)).status_code==200
                         await denied_access(second["access_token"])
                         assert (await http.post(issuer+"/revoke",data=revoke|{"token":"unknown"})).status_code==200
-                        assert (await http.post(issuer+"/register",json={})).status_code==(404 if mfa_required else 400)
+                        assert (await http.post(issuer+"/register",json={})).status_code==(404 if mfa_required else 429)
                 asyncio.run(exercise())
             finally:
                 server.should_exit=True

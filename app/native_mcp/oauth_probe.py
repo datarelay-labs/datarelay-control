@@ -19,6 +19,7 @@ from starlette.routing import Route
 
 from app.native_mcp.grant_store import GrantRejected, GrantStore, Identity
 from app.native_mcp.consent_contract import ConsentRequest
+from app.native_mcp.admission import AdmissionRejected
 from app.native_mcp.client_contract import RegisteredClient, _secure_url, MAX_METADATA_BYTES, is_cimd_id
 
 MAX_FORM = 8192
@@ -225,6 +226,8 @@ provided, is delegated to the trusted provisioning adapter.
                 body.extend(chunk)
             try:
                 registered=await anyio.to_thread.run_sync(register_client,bytes(body))
+            except AdmissionRejected:
+                raise WireError("temporarily_unavailable",429) from None
             except ValueError:
                 raise WireError("invalid_client_metadata") from None
             if (type(registered) is not RegisteredClient or is_cimd_id(registered.client_id)

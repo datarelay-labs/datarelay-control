@@ -18,6 +18,7 @@ from cryptography.x509.oid import NameOID
 from httpcore._backends.anyio import AnyIOBackend
 
 from app.native_mcp.cimd_resolver import fetch_cimd
+from app.native_mcp import cimd_resolver
 
 HOST = "client.example"
 URL = f"https://{HOST}/oauth.json"
@@ -75,10 +76,8 @@ def test_real_tls_identity(monkeypatch, tmp_path, hostname, trust, accepted):
 
         server = await asyncio.start_server(respond, "127.0.0.1", 0, ssl=server_context)
         port = server.sockets[0].getsockname()[1]
-        loop = asyncio.get_running_loop()
-
-        async def fixture_dns(host, requested_port, **kwargs):
-            assert (host, requested_port) == (HOST, 443)
+        async def fixture_dns(host):
+            assert host == HOST
             return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP,
                      "", ("8.8.8.8", 443))]
 
@@ -93,7 +92,7 @@ def test_real_tls_identity(monkeypatch, tmp_path, hostname, trust, accepted):
             assert kwargs["trust_env"] is False
             return actual_client(verify=client_context, **kwargs)
 
-        monkeypatch.setattr(loop, "getaddrinfo", fixture_dns)
+        monkeypatch.setattr(cimd_resolver._DNS, "resolve", fixture_dns)
         monkeypatch.setattr(AnyIOBackend, "connect_tcp", fixture_route)
         monkeypatch.setattr(httpx, "AsyncClient", fixture_client)
         async with server:

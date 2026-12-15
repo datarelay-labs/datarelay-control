@@ -82,9 +82,15 @@ def client_scope_key(issuer, resource, client_id):
         separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+def bound_lock_wait(conn):
+    # Candidate-local transaction setting; no database/server config change.
+    conn.execute(select(func.set_config("lock_timeout", "2000ms", True)))
+
+
 def lock_client(conn, issuer, resource, client_id, *, exclusive=False):
     # Shared for grant operations, exclusive for lifecycle changes.
     # Transaction lock is acquired before any grant row lock.
+    bound_lock_wait(conn)
     key = int.from_bytes(bytes.fromhex(client_scope_key(
         issuer, resource, client_id))[:8], "big", signed=True)
     lock = func.pg_advisory_xact_lock if exclusive else func.pg_advisory_xact_lock_shared

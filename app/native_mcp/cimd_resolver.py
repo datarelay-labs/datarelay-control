@@ -1,5 +1,7 @@
 """Isolated CIMD network retrieval; never grants or registers a client."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 import ipaddress
 import re
 import socket
@@ -20,6 +22,38 @@ _SPECIAL_V6 = tuple(map(ipaddress.ip_network, (
     "2001::/23", "2002::/16", "2620:4f:8000::/48", "3fff::/20",
 )))
 _GLOBAL_V6 = ipaddress.ip_network("2000::/3")
+
+
+class BoundedDNS:
+    """Limit actual OS DNS tasks, including work surviving cancellation.
+
+    No executor backlog is admitted. Slots are returned by the underlying
+    concurrent future, not by a timed-out asyncio caller.
+    """
+    def __init__(self, workers: int):
+        if type(workers) is not int or not 1 <= workers <= 64:
+            raise ValueError("invalid DNS worker limit")
+        self._slots = BoundedSemaphore(workers)
+        self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cimd-dns")
+
+    async def resolve(self, host: str):
+        if not self._slots.acquire(blocking=False):
+            raise ValueError("metadata DNS capacity exhausted")
+        try:
+            future = self._executor.submit(socket.getaddrinfo, host, 443,
+                type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+        except BaseException:
+            self._slots.release()
+            raise
+        future.add_done_callback(lambda _: self._slots.release())
+        return await asyncio.wrap_future(future)
+
+    def shutdown(self):
+        self._executor.shutdown(wait=True, cancel_futures=True)
+
+
+# Provisional process-level bound, independent of durable scope leases.
+_DNS = BoundedDNS(4)
 
 
 def _public_address(value: str):
@@ -54,9 +88,7 @@ async def fetch_cimd(client_id: str, *, authenticated: bool) -> ClientMetadata:
         raise ValueError("unsupported metadata URL")
     try:
         async with asyncio.timeout(5):
-            answers = await asyncio.get_running_loop().getaddrinfo(
-                host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP,
-            )
+            answers = await _DNS.resolve(host)
             if not 0 < len(answers) <= 32:
                 raise ValueError("invalid metadata DNS response")
             addresses = [_public_address(answer[4][0]) for answer in answers]

@@ -418,3 +418,46 @@ its passing summary, before capturing its exit code or automatic
 fixture teardown. The exact private PostgreSQL process was identified
 and stopped separately; no fabricated exit status. Evidence:
 cimd-revision.93icpr/test.log and qualification-note.txt.
+
+### Durable client admission and bounded resolver work
+
+The candidate registry requires an explicit AdmissionPolicy with bounded
+window duration, registration attempts, retrieval attempts, total stored
+client capacity, retrieval concurrency and abandoned lease duration.
+A single durable admission row per canonical issuer/resource stores
+the exact policy, separate attempt counters and bounded retrieval leases.
+No request-selected identity/IP creates additional rows. Independent
+registry instances sharing the database must use the same policy;
+a mismatch fails closed. Policy migration is not automatic.
+
+Registration attempts commit before metadata parsing and approval, so
+failure does not refund the counter. Discovery charges registration and
+retrieval budgets separately; refresh charges retrieval only. Capacity
+is checked in the insertion transaction under the scope lock, before
+the per-client lock. Revoked registry records still occupy capacity;
+there is no implicit retention deletion or identity reuse. This is a
+fixed window, not a sliding window; boundary bursts are possible.
+DCR probe maps admission rejection to HTTP 429. This does not limit
+unread/oversized request bodies, connection ingress, or per-caller fairness.
+
+Retrieval acquires a durable lease before DNS/HTTPS. A successful
+retrieval releases it, but failed/cancelled work keeps it until expiry.
+Database time governs expiration, with rollback fail closed. Leases
+bound admitted retrievals within each canonical scope; they are not
+a mechanism for forcibly stopping a hung OS DNS syscall. To additionally
+bound actual outstanding OS work, the resolver uses a dedicated bounded
+executor with no backlog and a nonblocking slot reservation, returning
+the slot only when the underlying concurrent future completes. Async
+cancellation cannot free a still-running DNS worker slot. The isolated
+candidate uses four DNS workers per process and a transaction-local
+2-second PostgreSQL lock_timeout; these are provisional qualification
+limits, not approved production sizing. Pool checkout, whole-request
+deadlines, ingress rate policy, DNS OS timeout/process shutdown, scope
+configuration changes, and production capacity sizing remain open.
+
+Evidence: isolated PostgreSQL registry/grant/consent 108/108 PASS,
+exit 0, PG stopped (client-admission.P9fx9K); actual isolated OAuth wire
+8/8 PASS, exit 0, PG stopped, including DCR HTTP 429 (client-admission-wire.6zPxEz).
+Resolver and real TLS suite 36/36 PASS including two new actual worker
+cancellation/error slot tests. No public mounting, production migration,
+permission change, release or deployment.

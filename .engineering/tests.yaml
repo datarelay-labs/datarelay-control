@@ -101,6 +101,7 @@ scenarios:
       - "DNS answers are checked before a single pinned-address HTTPS request with original TLS hostname."
       - "No ambient proxy, redirects, compressed body, or oversized metadata."
       - "Validation grants no client registration or Control authority."
+      - "Actual OS DNS worker slots remain occupied until the underlying future completes, even if the async caller cancels."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
@@ -134,6 +135,7 @@ scenarios:
       - "Registration grants no Control authority; no public product route, implicit enrollment or production schema change."
       - "Client revocation persists a scoped tombstone and denies all grant operations including concurrent issuance; revoked identifiers cannot be re-enrolled."
       - "CIMD refresh requires explicit review of changed approved metadata; a new revision atomically revokes earlier grants and rejects stale consent/redirect bindings."
+      - "Scope-wide admission attempts, capacity and retrieval leases persist across registry instances and serialize concurrent admission. Lock waits are bounded."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

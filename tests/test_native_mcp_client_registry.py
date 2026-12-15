@@ -4,6 +4,7 @@ import asyncio
 import pytest
 from app.native_mcp.client_contract import parse_metadata, is_cimd_id
 from app.native_mcp.client_registry import ClientRegistry
+from app.native_mcp.admission import AdmissionPolicy
 from app.native_mcp import client_registry
 from app.native_mcp.grant_store import grant_metadata
 from tests.conftest import _guard_destructive_db_ops
@@ -66,7 +67,8 @@ def registry(db_engine,test_db_url):
     approved=[True]
     def make(**overrides):
         return ClientRegistry(db_engine,**(dict(issuer=ISSUER,resource=RESOURCE,
-            approve_metadata=lambda metadata:approved[0])|overrides))
+            approve_metadata=lambda metadata:approved[0],
+            admission_policy=AdmissionPolicy(60,100,100,100,8,30))|overrides))
     try: yield make,approved
     finally: grant_metadata.drop_all(db_engine)
 
@@ -372,3 +374,139 @@ def test_refresh_unknown_or_revoked_never_fetches(registry,monkeypatch):
     make().revoke_client(CIMD,authorize_revocation=lambda:True)
     with pytest.raises(ValueError,match="not active"):
         asyncio.run(make().refresh_cimd(CIMD,authorize_retrieval=lambda:True,approve_change=lambda a,b:True))
+
+
+def test_admission_rate_persistent_and_failed_attempt_charged(registry, db_engine):
+    from app.native_mcp.admission import AdmissionRejected, admissions
+    from sqlalchemy import update
+    make, _ = registry
+    policy = AdmissionPolicy(60,2,10,10,2,30)
+    def instance():
+        return make(admission_policy=policy)
+    with pytest.raises(ValueError):
+        instance().register_public(b"not JSON")
+    first = instance().register_public(raw())
+    with pytest.raises(AdmissionRejected):
+        instance().register_public(raw())
+    assert instance().lookup(first.client_id)==first
+    with db_engine.begin() as conn:
+        conn.execute(update(admissions).values(window_start=admissions.c.window_start-60))
+    assert instance().register_public(raw()).client_id!=first.client_id
+
+
+def test_admission_capacity_serialized_and_revoked_counts(registry):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.native_mcp.admission import AdmissionRejected
+    make,_=registry
+    policy=AdmissionPolicy(60,10,10,1,2,30)
+    barrier=Barrier(2)
+    def instance():
+        return make(admission_policy=policy)
+    def register():
+        barrier.wait(timeout=5)
+        try:
+            return instance().register_public(raw())
+        except AdmissionRejected:
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures=[pool.submit(register) for _ in range(2)]
+        results=[f.result(timeout=15) for f in futures]
+    assert results.count(None)==1
+    winner=next(x for x in results if x is not None)
+    assert instance().revoke_client(winner.client_id,authorize_revocation=lambda:True)
+    with pytest.raises(AdmissionRejected):
+        instance().register_public(raw())
+    assert make(resource=RESOURCE+"/other",admission_policy=policy).register_public(raw())
+
+
+def test_admission_retrieval_scope_concurrency_and_rate(registry,monkeypatch):
+    from app.native_mcp.admission import AdmissionRejected
+    make,_=registry
+    policy=AdmissionPolicy(60,10,2,10,1,30)
+    calls=[]
+    entered=None
+    release=None
+    async def fetch(identifier,*,authenticated):
+        calls.append(identifier)
+        if len(calls)==1:
+            entered.set()
+            await release.wait()
+        return parse_metadata(raw(client_id=identifier),client_id=identifier,cimd=True)
+    monkeypatch.setattr(client_registry,"fetch_cimd",fetch)
+    def discover(identifier):
+        return make(admission_policy=policy).discover_cimd(identifier,authorize_retrieval=lambda:True)
+    async def scenario():
+        nonlocal entered,release
+        entered,release=asyncio.Event(),asyncio.Event()
+        pending=asyncio.create_task(discover(CIMD))
+        try:
+            await asyncio.wait_for(entered.wait(),5)
+            with pytest.raises(AdmissionRejected):
+                await discover(CIMD+"2")
+        finally:
+            release.set()
+            await pending
+        assert (await discover(CIMD+"2")).client_id==CIMD+"2"
+        with pytest.raises(AdmissionRejected):
+            await discover(CIMD+"3")
+    asyncio.run(scenario())
+    assert calls==[CIMD,CIMD+"2"]
+
+
+def test_admission_failed_fetch_lease_expiry_and_recovery(registry,db_engine,monkeypatch):
+    from app.native_mcp.admission import AdmissionRejected, admissions
+    from sqlalchemy import update
+    make,_=registry
+    policy=AdmissionPolicy(60,10,10,10,1,30)
+    calls=[]
+    async def fetch(identifier,*,authenticated):
+        calls.append(identifier)
+        if len(calls)==1:
+            raise ValueError("fixture retrieval failed")
+        return parse_metadata(raw(client_id=identifier),client_id=identifier,cimd=True)
+    monkeypatch.setattr(client_registry,"fetch_cimd",fetch)
+    def discover(identifier):
+        return asyncio.run(make(admission_policy=policy).discover_cimd(identifier,authorize_retrieval=lambda:True))
+    with pytest.raises(ValueError,match="fixture retrieval failed"):
+        discover(CIMD)
+    with pytest.raises(AdmissionRejected):
+        discover(CIMD)
+    # Simulate clock advancing past the abandoned slot without waiting.
+    from sqlalchemy import select
+    with db_engine.begin() as conn:
+        leases=conn.execute(select(admissions.c.leases)).scalar_one()
+        assert len(leases)==1
+        conn.execute(update(admissions).values(leases={key:0 for key in leases}))
+    assert discover(CIMD).client_id==CIMD
+    assert calls==[CIMD,CIMD]
+
+
+def test_admission_policy_mismatch_fails_closed(registry):
+    make,_=registry
+    make(admission_policy=AdmissionPolicy(60,10,10,10,1,30)).register_public(raw())
+    with pytest.raises(ValueError,match="policy mismatch"):
+        make(admission_policy=AdmissionPolicy(60,11,10,10,1,30)).register_public(raw())
+
+
+def test_client_lock_wait_bounded(registry,db_engine):
+    import time
+    from sqlalchemy.exc import OperationalError
+    from app.native_mcp.grant_store import lock_client
+    make,_=registry
+    first=make().import_cimd(CIMD,raw(client_id=CIMD))
+    with db_engine.begin() as conn:
+        lock_client(conn,ISSUER,RESOURCE,CIMD,exclusive=True)
+        start=time.monotonic()
+        with pytest.raises(OperationalError) as exc:
+            make().lookup(CIMD)
+        assert exc.value.orig.pgcode=="55P03"
+        assert 1.5 <= time.monotonic()-start < 6
+    assert make().lookup(CIMD)==first
+
+
+@pytest.mark.parametrize("values",[(0,10,10,10,1,30),(60,True,10,10,1,30),
+    (60,10,10,10,65,30),(60,10,10,10,1,5)])
+def test_invalid_admission_policy(values):
+    with pytest.raises(ValueError):
+        AdmissionPolicy(*values)
