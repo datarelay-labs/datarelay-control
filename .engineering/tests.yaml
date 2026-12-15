@@ -366,6 +366,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-REVISION-SCALAR-ROLLBACK
+    name: Revision-safe internal scalar configuration rollback
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_revision_rollback.py"
+    invariants:
+      - "Use existing Stream/Route configuration stage services and monotonic history, with one explicitly supported scalar change; preserve stopped Stream, other configuration and checkpoint identity/value/revision."
+      - "Bind historical row, side, exact live revision, history tip, actor and snapshot digests; reject stale or changed review, runtime ownership, disallowed product role and repeated/concurrent same review."
+      - "Commit new configuration version and receipt together; receipt failure rolls back both; historical receipt is read-only. No public mutation grant or full snapshot restoration."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-ATOMIC-SELECTED-START
     name: Atomic product Route and Stream start primitive
     level: integration
