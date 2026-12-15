@@ -359,6 +359,7 @@ def stage_runtime_mapping_ui_config(
     db: Session,
     stream_id: int,
     payload: MappingUISaveRequest,
+    request: object | None = None,
 ) -> MappingUISaveResponse:
     """Stage existing Mapping UI bundle without committing; caller owns transaction."""
 
@@ -474,7 +475,7 @@ def stage_runtime_mapping_ui_config(
         journal.record_audit_event(
             db,
             action="STREAM_EDITED",
-            actor_username="system",
+            request=request,
             entity_type="STREAM",
             entity_id=stream_id,
             entity_name=str(stream.name),
@@ -538,8 +539,9 @@ def stage_runtime_mapping_ui_config(
 
 def save_runtime_mapping_ui_config(
     db: Session, stream_id: int, payload: MappingUISaveRequest,
+    request: object | None = None,
 ) -> MappingUISaveResponse:
-    result = stage_runtime_mapping_ui_config(db, stream_id, payload)
+    result = stage_runtime_mapping_ui_config(db, stream_id, payload, request=request)
     db.commit()
     return result
 

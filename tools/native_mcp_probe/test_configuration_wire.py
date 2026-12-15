@@ -28,7 +28,11 @@ from app.connectors.schemas import ConnectorCreate
 from app.connectors.source_reference import read_saved_http_reference
 from app.http.bounded_probe import ApprovedProbeRoute
 from app.main import app
-from app.native_mcp.configuration_tools import register_configuration_tools
+from app.native_mcp.configuration_tools import register_configuration_tools, register_processing_tools, RoutePreviewSummary
+from app.native_mcp import transform_plan as tp, governance_plan as gp
+from app.native_mcp.pipeline_preview import SavedRoutePreviewReference, preview_saved_route
+from app.native_mcp.discovery_analysis import _bounded_payload
+from pydantic import TypeAdapter
 from app.native_mcp.connector_plan import validate_http_connector_draft
 from app.native_mcp.discovery_session import fetch_bound_sample
 from app.native_mcp.topology_transaction import review_disabled_topology, apply_reviewed_disabled_topology
@@ -45,6 +49,8 @@ def test_sdk_operator_creates_and_discovers_disabled_topology(db_session, db_eng
     _guard_destructive_db_ops(test_db_url)
     monkeypatch.setattr(settings, "REQUIRE_AUTH", True)
     monkeypatch.setattr(settings, "AUTH_DEV_HEADER_TRUST", False)
+    for feature in ("GDC_PROTECTION_ENABLED", "GDC_CLASSIFICATION_ENABLED", "GDC_SENSITIVE_DETECTION_ENABLED"):
+        monkeypatch.setattr(settings, feature, True)
     reset_login_throttle_for_tests()
     db_session.add(PlatformUser(username="configuration-wire-operator", password_hash=get_password_hash(PASSWORD),
                                role="OPERATOR", status="ACTIVE", token_version=1))
@@ -58,7 +64,7 @@ def test_sdk_operator_creates_and_discovers_disabled_topology(db_session, db_eng
 
         def do_GET(self):
             paths.append(self.path)
-            body = json.dumps({"items": [{"id": n, "message": "fixture"} for n in range(12)]}).encode()
+            body = json.dumps({"items": [{"id": n, "message": "fixture", "email": "sample@example.invalid"} for n in range(12)]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -72,6 +78,10 @@ def test_sdk_operator_creates_and_discovers_disabled_topology(db_session, db_eng
     prefix = settings.API_PREFIX.rstrip("/")
     sample = None
     created_reference = None
+    topology = None
+    transformed = None
+    governed = None
+    previews = {}
     with TestClient(app) as client:
         login = client.post(prefix + "/auth/login", json={"username": "configuration-wire-operator", "password": PASSWORD})
         assert login.status_code == 200
@@ -120,6 +130,7 @@ def test_sdk_operator_creates_and_discovers_disabled_topology(db_session, db_eng
                 return sample.candidates(db)
 
         async def apply(draft):
+            nonlocal topology
             # Exact fixture-only effect approval; no user-controlled grant or
             # general-purpose approval mechanism is introduced.
             if sample is None or draft.reference != created_reference:
@@ -139,10 +150,98 @@ def test_sdk_operator_creates_and_discovers_disabled_topology(db_session, db_eng
             def execute():
                 review = review_disabled_topology(factory, draft, request=request, sample=sample)
                 return apply_reviewed_disabled_topology(factory, draft, request=request, review=review, sample=sample)
+            topology = await anyio.to_thread.run_sync(execute)
+            return topology
+
+        def wire(value):
+            return TypeAdapter(type(value)).dump_python(value, mode="json")
+
+        def transform_intent(receipt):
+            absent = {"mapping": None, "enrichment": None}
+            return {"reference": wire(created_reference), "stream_id": receipt["stream_id"],
+                "stream_updated_at": receipt["stream_revision"], "revision": absent,
+                "global_mapping": {"event_id": "$.id", "email": "$.email"},
+                "global_enrichment": {"fields": {"tag": "global"}, "override_policy": "KEEP_EXISTING"},
+                "routes": [{"route_id": r["route_id"], "route_updated_at": r["route_revision"],
+                    "revision": absent, **({"mapping": {"mode": "replace", "fields": {"message": "$.message", "email": "$.email"}},
+                    "enrichment": {"mode": "replace", "config": {"fields": {"tag": "route"}, "override_policy": "KEEP_EXISTING"}}} if i else {})}
+                    for i, r in enumerate(receipt["routes"])]}
+
+        def governance_intent(receipt, tr):
+            empty = {"protection": [], "classification": [], "policy": []}
+            global_rules = {"protection": [{"field_path": "$.email", "sensitivity_class": "pii", "protection_mode": "full_mask"}],
+                "classification": [{"name": "global classification", "sensitivity_class": "pii", "classification_level": "CONFIDENTIAL"}],
+                "policy": [{"name": "global audit", "sensitivity_class": "pii", "action_type": "audit_only"}]}
+            route_rules = {"protection": [{"field_path": "$.email", "sensitivity_class": "pii", "protection_mode": "drop_field"}],
+                "classification": [{"name": "route classification", "sensitivity_class": "pii", "classification_level": "RESTRICTED"}],
+                "policy": [{"name": "route quarantine", "classification_level": "RESTRICTED", "action_type": "quarantine"}]}
+            return {"reference": wire(created_reference), "stream_id": receipt["stream_id"],
+                "stream_updated_at": receipt["stream_revision"], "transform": tr["revision"], "inventory": empty,
+                "create": global_rules, "routes": [{"route_id": r["route_id"], "route_updated_at": r["route_revision"],
+                    "transform": tr["effective"][i]["revision"], "inventory": empty,
+                    **({"create": route_rules, "acknowledge_inherited_replacement": list(gp.FAMILIES)} if i else {})}
+                    for i, r in enumerate(receipt["routes"])]}
+
+        def preview_intent(receipt, index):
+            r = receipt["routes"][index]
+            return {"reference": wire(created_reference), "stream_id": receipt["stream_id"],
+                "stream_updated_at": receipt["stream_revision"], "route_id": r["route_id"],
+                "route_updated_at": r["route_revision"], "destination_id": r["destination_id"],
+                "destination_updated_at": r["destination_revision"], "max_events": 5}
+
+        async def configure_transform(draft):
+            nonlocal transformed
+            if topology is None or draft != tp.TransformDraft.model_validate_json(json.dumps(transform_intent(wire(topology)))):
+                raise TopologyRejected()
+            request = await authorized(f"/runtime/streams/{draft.stream_id}/mapping-ui/save")
+            for r in draft.routes:
+                if r.mapping is not None:
+                    await authorized(f"/runtime/routes/{r.route_id}/mapping-ui/save")
+                if r.enrichment is not None:
+                    await authorized(f"/runtime/routes/{r.route_id}/enrichment-ui/save")
+            def execute():
+                review = tp.review_transform(factory, draft, request=request)
+                return tp.apply_reviewed_transform(factory, draft, request=request, review=review)
+            transformed = await anyio.to_thread.run_sync(execute)
+            return transformed
+
+        async def configure_governance(draft):
+            nonlocal governed
+            if transformed is None or draft != gp.GovernanceDraft.model_validate_json(json.dumps(governance_intent(wire(topology), wire(transformed)))):
+                raise TopologyRejected()
+            request = None
+            for scope, scope_id, bundle in [("streams", draft.stream_id, draft.create),
+                    *(("routes", r.route_id, r.create) for r in draft.routes)]:
+                for family in gp.FAMILIES:
+                    if getattr(bundle, family):
+                        request = await authorized(f"/runtime/{scope}/{scope_id}/{family}-rules")
+            def execute():
+                review = gp.review_governance(factory, draft, request=request)
+                return gp.apply_reviewed_governance(factory, draft, request=request, review=review)
+            governed = await anyio.to_thread.run_sync(execute)
+            return governed
+
+        async def preview(ref):
+            if governed is None or ref not in [SavedRoutePreviewReference.model_validate_json(
+                    json.dumps(preview_intent(wire(topology), i))) for i in range(2)]:
+                raise TopologyRejected()
+            for path in (f"/streams/{ref.stream_id}", f"/routes/{ref.route_id}", f"/destinations/{ref.destination_id}"):
+                await authorized(path, "GET")
+            def execute():
+                with factory() as db:
+                    sample._check(db)
+                    payload = _bounded_payload(sample._result)
+                evidence = preview_saved_route(factory, ref, payload)
+                previews[ref.route_id] = evidence
+                return RoutePreviewSummary(route_id=ref.route_id,
+                    preview_event_count=evidence.result.preview_event_count,
+                    preview_message_count=len(evidence.result.preview_messages),
+                    delivery_allowed=evidence.result.delivery_allowed)
             return await anyio.to_thread.run_sync(execute)
 
         server = MCPServer("DataRelay Control configuration fixture")
         register_configuration_tools(server, create_connector=create, discover=discover, apply_topology=apply)
+        register_processing_tools(server, apply_transform=configure_transform, apply_governance=configure_governance, preview=preview)
         probe = server.streamable_http_app(streamable_http_path="/mcp", json_response=True,
                                           stateless_http=True, max_request_body_size=16 * 1024, host="127.0.0.1")
         try:
@@ -162,7 +261,8 @@ def test_sdk_operator_creates_and_discovers_disabled_topology(db_session, db_eng
                             async with ClientSession(read, write) as session:
                                 await session.initialize()
                                 assert {t.name for t in (await session.list_tools()).tools} == {
-                                    "create_http_connector", "discover_http_source", "apply_disabled_topology"}
+                                    "create_http_connector", "discover_http_source", "apply_disabled_topology",
+                                    "configure_transform", "configure_governance", "preview_saved_processing"}
                                 created = await session.call_tool("create_http_connector", {
                                     "draft": {"name": "wire source", "base_url": base}})
                                 assert not created.is_error, created
@@ -181,12 +281,30 @@ def test_sdk_operator_creates_and_discovers_disabled_topology(db_session, db_eng
                                 assert not result.is_error, result
                                 assert result.structured_content["persisted"] and not result.structured_content["activated"]
                                 assert (await session.call_tool("apply_disabled_topology", {"draft": draft})).is_error
-                                return result.structured_content
+                                topology_receipt = result.structured_content
+                                tr = await session.call_tool("configure_transform", {"draft": transform_intent(topology_receipt)})
+                                assert not tr.is_error, tr
+                                assert [r["processing_status"] for r in tr.structured_content["effective"]] == ["Inherited", "Overridden"]
+                                gov = await session.call_tool("configure_governance", {"draft": governance_intent(topology_receipt, tr.structured_content)})
+                                assert not gov.is_error, gov
+                                assert len(gov.structured_content["created"]) == 6
+                                for index in range(2):
+                                    pr = await session.call_tool("preview_saved_processing", {"reference": preview_intent(topology_receipt, index)})
+                                    assert not pr.is_error, pr
+                                    assert pr.structured_content["delivery_allowed"] is (index == 0)
+                                    assert not pr.structured_content["delivery_performed"]
+                                return topology_receipt
                     receipt = asyncio.run(exercise())
                 finally:
                     uv.should_exit = True
                     worker.join(10)
                     assert not worker.is_alive()
+            a, b = [previews[r["route_id"]].result for r in receipt["routes"]]
+            assert a.mapped_events[0]["event_id"] == 0
+            assert b.mapped_events[0]["message"] == "fixture"
+            assert a.stage_previews["classification"][0]["classification_level"] == "CONFIDENTIAL"
+            assert b.stage_previews["classification"][0]["classification_level"] == "RESTRICTED"
+            assert a.preview_messages and not b.preview_messages
             assert paths == ["/events"]
             readback = client.get(prefix + f"/streams/{receipt['stream_id']}", headers=headers)
             assert readback.status_code == 200 and readback.json()["status"] == "STOPPED"

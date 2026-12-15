@@ -1078,12 +1078,13 @@ async def get_governance_workspace_snapshot(
 async def save_stream_mapping_ui_config(
     stream_id: int,
     payload: MappingUISaveRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> MappingUISaveResponse:
     """Save Mapping UI bundle settings with one transactional commit."""
 
     try:
-        return control_service.save_runtime_mapping_ui_config(db, stream_id, payload)
+        return control_service.save_runtime_mapping_ui_config(db, stream_id, payload, request=request)
     except control_service.StreamNotFoundError as exc:
         raise HTTPException(
             status_code=404,

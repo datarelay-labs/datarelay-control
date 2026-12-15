@@ -387,7 +387,7 @@ def persist_transform(factory: sessionmaker, draft: TransformDraft, *, request: 
                 fingerprint = verify_review(factory, review, "transform.configure", draft, plan,
                                             _review_impacts(plan), request)
             if plan.global_payload.mapping is not None or plan.global_payload.enrichment is not None:
-                stage_runtime_mapping_ui_config(db, plan.stream_id, plan.global_payload)
+                stage_runtime_mapping_ui_config(db, plan.stream_id, plan.global_payload, request=request)
             for r in plan.routes:
                 if r.mapping is not None:
                     stage_route_mapping_ui_config(db, r.route_id, r.mapping)

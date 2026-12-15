@@ -565,6 +565,7 @@ scenarios:
       - "Explicit fixture-only provider uses existing signed operator login and role guard; no write tools mounted on read grants."
       - "Create stopped Connector, actual bounded loopback sample, atomic one Stream/two Route and Destination creation, persisted REST readback, duplicate rejection, unchanged Checkpoint."
       - "JSON arrays are accepted for the typed Route inventory; scalar validation remains strict."
+      - "Persist Global and per-Route transform and governance, preserve the authenticated audit actor, and compare actual saved no-send preview outcomes across both routes."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

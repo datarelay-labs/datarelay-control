@@ -729,3 +729,18 @@ and bound to the exact fixture draft. The local test host is not an
 authenticated public MCP endpoint. It establishes neither production
 write authority nor an external-client deployment. No network sends
 to configured Destinations or checkpoint advancement occur.
+
+### Isolated processing journey
+
+The same SDK fixture registers typed transform, governance, and saved
+processing preview tools with explicit trusted callbacks. It uses existing
+product review/apply services, existing operator authority, a single bound
+source sample, and the saved no-send preview pipeline. The first route
+inherits global mapping, enrichment and governance; the second overrides
+them, with six persisted protection/classification/policy rules in total.
+Preview returns only bounded counts and the delivery decision, not the
+sample payload; fixture assertions inspect the actual internal mapped
+events and classification results. No delivery, checkpoint advancement,
+public write endpoint, or new permission is established. The existing
+Mapping UI audit service now receives the authenticated request from both
+REST and reviewed MCP apply instead of attributing the save to system.
