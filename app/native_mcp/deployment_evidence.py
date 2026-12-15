@@ -59,6 +59,9 @@ class DeploymentEvidence:
     delivery_performed: bool = False
     checkpoint_advanced: bool = False
     persisted: bool = False
+    runtime_source_probe_verified: bool = False
+    sync_position_verified: bool = False
+    receiver_confirmed_destination_ids: tuple[int, ...] = ()
 
 
 def _row(db, model, column, key):

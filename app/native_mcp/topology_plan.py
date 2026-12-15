@@ -81,6 +81,7 @@ class NewSyslogDestination(DraftModel):
     destination_type: Literal["SYSLOG_UDP", "SYSLOG_TCP", "SYSLOG_TLS"]
     host: Annotated[str, Field(min_length=1, max_length=253)]
     port: Annotated[int, Field(ge=1, le=65535)]
+    timeout_seconds: Annotated[float, Field(ge=0.1, le=2)] | None = None
 
     _name = field_validator("name")(_label)
 
@@ -227,6 +228,8 @@ def _new_stream(db, choice, reference, sample):
 def _destination_create(choice):
     if type(choice) is NewSyslogDestination:
         cfg = {"host": choice.host, "port": choice.port}
+        if choice.timeout_seconds is not None:
+            cfg["timeout_seconds"] = choice.timeout_seconds
         if choice.destination_type == "SYSLOG_TLS":
             cfg.update(tls_enabled=True, tls_verify_mode="strict")
         dtype = choice.destination_type

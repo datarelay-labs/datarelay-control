@@ -23,13 +23,16 @@ from app.config_concurrency import as_utc
 from app.connectors.source_reference import PositiveId
 from app.native_mcp.configuration_review import (
     ConfigurationReview, FieldChange, _canonical, build_review, read_only_review,
-    verify_review,
+    verify_review, _actor,
 )
 from app.native_mcp.deployment_evidence import DeploymentEvidence, _evaluate
 from app.native_mcp.deployment_preflight import DeploymentReference
 from app.native_mcp.discovery_analysis import _bounded_payload
 from app.native_mcp.discovery_session import BoundDiscoverySample
 from app.native_mcp.topology_plan import DraftModel, TopologyRejected
+from app.http.bounded_probe import ApprovedProbeRoute
+from app.native_mcp.runtime_source_probe import RuntimeSourceProbeEvidence, verify_runtime_source_probe
+from app.native_mcp.test_delivery import ObservedFixtureReceipt, verify_observed_fixture_receipt
 from app.routes.models import Route
 
 
@@ -57,9 +60,12 @@ class DeploymentActionReview:
     delivery_performed: bool = False
     checkpoint_advanced: bool = False
     persisted: bool = False
+    _runtime_probe: RuntimeSourceProbeEvidence | None = None
+    _receiver_proofs: tuple[ObservedFixtureReceipt, ...] = ()
+    _run_probe_route: ApprovedProbeRoute | None = None
 
 
-def _prepare(db, ref, sample, operation, expected_checkpoint):
+def _prepare(db, ref, sample, operation, expected_checkpoint, *, runtime_probe=None, receiver_proofs=(), actor=None, run_probe_route=None):
     checkpoint = get_checkpoint_by_stream_id(db, ref.stream_id)
     observed = (CheckpointReference(checkpoint_id=checkpoint.id,
                                     updated_at=as_utc(checkpoint.updated_at))
@@ -67,6 +73,35 @@ def _prepare(db, ref, sample, operation, expected_checkpoint):
     if expected_checkpoint is not _CHECKPOINT_UNSPECIFIED and observed != expected_checkpoint:
         raise TopologyRejected("CHECKPOINT_REFERENCE_STALE")
     evidence = _evaluate(db, ref, sample, run_once=operation == "run_once")
+    pending = list(evidence.unverified_evidence)
+    if run_probe_route is not None and (
+            operation != "run_once" or type(run_probe_route) is not ApprovedProbeRoute
+            or type(runtime_probe) is not RuntimeSourceProbeEvidence
+            or runtime_probe.route_digest != hashlib.sha256(_canonical(run_probe_route)).hexdigest()):
+        raise TopologyRejected("RUN_NOW_PROBE_ROUTE_CONTEXT_MISMATCH")
+    if runtime_probe is not None:
+        verify_runtime_source_probe(db, ref, sample, runtime_probe, run_once=operation == "run_once")
+        pending.remove("RUNTIME_SOURCE_REQUEST_UNVERIFIED")
+        pending.remove("SYNC_POSITION_UNVERIFIED")
+        # A bounded one-request observation is not the scheduler's ongoing
+        # egress authority, or permission to issue a second Runtime request.
+        if run_probe_route is None:
+            pending.append("RUNTIME_EGRESS_AUTHORITY_UNVERIFIED")
+    selected_destinations = {r.destination_id:r.destination_updated_at for r in ref.routes if r.selected}
+    confirmed = set()
+    for proof in receiver_proofs:
+        if (type(proof) is not ObservedFixtureReceipt
+                or proof.destination_id not in selected_destinations or proof.destination_id in confirmed):
+            raise TopologyRejected("RECEIVER_OBSERVATION_CONTEXT_MISMATCH")
+        verify_observed_fixture_receipt(db, proof, destination_id=proof.destination_id,
+            destination_updated_at=selected_destinations[proof.destination_id], actor=actor)
+        confirmed.add(proof.destination_id)
+    if confirmed and confirmed == set(selected_destinations):
+        pending.remove("DESTINATION_RECEIPT_UNVERIFIED")
+    evidence = replace(evidence, unverified_evidence=tuple(pending),
+        runtime_source_probe_verified=runtime_probe is not None,
+        sync_position_verified=runtime_probe is not None,
+        receiver_confirmed_destination_ids=tuple(sorted(confirmed)))
     # Bind the position without retaining its raw value.
     position = None if checkpoint is None else {
         "reference": observed,
@@ -105,12 +140,15 @@ def _prepare(db, ref, sample, operation, expected_checkpoint):
     prepared = {"operation": operation, "evidence": evidence, "checkpoint": position,
                 "selected": selected, "unselected": unselected,
                 "sample_digest": sample_digest, "sample_expires_at": sample._expires_at,
-                "blockers": blockers, "requires_fresh_run_now_review": operation == "deploy"}
+                "blockers": blockers, "requires_fresh_run_now_review": operation == "deploy",
+                "runtime_probe": runtime_probe, "receiver_proofs": receiver_proofs,
+                "run_probe_route": run_probe_route}
     return evidence, blockers, prepared, tuple(changes), observed
 
 
 def review_deployment_action(factory, ref, sample, *, request, previous=None,
-                             operation="deploy", checkpoint=_CHECKPOINT_UNSPECIFIED):
+                             operation="deploy", checkpoint=_CHECKPOINT_UNSPECIFIED,
+                             runtime_probe=None, receiver_proofs=(), run_probe_route=None):
     """Review or recheck the same intent within one read-only catalog snapshot.
 
     A successful recheck is not authorization and is not a lock held across
@@ -133,7 +171,8 @@ def review_deployment_action(factory, ref, sample, *, request, previous=None,
 
         def run(db):
             evidence, blockers, prepared, changes, observed = _prepare(
-                db, ref, sample, operation, checkpoint)
+                db, ref, sample, operation, checkpoint, runtime_probe=runtime_probe,
+                receiver_proofs=receiver_proofs, actor=_actor(request), run_probe_route=run_probe_route)
             if previous is not None:
                 if type(previous) is not DeploymentActionReview:
                     raise TopologyRejected("REVIEW_CONTEXT_MISMATCH")
@@ -143,7 +182,8 @@ def review_deployment_action(factory, ref, sample, *, request, previous=None,
             return DeploymentActionReview(
                 review, evidence, blockers, operation, ref.stream_id,
                 prepared["selected"], prepared["unselected"], observed,
-                requires_fresh_run_now_review=operation == "deploy")
+                requires_fresh_run_now_review=operation == "deploy",
+                _runtime_probe=runtime_probe, _receiver_proofs=receiver_proofs, _run_probe_route=run_probe_route)
 
         return read_only_review(factory, run)
     except TopologyRejected:
@@ -190,7 +230,9 @@ def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previ
             # Do not use stale ORM identity-map state from a prior read.
             db.expire_all()
             evidence, blockers, prepared, changes, observed = _prepare(
-                db, ref, sample, previous.operation, previous.checkpoint)
+                db, ref, sample, previous.operation, previous.checkpoint,
+                runtime_probe=previous._runtime_probe, receiver_proofs=previous._receiver_proofs, actor=_actor(request),
+                run_probe_route=previous._run_probe_route)
             verify_review(factory, previous.review, "deployment", ref, prepared, changes, request)
             if deploy_attempt is not None:
                 from app.runtime.deploy_commit import DeployCommitAttempt
@@ -205,7 +247,9 @@ def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previ
                     raise TopologyRejected("DEPLOY_COMMIT_CONTEXT_MISMATCH")
             return DeploymentActionReview(previous.review, evidence, blockers, previous.operation,
                 ref.stream_id, prepared["selected"], prepared["unselected"], observed,
-                requires_fresh_run_now_review=previous.operation == "deploy")
+                requires_fresh_run_now_review=previous.operation == "deploy",
+                _runtime_probe=previous._runtime_probe, _receiver_proofs=previous._receiver_proofs,
+                _run_probe_route=previous._run_probe_route)
     except TopologyRejected:
         raise
     except Exception:

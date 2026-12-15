@@ -2,6 +2,7 @@
 import asyncio
 import json
 import threading
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -25,8 +26,10 @@ from app.native_mcp.connector_reference import HttpDiscoveryDraft
 from app.native_mcp.deployment_preflight import DeploymentSelection, read_deployment_reference
 from app.native_mcp.product_authority import ProductAuthority
 from app.native_mcp.product_effects import ProductEffectSession
-from app.native_mcp.topology_plan import TopologyDraft, TopologyRejected
-from app.native_mcp.topology_update import StreamEdit, TopologyUpdateDraft
+from app.native_mcp.topology_plan import TopologyDraft, TopologyRejected, NewSyslogDestination
+from app.native_mcp.topology_update import StreamEdit, TopologyUpdateDraft, RouteEdit
+from app.native_mcp.test_delivery import OwnedFixtureReceiver, TestDeliveryDraft as DeliveryDraft
+from app.checkpoints.models import Checkpoint
 from app.native_mcp import transform_plan as tp, governance_plan as gp
 from app.native_mcp.revision_rollback import RollbackDraft
 from app.platform_admin.models import PlatformUser, PlatformConfigVersion
@@ -76,7 +79,7 @@ def apply(session, kind, draft, request, **kwargs):
     return result
 
 
-def test_real_login_provider_connector_discovery_topology(login):
+def test_real_login_provider_connector_discovery_topology(login, monkeypatch):
     factory, authenticate = login
     request = authenticate()
     session = ProductEffectSession(ProductAuthority(factory), request)
@@ -95,6 +98,8 @@ def test_real_login_provider_connector_discovery_topology(login):
     server = ThreadingHTTPServer(("127.0.0.1",0), Fixture)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    receiver=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+    receiver.bind(("127.0.0.1",0))
     try:
         base = f"http://127.0.0.1:{server.server_port}"
         draft = HttpConnectorDraft(name="provider connector",base_url=base)
@@ -106,7 +111,10 @@ def test_real_login_provider_connector_discovery_topology(login):
         stream_draft = new_stream()
         selected = session.select_records(reference, stream_draft.selection, request=request)
         assert selected.total_events == 12 and "fixture@example.invalid" not in selected.model_dump_json()
-        topology = TopologyDraft(reference=reference, stream=stream_draft, routes=(new_route(),))
+        destination=NewSyslogDestination(name="provider receiver",destination_type="SYSLOG_UDP",
+            host="127.0.0.1",port=receiver.getsockname()[1],timeout_seconds=1)
+        topology = TopologyDraft(reference=reference, stream=stream_draft,
+            routes=(new_route().model_copy(update={"destination":destination}),))
         receipt = apply(session, "topology.create", topology, request)
         with factory() as db:
             row = db.get(Stream, receipt.stream_id)
@@ -136,16 +144,110 @@ def test_real_login_provider_connector_discovery_topology(login):
         with factory() as db:
             ref=read_deployment_reference(db,DeploymentSelection(stream_id=ref.stream_id,
                 selected_route_ids=(receipt.routes[0].route_id,)))
+        route=ref.routes[0]
+        enable=TopologyUpdateDraft(reference=reference,
+            stream=StreamEdit(stream_id=ref.stream_id,updated_at=ref.stream_updated_at),
+            routes=(RouteEdit(route_id=route.route_id,updated_at=route.route_updated_at,
+                destination_id=route.destination_id,destination_updated_at=route.destination_updated_at,
+                destination_enabled=True),))
+        assert apply(session,"topology.update",enable,request).persisted
+        with factory() as db:
+            ref=read_deployment_reference(db,DeploymentSelection(stream_id=ref.stream_id,
+                selected_route_ids=(route.route_id,)))
+        route=ref.routes[0]
+        before=session.prepare("deploy",ref,request=request)
+        assert "DESTINATION_RECEIPT_UNVERIFIED" in before.blockers
+        session.discard_review(request=request)
+        delivery=DeliveryDraft(destination_id=route.destination_id,
+            destination_updated_at=route.destination_updated_at,count=3)
+        sent=apply(session,"fixture.test_delivery",delivery,request,
+            fixture_receiver=OwnedFixtureReceiver("SYSLOG_UDP",receiver.getsockname()[1]),
+            fixture_receiver_socket=receiver)
+        assert sent.receiver_confirmed and sent.send_status=="ADAPTER_COMPLETED"
+        proof=apply(session,"source.runtime_probe",ref,request,
+            approved_probe_route=ApprovedProbeRoute(base+"/events","127.0.0.1"))
+        assert proof.request_observed and proof.sync_position_verified and proof.record_count==12
         deployment=session.prepare("deploy",ref,request=request)
-        assert "DESTINATION_RECEIPT_UNVERIFIED" in deployment.blockers
+        assert deployment.evidence.runtime_source_probe_verified
+        assert deployment.evidence.sync_position_verified
+        assert deployment.evidence.receiver_confirmed_destination_ids==(route.destination_id,)
+        assert not {"DESTINATION_RECEIPT_UNVERIFIED","RUNTIME_SOURCE_REQUEST_UNVERIFIED",
+                    "SYNC_POSITION_UNVERIFIED"} & set(deployment.blockers)
+        assert "RUNTIME_EGRESS_AUTHORITY_UNVERIFIED" in deployment.blockers
         with pytest.raises(TopologyRejected,match="DEPLOYMENT_EVIDENCE_INCOMPLETE"):
             session.approve("deploy",ref,deployment.review.fingerprint,request=request,
                 explicitly_approved=True,operation_id="c986ed64-99a0-4c8a-b68e-b779f69699d9")
         session.discard_review(request=request)
         with factory() as db:
             assert not db.get(Stream,ref.stream_id).enabled
-        assert received == ["/events"]
+            assert db.scalar(select(Checkpoint.id).where(Checkpoint.stream_id==ref.stream_id)) is None
+        assert received == ["/events","/events"]
+
+        # Actual locked recheck of the observation-bound review. A change
+        # to the observed sync position invalidates it, without network I/O.
+        from app.native_mcp.deployment_action_review import recheck_locked_deployment_action
+        from app.native_mcp.runtime_source_probe import verify_runtime_source_probe
+        with factory.begin() as db:
+            checked=recheck_locked_deployment_action(db,factory,ref,session._sample,
+                request=request,previous=deployment)
+            assert checked.review.fingerprint==deployment.review.fingerprint
+        with factory() as db:
+            db.add(Checkpoint(stream_id=ref.stream_id,checkpoint_type="CUSTOM_FIELD",
+                checkpoint_value_json={"last_success_event":{"id":99}}))
+            db.flush()
+            with pytest.raises(TopologyRejected,match="CONTEXT_CHANGED"):
+                verify_runtime_source_probe(db,ref,session._sample,proof)
+            db.rollback()
+        # Fixture-only ordinary product Route enablement. No scheduler
+        # start. Re-read the new saved revision and qualify Run Now anew.
+        from app.routes.schemas import RouteUpdate
+        from app.routes.service import stage_route_update
+        with factory.begin() as db:
+            stage_route_update(db,route.route_id,RouteUpdate(
+                expected_updated_at=route.route_updated_at,enabled=True),request)
+        with factory() as db:
+            run_ref=read_deployment_reference(db,DeploymentSelection(stream_id=ref.stream_id,
+                selected_route_ids=(route.route_id,)))
+        pinned=ApprovedProbeRoute(base+"/events","127.0.0.1")
+        run_proof=apply(session,"source.runtime_probe_run_once",run_ref,request,
+            approved_probe_route=pinned)
+        assert run_proof.record_count==12
+        denied=session.prepare("run_once",run_ref,request=request,checkpoint=None)
+        assert "RUNTIME_EGRESS_AUTHORITY_UNVERIFIED" in denied.blockers
+        session.discard_review(request=request)
+        run_review=session.prepare("run_once",run_ref,request=request,checkpoint=None,
+            approved_probe_route=pinned)
+        assert set(run_review.blockers)=={"EXPLICIT_DEPLOY_APPROVAL_UNVERIFIED",
+            "RUN_NOW_DISPATCH_ADMISSION_UNVERIFIED"}
+        run_id="fa16d938-cc03-448d-a3b9-f0b8f4043ac3"
+        session.approve("run_once",run_ref,run_review.review.fingerprint,request=request,
+            explicitly_approved=True,operation_id=run_id)
+        # Point existing Runtime short sessions to the same private test
+        # engine object, not a different catalog or fake runtime.
+        from app.runners import stream_runner_db
+        monkeypatch.setattr(stream_runner_db,"SessionLocal",factory)
+        outcome=session.execute("run_once",run_ref,run_review.review.fingerprint,
+            request=request,operation_id=run_id,checkpoint=None)
+        assert outcome.run_id==run_id and outcome.state=="RUNTIME_COMPLETED"
+        assert outcome.checkpoint_updated and outcome.failed_events==0
+        assert not outcome.receiver_confirmed
+        receiver.settimeout(2)
+        events=[]
+        for _ in range(12):
+            packet,address=receiver.recvfrom(16384)
+            assert address[0]=="127.0.0.1"
+            events.append(json.loads(packet[packet.index(b"{"):]))
+        assert {e["event_id"] for e in events}==set(range(12))
+        assert all(e["email"]!="fixture@example.invalid" for e in events)
+        assert session.read_run(run_ref.stream_id,run_id,run_review.review.fingerprint,
+            request=request)==outcome
+        with factory() as db:
+            assert not db.get(Stream,run_ref.stream_id).enabled
+            cp=db.scalar(select(Checkpoint).where(Checkpoint.stream_id==run_ref.stream_id))
+            assert cp is not None
+        assert received==["/events"]*4
     finally:
+        receiver.close()
         session.close()
         server.shutdown()
         server.server_close()

@@ -30,6 +30,14 @@ def _get(data: Any, key: str, default: Any = None) -> Any:
 class HttpPoller:
     """HTTP poller with retry/backoff and basic 429 handling."""
 
+    def __init__(self, *, approved_probe_route=None):
+        # Internal single-request qualification only. Ordinary Runtime
+        # continues using the established poller transport and retries.
+        self._bounded_client = None
+        if approved_probe_route is not None:
+            from app.http.bounded_probe import BoundedProbeClient
+            self._bounded_client = BoundedProbeClient(approved_probe_route)
+
     def fetch(
         self,
         source_config: dict[str, Any],
@@ -70,6 +78,23 @@ class HttpPoller:
         params_dict = dict(plan.params)
 
         auth = normalize_connector_auth(source_config)
+        if getattr(self, "_bounded_client", None) is not None:
+            # Reuse the actual Runtime request construction. No login,
+            # token refresh, proxy, query/body or retries in this profile.
+            if (auth.get("auth_type") != "NO_AUTH" or method != "GET"
+                    or params_dict or plan.normalized_json_body is not None
+                    or proxy_url is not None or verify_ssl is not True):
+                raise SourceFetchError("Bounded runtime source profile rejected")
+            headers.update(plan.stream_headers)
+            try:
+                response = self._bounded_client.request(method, url, headers=headers,
+                                                        follow_redirects=False)
+                if not 200 <= response.status_code < 300:
+                    raise ValueError("source rejected")
+                return json_loads(response.content)
+            except Exception:
+                raise SourceFetchError("Bounded runtime source probe failed") from None
+
         try:
             headers, params_dict = apply_auth_to_http_request(
                 auth,

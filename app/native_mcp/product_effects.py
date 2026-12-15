@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import socket
 from threading import RLock
 from time import monotonic
 from uuid import UUID
@@ -33,6 +34,7 @@ from app.native_mcp.deployment_action_review import (
     capture_reviewed_run_context,
 )
 from app.native_mcp.deployment_preflight import DeploymentReference
+from app.native_mcp.runtime_source_probe import _capture as capture_runtime_probe, probe_runtime_source
 from app.native_mcp.governance_plan import (
     GovernanceDraft, FAMILIES, review_governance, apply_reviewed_governance,
 )
@@ -44,7 +46,7 @@ from app.native_mcp.revision_rollback import (
 )
 from app.native_mcp.test_delivery import (
     TestDeliveryDraft, OwnedFixtureReceiver, ReviewedFixtureDelivery,
-    review_fixture_delivery, send_reviewed_fixture,
+    review_fixture_delivery, send_reviewed_fixture, observe_owned_udp_receipt,
 )
 from app.native_mcp.topology_plan import TopologyDraft, ExistingDestination, ExistingStream, TopologyRejected
 from app.native_mcp.topology_transaction import review_disabled_topology, apply_reviewed_disabled_topology
@@ -63,6 +65,7 @@ _TYPES = {
     "transform.configure": TransformDraft, "governance.create": GovernanceDraft,
     "revision.scalar_rollback": RollbackDraft, "fixture.test_delivery": TestDeliveryDraft,
     "deploy": DeploymentReference, "run_once": DeploymentReference,
+    "source.runtime_probe": DeploymentReference, "source.runtime_probe_run_once": DeploymentReference,
 }
 
 
@@ -75,6 +78,7 @@ class _Pending:
     expires: float
     approved: bool = False
     operation_id: str | None = None
+    receiver_socket: object | None = None
 
 
 def _reference_paths(ref):
@@ -127,6 +131,10 @@ def _paths(kind, draft):
                                    *(("routes", r.route_id, r.create) for r in draft.routes)):
             paths.extend(("POST", f"/runtime/{scope}/{sid}/{family}-rules")
                          for family in FAMILIES if getattr(bundle, family))
+    elif kind in ("source.runtime_probe", "source.runtime_probe_run_once"):
+        paths.extend([("GET", f"/streams/{draft.stream_id}"), ("POST", "/runtime/api-test/http")])
+        for route in draft.routes:
+            paths.extend([("GET", f"/routes/{route.route_id}"), ("GET", f"/destinations/{route.destination_id}")])
     elif kind in ("deploy", "run_once"):
         sid = draft.stream_id
         paths.append(("POST", f"/runtime/streams/{sid}/{'start' if kind == 'deploy' else 'run-once'}"))
@@ -158,6 +166,9 @@ class ProductEffectSession:
         self._lock = RLock()
         self._pending = None
         self._sample = None
+        self._runtime_probe = None
+        self._receiver_proofs = {}
+        self._receiver_sockets = {}
         self._closed = False
         self._authorize(request, [])
 
@@ -181,7 +192,9 @@ class ProductEffectSession:
 
     def close(self):
         with self._lock:
-            self._pending = self._sample = None
+            self._pending = self._sample = self._runtime_probe = None
+            self._receiver_proofs.clear()
+            self._receiver_sockets.clear()
             self._closed = True
 
     def _sample_for(self, ref):
@@ -198,7 +211,8 @@ class ProductEffectSession:
             raise TopologyRejected("EFFECT_DRAFT_REQUIRED")
         return _TYPES[kind].model_validate(deepcopy(draft.model_dump()))
 
-    def prepare(self, kind, draft, *, request, approved_probe_route=None, fixture_receiver=None, checkpoint=None):
+    def prepare(self, kind, draft, *, request, approved_probe_route=None, fixture_receiver=None,
+                fixture_receiver_socket=None, checkpoint=None):
         """Trusted host prepares an exact intent. No effects, no approval."""
         with self._lock:
             draft = self._draft(kind, draft)
@@ -227,6 +241,16 @@ class ProductEffectSession:
                     return build_review(f, kind, draft, detail,
                         (ConfigurationImpact("SOURCE", draft.reference.source_id, "BOUNDED_DISCOVERY"),), request)
                 review = read_only_review(f, read)
+            elif kind in ("source.runtime_probe", "source.runtime_probe_run_once"):
+                if type(approved_probe_route) is not ApprovedProbeRoute:
+                    raise TopologyRejected("APPROVED_PROBE_ROUTE_REQUIRED")
+                detail = approved_probe_route
+                sample = self._sample_for(draft.reference)
+                def read(db):
+                    digest, *_ = capture_runtime_probe(db, draft, sample, run_once=kind.endswith("run_once"))
+                    return build_review(f, kind, draft, {"context":digest,"route":detail},
+                        (ConfigurationImpact("STREAM", draft.stream_id, "BOUNDED_RUNTIME_SOURCE_PROBE"),), request)
+                review = read_only_review(f, read)
             elif kind == "topology.create":
                 # Reuse-only topology has no mandatory discovery sample.
                 if type(draft.stream) is not ExistingStream:
@@ -243,13 +267,37 @@ class ProductEffectSession:
             elif kind == "fixture.test_delivery":
                 if type(fixture_receiver) is not OwnedFixtureReceiver:
                     raise TopologyRejected("OWNED_FIXTURE_RECEIVER_REQUIRED")
+                if fixture_receiver_socket is not None and (
+                    fixture_receiver.destination_type != "SYSLOG_UDP"
+                    or type(fixture_receiver_socket) is not socket.socket
+                    or fixture_receiver_socket.family != socket.AF_INET
+                    or fixture_receiver_socket.type != socket.SOCK_DGRAM
+                    or fixture_receiver_socket.getsockname() != ("127.0.0.1", fixture_receiver.port)):
+                    raise TopologyRejected("OWNED_UDP_RECEIVER_CONTEXT_REQUIRED")
                 detail = review_fixture_delivery(f, draft, request=request, receiver=fixture_receiver)
                 review = detail.review
             else:
+                # Supply only exact matching, live observations. They are
+                # rechecked with the catalog, including inside execution locks.
+                from hashlib import sha256
+                probe = self._runtime_probe
+                if probe is not None and (monotonic() >= probe._expires_at
+                        or probe.reference_digest != sha256(_canonical(draft)).hexdigest()):
+                    probe = None
+                proofs = tuple(self._receiver_proofs[r.destination_id]
+                    for r in sorted(draft.routes,key=lambda r:r.destination_id) if r.selected
+                    and r.destination_id in self._receiver_proofs
+                    and self._receiver_proofs[r.destination_id].destination_updated_at == r.destination_updated_at
+                    and monotonic() < self._receiver_proofs[r.destination_id]._expires_at)
+                # More than one selected Route may share a Destination.
+                proofs = tuple({p.destination_id:p for p in proofs}.values())
                 detail = review_deployment_action(f, draft, self._sample_for(draft.reference),
-                    request=request, operation=kind, checkpoint=checkpoint)
+                    request=request, operation=kind, checkpoint=checkpoint,
+                    runtime_probe=probe, receiver_proofs=proofs,
+                    run_probe_route=approved_probe_route if kind == "run_once" else None)
                 review = detail.review
-            self._pending = _Pending(kind, draft, review, detail, monotonic() + REVIEW_TTL_SECONDS)
+            self._pending = _Pending(kind, draft, review, detail, monotonic() + REVIEW_TTL_SECONDS,
+                receiver_socket=fixture_receiver_socket if kind == "fixture.test_delivery" else None)
             # Internal trusted host only; public projection must exclude private review bytes.
             return detail if type(detail) is DeploymentActionReview else review
 
@@ -335,7 +383,7 @@ class ProductEffectSession:
                     result = asyncio.run(create_connector(payload, request, db))
                     return read_saved_http_reference(db, result.id)
             if kind == "source.discover":
-                self._sample = None
+                self._sample = self._runtime_probe = None
                 def read(db):
                     prepare_discovery_requests(db, draft)
                     verify_review(f, p.review, kind, draft, p.detail,
@@ -346,6 +394,19 @@ class ProductEffectSession:
                     candidates = sample.candidates(db)
                 self._sample = sample
                 return candidates
+            if kind in ("source.runtime_probe", "source.runtime_probe_run_once"):
+                self._runtime_probe = None
+                sample = self._sample_for(draft.reference)
+                def read(db):
+                    digest, *_ = capture_runtime_probe(db, draft, sample, run_once=kind.endswith("run_once"))
+                    verify_review(f, p.review, kind, draft, {"context":digest,"route":p.detail},
+                        (ConfigurationImpact("STREAM", draft.stream_id, "BOUNDED_RUNTIME_SOURCE_PROBE"),), request)
+                    return digest
+                expected = read_only_review(f, read)
+                proof = probe_runtime_source(f, draft, sample, p.detail, expected_context_digest=expected,
+                    run_once=kind.endswith("run_once"))
+                self._runtime_probe = proof
+                return proof
             if kind == "topology.create":
                 if p.detail is not None and p.detail is not self._sample:
                     raise TopologyRejected("OWNED_SAMPLE_REQUIRED")
@@ -359,7 +420,23 @@ class ProductEffectSession:
             if kind == "revision.scalar_rollback":
                 return apply_reviewed_scalar_rollback(f, draft, request=request, review=p.review)
             if kind == "fixture.test_delivery":
-                return send_reviewed_fixture(f, draft, request=request, attempt=p.detail, receiver=p.detail._receiver)
+                self._receiver_proofs.pop(draft.destination_id, None)
+                self._receiver_sockets.pop(draft.destination_id, None)
+                receipt = send_reviewed_fixture(f, draft, request=request, attempt=p.detail, receiver=p.detail._receiver)
+                if p.receiver_socket is None or receipt.send_status != "ADAPTER_COMPLETED":
+                    return receipt
+                try:
+                    proof = observe_owned_udp_receipt(f, draft, p.detail, receipt, p.receiver_socket, request=request)
+                except (TopologyRejected, OSError, ValueError):
+                    # Adapter completion remains distinct from receiver
+                    # observation; never retry the consumed test send.
+                    return receipt
+                if len(self._receiver_proofs) >= 16:
+                    self._receiver_proofs.clear()
+                    self._receiver_sockets.clear()
+                self._receiver_proofs[draft.destination_id] = proof
+                self._receiver_sockets[draft.destination_id] = p.receiver_socket
+                return replace(receipt, receiver_confirmed=True)
             if kind == "deploy":
                 return self._deploy(p, request)
             if kind == "run_once":
@@ -385,8 +462,24 @@ class ProductEffectSession:
             raise TopologyRejected("DEPLOY_COMMIT_UNCONFIRMED")
         return receipt
 
+    def _require_owned_receivers(self, ref, review):
+        selected = {r.destination_id for r in ref.routes if r.selected}
+        if selected != {proof.destination_id for proof in review._receiver_proofs}:
+            raise TopologyRejected("RUN_NOW_OWNED_RECEIVERS_REQUIRED")
+        for proof in review._receiver_proofs:
+            sock = self._receiver_sockets.get(proof.destination_id)
+            try:
+                if (self._receiver_proofs.get(proof.destination_id) != proof
+                        or type(sock) is not socket.socket or sock.fileno() < 0
+                        or sock.family != socket.AF_INET or sock.type != socket.SOCK_DGRAM
+                        or sock.getsockname() != ("127.0.0.1", proof.receiver_port)):
+                    raise TopologyRejected("RUN_NOW_OWNED_RECEIVER_CHANGED")
+            except (OSError, ValueError):
+                raise TopologyRejected("RUN_NOW_OWNED_RECEIVER_CHANGED") from None
+
     def _run_once(self, pending, request):
         from app.runners.stream_runner import StreamRunner
+        from app.pollers.http_poller import HttpPoller
         from app.runners.stream_runner_db import SessionLocal as runtime_factory
         from app.runtime.router import _run_now_slots
         ref, review = pending.draft, pending.detail
@@ -394,6 +487,9 @@ class ProductEffectSession:
         # different engine from the reviewed catalog.
         if self._factory.kw.get("bind") is not runtime_factory.kw.get("bind"):
             raise TopologyRejected("RUNTIME_DATABASE_CONTEXT_MISMATCH")
+        if type(review._run_probe_route) is not ApprovedProbeRoute:
+            raise TopologyRejected("RUN_NOW_PROBE_ROUTE_REQUIRED")
+        self._require_owned_receivers(ref, review)
         sample = self._sample_for(ref.reference)
         attempt = ManualRunAttempt(ref.stream_id, pending.operation_id,
                                    pending.review.fingerprint, request)
@@ -402,12 +498,14 @@ class ProductEffectSession:
             context, checked = capture_reviewed_run_context(self._factory, ref, sample,
                 request=request, previous=review, attempt=attempt)
             self._require_deployment_evidence(checked, admitted=True)
+            self._require_owned_receivers(ref, checked)
             return context
         if not _run_now_slots.acquire(blocking=False):
             raise TopologyRejected("RUN_NOW_CAPACITY")
         try:
             with self._factory() as db:
-                outcome = StreamRunner().run({"id":ref.stream_id}, db=db,
+                outcome = StreamRunner(poller=HttpPoller(approved_probe_route=review._run_probe_route)).run(
+                    {"id":ref.stream_id}, db=db,
                     context_loader=load, manual_attempt=attempt)
             if outcome.get("outcome") not in ("completed", "no_events"):
                 raise TopologyRejected("RUN_NOW_OUTCOME_UNCONFIRMED")

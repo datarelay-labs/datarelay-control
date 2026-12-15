@@ -179,3 +179,57 @@ release held records or advance a checkpoint. No implicit activation
 or disabling operation. Require a review even from the legacy internal
 update entry point; the host provider separately enforces human
 approval and current RBAC.
+
+### Independent Source, sync and receiver observations
+
+The existing HttpPoller now has an internal optional one-request bounded
+transport, preserving the normal Runtime path. A separate host-approved
+probe captures the exact saved deployment, Source configuration, Stream
+request and Checkpoint reference/value digest before I/O, executes the
+real poller request construction with the authorized bounded route, and
+rechecks context after I/O. It requires exact response/sample parity and
+an explicit static full-poll profile (no vendor incremental/cursor
+semantics). No source payload, checkpoint value or header is returned
+to MCP. The proof is short-lived and bound into the deployment review
+fingerprint and locked recheck.
+
+An owned UDP socket can independently observe the existing synthetic
+test-send sequence. Verify exact ID, count, sequence, target revision,
+actor and both persisted reservation/completion audit rows. Adapter
+completion alone never marks receiver confirmed. Only host-owned
+loopback UDP observation is supported here; arbitrary external SIEM
+ingestion is not inferred. A Destination created with a bounded explicit
+Syslog timeout can use this existing test-send profile.
+
+A successful observation clears the corresponding source-request,
+static sync-position and selected-destination receipt blockers only for
+the exact current review. A bounded source request is not ongoing
+runtime egress authority: RUNTIME_EGRESS_AUTHORITY_UNVERIFIED remains
+until the actual deployment/Run Now authorization boundary is supplied.
+No automatic recurring grant, production activation, incremental vendor
+support, external receiver authority or new public tool is introduced.
+
+### Qualified one-shot Runtime execution
+
+A separate trusted-host-approved Run Now can supply an exact bounded
+probe route (not a tool argument). Its digest must match the prior
+runtime probe at the current reference; every selected Destination
+must have a current verified owned UDP test receipt and the host's
+original bound receiver socket must still be live at dispatch and in
+the admitted context loader. The existing StreamRunner receives the
+bounded HttpPoller instance; ordinary scheduler transport is unchanged.
+The original capacity semaphore, run locks, reservation and lifecycle
+journal are reused. No new persistent egress grant is minted.
+
+The isolated signed-login journey observed four actual GETs, all three
+synthetic test events, and all twelve actual mapped/protected runtime
+events on the receiver. The checkpoint was absent before the run
+and updated only after the successful Runtime cycle; Stream scheduling
+remained disabled. The persisted Runtime result remains distinct from
+the independently inspected run payloads (receiver_confirmed is false
+on ManualRunEvidence). The positive case uses an existing product Route
+enable stage in the private fixture, not scheduled MCP Deploy.
+Checkpoint drift rejected the previously bound evidence. Recurring
+Deploy still lacks its ongoing egress/approval host binding. TCP/TLS,
+Webhook, arbitrary external receivers and vendor incremental semantics
+remain unqualified for this profile.

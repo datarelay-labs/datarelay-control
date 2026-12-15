@@ -4,6 +4,11 @@ No public dispatch, egress authorization or production destination send.
 The trusted test caller supplies its own literal loopback receiver binding.
 """
 from dataclasses import dataclass, field
+from datetime import datetime
+from hashlib import sha256
+import json
+import socket
+from time import monotonic
 from threading import Lock
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -20,7 +25,7 @@ from app.destinations.config_validation import validate_destination_config
 from app.destinations.models import Destination
 from app.destinations.test_delivery_service import run_bounded_destination_test_delivery
 from app.native_mcp.configuration_review import (
-    ConfigurationImpact, ConfigurationReview, build_review, read_only_review, verify_review,
+    ConfigurationImpact, ConfigurationReview, _actor, _canonical, build_review, read_only_review, verify_review,
 )
 from app.native_mcp.topology_plan import DraftModel, TopologyRejected
 from app.platform_admin import journal
@@ -156,7 +161,8 @@ def send_reviewed_fixture(factory: sessionmaker, draft: TestDeliveryDraft, *,
             journal.record_audit_event(db, action="MCP_TEST_DELIVERY_RESERVED",
                 entity_type="DESTINATION", entity_id=row.id, request=request,
                 details={"attempt_id": attempt._attempt_id,
-                         "review_fingerprint": fingerprint})
+                         "review_fingerprint": fingerprint, "draft_digest": sha256(_canonical(draft)).hexdigest(),
+                         "actor_role": _actor(request)[2]})
         # Reservation is committed. Recheck the configuration in the existing
         # sender transaction; even rejection here consumes the attempt.
         with factory.begin() as db:
@@ -183,7 +189,8 @@ def send_reviewed_fixture(factory: sessionmaker, draft: TestDeliveryDraft, *,
                 result="success" if status == "ADAPTER_COMPLETED" else "failure",
                 details={"destination_type": row.destination_type,
                          "logical_event_count": draft.count, "attempt_id": attempt._attempt_id,
-                         "test_delivery_id": test_id, "review_fingerprint": fingerprint})
+                         "test_delivery_id": test_id, "review_fingerprint": fingerprint,
+                         "draft_digest": sha256(_canonical(draft)).hexdigest(), "actor_role": _actor(request)[2]})
             receipt = TestDeliveryReceipt(row.id, draft.count, attempt._attempt_id,
                                           fingerprint, status, test_id)
         return receipt
@@ -223,3 +230,112 @@ def read_fixture_delivery_outcome(factory: sessionmaker, attempt: ReviewedFixtur
         return "SEND_UNCONFIRMED"
 
     return read_only_review(factory, read)
+
+@dataclass(frozen=True, repr=False)
+class ObservedFixtureReceipt:
+    destination_id: int
+    destination_updated_at: datetime
+    receiver_port: int
+    attempt_id: str
+    review_fingerprint: str
+    count: int
+    wire_digest: str
+    actor: tuple
+    _expires_at: float
+    receiver_confirmed: bool = True
+
+
+def _check_observed_adapter_receipt(db, draft, attempt_id, fingerprint, actor):
+    rows = db.scalars(select(AuditLog).where(
+        AuditLog.action.in_(("MCP_TEST_DELIVERY_RESERVED","DESTINATION_TEST_DELIVERY_SENT",
+                             "DESTINATION_TEST_DELIVERY_FAILED")),
+        AuditLog.metadata_json["attempt_id"].astext == attempt_id).limit(3)).all()
+    if sorted(r.action for r in rows) != ["DESTINATION_TEST_DELIVERY_SENT","MCP_TEST_DELIVERY_RESERVED"]:
+        raise TopologyRejected("RECEIVER_ADAPTER_EVIDENCE_INCOMPLETE")
+    for row in rows:
+        meta = row.metadata_json
+        if (row.entity_type != "DESTINATION" or row.entity_id != draft.destination_id
+                or row.actor_user_id != actor[0] or row.actor_username != actor[1]
+                or row.result != "success" or not isinstance(meta, dict)
+                or meta.get("actor_role") != actor[2]
+                or meta.get("review_fingerprint") != fingerprint
+                or meta.get("draft_digest") != sha256(_canonical(draft)).hexdigest()):
+            raise TopologyRejected("RECEIVER_ADAPTER_CONTEXT_MISMATCH")
+        if row.action == "DESTINATION_TEST_DELIVERY_SENT" and (
+                meta.get("test_delivery_id") != attempt_id or meta.get("logical_event_count") != draft.count):
+            raise TopologyRejected("RECEIVER_ADAPTER_CONTEXT_MISMATCH")
+
+
+def observe_owned_udp_receipt(factory, draft, attempt, receipt, receiver_socket, *, request):
+    """Observe exact synthetic events from a trusted host's bound UDP socket.
+
+    Not a general external SIEM ingestion claim. No caller-provided message
+    body or success boolean accepted, no receiver is bound by this function.
+    The socket is owned by the host before the approved test send.
+    """
+    draft = _draft(draft)
+    actor = _actor(request)
+    if (type(attempt) is not ReviewedFixtureDelivery or attempt.review._factory is not factory
+            or attempt.review._actor != actor or type(receipt) is not TestDeliveryReceipt
+            or receipt.destination_id != draft.destination_id or receipt.requested_count != draft.count
+            or receipt.attempt_id != attempt._attempt_id or receipt.test_delivery_id != receipt.attempt_id
+            or receipt.review_fingerprint != attempt.review.fingerprint
+            or receipt.send_status != "ADAPTER_COMPLETED"
+            or attempt._receiver.destination_type != "SYSLOG_UDP"
+            or type(receiver_socket) is not socket.socket or receiver_socket.family != socket.AF_INET
+            or receiver_socket.type != socket.SOCK_DGRAM
+            or receiver_socket.getsockname() != ("127.0.0.1", attempt._receiver.port)):
+        raise TopologyRejected("OWNED_UDP_RECEIVER_CONTEXT_REQUIRED")
+
+    def check(db):
+        _prepare(db, draft, attempt._receiver)
+        _check_observed_adapter_receipt(db, draft, receipt.attempt_id, receipt.review_fingerprint, actor)
+    read_only_review(factory, check)
+    deadline = monotonic() + 2
+    seen = {}
+    old_timeout = receiver_socket.gettimeout()
+    try:
+        for _ in range(draft.count):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TopologyRejected("RECEIVER_OBSERVATION_INCOMPLETE")
+            receiver_socket.settimeout(remaining)
+            packet, address = receiver_socket.recvfrom(16385)
+            if address[0] != "127.0.0.1" or len(packet) > 16384:
+                raise TopologyRejected("RECEIVER_OBSERVATION_INVALID")
+            event = json.loads(packet[packet.index(b"{"):])
+            seq = event.get("sequence")
+            if (type(event) is not dict or type(seq) is not int or not 1 <= seq <= draft.count
+                    or seq in seen or event.get("datarelay_test_delivery") is not True
+                    or event.get("test_delivery_id") != receipt.attempt_id
+                    or event.get("event_id") != f"datarelay-test-{receipt.attempt_id}-{seq:03d}"
+                    or type(event.get("total")) is not int or event["total"] != draft.count
+                    or event.get("message") != "DataRelay bounded test delivery"):
+                raise TopologyRejected("RECEIVER_OBSERVATION_MISMATCH")
+            seen[seq] = sha256(packet).hexdigest()
+    except (OSError, ValueError, TypeError, AttributeError):
+        raise TopologyRejected("RECEIVER_OBSERVATION_UNCONFIRMED") from None
+    finally:
+        receiver_socket.settimeout(old_timeout)
+    read_only_review(factory, check)
+    return ObservedFixtureReceipt(draft.destination_id, draft.destination_updated_at, attempt._receiver.port,
+        receipt.attempt_id, receipt.review_fingerprint, draft.count,
+        sha256(_canonical([seen[i] for i in sorted(seen)])).hexdigest(), actor, monotonic()+120)
+
+
+def verify_observed_fixture_receipt(db, proof, *, destination_id, destination_updated_at, actor):
+    if (type(proof) is not ObservedFixtureReceipt or proof.actor != actor
+            or monotonic() >= proof._expires_at or proof.destination_id != destination_id
+            or proof.destination_updated_at != destination_updated_at):
+        raise TopologyRejected("RECEIVER_OBSERVATION_STALE")
+    draft = TestDeliveryDraft(destination_id=destination_id,
+        destination_updated_at=destination_updated_at,count=proof.count)
+    dest = db.get(Destination, destination_id)
+    if dest is None or not dest.enabled or dest.destination_type != "SYSLOG_UDP":
+        raise TopologyRejected("RECEIVER_OBSERVATION_STALE")
+    port = (dest.config_json or {}).get("port")
+    if port != proof.receiver_port:
+        raise TopologyRejected("RECEIVER_OBSERVATION_STALE")
+    _prepare(db,draft,OwnedFixtureReceiver("SYSLOG_UDP",port))
+    _check_observed_adapter_receipt(db,draft,proof.attempt_id,proof.review_fingerprint,actor)
+    return proof

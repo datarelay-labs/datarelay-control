@@ -378,6 +378,8 @@ scenarios:
       - "Current signed human login, existing RBAC, exact draft/session JTI, independent host approval, one pending review and single consumption."
       - "Reuse existing stopped Connector/topology, bounded owned source sample, transform/governance, revision rollback and SDK tool adapters; no public write scope or new grant."
       - "Explicit exclusive Destination enable is revision reviewed, cannot start a Stream/Route or change Checkpoint, and rejects shared/held-work contexts."
+      - "Actual bounded Runtime poller request and exact static sync snapshot plus independently observed owned UDP test sequence are bound to current revisions and review; no implied ongoing egress grant."
+      - "Separately host-approved one-shot Run Now uses the exact bounded route, live owned receivers, existing capacity/reservation/Runtime path and independent receiver inspection; scheduled deployment remains distinct."
       - "Deploy and Run Now retain independent source/sync/receiver gates; only exact host-approved operation UUID and actual runtime admission can reach existing effect services."
     origin: "docs/architecture/control-native-mcp-08-revision-design.md"
     release_gate: false
