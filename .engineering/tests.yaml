@@ -231,6 +231,22 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-04-topology-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-TRANSFORM-PLAN
+    name: Revision-bound Global and Route transform authoring
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_transform_plan.py"
+    invariants:
+      - "Existing product mapping/enrichment save stages and runtime resolver are reused; no parallel engine."
+      - "Complete bounded Route inventory, actual transform row revisions including absence, stopped Stream and disabled Routes required."
+      - "Explicit inherit versus empty override, no-op rejection, extraction preservation, advanced configuration fail closed."
+      - "Atomic persistence/rollback, existing REST effective readback, distinct native transform outputs; unchanged checkpoint and no delivery."
+    origin: "docs/architecture/control-native-mcp-05-transform-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-TOPOLOGY-UPDATE
     name: Revision-safe shared product configuration updates
     level: integration

@@ -346,12 +346,12 @@ def save_runtime_stream_mapping(
     )
 
 
-def save_runtime_mapping_ui_config(
+def stage_runtime_mapping_ui_config(
     db: Session,
     stream_id: int,
     payload: MappingUISaveRequest,
 ) -> MappingUISaveResponse:
-    """Save Mapping UI bundle (mapping/enrichment/route formatter) with one commit."""
+    """Stage existing Mapping UI bundle without committing; caller owns transaction."""
 
     stream = db.query(Stream).filter(Stream.id == stream_id).first()
     if stream is None:
@@ -495,7 +495,7 @@ def save_runtime_mapping_ui_config(
             snapshot_after=serialize_route_config(route),
         )
 
-    db.commit()
+    db.flush()
 
     readiness_out = None
     snapshot_out = None
@@ -525,6 +525,14 @@ def save_runtime_mapping_ui_config(
         route_formatter_route_ids=route_formatter_route_ids,
         message="Mapping UI configuration saved successfully",
     )
+
+
+def save_runtime_mapping_ui_config(
+    db: Session, stream_id: int, payload: MappingUISaveRequest,
+) -> MappingUISaveResponse:
+    result = stage_runtime_mapping_ui_config(db, stream_id, payload)
+    db.commit()
+    return result
 
 
 def save_runtime_stream_enrichment(
