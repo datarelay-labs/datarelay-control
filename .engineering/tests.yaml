@@ -216,6 +216,36 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-03-connector-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-TOPOLOGY-PLAN
+    name: Revision-bound disabled topology planning
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_topology_plan.py"
+    invariants:
+      - "One Stream and multiple Destination-specific disabled Route requests; existing Stream and Destination reuse requires exact revision."
+      - "Reject observed duplicate or ambiguous source collection and duplicate route/destination identities; no network, persistence or activation."
+      - "New HTTP Stream uses current complete Discovery evidence and product schema; no unverified vendor checkpoint configuration."
+    origin: "docs/architecture/control-native-mcp-04-topology-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-TOPOLOGY-PRODUCT
+    name: Existing product REST persistence and scheduler eligibility readback
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_topology_product_integration.py"
+    invariants:
+      - "Isolated PostgreSQL product create/get APIs persist one disabled Stream and two disabled Routes; existing Destination preserved."
+      - "Existing running Stream reuse preserves schedule, original enabled Route and checkpoint state; no second Stream or actual delivery."
+      - "Product configuration version receipts present; not a public MCP write, transactional apply or browser E2E gate."
+    origin: "docs/architecture/control-native-mcp-04-topology-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-DISCOVERY-ANALYSIS
     name: Bounded sample discovery and explicit record selection
     level: unit
