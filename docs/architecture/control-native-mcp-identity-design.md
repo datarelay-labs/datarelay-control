@@ -701,3 +701,17 @@ OAuth wire and backend consent regression 14/14 PASS, exit 0,
 private PostgreSQL stopped (wire-contract-regression.hKaRz0).
 This is not Chromium or external-client qualification. No permission,
 authentication-policy, production, migration or deployment change.
+
+### Product-bound authoring entry points
+
+The isolated product-bound SDK application exposes three additional
+read-only tools using the existing verified access proof on every call:
+`validate_http_connector`, `get_saved_http_connector_reference`, and
+`validate_http_discovery`. They reuse the existing Connector builder,
+metadata-only saved Source reference and discovery request preparation.
+Reference access checks existing Connector and Source detail GET role
+policy. No credentials or saved URL are returned by reference lookup.
+The initial generic HTTP no-auth validation profile is not the final
+supported authoring scope. A validation result is not a network test,
+mutation grant, or executable approval. No product route is mounted;
+the existing read grant cannot authorize saving or deploying.

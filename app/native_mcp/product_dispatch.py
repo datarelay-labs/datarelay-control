@@ -8,6 +8,9 @@ from app.auth.route_access import build_capabilities
 from app.catalog_pagination import CatalogPage, TOTAL_HEADER
 from app.database import get_db_read_bounded
 from app.native_mcp.catalog import Operation, ProviderPage, page_from_backend
+from app.connectors.source_reference import read_saved_http_reference
+from app.native_mcp.connector_plan import HttpConnectorDraft, validate_http_connector_draft
+from app.native_mcp.connector_reference import HttpDiscoveryDraft, prepare_discovery_requests
 from app.native_mcp.grant_store import Binding, GrantRejected
 from app.native_mcp.grant_verifier import PersistentGrantVerifier
 from app.native_mcp.server import build_resource_catalog_probe
@@ -55,12 +58,37 @@ class ProductReadDispatcher:
         return ProviderPage([row.model_dump(mode="json") for row in result.items], result.total)
 
 
+    def authoring(self, binding: Binding, operation: str, argument):
+        """Read-only planning and revision metadata, not execution authority."""
+        if type(binding) is not Binding or binding.scope != "control.read":
+            raise GrantRejected()
+        identity = binding.identity
+        self.authority.authorize_read(identity, Operation.IDENTITY, offset=None, limit=None)
+        if operation == "validate_connector" and type(argument) is HttpConnectorDraft:
+            return validate_http_connector_draft(argument.model_dump())
+        if operation not in ("saved_reference", "validate_discovery"):
+            raise GrantRejected()
+        if operation == "saved_reference" and type(argument) is int:
+            connector_id = argument
+        elif operation == "validate_discovery" and type(argument) is HttpDiscoveryDraft:
+            connector_id = argument.reference.connector_id
+        else:
+            raise GrantRejected()
+        with contextmanager(self.read_session)() as db:
+            ref = read_saved_http_reference(db, connector_id)
+            self.authority.authorize_http_reference(identity, ref.connector_id, ref.source_id)
+            if operation == "saved_reference":
+                return ref
+            prepare_discovery_requests(db, argument)
+            return True
+
+
 def build_product_catalog_probe(*, store, authority):
     """Bind fresh exact access proof to each read in an isolated SDK app."""
     from mcp.server.auth.middleware.auth_context import get_access_token
     dispatcher = ProductReadDispatcher(authority)
 
-    async def provider(principal, operation, offset, limit):
+    async def execute_bound(principal, action):
         access = get_access_token()
         if access is None:
             raise GrantRejected()
@@ -73,9 +101,18 @@ def build_product_catalog_probe(*, store, authority):
                     or binding.client_id != principal.client_id or binding.grant_id != principal.grant_id
                     or str(binding.identity.subject) != principal.subject):
                 raise GrantRejected()
-            return dispatcher.read(binding, operation, offset, limit)
+            return action(binding)
 
         return await anyio.to_thread.run_sync(execute)
 
+    async def provider(principal, operation, offset, limit):
+        return await execute_bound(principal, lambda binding:
+            dispatcher.read(binding, operation, offset, limit))
+
+    async def authoring_provider(principal, operation, argument):
+        return await execute_bound(principal, lambda binding:
+            dispatcher.authoring(binding, operation, argument))
+
     return build_resource_catalog_probe(verifier=PersistentGrantVerifier(store),
-        provider=provider, issuer_url=store.issuer, resource_url=store.resource)
+        provider=provider, issuer_url=store.issuer, resource_url=store.resource,
+        authoring_provider=authoring_provider)

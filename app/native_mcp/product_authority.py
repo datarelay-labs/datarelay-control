@@ -109,6 +109,18 @@ class ProductAuthority:
         return path
 
 
+    def authorize_http_reference(self, identity: Identity, connector_id: int, source_id: int):
+        """Apply the existing detail GET access contract to a metadata-only projection."""
+        if not self.current_identity(identity):
+            raise GrantRejected()
+        for operation, entity_id in ((Operation.CONNECTORS, connector_id), (Operation.SOURCES, source_id)):
+            if type(entity_id) is not int or not 1 <= entity_id <= 2147483647:
+                raise GrantRejected()
+            path = target_path(operation, settings.API_PREFIX).rstrip("/") + f"/{entity_id}"
+            if evaluate_http_access(role=identity.role, method="GET", path=path) is not None:
+                raise GrantRejected()
+
+
 class ProductConsentAdapter:
     """Trusted candidate UI boundary; no route or cookie authority is installed."""
     def __init__(self, authority, registry, store):

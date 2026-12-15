@@ -102,7 +102,8 @@ def build_catalog_probe(provider) -> Starlette:
     return _build_catalog_app(server, provider)
 
 
-def build_resource_catalog_probe(*, verifier, provider, issuer_url: str, resource_url: str) -> Starlette:
+def build_resource_catalog_probe(*, verifier, provider, issuer_url: str, resource_url: str,
+                                 authoring_provider=None) -> Starlette:
     """Isolated SDK resource-server qualification; not an OAuth issuer.
 
     The trusted verifier must establish the grant from authoritative test
@@ -161,10 +162,18 @@ def build_resource_catalog_probe(*, verifier, provider, issuer_url: str, resourc
         "DataRelay Control", instructions="Isolated authenticated catalog qualification. No mutations.",
         auth=auth, token_verifier=BoundVerifier(),
     )
-    return _build_catalog_app(server, bound_provider)
+    async def bound_authoring_provider(operation, argument):
+        access = get_access_token()
+        principal = principal_from_access(access)
+        if "control.read" not in access.scopes:
+            raise ValueError("read scope required")
+        return await authoring_provider(principal, operation, argument)
+
+    return _build_catalog_app(server, bound_provider,
+        authoring_provider=bound_authoring_provider if authoring_provider is not None else None)
 
 
-def _build_catalog_app(server: MCPServer, provider) -> Starlette:
+def _build_catalog_app(server: MCPServer, provider, *, authoring_provider=None) -> Starlette:
     from app.native_mcp.catalog import (
         Operation, Page, ConnectorItem, SourceItem, StreamItem, DestinationItem,
         RouteItem, TemplateItem, Capabilities, SupportedTypes, page_from_backend, capabilities, supported_types,
@@ -241,6 +250,32 @@ def _build_catalog_app(server: MCPServer, provider) -> Starlette:
         """Read the existing Control architecture contract and available schema references."""
         await current_capabilities()
         return product_knowledge()
+
+    if authoring_provider is not None:
+        from app.connectors.source_reference import PositiveId, SavedHttpConnectorReference
+        from app.native_mcp.connector_plan import ConnectorPlanResult, HttpConnectorDraft
+        from app.native_mcp.connector_reference import HttpDiscoveryDraft
+
+        async def authoring(operation, argument):
+            try:
+                return await authoring_provider(operation, argument)
+            except Exception:
+                raise ToolError("Authoring request unavailable, stale or not authorized.") from None
+
+        @server.tool(annotations=annotations)
+        async def validate_http_connector(draft: HttpConnectorDraft) -> ConnectorPlanResult:
+            """Validate a declarative HTTP connector using the product builder. No save or network test."""
+            return await authoring("validate_connector", draft)
+
+        @server.tool(annotations=annotations)
+        async def get_saved_http_connector_reference(connector_id: PositiveId) -> SavedHttpConnectorReference:
+            """Read the exact saved HTTP Connector and Source revisions; no URLs, credentials or network access."""
+            return await authoring("saved_reference", connector_id)
+
+        @server.tool(annotations=annotations)
+        async def validate_http_discovery(draft: HttpDiscoveryDraft) -> bool:
+            """Check a GET discovery request against the current saved revisions and product schema. No request is sent."""
+            return await authoring("validate_discovery", draft)
 
     return server.streamable_http_app(
         streamable_http_path="/mcp", json_response=True, stateless_http=True,

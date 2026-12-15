@@ -549,6 +549,7 @@ scenarios:
       - "Current account status, role, password-change requirement and token epoch deny access to previously issued MCP grants."
       - "Existing target GET RBAC is checked; no public route, product session issuance, or production permission change."
       - "Every product catalog operation revalidates the exact MCP access proof and reuses the REST read implementation without a product JWT; compare all six nonempty inventory pages against REST and guard effective route dependencies."
+      - "The product-bound MCP client can validate and correct a declarative HTTP Connector, obtain saved Connector/Source revision metadata, and validate discovery; stale or absent references reject without network access or writes."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 

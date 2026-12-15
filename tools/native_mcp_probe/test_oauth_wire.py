@@ -292,6 +292,35 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                                         result=await session.call_tool(name,{"offset":0,"limit":1})
                                         assert not result.is_error,result
                                         assert result.structured_content==expected.model_dump(mode="json")
+                                    names={tool.name for tool in (await session.list_tools()).tools}
+                                    assert {"validate_http_connector", "get_saved_http_connector_reference",
+                                            "validate_http_discovery"} <= names
+                                    assert "deploy_stream" not in names
+                                    invalid=await session.call_tool("validate_http_connector",{"draft":{
+                                        "name":"wire-fixture", "base_url":"https://bad_host!"}})
+                                    assert not invalid.is_error,invalid
+                                    assert invalid.structured_content["code"]=="PRODUCT_VALIDATION_FAILED"
+                                    corrected=await session.call_tool("validate_http_connector",{"draft":{
+                                        "name":"wire-fixture", "base_url":"https://fixture.invalid/v1"}})
+                                    assert not corrected.is_error,corrected
+                                    assert corrected.structured_content["valid"]
+                                    assert not corrected.structured_content["persisted"]
+                                    assert not corrected.structured_content["network_tested"]
+                                    ref_result=await session.call_tool("get_saved_http_connector_reference",
+                                        {"connector_id":connector.id})
+                                    assert not ref_result.is_error,ref_result
+                                    ref=ref_result.structured_content
+                                    assert ref["source_id"]==source.id
+                                    assert set(ref)=={"connector_id","source_id","connector_updated_at",
+                                                      "source_updated_at","source_type"}
+                                    plan=await session.call_tool("validate_http_discovery",
+                                        {"draft":{"reference":ref,"endpoint":"/events"}})
+                                    assert not plan.is_error,plan
+                                    stale=ref|{"source_updated_at":"2000-01-01T00:00:00Z"}
+                                    assert (await session.call_tool("validate_http_discovery",
+                                        {"draft":{"reference":stale,"endpoint":"/events"}})).is_error
+                                    assert (await session.call_tool("get_saved_http_connector_reference",
+                                        {"connector_id":2147483647})).is_error
                         await allowed(pair["access_token"])
                         refresh=dict(grant_type="refresh_token",client_id=client_id,resource=resource,
                                      refresh_token=pair["refresh_token"])
