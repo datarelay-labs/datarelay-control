@@ -271,6 +271,21 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-INSTALL-RUNTIME-LOCK
+    name: Native runtime dependency lock consistency
+    level: unit
+    cost: cheap
+    domains: [release, operations]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_requirements_lock_drift.py"
+    invariants:
+      - "The native third-party runtime inputs match the product dependency contract, excluding pytest and first-party artifacts."
+      - "Every locked dependency has an exact version and SHA-256 hashes; no test-only or first-party wheel is resolved from an index."
+      - "Offline wheelhouse installation and pip check are separate packaging evidence."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
   - id: E2E-NATIVE-RUNTIME
     name: Native Linux runtime E2E (venv + datarelay-dataplane wheel + native PostgreSQL)
     level: e2e

@@ -130,3 +130,6 @@ docs/release/artifacts/*
 
 # Source-of-Truth upload staging is local/transient only.
 docs/source-of-truth/_incoming/
+
+# Versioned native installer build entrypoints, not generated build output.
+!/scripts/native-install/build/
