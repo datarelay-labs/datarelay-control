@@ -184,6 +184,22 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-03-connector-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-BOUNDED-PROBE
+    name: Bounded HTTP transport and saved Connector preview integration
+    level: integration
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_bounded_probe.py tests/test_native_mcp_connector_reference.py tests/test_native_mcp_discovery_analysis.py tests/test_runtime_http_api_test.py"
+    invariants:
+      - "Exact trusted URL and pinned numeric destination; verified TLS original hostname, no ambient proxy or redirects, one GET."
+      - "Bound response bytes and total I/O deadline before preview buffering; reject compressed, ambiguous, malformed or over-budget sample structures."
+      - "Existing auth executor is reused for supported single-request auth; no unapproved external route, public MCP mount or permission change."
+      - "Real loopback HTTP/TLS and legacy preview regression; fixed bound-path connection failures."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-DISCOVERY-ANALYSIS
     name: Bounded sample discovery and explicit record selection
     level: unit

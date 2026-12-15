@@ -145,3 +145,44 @@ reference regression passed. Additional real loopback HTTP fixture passed
 cursor value, no persistence/delivery/checkpoint and worker shutdown.
 No production or external vendor endpoint contacted. No public MCP or
 OAuth/role configuration change.
+
+## Bounded transport integrated with existing API Test
+
+The internal HTTP preview entry point now accepts a trusted approved-route
+object only alongside its current saved Connector/Source reference. The
+existing authenticated request executor uses a single-request bounded
+client for this branch; legacy REST and standalone auth test behavior
+remain unchanged. The trusted egress decision supplies an exact canonical
+URL and pinned numeric address. The route object itself is not authority,
+a public input schema, an allowlist, or an alternative to current product
+role/grant checks. No public tool or production egress resolver is mounted.
+
+The first supported slice is GET with no body/query override; no-auth,
+Basic, Bearer and header API key use existing auth execution. Token exchange,
+session login, query API keys, ambient/explicit proxies and disabled TLS
+verification are not supported by this slice. TLS validates the original
+hostname and connects to the pinned address; cleartext HTTP is limited
+to a literal loopback fixture. Authorized private HTTPS targets remain
+a future product egress-policy decision. Exact URL and header checks
+prevent request overrides. No redirect, retry, or secondary HTTP request.
+
+An async streamed read enforces a 64 KiB raw body limit and 10-second
+total I/O deadline (or lower trusted limits), including slow body trickles.
+Compression is rejected rather than decompressed without a budget.
+Successful JSON is checked for duplicate keys, finite values, UTF-8,
+node/depth/size limits before existing auth/preview analysis. The
+structural validator is shared with the discovery projection. Error
+responses are bounded, and bound-path transport failures return a fixed
+error. This is not a new persistent sample store, grant scope, or complete
+egress policy; aggregate admission/concurrency, production trust settings
+and authorized probe dispatcher remain separate integration gates.
+
+Qualification: 276/276 affected local tests passed, including real
+loopback HTTP saved-reference-to-discovery, real TLS handshake/SNI with
+trusted matching certificate, wrong hostname/untrusted certificate
+rejection, request overrides, redirects, compression, oversized declared
+and streamed bodies, deadline under slow trickle, structural budgets and
+legacy auth/API/secret echo/draft overlay/response-analysis regression.
+TLS fixture uses a test-owned CA/certificate context; production trust
+settings were not changed. No production/external target or external MCP
+client acceptance. No production schema, auth policy or permission change.

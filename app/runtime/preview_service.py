@@ -1826,13 +1826,21 @@ def _session_not_acquired(lab: Any) -> bool:
 
 def run_http_api_test(payload: HttpApiTestRequest, db: Session | None = None, *,
                       api_origin: str | None = None,
-                      expected_source_reference: SavedHttpConnectorReference | None = None
+                      expected_source_reference: SavedHttpConnectorReference | None = None,
+                      approved_probe_route: Any = None,
                       ) -> HttpApiTestResponse:
     """HTTP poll + JSON preview; request-echo fields and error details are masked for query-carried secrets (E-096)."""
 
     echo_mask = _SecretEchoMask()
     try:
-        if expected_source_reference is None:
+        if approved_probe_route is not None:
+            if expected_source_reference is None:
+                raise PreviewRequestError(409, {"error_code": "BOUNDED_PROBE_REJECTED"})
+            result = _run_http_api_test(
+                payload, db, api_origin=api_origin, echo_mask=echo_mask,
+                expected_source_reference=expected_source_reference,
+                approved_probe_route=approved_probe_route)
+        elif expected_source_reference is None:
             result = _run_http_api_test(payload, db, api_origin=api_origin, echo_mask=echo_mask)
         else:
             result = _run_http_api_test(payload, db, api_origin=api_origin, echo_mask=echo_mask,
@@ -1849,6 +1857,7 @@ def _run_http_api_test(
     api_origin: str | None,
     echo_mask: _SecretEchoMask,
     expected_source_reference: SavedHttpConnectorReference | None = None,
+    approved_probe_route: Any = None,
 ) -> HttpApiTestResponse:
     stream_config = dict(payload.stream_config or {})
 
@@ -1878,6 +1887,15 @@ def _run_http_api_test(
     else:
         source_config = dict(payload.source_config or {})
     echo_mask.absorb_source_config(source_config)
+
+    if approved_probe_route is not None:
+        from app.http.bounded_probe import ApprovedProbeRoute
+        if (type(approved_probe_route) is not ApprovedProbeRoute
+                or expected_source_reference is None
+                or _is_s3_connector_auth_config(source_config)
+                or _is_database_query_connector_auth_config(source_config)
+                or _is_remote_file_connector_auth_config(source_config)):
+            raise PreviewRequestError(409, {"error_code": "BOUNDED_PROBE_REJECTED"})
 
     if _is_s3_connector_auth_config(source_config):
         from app.sources.adapters.s3_object_polling import S3ObjectPollingAdapter
@@ -2149,10 +2167,13 @@ def _run_http_api_test(
             target_headers=merged_headers,
             target_params=params,
             target_body=stream_body,
+            **({"approved_probe_route": approved_probe_route} if approved_probe_route is not None else {}),
         )
     except PreviewRequestError:
         raise
     except Exception as exc:
+        if approved_probe_route is not None:
+            raise PreviewRequestError(400, {"error_code": "BOUNDED_PROBE_FAILED"}) from None
         raise PreviewRequestError(
             400,
             {
@@ -2164,6 +2185,9 @@ def _run_http_api_test(
                 "actual_request_sent": actual_request_sent.model_dump(),
             },
         ) from exc
+
+    if approved_probe_route is not None and not lab.success:
+        raise PreviewRequestError(400, {"error_code": "BOUNDED_PROBE_FAILED"})
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     steps = _stream_api_steps_from_lab(lab.steps)

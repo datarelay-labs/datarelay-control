@@ -241,7 +241,8 @@ def test_bound_api_service_rejects_unapproved_request_shapes(isolated_db, patch_
         transport.assert_not_called()
 
 
-def test_real_loopback_saved_connector_discovery(isolated_db, monkeypatch):
+@pytest.mark.parametrize("bounded", [False, True])
+def test_real_loopback_saved_connector_discovery(isolated_db, monkeypatch, bounded):
     """Real local HTTP fixture only; no external target or production data."""
     import json
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -285,9 +286,15 @@ def test_real_loopback_saved_connector_discovery(isolated_db, monkeypatch):
             reference = read_saved_http_reference(isolated_db, 1)
             draft = HttpDiscoveryDraft(reference=reference, endpoint="/v1/events")
             auth_request, api_request = prepare_discovery_requests(isolated_db, draft)
-            auth = run_connector_auth_test(auth_request, isolated_db, expected_source_reference=reference)
-            assert auth.ok
-            preview = run_http_api_test(api_request, isolated_db, expected_source_reference=reference)
+            if bounded:
+                from app.http.bounded_probe import ApprovedProbeRoute
+                route = ApprovedProbeRoute(f"http://127.0.0.1:{server.server_port}/v1/events", "127.0.0.1")
+                preview = run_http_api_test(api_request, isolated_db, expected_source_reference=reference,
+                                            approved_probe_route=route)
+            else:
+                auth = run_connector_auth_test(auth_request, isolated_db, expected_source_reference=reference)
+                assert auth.ok
+                preview = run_http_api_test(api_request, isolated_db, expected_source_reference=reference)
             candidates = discover_candidates(preview)
             assert candidates.record_paths[0].path == "$.data.events"
             result = analyze_selection(preview, RecordSelection(
@@ -298,7 +305,7 @@ def test_real_loopback_saved_connector_discovery(isolated_db, monkeypatch):
             assert not result.checkpoint_advanced and not result.delivery_performed and not result.persisted
             assert "fixture-only" not in result.model_dump_json()
             assert "fixture-cursor" not in candidates.model_dump_json()
-            assert requests == [("/v1/events", "Bearer fixture-only")] * 2
+            assert requests == [("/v1/events", "Bearer fixture-only")] * (1 if bounded else 2)
             require_current_http_reference(isolated_db, reference)
         finally:
             server.shutdown()

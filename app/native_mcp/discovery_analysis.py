@@ -5,8 +5,6 @@ not an authorization decision, transport limit, or public MCP response.
 """
 from __future__ import annotations
 
-import json
-import math
 import re
 from typing import Annotated, Literal
 
@@ -18,9 +16,10 @@ from app.runtime.schemas import HttpApiTestResponse
 from app.schema_observation.path_walker import collect_paths_from_events
 from app.schema_observation.occurrence_tracking import collect_occurrence_batch
 
-MAX_SAMPLE_BYTES = 128 * 1024
-MAX_NODES = 4000
-MAX_DEPTH = 12
+from app.http.discovery_sample_limits import (
+    MAX_SAMPLE_BYTES, MAX_DEPTH, SampleStructureRejected, validate_sample_structure,
+)
+
 MAX_RECORDS = 20
 MAX_FIELDS = 256
 MAX_CANDIDATES = 24
@@ -51,49 +50,10 @@ def _bounded_payload(result: HttpApiTestResponse):
         raise DiscoveryAnalysisRejected()
     if result.analysis.response_summary.approx_size_bytes > MAX_SAMPLE_BYTES:
         raise DiscoveryAnalysisRejected()
-    # Bound the parsed structure before calling legacy recursive analysis.
-    # This is not a replacement for a byte limit enforced on HTTP transport.
-    stack = [(root, 0)]
-    visited = text_bytes = 0
-    while stack:
-        value, depth = stack.pop()
-        visited += 1
-        if visited > MAX_NODES or depth > MAX_DEPTH:
-            raise DiscoveryAnalysisRejected()
-        if type(value) is dict:
-            if len(value) > MAX_NODES - visited - len(stack):
-                raise DiscoveryAnalysisRejected()
-            for key, child in value.items():
-                if type(key) is not str or len(key) > 256:
-                    raise DiscoveryAnalysisRejected()
-                text_bytes += len(key.encode("utf-8", errors="replace"))
-                stack.append((child, depth + 1))
-        elif type(value) is list:
-            if len(value) > MAX_NODES - visited - len(stack):
-                raise DiscoveryAnalysisRejected()
-            stack.extend((child, depth + 1) for child in value)
-        elif type(value) is str:
-            if len(value) > MAX_SAMPLE_BYTES:
-                raise DiscoveryAnalysisRejected()
-            text_bytes += len(value.encode("utf-8", errors="replace"))
-        elif type(value) is int:
-            if value.bit_length() > 128:
-                raise DiscoveryAnalysisRejected()
-        elif type(value) is float:
-            if not math.isfinite(value):
-                raise DiscoveryAnalysisRejected()
-        elif value is not None and type(value) is not bool:
-            raise DiscoveryAnalysisRejected()
-        if text_bytes > MAX_SAMPLE_BYTES:
-            raise DiscoveryAnalysisRejected()
     try:
-        size = len(json.dumps(root, ensure_ascii=True, allow_nan=False,
-                              separators=(",", ":")).encode("ascii"))
-    except (TypeError, ValueError, UnicodeError, RecursionError):
+        return validate_sample_structure(root)
+    except SampleStructureRejected:
         raise DiscoveryAnalysisRejected() from None
-    if size > MAX_SAMPLE_BYTES:
-        raise DiscoveryAnalysisRejected()
-    return root
 
 
 def _member(root, path):
