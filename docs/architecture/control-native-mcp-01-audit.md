@@ -249,3 +249,15 @@ Separate metadata is not installed into the product. No real OAuth
 issuer, production credential/permission change, product mount or migration.
 Review the identity design for provisional policy decisions and unqualified
 lifecycle/issuer/dispatch requirements. MCP-01/02 remain partial.
+
+
+## 2026-12-15 — isolated OAuth HTTP wire slice
+
+Added oauth_probe.py and dedicated actual HTTP/SDK integration tests.
+7/7 PASS, including six registered redirect negatives and a combined
+authorization/code exchange/SDK read/refresh/revocation scenario. SDK
+metadata/token models reused, narrow HTTP adapter keeps original verifier
+and resource available for GrantStore. Explicit pre-registered public
+clients and one-use fixture consent only; no actual user login UI,
+dynamic registration, CIMD, public route, permission change or deployment.
+The production issuer approach and compatibility still require review.

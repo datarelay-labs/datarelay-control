@@ -149,3 +149,43 @@ test Control user token epoch changes. No issuer wire endpoint, actual
 production login or permission change. The fixture adapter uses a
 pre-bound TEST product identity, not a deployable token-exchange design.
 Both private database fixtures shut down and were removed.
+
+
+## Isolated HTTP issuer adapter — 2026-12-15
+
+Reviewed the pinned SDK 2.3.0 authorization/token handler and provider
+interface. The SDK checks PKCE before calling its provider, but its
+exchange_authorization_code callback receives the loaded code object rather
+than the original verifier/resource. To retain the existing GrantStore
+atomic PKCE and resource checks, the isolated OAuth probe uses a narrow
+HTTP adapter with SDK OAuthMetadata/OAuthToken models; it does not replace
+the production authentication stack. Review SDK integration options before
+adopting the adapter as a product issuer.
+
+The probe publishes root issuer metadata, /authorize, /token and /revoke.
+Only explicit pre-registered public PKCE clients are supported. Registered
+redirects require HTTPS or loopback HTTP and exact string matching; no
+dynamic registration, client secrets, CIMD fetch, remote redirect discovery
+or automatic approval. Authorization calls a required trusted adapter that
+consumes a single-use approval bound to the entire validated request, not
+a caller-provided identity. The fixture implements server-side pre-approved
+consent receipts; actual human login, MFA, CSRF/consent UI and approval
+persistence are not implemented by this module. The existing Control user
+is rechecked through the trusted fixture authority and product read path.
+
+The wire contract requires explicit resource, scope and state at authorize,
+explicit resource at exchange/refresh/revoke, S256 only, bounded form/query
+and duplicate-field rejection. Errors have no credential or raw exception
+details. Responses are no-store; successful authorization appends code,
+state and configured issuer to the exact registered callback. Unknown or
+cross-client revocation does not disclose token existence. This is a
+deliberately restricted probe, not a general OAuth conformance claim;
+external client compatibility, optional resource handling, DCR/CIMD,
+registration policy and production consent/dispatch remain open.
+
+Seven tests PASS (six invalid registered redirect cases and one real
+loopback HTTP / SDK / Control REST scenario). The actual HTTP-issued
+access token authorizes the SDK catalog, refresh invalidates old access,
+and revocation denies access. Wrong client, resource, redirect, PKCE,
+scope, consent binding/reuse and malformed/oversized requests reject.
+No production issuer route, authentication change or deployment.

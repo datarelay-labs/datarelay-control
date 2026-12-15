@@ -1,0 +1,212 @@
+"""Unpublished OAuth wire contract with disposable consent and product identities."""
+import asyncio
+import secrets
+import socket
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import anyio
+import httpx2
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from tests.conftest import db_session, reset_db, db_engine, test_db_url, project_root, _guard_destructive_db_ops
+
+from app.auth.jwt_service import issue_access_token
+from app.catalog_pagination import TOTAL_HEADER
+from app.config import settings
+from app.main import app
+from app.native_mcp.catalog import Operation, ProviderPage, target_path
+from app.native_mcp.grant_store import GrantStore, Identity, Lifetime, grant_metadata, pkce_s256
+from app.native_mcp.grant_verifier import PersistentGrantVerifier
+from app.native_mcp.oauth_probe import RegisteredClient, ConsentRequest, build_oauth_issuer_probe
+from app.native_mcp.server import build_resource_catalog_probe
+from app.platform_admin.models import PlatformUser
+
+CLIENT="fixture-client"
+REDIRECT="https://client.fixture.invalid/callback?context=fixture"
+OTHER="other-fixture-client"
+OTHER_REDIRECT="https://other.fixture.invalid/callback"
+VERIFIER="f"*43
+
+
+@pytest.mark.parametrize("url",[
+    "http://client.fixture.invalid/cb","https://name@client.fixture.invalid/cb",
+    "https://client.fixture.invalid/cb#fragment","https://client.fixture.invalid/cb?code=existing",
+    "javascript:alert(1)","https://client.fixture.invalid/cb?state=existing",
+])
+def test_invalid_static_redirect(url):
+    with pytest.raises(ValueError):
+        RegisteredClient(CLIENT,(url,))
+
+
+def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monkeypatch):
+    _guard_destructive_db_ops(test_db_url)
+    assert db_engine.url.database == "gdc_pytest"
+    monkeypatch.setattr(settings,"REQUIRE_AUTH",True)
+    monkeypatch.setattr(settings,"AUTH_DEV_HEADER_TRUST",False)
+    user=PlatformUser(username="oauth-wire-fixture-viewer",password_hash="fixture",
+                      role="VIEWER",status="ACTIVE",token_version=1)
+    db_session.add(user)
+    db_session.commit()
+    identity=Identity(user.id,1,"VIEWER",False)
+    jwt,_=issue_access_token(username=user.username,user_id=user.id,role=user.role,token_version=1)
+    headers={"Authorization":"Bearer "+jwt}
+    client=TestClient(app)
+    consent={}
+    enabled=[True]
+    grant_metadata.create_all(db_engine)
+    try:
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1",0))
+            port=sock.getsockname()[1]
+            issuer=f"http://127.0.0.1:{port}"
+            resource=issuer+"/mcp"
+            def current_identity(bound):
+                result=client.get(target_path(Operation.IDENTITY,settings.API_PREFIX),headers=headers)
+                return bound==identity and result.status_code==200 and result.json()["authenticated"] is True and not result.json()["must_change_password"] and result.json()["role"]==bound.role
+            store=GrantStore(db_engine,issuer=issuer,resource=resource,
+                lifetime=Lifetime(code=30,access=60,absolute=300),
+                current_identity=current_identity,enabled=lambda:enabled[0])
+            async def consume(request,binding):
+                # Represents an already-approved, server-side consent receipt.
+                # Never derive an identity or an approval from query parameters.
+                receipt=request.cookies.get("fixture_consent")
+                approved=consent.get(receipt)
+                if approved != binding:
+                    return None
+                del consent[receipt]
+                return identity
+            def fetch(principal,operation,offset,limit):
+                assert principal.subject==str(identity.subject)
+                assert not hasattr(principal,"token")
+                params={"page_offset":offset,"page_limit":limit} if limit is not None else {}
+                response=client.get(target_path(operation,settings.API_PREFIX),headers=headers,params=params)
+                response.raise_for_status()
+                return response.json() if operation is Operation.IDENTITY else ProviderPage(response.json(),int(response.headers[TOTAL_HEADER]))
+            async def provider(principal,operation,offset,limit):
+                return await anyio.to_thread.run_sync(fetch,principal,operation,offset,limit)
+            oauth=build_oauth_issuer_probe(store=store,clients=(
+                RegisteredClient(CLIENT,(REDIRECT,)),RegisteredClient(OTHER,(OTHER_REDIRECT,))),
+                consume_consent=consume)
+            probe=build_resource_catalog_probe(verifier=PersistentGrantVerifier(store),
+                provider=provider,issuer_url=issuer,resource_url=resource)
+            # Only this ephemeral loopback ASGI app combines both route sets.
+            probe.router.routes.extend(oauth.router.routes)
+            server=uvicorn.Server(uvicorn.Config(probe,log_level="warning",access_log=False))
+            thread=threading.Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+            thread.start()
+            try:
+                deadline=time.monotonic()+10
+                while not server.started and thread.is_alive() and time.monotonic()<deadline:
+                    time.sleep(.02)
+                assert server.started
+                async def exercise():
+                    async with httpx2.AsyncClient(timeout=10,follow_redirects=False) as http:
+                        metadata=await http.get(issuer+"/.well-known/oauth-authorization-server")
+                        assert metadata.status_code==200
+                        info=metadata.json()
+                        assert info["issuer"]==issuer and info["token_endpoint"]==issuer+"/token"
+                        assert info["token_endpoint_auth_methods_supported"]==["none"]
+                        assert info["code_challenge_methods_supported"]==["S256"]
+                        assert "registration_endpoint" not in info
+                        protected=await http.get(issuer+"/.well-known/oauth-protected-resource/mcp")
+                        assert protected.json()["resource"]==resource
+                        params=dict(client_id=CLIENT,redirect_uri=REDIRECT,response_type="code",
+                                    code_challenge=pkce_s256(VERIFIER),code_challenge_method="S256",
+                                    scope="control.read",state=secrets.token_urlsafe(24),resource=resource)
+                        denied=await http.get(issuer+"/authorize",params=params)
+                        assert denied.status_code==403
+                        assert "location" not in denied.headers
+                        receipt=secrets.token_urlsafe(32)
+                        binding=ConsentRequest(CLIENT,REDIRECT,resource,params["code_challenge"],params["state"])
+                        consent[receipt]=binding
+                        cookie={"Cookie":"fixture_consent="+receipt}
+                        for changed,status in [
+                            ({"redirect_uri":"https://unregistered.fixture.invalid/cb"},400),
+                            ({"client_id":"unknown"},401),({"scope":"control.write"},400),
+                            ({"resource":issuer+"/other"},400),({"code_challenge_method":"plain"},400),
+                            ({"state":"wrong-state"},403),({"code_challenge":pkce_s256("z"*43)},403),
+                        ]:
+                            rejected=await http.get(issuer+"/authorize",params=params|changed,headers=cookie)
+                            assert rejected.status_code==status,(changed,rejected.status_code)
+                            assert "location" not in rejected.headers and receipt in consent
+                        authorized=await http.get(issuer+"/authorize",params=params,headers=cookie)
+                        assert authorized.status_code==302, authorized.text
+                        assert receipt not in consent
+                        location=urlsplit(authorized.headers["location"])
+                        assert (location.scheme,location.netloc,location.path)==("https","client.fixture.invalid","/callback")
+                        fields=parse_qs(location.query)
+                        assert fields["state"]==[params["state"]] and fields["iss"]==[issuer]
+                        assert fields["context"]==["fixture"]
+                        code=fields["code"][0]
+                        assert (await http.get(issuer+"/authorize",params=params,headers=cookie)).status_code==403
+                        payload=dict(grant_type="authorization_code",client_id=CLIENT,resource=resource,
+                                     code=code,redirect_uri=REDIRECT,code_verifier=VERIFIER)
+                        for changed,error in [
+                            ({"client_id":OTHER,"redirect_uri":OTHER_REDIRECT},"invalid_grant"),
+                            ({"code_verifier":"b"*43},"invalid_grant"),
+                            ({"redirect_uri":OTHER_REDIRECT},"invalid_grant"),
+                            ({"resource":issuer+"/other"},"invalid_target"),
+                        ]:
+                            bad=await http.post(issuer+"/token",data=payload|changed)
+                            assert bad.status_code==400 and bad.json()["error"]==error
+                            assert code not in bad.text
+                        # Duplicate keys, oversize and wrong media type fail before exchange.
+                        bad=await http.post(issuer+"/token",content="client_id=fixture-client&client_id=other",
+                            headers={"Content-Type":"application/x-www-form-urlencoded"})
+                        assert bad.status_code==400
+                        bad=await http.post(issuer+"/token",content="x"*8193,
+                            headers={"Content-Type":"application/x-www-form-urlencoded"})
+                        assert bad.status_code==413
+                        assert (await http.post(issuer+"/token",json=payload)).status_code==415
+                        issued=await http.post(issuer+"/token",data=payload)
+                        assert issued.status_code==200,issued.text
+                        assert issued.headers["cache-control"]=="no-store"
+                        pair=issued.json()
+                        assert pair["scope"]=="control.read" and pair["token_type"]=="Bearer"
+                        assert (await http.post(issuer+"/token",data=payload)).json()["error"]=="invalid_grant"
+                        async def allowed(access):
+                            async with httpx2.AsyncClient(headers={"Authorization":"Bearer "+access},timeout=10) as transport:
+                                async with streamable_http_client(resource,http_client=transport) as (read,write):
+                                    async with ClientSession(read,write) as session:
+                                        await session.initialize()
+                                        result=await session.call_tool("get_control_capabilities",{})
+                                        assert not result.is_error,result
+                                        assert result.structured_content["role"]=="VIEWER"
+                                        assert not result.structured_content["configuration_mutations_exposed"]
+                        async def denied_access(access):
+                            result=await http.post(resource,headers={"Authorization":"Bearer "+access,
+                                "Accept":"application/json, text/event-stream"},json={
+                                "jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                                "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}})
+                            assert result.status_code==401
+                        await allowed(pair["access_token"])
+                        refresh=dict(grant_type="refresh_token",client_id=CLIENT,resource=resource,
+                                     refresh_token=pair["refresh_token"])
+                        assert (await http.post(issuer+"/token",data=refresh|{"scope":"control.write"})).json()["error"]=="invalid_scope"
+                        renewed=await http.post(issuer+"/token",data=refresh)
+                        assert renewed.status_code==200
+                        second=renewed.json()
+                        await denied_access(pair["access_token"])
+                        await allowed(second["access_token"])
+                        # Cross-client and unknown revocations disclose nothing.
+                        revoke=dict(client_id=OTHER,resource=resource,token=second["refresh_token"])
+                        assert (await http.post(issuer+"/revoke",data=revoke)).status_code==200
+                        await allowed(second["access_token"])
+                        revoke["client_id"]=CLIENT
+                        assert (await http.post(issuer+"/revoke",data=revoke)).status_code==200
+                        await denied_access(second["access_token"])
+                        assert (await http.post(issuer+"/revoke",data=revoke|{"token":"unknown"})).status_code==200
+                        assert (await http.post(issuer+"/register",json={})).status_code==404
+                asyncio.run(exercise())
+            finally:
+                server.should_exit=True
+                thread.join(10)
+                assert not thread.is_alive()
+    finally:
+        client.close()
+        grant_metadata.drop_all(db_engine)
