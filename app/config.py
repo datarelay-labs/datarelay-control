@@ -145,6 +145,8 @@ class Settings(BaseSettings):
     GDC_RETENTION_BACKFILL_PROGRESS_EVENTS_DAYS: int | None = None
     GDC_RETENTION_VALIDATION_SNAPSHOTS_DAYS: int | None = None
     # Monthly partition ensure (delivery_logs). Fail-open on errors.
+    # Export path metadata; native installation supplies an absolute state directory.
+    GDC_PARTITION_ARCHIVE_DIR: str = "/var/lib/gdc/archive"
     GDC_PARTITION_MAINTENANCE_ENABLED: bool = True
     GDC_PARTITION_MAINTENANCE_MONTHS_AHEAD: int = 2
     GDC_PARTITION_MAINTENANCE_TICK_SECONDS: float = 3600.0

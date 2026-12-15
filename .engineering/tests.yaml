@@ -17,6 +17,8 @@ paths:
     domains: [backend, release]
   "scripts/native-install/**":
     domains: [release]
+  "packaging/native/**":
+    domains: [release]
   "requirements/runtime.*":
     domains: [backend, release]
   "docker/Dockerfile.pytest-runner":
@@ -302,6 +304,22 @@ scenarios:
     invariants:
       - "The native build uses the existing production feature flags and a locked Node dependency install without Docker."
       - "The distribution includes index.html and assets with an integrity checksum; customer hosts do not need npm."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-LAYOUT
+    name: Native filesystem and shared runtime path contract
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_install_layout_contract.py"
+    invariants:
+      - "Native path settings are absolute and do not depend on the process working directory."
+      - "API and scheduler share provisioned runtime paths; the epoch publisher preserves their directory mode."
+      - "Secrets and unit-owned environment keys are absent from the path template."
+      - "Partition archive metadata follows the configured directory without creating an export or detaching a partition."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

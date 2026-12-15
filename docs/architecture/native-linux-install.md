@@ -264,7 +264,7 @@ Names are product-specific to avoid any clash with other software on the host.
 | `/var/lib/datarelay-control/nginx/{requests,results}` | datarelay-control | 0750 | nginx apply protocol (section 9.4) |
 | `/var/lib/datarelay-control/backups/` | root:root | 0700 | Database dumps (service user cannot read) |
 | `/var/lib/datarelay-control/install-state.json` | root:root | 0600 | Install state (section 10.4) |
-| `/run/datarelay-control/{locks,runtime}` | datarelay-control | 0750 | tmpfiles.d; shared by api and scheduler |
+| `/run/datarelay-control/{locks,runtime,tmp}` | datarelay-control | 0750 | tmpfiles.d; shared by api and scheduler |
 | `/var/log/datarelay-control/` | root:root | 0750 | Installer and lifecycle logs (services log to journald) |
 | `/etc/nginx/conf.d/datarelay-control.conf` | root:root | 0644 | The only nginx file the product writes |
 | `/etc/systemd/system/datarelay-control-*` | root:root | 0644 | Units, copied from the release |
@@ -435,9 +435,10 @@ Deliberately not set: `MemoryDenyWriteExecute` (cffi/libffi closures used by `cr
 d /run/datarelay-control          0750 datarelay-control datarelay-control -
 d /run/datarelay-control/locks    0750 datarelay-control datarelay-control -
 d /run/datarelay-control/runtime  0750 datarelay-control datarelay-control -
+d /run/datarelay-control/tmp      0700 datarelay-control datarelay-control -
 ```
 
-tmpfiles.d is used instead of `RuntimeDirectory=` because two units share the directory and a per-unit runtime directory is removed when that unit stops. The env file sets `GDC_STREAM_RUN_LOCK_DIR=/run/datarelay-control/locks` and `GDC_RUNTIME_DIR=/run/datarelay-control/runtime` (section 2, facts 1 and 2).
+tmpfiles.d is used instead of `RuntimeDirectory=` because two units share the directory and a per-unit runtime directory is removed when that unit stops. The env file sets `GDC_STREAM_RUN_LOCK_DIR=/run/datarelay-control/locks` and `GDC_RUNTIME_DIR=/run/datarelay-control/runtime` (section 2, facts 1 and 2). The env template also sets `TMPDIR=/run/datarelay-control/tmp` so temporary SSH material and remote-file polling spools stay in the product runtime tree. The catalog epoch publisher preserves the permissions of an explicitly provisioned runtime directory.
 
 Logs go to journald (`journalctl -u 'datarelay-control-*'`).
 
