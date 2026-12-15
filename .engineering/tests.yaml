@@ -154,6 +154,20 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-CONNECTOR-PLAN
+    name: Declarative HTTP connector planning without persistence
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_connector_plan.py"
+    invariants:
+      - "Pure planner reuses the existing REST primary-source builder; no network or persistence."
+      - "Restricted input rejects unsupported configuration and never echoes arbitrary inputs or validation exceptions."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-WIRE-CONTRACT
     name: SDK-independent bounded OAuth wire parsing
     level: unit

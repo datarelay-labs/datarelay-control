@@ -1293,6 +1293,61 @@ async def post_connector_auth_check(
     return result
 
 
+def build_connector_source_for_create(payload: ConnectorCreate, connector_id: int) -> Source:
+    """Shared transient primary-source construction; no DB or network effects."""
+    st = _normalize_source_type(payload.source_type)
+    if st == "S3_OBJECT_POLLING":
+        if _normalize_auth_type(payload.auth_type) != "no_auth":
+            raise _bad_request("S3_OBJECT_POLLING requires auth_type=no_auth")
+        source = Source(
+            connector_id=connector_id,
+            source_type=st,
+            config_json=_build_s3_config_json(payload, partial=False),
+            auth_json={"auth_type": "no_auth"},
+            enabled=True,
+        )
+    elif st == "DATABASE_QUERY":
+        if _normalize_auth_type(payload.auth_type) != "no_auth":
+            raise _bad_request("DATABASE_QUERY requires auth_type=no_auth")
+        source = Source(
+            connector_id=connector_id,
+            source_type=st,
+            config_json=_build_database_query_config_json(payload, partial=False),
+            auth_json={"auth_type": "no_auth"},
+            enabled=True,
+        )
+    elif st == "REMOTE_FILE_POLLING":
+        if _normalize_auth_type(payload.auth_type) != "no_auth":
+            raise _bad_request("REMOTE_FILE_POLLING requires auth_type=no_auth")
+        source = Source(
+            connector_id=connector_id,
+            source_type=st,
+            config_json=_build_remote_file_config_json(payload, partial=False),
+            auth_json={"auth_type": "no_auth"},
+            enabled=True,
+        )
+    elif st == "WEBHOOK_RECEIVER":
+        if _normalize_auth_type(payload.auth_type) != "no_auth":
+            raise _bad_request("WEBHOOK_RECEIVER requires auth_type=no_auth")
+        source = Source(
+            connector_id=connector_id,
+            source_type=st,
+            config_json=_build_webhook_receiver_config_json(payload, partial=False),
+            auth_json=_build_webhook_receiver_auth_json(payload, partial=False),
+            enabled=True,
+        )
+    else:
+        source = Source(
+            connector_id=connector_id,
+            source_type="HTTP_API_POLLING",
+            config_json=_build_config_json(payload, partial=False),
+            auth_json=_build_auth_json(payload, partial=False),
+            enabled=True,
+        )
+    source.config_json = _apply_operational_from_payload(source.config_json, payload, partial=False)
+    return source
+
+
 @router.post("/", response_model=ConnectorRead, status_code=status.HTTP_201_CREATED)
 async def create_connector(payload: ConnectorCreate, request: Request, db: Session = Depends(get_db)) -> ConnectorRead:
     product_group = (payload.product_group or "").strip() if payload.product_group is not None else None
@@ -1307,56 +1362,7 @@ async def create_connector(payload: ConnectorCreate, request: Request, db: Sessi
     db.add(connector)
     db.flush()
 
-    st = _normalize_source_type(payload.source_type)
-    if st == "S3_OBJECT_POLLING":
-        if _normalize_auth_type(payload.auth_type) != "no_auth":
-            raise _bad_request("S3_OBJECT_POLLING requires auth_type=no_auth")
-        source = Source(
-            connector_id=connector.id,
-            source_type=st,
-            config_json=_build_s3_config_json(payload, partial=False),
-            auth_json={"auth_type": "no_auth"},
-            enabled=True,
-        )
-    elif st == "DATABASE_QUERY":
-        if _normalize_auth_type(payload.auth_type) != "no_auth":
-            raise _bad_request("DATABASE_QUERY requires auth_type=no_auth")
-        source = Source(
-            connector_id=connector.id,
-            source_type=st,
-            config_json=_build_database_query_config_json(payload, partial=False),
-            auth_json={"auth_type": "no_auth"},
-            enabled=True,
-        )
-    elif st == "REMOTE_FILE_POLLING":
-        if _normalize_auth_type(payload.auth_type) != "no_auth":
-            raise _bad_request("REMOTE_FILE_POLLING requires auth_type=no_auth")
-        source = Source(
-            connector_id=connector.id,
-            source_type=st,
-            config_json=_build_remote_file_config_json(payload, partial=False),
-            auth_json={"auth_type": "no_auth"},
-            enabled=True,
-        )
-    elif st == "WEBHOOK_RECEIVER":
-        if _normalize_auth_type(payload.auth_type) != "no_auth":
-            raise _bad_request("WEBHOOK_RECEIVER requires auth_type=no_auth")
-        source = Source(
-            connector_id=connector.id,
-            source_type=st,
-            config_json=_build_webhook_receiver_config_json(payload, partial=False),
-            auth_json=_build_webhook_receiver_auth_json(payload, partial=False),
-            enabled=True,
-        )
-    else:
-        source = Source(
-            connector_id=connector.id,
-            source_type="HTTP_API_POLLING",
-            config_json=_build_config_json(payload, partial=False),
-            auth_json=_build_auth_json(payload, partial=False),
-            enabled=True,
-        )
-    source.config_json = _apply_operational_from_payload(source.config_json, payload, partial=False)
+    source = build_connector_source_for_create(payload, connector.id)
     db.add(source)
     db.flush()
     journal.record_audit_event(
