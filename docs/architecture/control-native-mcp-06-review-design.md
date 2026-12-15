@@ -282,3 +282,18 @@ and sync-position readiness blockers remain. No public endpoint, source
 fetch, configuration or checkpoint mutation.
 Qualification: 12/12 synthetic comparison tests and 1/1 affected private
 PostgreSQL deployment evidence test, exit 0, shutdown confirmed.
+
+## Deployment review at the catalog transaction boundary
+
+The caller-owned fresh PostgreSQL transaction rechecks the existing
+DeploymentActionReview after locking the Connector, Source, Stream,
+Destination, Route, transform and governance inventory, and current
+Checkpoint. Existing topology and governance row-lock/revision helpers
+are reused. Parent locks protect dependent inserts; catalog state is
+reloaded and the previous actor/factory/intent/impact fingerprint checked.
+The caller must roll back on rejection and must not retain catalog
+locks across external I/O. This recheck preserves all readiness blockers:
+it does not itself activate, dispatch, establish runtime admission,
+establish vendor synchronization or authorize a mutation. A future
+executor needs the existing staged product Route/Stream services and
+separately established authority and evidence before committing effects.

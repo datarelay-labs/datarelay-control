@@ -5,6 +5,18 @@ import hashlib
 import json
 
 from pydantic import AwareDatetime
+from sqlalchemy import select, text
+
+from app.checkpoints.models import Checkpoint
+from app.connectors.models import Connector
+from app.destinations.models import Destination
+from app.enrichments.models import Enrichment
+from app.mappings.models import Mapping
+from app.native_mcp.governance_plan import GLOBAL_MODELS, ROUTE_MODELS, _check_transform, _inventory
+from app.native_mcp.topology_transaction import _lock_rows
+from app.route_transform.models import RouteMapping, RouteEnrichment
+from app.sources.models import Source
+from app.streams.models import Stream
 
 from app.checkpoints.repository import get_checkpoint_by_stream_id
 from app.config_concurrency import as_utc
@@ -138,3 +150,52 @@ def review_deployment_action(factory, ref, sample, *, request, previous=None,
         raise
     except Exception:
         raise TopologyRejected("DEPLOYMENT_ACTION_REVIEW_REJECTED") from None
+
+
+def recheck_locked_deployment_action(db, factory, ref, sample, *, request, previous):
+    """Recheck review inside a fresh caller-owned PostgreSQL transaction.
+
+    Hold catalog row locks until the caller completes its transaction.
+    No approval, runtime ownership, activation or execution is inferred.
+    The caller must roll back on rejection; never use this across I/O.
+    """
+    if (type(previous) is not DeploymentActionReview or type(ref) is not DeploymentReference
+            or type(sample) is not BoundDiscoverySample
+            or previous.review._factory is not factory):
+        raise TopologyRejected("REVIEW_CONTEXT_MISMATCH")
+    if db.get_bind().dialect.name != "postgresql":
+        raise TopologyRejected("POSTGRESQL_TRANSACTION_REQUIRED")
+    if db.new or db.dirty or db.deleted:
+        raise TopologyRejected("CLEAN_DEPLOYMENT_TRANSACTION_REQUIRED")
+    ref = DeploymentReference.model_validate(ref.model_dump())
+    sample = replace(sample, _result=deepcopy(sample._result))
+    try:
+        with db.no_autoflush:
+            db.execute(text("SET LOCAL lock_timeout = '5s'"))
+            db.execute(text("SET LOCAL statement_timeout = '15s'"))
+            # Match the existing topology/governance lock ordering. Parent
+            # FOR UPDATE also serializes FK-dependent inserts.
+            _lock_rows(db, Connector.__table__, [ref.reference.connector_id])
+            _lock_rows(db, Source.__table__, [ref.reference.source_id])
+            _lock_rows(db, Stream.__table__, [ref.stream_id])
+            _lock_rows(db, Destination.__table__, [r.destination_id for r in ref.routes])
+            _lock_rows(db, Route.__table__, [r.route_id for r in ref.routes])
+            _check_transform(db, Mapping, Enrichment, "stream_id", ref.stream_id, ref.transform, True)
+            _inventory(db, GLOBAL_MODELS, "stream_id", ref.stream_id, ref.rules, True)
+            for r in sorted(ref.routes, key=lambda r: r.route_id):
+                _check_transform(db, RouteMapping, RouteEnrichment, "route_id", r.route_id, r.transform, True)
+                _inventory(db, ROUTE_MODELS, "route_id", r.route_id, r.rules, True)
+            db.execute(select(Checkpoint.id).where(Checkpoint.stream_id == ref.stream_id)
+                       .with_for_update()).all()
+            # Do not use stale ORM identity-map state from a prior read.
+            db.expire_all()
+            evidence, blockers, prepared, changes, observed = _prepare(
+                db, ref, sample, previous.operation, previous.checkpoint)
+            verify_review(factory, previous.review, "deployment", ref, prepared, changes, request)
+            return DeploymentActionReview(previous.review, evidence, blockers, previous.operation,
+                ref.stream_id, prepared["selected"], prepared["unselected"], observed,
+                requires_fresh_run_now_review=previous.operation == "deploy")
+    except TopologyRejected:
+        raise
+    except Exception:
+        raise TopologyRejected("DEPLOYMENT_LOCKED_RECHECK_REJECTED") from None

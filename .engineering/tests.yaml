@@ -322,6 +322,21 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-06-review-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-DEPLOYMENT-LOCKED-RECHECK
+    name: Deployment action revalidation inside caller-owned catalog transaction
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_deployment_locked_recheck.py"
+    invariants:
+      - "Existing deployment review is rechecked against locked catalog dependencies and current checkpoint."
+      - "Concurrent row locks are excluded and stale Route or checkpoint revisions reject; rollback releases locks."
+      - "No activation, dispatch, network I/O, or inferred approval."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-DEPLOYMENT-EVIDENCE
     name: Existing bound sample and saved pipeline evidence
     level: integration
