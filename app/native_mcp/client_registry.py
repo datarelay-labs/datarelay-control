@@ -4,6 +4,7 @@ A trusted provisioning adapter approves the metadata before insertion.
 Registration identifies a client; it never grants product access.
 """
 import secrets
+import anyio
 import hashlib
 import json
 from collections.abc import Callable
@@ -12,6 +13,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from app.native_mcp.client_contract import ClientMetadata, RegisteredClient, parse_metadata
 from app.native_mcp.grant_store import grant_metadata
+from app.native_mcp.cimd_resolver import fetch_cimd
 
 clients = Table(
     "mcp_resource_clients", grant_metadata,
@@ -28,8 +30,8 @@ clients = Table(
 class ClientRegistry:
     """Immutable registration records scoped to one issuer/resource.
 
-    No client mutation/removal policy yet. CIMD input is an already verified
-    document from a trusted provisioning boundary, not a URL to fetch.
+    No client mutation/removal policy yet. CIMD may be imported from an
+    already obtained document or discovered by an explicit trusted caller.
     """
     def __init__(self, engine: Engine, *, issuer: str, resource: str,
                  approve_metadata: Callable[[ClientMetadata], bool]):
@@ -63,6 +65,38 @@ class ClientRegistry:
 
     def import_cimd(self, client_id: str, raw: bytes) -> RegisteredClient:
         return self._persist(parse_metadata(raw,client_id=client_id,cimd=True))
+
+    async def discover_cimd(self, client_id: str, *,
+                            authorize_retrieval: Callable[[], bool]) -> RegisteredClient:
+        """Explicit trusted provisioning path; not an OAuth request handler.
+
+        The caller must bind the authority callback to the verified human
+        session. Registration approval remains separate. Existing records
+        are immutable; discovery never refreshes or replaces them.
+        """
+        def require_authority():
+            try:
+                allowed = authorize_retrieval() is True
+            except Exception:
+                allowed = False
+            if not allowed:
+                raise ValueError("metadata retrieval not permitted")
+
+        def preflight():
+            require_authority()
+            if self.lookup(client_id) is not None:
+                raise ValueError("client identifier already registered")
+
+        def persist(metadata):
+            require_authority()
+            return self._persist(metadata)
+
+        await anyio.to_thread.run_sync(preflight)
+        metadata = await fetch_cimd(client_id, authenticated=True)
+        if (type(metadata) is not ClientMetadata or metadata.kind != "cimd"
+                or metadata.client.client_id != client_id):
+            raise ValueError("metadata client identifier mismatch")
+        return await anyio.to_thread.run_sync(persist, metadata)
 
     def lookup(self, client_id: str) -> RegisteredClient | None:
         if type(client_id) is not str or not 0<len(client_id)<=255:

@@ -1,8 +1,10 @@
 """Approved client metadata and persisted registration qualification."""
 import json
+import asyncio
 import pytest
 from app.native_mcp.client_contract import parse_metadata, is_cimd_id
 from app.native_mcp.client_registry import ClientRegistry
+from app.native_mcp import client_registry
 from app.native_mcp.grant_store import grant_metadata
 from tests.conftest import _guard_destructive_db_ops
 
@@ -92,3 +94,59 @@ def test_approval_required(registry):
         raise RuntimeError("fixture authority unavailable")
     with pytest.raises(ValueError):
         make(approve_metadata=unavailable).import_cimd(CIMD,raw(client_id=CIMD))
+
+def test_discover_cimd_persistence_and_no_refresh(registry, monkeypatch):
+    make, _ = registry
+    calls = []
+
+    async def fetch(identifier, *, authenticated):
+        calls.append(identifier)
+        assert authenticated is True
+        return parse_metadata(raw(client_id=identifier), client_id=identifier, cimd=True)
+
+    monkeypatch.setattr(client_registry, "fetch_cimd", fetch)
+    client = asyncio.run(make().discover_cimd(CIMD, authorize_retrieval=lambda: True))
+    assert make().lookup(CIMD) == client
+    with pytest.raises(ValueError, match="already registered"):
+        asyncio.run(make().discover_cimd(CIMD, authorize_retrieval=lambda: True))
+    assert calls == [CIMD]
+
+
+@pytest.mark.parametrize("authorized", [lambda: False, lambda: 1, lambda: None])
+def test_discover_requires_authority_before_network(registry, monkeypatch, authorized):
+    make, _ = registry
+
+    async def fetch(*args, **kwargs):
+        pytest.fail("unexpected metadata retrieval")
+
+    monkeypatch.setattr(client_registry, "fetch_cimd", fetch)
+    with pytest.raises(ValueError, match="not permitted"):
+        asyncio.run(make().discover_cimd(CIMD, authorize_retrieval=authorized))
+    assert make().lookup(CIMD) is None
+
+
+def test_discover_rechecks_authority_after_network(registry, monkeypatch):
+    make, _ = registry
+    current = [True]
+
+    async def fetch(identifier, *, authenticated):
+        current[0] = False
+        return parse_metadata(raw(client_id=identifier), client_id=identifier, cimd=True)
+
+    monkeypatch.setattr(client_registry, "fetch_cimd", fetch)
+    with pytest.raises(ValueError, match="not permitted"):
+        asyncio.run(make().discover_cimd(CIMD, authorize_retrieval=lambda: current[0]))
+    assert make().lookup(CIMD) is None
+
+
+def test_discover_still_requires_registration_approval(registry, monkeypatch):
+    make, approved = registry
+    approved[0] = False
+
+    async def fetch(identifier, *, authenticated):
+        return parse_metadata(raw(client_id=identifier), client_id=identifier, cimd=True)
+
+    monkeypatch.setattr(client_registry, "fetch_cimd", fetch)
+    with pytest.raises(ValueError, match="registration not approved"):
+        asyncio.run(make().discover_cimd(CIMD, authorize_retrieval=lambda: True))
+    assert make().lookup(CIMD) is None

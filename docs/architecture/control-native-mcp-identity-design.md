@@ -323,3 +323,25 @@ and untrusted certificate rejected before HTTP. This establishes real
 TLS hostname handling and certificate verification in the installed
 transport, not public DNS/egress interoperability. No production trust
 configuration, resolver policy or public product endpoint changed.
+
+### Trusted CIMD discovery and persistence candidate
+
+The unmounted registry exposes an asynchronous explicit provisioning
+operation, discover_cimd. The trusted caller supplies an authority callback
+bound to the verified human session. Authority is checked before lookup
+and external retrieval and again immediately before the existing metadata
+approval and persistence path. A known identifier is rejected without
+network activity; duplicate/concurrent insert attempts remain fail closed.
+Retrieved metadata must bind to the exact requested CIMD identifier.
+The existing approval callback still controls enrollment; retrieval
+cannot grant Control access. Synchronous authority/DB calls run off the
+event loop. The preflight and persistence checks are not a transactional
+session-revocation mechanism; product-owned binding and concurrency policy
+remain required before activation. No route or issuer metadata changes.
+
+Native isolated PostgreSQL registry suite: 40/40 PASS, including six new
+discovery cases with fixture-controlled retrieval: persistence/readback,
+duplicate without second fetch, false/non-boolean authority, authority
+loss during retrieval, and denied registration approval. The separate
+three-case TLS suite qualifies actual TLS, not an integrated external
+network/product login flow.

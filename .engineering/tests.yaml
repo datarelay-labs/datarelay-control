@@ -129,9 +129,9 @@ scenarios:
     command: "python3 -m pytest -q tests/test_native_mcp_client_registry.py"
     invariants:
       - "Registry insertion requires an explicit provisioning decision; stored identifiers and exact redirect URIs are issuer/resource scoped."
-      - "CIMD import verifies an explicitly obtained document against the exact HTTPS client identifier without outbound network access."
+      - "CIMD import validates explicitly obtained metadata; isolated discovery checks current caller authority before and after fetching, and registration still requires explicit approval."
       - "Unsupported grant/auth profiles, malformed metadata and conflicting registration fail closed."
-      - "Registration grants no Control authority; no public product route, automatic CIMD fetch or production schema change."
+      - "Registration grants no Control authority; no public product route, implicit enrollment or production schema change."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
 
