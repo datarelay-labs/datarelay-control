@@ -256,6 +256,21 @@ scenarios:
     origin: "docs/testing/cursor-development-workflow.md"
     release_gate: true
 
+  - id: NATIVE-INSTALL-PLATFORM-PREFLIGHT
+    name: Native Linux installer platform preflight
+    level: unit
+    cost: cheap
+    domains: [release, operations]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_install_preflight_contract.py"
+    invariants:
+      - "Ubuntu 24.04 x86_64, systemd PID 1 and version >= 255, and Python 3.12 are required."
+      - "Unsupported, missing, or malformed observations fail closed with exit 3; the public entrypoint accepts no fixture override."
+      - "The platform preflight is read-only and cannot qualify package, PostgreSQL, nginx, disk or lifecycle readiness."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
   - id: E2E-NATIVE-RUNTIME
     name: Native Linux runtime E2E (venv + datarelay-dataplane wheel + native PostgreSQL)
     level: e2e
