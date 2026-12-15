@@ -105,3 +105,43 @@ The simulated transport verified exact target and fixture authentication,
 response array discovery and no fixture-secret echo; stale references
 and invalid request shapes never reached transport. No real vendor or
 customer endpoint was contacted.
+
+## Bounded discovery and explicit record selection
+
+Reuse the product response-analysis heuristics and Rust runtime extraction,
+schema path inventory, and per-event occurrence counting. The first
+candidate slice supports explicit dot-delimited object-member record array
+and event-root paths. Indexed, wildcard, ambiguous literal-dot or mixed
+record arrays are not implicitly selected. Checkpoint and pagination
+candidates are descriptive only; keep response envelope and event-relative
+scope distinct. Do not infer the vendor's request parameter or pagination
+algorithm from a response field alone.
+
+An internal projection accepts a successful complete product HTTP API Test
+result. Its parsed input is bounded to 128 KiB, 4000 nodes and depth 12
+before discovery processing. A selected sample covers at most 20 records;
+10 is the minimum sample target, not an assertion that smaller samples
+are complete. Rust schema inventory is capped at 256 fields, with
+occurrence counts and explicit incomplete-count warnings. Rare flags are
+unknown when counting is incomplete. Candidate lists and serialized output
+are bounded (24 candidates per list, 64 KiB output). No raw sample values,
+URLs, headers or arbitrary diagnostics are projected. Field paths remain
+customer data, and require authorized disclosure; metadata projection is
+not a secret detector or permission decision. It is not a transport byte
+limit, durable sample identity or authority to execute a request. No
+automatic selection, config write, checkpoint update or delivery occurs.
+
+The existing authenticated request executor currently buffers the HTTP
+response before preview truncation and uses environment proxy settings.
+An approved bounded transport/egress and per-call probe authority must be
+integrated before any external MCP execution is mounted; do not promote
+the existing read grant. Actual vendor pagination request construction,
+checkpoint confirmation, and durable sample binding remain open.
+
+Qualification: 96/96 combined discovery, existing response analysis and
+reference regression passed. Additional real loopback HTTP fixture passed
+(1/1): saved Connector revision, fixture bearer auth test and API Test,
+20-record selection, accurate schema counts, cursor candidate without
+cursor value, no persistence/delivery/checkpoint and worker shutdown.
+No production or external vendor endpoint contacted. No public MCP or
+OAuth/role configuration change.

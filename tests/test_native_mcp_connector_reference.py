@@ -239,3 +239,68 @@ def test_bound_api_service_rejects_unapproved_request_shapes(isolated_db, patch_
                               expected_source_reference=reference)
         assert exc.value.status_code == 409
         transport.assert_not_called()
+
+
+def test_real_loopback_saved_connector_discovery(isolated_db, monkeypatch):
+    """Real local HTTP fixture only; no external target or production data."""
+    import json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    from app.native_mcp.discovery_analysis import RecordSelection, analyze_selection, discover_candidates
+    from app.runtime.preview_service import run_connector_auth_test, run_http_api_test
+
+    requests = []
+    payload = {"next_cursor": "fixture-cursor", "data": {"events": [
+        {"event": {"id": str(i), "timestamp": "2026-12-15T00:00:00Z",
+                   **({"rare": True} if i == 0 else {})}}
+        for i in range(20)]}}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append((self.path, self.headers.get("Authorization")))
+            if self.path != "/v1/events" or self.headers.get("Authorization") != "Bearer fixture-only":
+                self.send_error(401)
+                return
+            data = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        worker.start()
+        try:
+            isolated_db.execute(S.update().where(S.c.id == 11).values(
+                config_json={"base_url": f"http://127.0.0.1:{server.server_port}", "verify_ssl": True},
+                auth_json={"auth_type": "bearer", "bearer_token": "fixture-only"}))
+            isolated_db.commit()
+            reference = read_saved_http_reference(isolated_db, 1)
+            draft = HttpDiscoveryDraft(reference=reference, endpoint="/v1/events")
+            auth_request, api_request = prepare_discovery_requests(isolated_db, draft)
+            auth = run_connector_auth_test(auth_request, isolated_db, expected_source_reference=reference)
+            assert auth.ok
+            preview = run_http_api_test(api_request, isolated_db, expected_source_reference=reference)
+            candidates = discover_candidates(preview)
+            assert candidates.record_paths[0].path == "$.data.events"
+            result = analyze_selection(preview, RecordSelection(
+                event_array_path="$.data.events", event_root_path="$.event"))
+            assert result.total_events == 20
+            assert result.field_counts_complete
+            assert next(f for f in result.fields if f.field_path == "$.rare").occurrence_count == 1
+            assert not result.checkpoint_advanced and not result.delivery_performed and not result.persisted
+            assert "fixture-only" not in result.model_dump_json()
+            assert "fixture-cursor" not in candidates.model_dump_json()
+            assert requests == [("/v1/events", "Bearer fixture-only")] * 2
+            require_current_http_reference(isolated_db, reference)
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+            assert not worker.is_alive()

@@ -184,6 +184,22 @@ scenarios:
     origin: "docs/architecture/control-native-mcp-03-connector-design.md"
     release_gate: false
 
+  - id: NATIVE-MCP-DISCOVERY-ANALYSIS
+    name: Bounded sample discovery and explicit record selection
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_discovery_analysis.py tests/test_native_mcp_connector_reference.py tests/test_response_analysis.py"
+    invariants:
+      - "Existing product response heuristics, native extraction and occurrence counting are reused; no automatic record or checkpoint selection."
+      - "Metadata-only projection excludes sample values, raw body, URLs, headers and free-text diagnostics; paths are customer data and still require authorization."
+      - "Bounded parsed sample and result sizes; ambiguous selections fail closed and incomplete counting is explicit."
+      - "Real HTTP loopback fixture verifies saved reference, authentication, preview and discovery; no external MCP, production request, persistence or delivery."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-WIRE-CONTRACT
     name: SDK-independent bounded OAuth wire parsing
     level: unit
