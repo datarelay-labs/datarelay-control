@@ -56,6 +56,10 @@ def plan_protection_salt(values: Mapping[str, str], *, existing_install: bool) -
 # Native configuration is a single-line KEY=value file consumed by systemd.
 # Never source it as shell code. Preserve unrelated assignments byte-for-byte.
 _ASSIGNMENT = re.compile(r"^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=(.*)$")
+UNIT_OWNED_KEYS = frozenset({
+    "GDC_ENABLE_IN_PROCESS_SCHEDULER", "GDC_DB_POOL_SIZE", "GDC_DB_MAX_OVERFLOW",
+    "MALLOC_ARENA_MAX", "PYTHONDONTWRITEBYTECODE",
+})
 _SECRET_LENGTHS = {"SECRET_KEY": 48, "JWT_SECRET_KEY": 48,
                    "ENCRYPTION_KEY": 32, "GDC_PROXY_RELOAD_TOKEN": 32}
 
@@ -81,6 +85,9 @@ def parse_native_env(text: str) -> dict[str, str]:
         elif any(ch in value for ch in ("'", '"', "\\", "\x00")):
             raise ValueError(f"unsupported env assignment: {key}")
         values[key] = value
+    forbidden = sorted(UNIT_OWNED_KEYS.intersection(values))
+    if forbidden:
+        raise ValueError("unit-owned env assignments: " + ", ".join(forbidden))
     return values
 
 

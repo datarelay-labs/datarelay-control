@@ -318,7 +318,8 @@ scenarios:
     invariants:
       - "Native path settings are absolute and do not depend on the process working directory."
       - "API and scheduler share provisioned runtime paths; the epoch publisher preserves their directory mode."
-      - "Secrets and unit-owned environment keys are absent from the path template."
+      - "Secrets and unit-owned environment keys are absent from the path template; the shared parser rejects overrides."
+      - "API and standalone scheduler are separate services; migration is explicit, and the local health wait is bounded."
       - "Partition archive metadata follows the configured directory without creating an export or detaching a partition."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true

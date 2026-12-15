@@ -105,3 +105,119 @@ assert not Path(out.export_path).exists()
     result = subprocess.run([sys.executable, "-c", script], env=env, cwd="/",
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_systemd_service_contract():
+    import configparser
+    units = ROOT / "packaging/native/systemd"
+    base = "/opt/datarelay-control/current"
+    for name in ("api", "scheduler", "migrate"):
+        config = configparser.ConfigParser(interpolation=None, strict=False)
+        config.read(units / f"datarelay-control-{name}.service")
+        service = config["Service"]
+        expected = {
+            "User": "datarelay-control", "Group": "datarelay-control",
+            "WorkingDirectory": base, "EnvironmentFile": "/etc/datarelay-control/datarelay-control.env",
+            "NoNewPrivileges": "yes", "ProtectSystem": "strict",
+            "ReadWritePaths": "/var/lib/datarelay-control /run/datarelay-control",
+            "InaccessiblePaths": "/var/lib/datarelay-control/backups /var/lib/datarelay-control/install-state.json",
+            "PrivateTmp": "yes", "ProtectHome": "yes", "PrivateDevices": "yes",
+            "ProtectKernelTunables": "yes", "ProtectKernelModules": "yes",
+            "ProtectKernelLogs": "yes", "ProtectControlGroups": "yes",
+            "RestrictSUIDSGID": "yes", "LockPersonality": "yes",
+            "RestrictRealtime": "yes", "RestrictNamespaces": "yes",
+            "SystemCallArchitectures": "native", "CapabilityBoundingSet": "",
+            "RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6 AF_NETLINK", "UMask": "0027",
+        }
+        for key, value in expected.items():
+            assert service[key] == value, (name, key)
+        assert "datarelay-control-validate-env" in service["ExecStartPre"]
+        assert "RuntimeDirectory" not in service
+        assert "MemoryDenyWriteExecute" not in service
+        assert "postgresql@" not in (units / f"datarelay-control-{name}.service").read_text()
+    api = (units / "datarelay-control-api.service").read_text()
+    assert "GDC_ENABLE_IN_PROCESS_SCHEDULER=false" in api
+    assert "--host 127.0.0.1" in api and "--no-proxy-headers" in api
+    assert "TimeoutStartSec=120" in api and "/health/live 110" in api
+    scheduler = (units / "datarelay-control-scheduler.service").read_text()
+    assert "GDC_DB_POOL_SIZE=8 GDC_DB_MAX_OVERFLOW=8 MALLOC_ARENA_MAX=2" in scheduler
+    assert " -m app.scheduler.standalone" in scheduler
+    migration = (units / "datarelay-control-migrate.service").read_text()
+    assert "Type=oneshot" in migration
+    assert migration.index("alembic upgrade head") < migration.index("app.db.seed --platform-admin-only")
+    assert "Conflicts=" not in migration and "[Install]" not in migration
+    target = (units / "datarelay-control.target").read_text()
+    assert "datarelay-control-migrate" not in target
+    assert "datarelay-control-nginx-apply" not in target
+    assert "postgresql@16-drcontrol.service" in (units / "dedicated-postgres.conf").read_text()
+
+
+def test_unit_owned_env_rejected_by_common_parser():
+    from scripts.release.bootstrap_env_secrets import parse_native_env, UNIT_OWNED_KEYS
+    import pytest
+    assert not UNIT_OWNED_KEYS.intersection(read_template())
+    for key in UNIT_OWNED_KEYS:
+        with pytest.raises(ValueError, match="unit-owned env"):
+            parse_native_env(f"{key}=fixture")
+
+
+def test_liveness_wait_with_real_loopback_http():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+    import importlib.machinery
+    import importlib.util
+    import pytest
+
+    helper = ROOT / "packaging/native/libexec/datarelay-control-wait-health"
+    loader = importlib.machinery.SourceFileLoader("native_health_wait", str(helper))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    class Handler(BaseHTTPRequestHandler):
+        good = False
+        def do_GET(self):
+            self.send_response(200 if self.good else 503)
+            self.end_headers()
+            self.wfile.write(b'{"status":"ok"}' if self.good else b'{"status":"not_ready"}')
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/health/live"
+        assert not module.wait_live(url, 0.15)
+        Handler.good = True
+        assert module.wait_live(url, 1)
+        with pytest.raises(ValueError):
+            module.wait_live("http://example.invalid:80/health/live", 1)
+        with pytest.raises(ValueError):
+            module.wait_live(url, 111)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_service_env_validator_accepts_template_and_rejects_invalid_values():
+    import importlib.machinery
+    import importlib.util
+    import pytest
+    loader = importlib.machinery.SourceFileLoader("native_env_validator", str(
+        ROOT / "packaging/native/libexec/datarelay-control-validate-env"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    original = TEMPLATE.read_text()
+    module.validate(original)
+    for old, new in (
+        ("GDC_UPSTREAM_API_PORT=18000", "GDC_UPSTREAM_API_PORT=0"),
+        ("GDC_UPSTREAM_API_PORT=18000", "GDC_UPSTREAM_API_PORT=65536"),
+        ("GDC_UVICORN_WORKERS=2", "GDC_UVICORN_WORKERS=0"),
+        ("GDC_UVICORN_WORKERS=2", "GDC_UVICORN_WORKERS=129"),
+        ("GDC_UVICORN_WORKERS=2", "GDC_UVICORN_WORKERS=two"),
+    ):
+        with pytest.raises(ValueError):
+            module.validate(original.replace(old, new))
+    with pytest.raises(ValueError, match="unit-owned"):
+        module.validate(original + "\nGDC_ENABLE_IN_PROCESS_SCHEDULER=true\n")

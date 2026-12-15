@@ -1,0 +1,36 @@
+[Unit]
+Description=DataRelay Control explicit migration
+Wants=network-online.target
+After=network-online.target
+Before=datarelay-control-api.service datarelay-control-scheduler.service
+
+[Service]
+Type=oneshot
+User=datarelay-control
+Group=datarelay-control
+WorkingDirectory=/opt/datarelay-control/current
+EnvironmentFile=/etc/datarelay-control/datarelay-control.env
+ExecStartPre=/opt/datarelay-control/current/venv/bin/python /opt/datarelay-control/current/packaging/native/libexec/datarelay-control-validate-env
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/datarelay-control /run/datarelay-control
+InaccessiblePaths=/var/lib/datarelay-control/backups /var/lib/datarelay-control/install-state.json
+PrivateTmp=yes
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0027
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/datarelay-control/current/venv/bin/alembic upgrade head
+ExecStart=/opt/datarelay-control/current/venv/bin/python -m app.db.seed --platform-admin-only
+TimeoutStartSec=600

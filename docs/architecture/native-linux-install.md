@@ -279,6 +279,7 @@ app/  (with BUILD_IDENTITY.json)    alembic/   alembic.ini   requirements.txt
 native/ (sources, no target/)       docker/Dockerfile.api      (digest input only)
 frontend/dist/                      venv/                      native-install/  (lifecycle scripts)
 packaging/native/                   VERSION                    SHA256SUMS
+scripts/release/bootstrap_env_secrets.py (shared env parser and writer)
 ```
 
 Excluded: `tests/`, `.env`, `frontend/node_modules`, `native/target`, any `__pycache__`. The venv is created inside the release with `python3.12 -m venv` (symlinks to the system interpreter, which is a supported prerequisite).
@@ -392,7 +393,7 @@ Process model: one API service with `GDC_UVICORN_WORKERS` workers (default 2, as
 
 Native API port: `GDC_UPSTREAM_API_PORT=18000` by default (avoids the commonly used 8000); `GDC_UPSTREAM_UI_HOST=127.0.0.1`, `GDC_UPSTREAM_UI_PORT=18000`, because uvicorn serves the built UI (`app/main.py:381,421-424,438`); no separate UI server.
 
-The migrate unit is not pulled in by the API unit. Lifecycle scripts start it explicitly after the mandatory backup and check its result; this keeps migrations from running on a plain service restart.
+The base units have network-online dependencies only; dedicated installs add the dedicated-postgres.conf drop-in to API, scheduler and migration. External mode must not add a local PostgreSQL dependency. The nginx watcher is staged but intentionally absent from the runtime target until the native apply protocol is implemented and qualified. The migrate unit is not pulled in by the API unit. Lifecycle scripts start it explicitly after the mandatory backup and check its result; this keeps migrations from running on a plain service restart.
 
 ### 8.2 Common unit settings
 
@@ -425,7 +426,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 UMask=0027
 ```
 
-Deliberately not set: `MemoryDenyWriteExecute` (cffi/libffi closures used by `cryptography` and others can need W+X pages) and `ProtectProc=invisible` (psutil-based maintenance views read `/proc`). The API unit has `TimeoutStartSec=120` and `ExecStartPost=/opt/datarelay-control/current/packaging/native/libexec/datarelay-control-wait-health http://127.0.0.1:${GDC_UPSTREAM_API_PORT}/health/live 110` (Python stdlib only), so `systemctl start` returns only when the API answers. The nginx-apply service has its own narrower set (`ProtectSystem=full`, `ReadWritePaths=/etc/nginx/conf.d /etc/datarelay-control /var/lib/datarelay-control/nginx`, no network families except `AF_UNIX`).
+Deliberately not set: `MemoryDenyWriteExecute` (cffi/libffi closures used by `cryptography` and others can need W+X pages) and `ProtectProc=invisible` (psutil-based maintenance views read `/proc`). The API unit has `TimeoutStartSec=120` and `ExecStartPost=/opt/datarelay-control/current/packaging/native/libexec/datarelay-control-wait-health http://127.0.0.1:${GDC_UPSTREAM_API_PORT}/health/live 110` (Python stdlib only), so `systemctl start` returns only when the API answers. Each application unit validates the native environment before startup, rejecting unit-owned assignments and invalid port/worker counts. The nginx-apply service has its own narrower set (`ProtectSystem=full`, `ReadWritePaths=/etc/nginx/conf.d /etc/datarelay-control /var/lib/datarelay-control/nginx`, no network families except `AF_UNIX`).
 
 ### 8.3 Runtime directories
 
