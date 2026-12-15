@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from app.catalog_pagination import CatalogPage, catalog_page
 from app.database import get_db
 from app.templates.draft_schemas import (
     TemplateDraftCloneResponse,
@@ -33,10 +34,12 @@ router = APIRouter()
 
 
 @router.get("/", response_model=list[TemplateSummary])
-async def list_templates() -> list[TemplateSummary]:
+async def list_templates(
+    response: Response, page: CatalogPage = Depends(catalog_page),
+) -> list[TemplateSummary]:
     """List integration templates available on this deployment."""
 
-    return list_template_summaries()
+    return page.slice(list_template_summaries(), response)
 
 
 @router.get("/drafts", response_model=list[TemplateDraftSummary])

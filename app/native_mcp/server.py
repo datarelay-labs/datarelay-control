@@ -95,10 +95,12 @@ def build_catalog_probe(provider) -> Starlette:
 
     No incoming bearer is forwarded and no public mount is registered.
     All operations must be reauthorized by the existing product service.
+    Inventory providers must return an already bounded ProviderPage;
+    the identity operation returns the current product identity.
     """
     from app.native_mcp.catalog import (
         Operation, Page, ConnectorItem, SourceItem, StreamItem, DestinationItem,
-        RouteItem, TemplateItem, Capabilities, SupportedTypes, page, capabilities, supported_types,
+        RouteItem, TemplateItem, Capabilities, SupportedTypes, page_from_backend, capabilities, supported_types,
         PageOffset, PageSize,
     )
     from mcp.server.mcpserver.exceptions import ToolError
@@ -113,7 +115,7 @@ def build_catalog_probe(provider) -> Starlette:
 
     async def read(operation, offset, limit):
         try:
-            return page(operation, await provider(operation), offset, limit)
+            return page_from_backend(operation, await provider(operation, offset, limit), offset, limit)
         except Exception:
             raise ToolError("Catalog unavailable or not authorized.") from None
 

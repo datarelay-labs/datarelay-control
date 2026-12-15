@@ -10,9 +10,11 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 from app.connectors.schemas import ConnectorRead, ConnectorType, SourceType
 
-MAX_PAGE_SIZE = 100
+from app.catalog_pagination import MAX_CATALOG_PAGE_SIZE, MAX_CATALOG_OFFSET
+
+MAX_PAGE_SIZE = MAX_CATALOG_PAGE_SIZE
 PageSize = Annotated[int, Field(strict=True, ge=1, le=MAX_PAGE_SIZE)]
-PageOffset = Annotated[int, Field(strict=True, ge=0, le=1000000)]
+PageOffset = Annotated[int, Field(strict=True, ge=0, le=MAX_CATALOG_OFFSET)]
 
 
 class ConnectorInventoryItem(BaseModel):
@@ -33,7 +35,7 @@ class ConnectorInventoryPage(BaseModel):
 
 def project_connector_inventory(rows: Sequence[ConnectorRead], *, offset: int = 0,
                                 limit: int = 50) -> ConnectorInventoryPage:
-    if type(offset) is not int or not 0 <= offset <= 1000000:
+    if type(offset) is not int or not 0 <= offset <= MAX_CATALOG_OFFSET:
         raise ValueError("invalid offset")
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
         raise ValueError("invalid limit")

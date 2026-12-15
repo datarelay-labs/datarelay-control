@@ -1,11 +1,12 @@
 """Source HTTP routes."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.config_concurrency import pop_expected_updated_at, require_fresh_updated_at
 from app.connectors.models import Connector
-from app.database import get_db, utcnow
+from app.catalog_pagination import CatalogPage, catalog_page
+from app.database import get_db, get_db_read_bounded, utcnow
 from app.platform_admin import journal
 from app.security.secrets import mask_source_auth_json, mask_source_config_json, preserve_masked_secrets
 from app.sources.models import Source
@@ -24,8 +25,12 @@ def _masked_read(row: Source) -> SourceRead:
 
 
 @router.get("/", response_model=list[SourceRead])
-async def list_sources(db: Session = Depends(get_db)) -> list[SourceRead]:
-    rows = db.query(Source).order_by(Source.id.asc()).all()
+async def list_sources(
+    response: Response,
+    db: Session = Depends(get_db_read_bounded),
+    page: CatalogPage = Depends(catalog_page),
+) -> list[SourceRead]:
+    rows = page.load(db.query(Source).order_by(Source.id.asc()), response)
     return [_masked_read(row) for row in rows]
 
 

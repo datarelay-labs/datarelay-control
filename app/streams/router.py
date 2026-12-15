@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
+from app.catalog_pagination import CatalogPage, catalog_page
 from app.config_concurrency import pop_expected_updated_at, require_fresh_updated_at
 from app.connectors.models import Connector
 from app.database import get_db, get_db_read_bounded, utcnow
@@ -25,10 +26,14 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/", response_model=list[StreamRead])
-async def list_streams(db: Session = Depends(get_db_read_bounded)) -> list[StreamRead]:
+async def list_streams(
+    response: Response,
+    db: Session = Depends(get_db_read_bounded),
+    page: CatalogPage = Depends(catalog_page),
+) -> list[StreamRead]:
     """List streams from DB (read-only)."""
 
-    rows = streams_repository.list_streams(db)
+    rows = page.load(streams_repository.stream_list_query(db), response)
     out: list[StreamRead] = []
     for row in rows:
         try:

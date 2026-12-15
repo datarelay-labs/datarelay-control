@@ -2,13 +2,14 @@
 
 from collections import defaultdict
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from starlette.status import HTTP_422_UNPROCESSABLE_CONTENT
 
 from app.config_concurrency import pop_expected_updated_at, require_fresh_updated_at
+from app.catalog_pagination import CatalogPage, catalog_page
 from app.database import get_db, get_db_read_bounded, utcnow
 from app.destinations.config_validation import validate_destination_config
 from app.destinations.delete_impact import destination_delete_impact, detach_destination_history
@@ -71,8 +72,12 @@ def _usage_by_destination(db: Session, destination_ids: list[int]) -> dict[int, 
 
 
 @router.get("/", response_model=list[DestinationListItem])
-async def list_destinations(db: Session = Depends(get_db_read_bounded)) -> list[DestinationListItem]:
-    dest_rows = db.query(Destination).order_by(Destination.id.asc()).all()
+async def list_destinations(
+    response: Response,
+    db: Session = Depends(get_db_read_bounded),
+    page: CatalogPage = Depends(catalog_page),
+) -> list[DestinationListItem]:
+    dest_rows = page.load(db.query(Destination).order_by(Destination.id.asc()), response)
     usage_map = _usage_by_destination(db, [int(d.id) for d in dest_rows])
     items: list[DestinationListItem] = []
     for row in dest_rows:

@@ -6,10 +6,11 @@ from urllib.parse import urlparse
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+from app.catalog_pagination import CatalogPage, catalog_page
 from app.config_concurrency import as_utc, pop_expected_updated_at, require_fresh_updated_at
 from app.connectors.models import Connector
 from app.connectors.product_group import infer_product_group_from_connector_name
@@ -29,7 +30,7 @@ from app.connectors.operations_service import (
     read_operational_config,
     run_connector_auth_check_and_persist,
 )
-from app.connectors.catalog_read import load_connectors_catalog_list
+from app.connectors.catalog_read import load_connectors_catalog_list, load_connectors_catalog_page
 from app.connectors.read_cache import (
     clear_connectors_read_cache,
     get_connectors_operations_summary_cached,
@@ -1202,8 +1203,11 @@ def _bulk_load_sources(db: Session, connector_ids: list[int]) -> dict[int, Sourc
     return by_connector
 
 
-def _list_connectors_rows(db: Session) -> list[ConnectorRead]:
-    rows = db.query(Connector).order_by(Connector.id.asc()).all()
+def _list_connectors_rows(
+    db: Session, *, page: CatalogPage | None = None, response: Response | None = None,
+) -> list[ConnectorRead]:
+    query = db.query(Connector).order_by(Connector.id.asc())
+    rows = query.all() if page is None else page.load(query, response)
     if not rows:
         return []
 
@@ -1226,8 +1230,14 @@ def _list_connectors_rows(db: Session) -> list[ConnectorRead]:
 
 
 @router.get("/", response_model=list[ConnectorRead])
-def list_connectors() -> list[ConnectorRead]:
-    return load_connectors_catalog_list(_list_connectors_rows)
+def list_connectors(
+    response: Response, page: CatalogPage = Depends(catalog_page),
+) -> list[ConnectorRead]:
+    if page.limit is None:
+        return load_connectors_catalog_list(_list_connectors_rows)
+    return load_connectors_catalog_page(
+        lambda db: _list_connectors_rows(db, page=page, response=response)
+    )
 
 
 @router.get("/operations-summary", response_model=ConnectorOperationsSummaryResponse)

@@ -131,7 +131,8 @@ def test_actual_inventory_transport_rechecks_product_identity(db_session, monkey
 
 
 def test_catalog_actual_control_api(db_session, monkeypatch):
-    from app.native_mcp.catalog import Operation, target_path
+    from app.native_mcp.catalog import Operation, ProviderPage, target_path
+    from app.catalog_pagination import TOTAL_HEADER
     from app.native_mcp.server import build_catalog_probe
     from app.streams.models import Stream
     from app.destinations.models import Destination
@@ -159,13 +160,17 @@ def test_catalog_actual_control_api(db_session, monkeypatch):
     token,_ = issue_access_token(username=user.username,user_id=user.id,role=user.role,token_version=1)
     client = TestClient(app)
     observed = []
-    def fetch(operation):
-        response = client.get(target_path(operation, settings.API_PREFIX),headers={"Authorization":"Bearer "+token})
+    def fetch(operation, offset=None, limit=None):
+        params = {"page_offset": offset, "page_limit": limit} if limit is not None else {}
+        response = client.get(target_path(operation, settings.API_PREFIX),
+                              headers={"Authorization":"Bearer "+token}, params=params)
         observed.append((operation,response.status_code))
         response.raise_for_status()
-        return response.json()
-    async def provider(operation):
-        return await anyio.to_thread.run_sync(fetch,operation)
+        if operation is Operation.IDENTITY:
+            return response.json()
+        return ProviderPage(response.json(), int(response.headers[TOTAL_HEADER]))
+    async def provider(operation, offset=None, limit=None):
+        return await anyio.to_thread.run_sync(fetch,operation,offset,limit)
     probe = build_catalog_probe(provider)
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1",0))
@@ -213,6 +218,14 @@ def test_catalog_actual_control_api(db_session, monkeypatch):
                         assert templates.structured_content["items"] == [
                             {k:r.model_dump()[k] for k in ("template_id","source_type","auth_type")}
                             for r in list_template_summaries()]
+                        # Every inventory family uses upstream pagination, including
+                        # the static template registry. Empty terminal pages are valid.
+                        for name in [*expected,"list_template_inventory"]:
+                            result = await session.call_tool(name,{"offset":1,"limit":1})
+                            assert not result.is_error, result
+                            assert len(result.structured_content["items"]) <= 1
+                            if name != "list_template_inventory":
+                                assert result.structured_content == {"items":[],"total":1,"next_offset":None}
                         knowledge = await session.call_tool("get_product_knowledge",{})
                         assert not knowledge.is_error, knowledge
                         assert knowledge.structured_content["execution_unit"] == "Stream"

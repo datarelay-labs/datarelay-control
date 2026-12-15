@@ -175,3 +175,33 @@ and owned processes were shut down. Remaining: real resource-bound
 identity and per-operation dispatch, backend pagination, further detailed
 connector/config schemas and live authorization/role matrix, external-client
 and installed-runtime qualification. This is not MCP-02 final acceptance.
+
+
+## 2026-12-15 — WP-MCP-A product pagination
+
+Existing authorized product GET routes support optional page_limit (1..100)
+and page_offset (0..1,000,000, requires limit when nonzero). Unpaged responses
+retain their existing list shape/order, and the full connector catalog retains
+its cache/pool behavior. Paged responses use X-Total-Count, while connector
+pages bypass the whole-catalog cache and use its isolated catalog pool.
+The five database-backed families limit the primary SQL row query before
+serialization; the static template registry slices its existing summaries.
+Source and route list reads now use the established bounded read-only
+database dependency. The MCP provider must return an actual bounded page;
+oversize/inconsistent results fail rather than being silently sliced.
+
+This limits primary rows and MCP output, not all associated-object fanout or
+database work: counts may scan indexes/tables, connector source and
+destination usage expansion is still per selected parent. Offset pagination
+is not a snapshot across concurrent configuration mutations; count/page
+inconsistency is rejected when detected, not a guarantee of consistent
+multi-page reads. No route authorization changes, new public mount, or
+credential changes.
+
+Evidence: 38/38 pure projection/catalog/knowledge and page-bound contract
+tests; isolated SDK/REST 3/3 before moving the SQL regression to the
+normal backend suite; standard backend 14 existing CRUD/catalog regressions
+passed, new SQL test initially failed to observe source statements with
+instance-specific listeners, then 1/1 passed using a class-scoped SQLAlchemy
+Engine listener that is removed in finally. All three private database
+fixtures stopped and were removed. Prior failure evidence retained.

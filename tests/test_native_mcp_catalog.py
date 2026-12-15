@@ -46,3 +46,25 @@ def test_schema_vocabulary_from_product():
     assert types.model_dump() == dict(connector_types=list(get_args(ConnectorType)),
         source_types=list(get_args(SourceType)), auth_types=list(get_args(AuthType)),
         destination_types=list(get_args(DestinationTypeLiteral)), route_failure_policies=list(get_args(RouteFailurePolicy)))
+
+
+def test_backend_page_requires_exact_bounded_result():
+    from app.native_mcp.catalog import ProviderPage, page_from_backend
+    row = dict(id=3,connector_id=1,source_type="HTTP_API_POLLING",enabled=True)
+    result = page_from_backend(Operation.SOURCES, ProviderPage([row],5),2,1)
+    assert result.total == 5 and result.next_offset == 3
+    assert result.items[0].id == 3
+    assert page_from_backend(Operation.SOURCES,ProviderPage([],5),5,1).next_offset is None
+    for bad in ([row],ProviderPage([row,row],5),ProviderPage([],5),
+                ProviderPage([row],0),ProviderPage([row],True),ProviderPage([row],-1)):
+        with pytest.raises(ValueError):
+            page_from_backend(Operation.SOURCES,bad,2,1)
+    with pytest.raises(ValueError):
+        page_from_backend(Operation.SOURCES,ProviderPage([row],1),0,None)
+
+
+@pytest.mark.parametrize("offset,limit", [(True,1),(-1,1),(1000001,1),(0,0),(0,101),(1,None),(0,True)])
+def test_catalog_page_rejects_invalid_bounds(offset, limit):
+    from app.catalog_pagination import CatalogPage
+    with pytest.raises(ValueError):
+        CatalogPage(offset,limit)

@@ -4,12 +4,14 @@ A trusted provider must execute existing authenticated Control GET operations.
 The operation enum is internal, never a caller-supplied URL or HTTP method.
 """
 from enum import StrEnum
+from dataclasses import dataclass
 from typing import Literal, get_args, Annotated
 from pydantic import BaseModel, ConfigDict, Field
 from app.connectors.schemas import AuthType, ConnectorType, SourceType
 from app.destinations.schemas import DestinationTypeLiteral
 from app.routes.schemas import RouteFailurePolicy
 from app.native_mcp.inventory import PageSize, PageOffset
+from app.catalog_pagination import CatalogPage
 
 class Operation(StrEnum):
     CONNECTORS = "connectors"
@@ -87,20 +89,42 @@ _MODELS = {
     Operation.TEMPLATES: TemplateItem,
 }
 
-def page(operation: Operation, rows: object, offset: int, limit: int):
+@dataclass(frozen=True)
+class ProviderPage:
+    """A bounded result from the existing product GET API."""
+    rows: list
+    total: int
+
+def page_from_backend(operation: Operation, result: ProviderPage, offset: int, limit: int):
     if type(operation) is not Operation or operation not in _MODELS:
         raise ValueError("invalid inventory operation")
-    if type(offset) is not int or not 0 <= offset <= 1000000:
-        raise ValueError("invalid offset")
-    if type(limit) is not int or not 1 <= limit <= 100 or type(rows) is not list:
-        raise ValueError("invalid inventory response")
+    if limit is None:
+        raise ValueError("backend page requires a limit")
+    CatalogPage(offset, limit)
+    if type(result) is not ProviderPage or type(result.rows) is not list:
+        raise ValueError("expected bounded backend page")
+    if type(result.total) is not int or result.total < 0:
+        raise ValueError("invalid inventory total")
+    # Refuse inconsistent results (e.g. concurrent deletion between the count
+    # and page query); the caller can repeat the read. Not a snapshot cursor.
+    expected = min(limit, max(0, result.total - offset))
+    if len(result.rows) != expected:
+        raise ValueError("inconsistent backend page")
     model = _MODELS[operation]
-    # Explicit positive field selection. Unknown upstream fields never enter
-    # output, validation errors or returned diagnostic objects.
     items = [model.model_validate({key: row[key] for key in model.model_fields})
-             for row in rows[offset:offset + limit]]
+             for row in result.rows]
     end = offset + len(items)
-    return Page[model](items=items, total=len(rows), next_offset=end if end < len(rows) else None)
+    return Page[model](items=items, total=result.total,
+                       next_offset=end if end < result.total else None)
+
+def page(operation: Operation, rows: object, offset: int, limit: int):
+    """Legacy projection helper for in-memory reference fixtures."""
+    if limit is None:
+        raise ValueError("inventory page requires a limit")
+    CatalogPage(offset, limit)
+    if type(rows) is not list:
+        raise ValueError("invalid inventory response")
+    return page_from_backend(operation, ProviderPage(rows[offset:offset+limit], len(rows)), offset, limit)
 
 Role = Literal["ADMINISTRATOR", "OPERATOR", "CONNECTOR_OPERATOR", "GOVERNANCE_OPERATOR",
                "GOVERNANCE_REVIEWER", "GOVERNANCE_APPROVER", "GOVERNANCE_AUDITOR", "VIEWER"]

@@ -66,10 +66,25 @@ scenarios:
     platforms: [linux]
     command: "python3 -m pytest --noconftest -q tests/test_native_mcp_catalog.py"
     invariants:
-      - "Six inventory families use positive typed projections with bounded page output."
+      - "Six inventory families use positive typed projections over explicitly paged backend responses."
       - "Operation targets are fixed; current capabilities are descriptive, not MCP mutation grants."
       - "Supported type vocabulary is derived from existing product schema enums."
       - "Actual Control API and SDK integration requires the isolated probe environment."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+
+  - id: CATALOG-PAGINATION
+    name: Backward-compatible product catalog pagination
+    level: integration
+    cost: cheap
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_catalog_pagination.py"
+    invariants:
+      - "Existing unpaged GET routes retain list shape and order; paged GET routes expose X-Total-Count."
+      - "Primary SQL queries for connectors, sources, streams, destinations and routes use LIMIT/OFFSET; templates slice their existing static registry."
+      - "Page concatenation matches legacy responses in a stable database, invalid parameters fail and unauthenticated requests remain denied."
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false
 

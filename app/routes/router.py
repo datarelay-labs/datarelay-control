@@ -2,11 +2,12 @@
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.database import get_db, utcnow
+from app.catalog_pagination import CatalogPage, catalog_page
+from app.database import get_db, get_db_read_bounded, utcnow
 from app.platform_admin import journal
 from app.platform_admin.config_entity_snapshots import serialize_route_config
 from app.destinations.models import Destination
@@ -65,8 +66,12 @@ def _raise_duplicate_route(stream_id: int, destination_id: int) -> None:
 
 
 @router.get("/", response_model=list[RouteRead])
-async def list_routes(db: Session = Depends(get_db)) -> list[RouteRead]:
-    rows = db.query(Route).order_by(Route.id.asc()).all()
+async def list_routes(
+    response: Response,
+    db: Session = Depends(get_db_read_bounded),
+    page: CatalogPage = Depends(catalog_page),
+) -> list[RouteRead]:
+    rows = page.load(db.query(Route).order_by(Route.id.asc()), response)
     return [RouteRead.model_validate(r) for r in rows]
 
 
