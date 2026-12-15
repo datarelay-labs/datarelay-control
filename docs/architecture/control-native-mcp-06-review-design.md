@@ -242,3 +242,24 @@ or a lock spanning dispatch. Source request parity, sync position, independent
 receiver proof and approval are still required. Actual execution must reuse
 product services with atomic revision/ownership checks; a scheduled Stream
 Run Now and concurrent dispatch remain outside this initial review profile.
+
+## Saved HTTP request parity and product Runtime baseline
+
+The saved HTTP Source merge is shared by the preview and runtime loader.
+Preview still projects the existing auth block and known HTTP transport
+fields only. Explicit headers take precedence over common headers, and
+the shared HTTP request timeout resolver uses Stream before Source,
+canonical timeout_seconds before the legacy timeout alias, default 30s.
+The fixed connector-auth probe timeout and bounded probe transport budget
+are not changed. This is header and timeout normalization evidence, not
+proof of full authentication, dynamic template, pagination or egress parity.
+
+The existing Run Once API, HTTP poller and Webhook sender are tested
+against a fixture-owned loopback source and two receiver paths in a
+private PostgreSQL catalog. Success delivers two events to each receiver
+after one GET and advances the logical checkpoint; an HTTP 503 on one
+receiver holds the logical cursor while successful route progress may be
+recorded. The stopped Stream remains disabled. This is a product runtime
+regression baseline, not authorization or a transaction binding a Native
+MCP review to execution. Source parity beyond this profile, sync-position
+validation, independent actual destination receipt and approval remain open.
