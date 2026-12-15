@@ -88,6 +88,21 @@ scenarios:
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false
 
+  - id: NATIVE-MCP-CONSENT
+    name: Unmounted persistent MCP consent binding
+    level: integration
+    cost: cheap
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_consent_store.py"
+    invariants:
+      - "Explicit trusted consent is bound to the full request, current product identity and verified session proof."
+      - "Only receipt, request and session digests are stored; consumption is single-use and rejects stale authority."
+      - "No product login, permission, browser session, public route or production schema change is implied."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
   - id: NATIVE-MCP-GRANT-LIFECYCLE
     name: Unmounted persistent MCP grant lifecycle
     level: integration

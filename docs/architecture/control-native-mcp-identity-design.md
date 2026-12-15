@@ -204,3 +204,41 @@ audit retention and production schema migration remain unapproved.
 28/28 lifecycle tests PASS (previous 21 plus seven retention cases);
 verified bounded batch, active family preservation, replay history
 retention, resource isolation, skipping locked rows and invalid bounds.
+
+
+## Persistent consent and actual login/MFA fixture — 2026-12-15
+
+The unmounted ConsentStore persists only receipt, canonical request and
+session proof digests, with issuer/resource, subject/epoch/role/MFA,
+expiry and used state. ConsentRequest is shared with the narrow HTTP
+adapter without importing the optional MCP SDK into the persistence
+module. The trusted caller must authenticate the human, establish the
+browser session proof, validate registered-client/request binding and CSRF,
+and obtain explicit approval before calling approve. There is no HTTP
+approval endpoint or default authority. Atomic row-locked consumption
+requires the same full request, same currently verified identity and
+session proof; mismatched attempts do not consume the receipt. The
+current-identity and enable callbacks fail closed.
+
+Native PostgreSQL tests: 16/16 consent contracts and 28/28 grant regression
+PASS. The actual HTTP/SDK integration now uses persistent approval receipts
+rather than an in-memory dictionary and actual Control login JWTs rather
+than directly issued fixture JWTs. Both normal login and an enrolled MFA
+fixture (existing enrollment and recovery-code verification endpoints)
+complete authorization, code exchange, read, refresh and revocation.
+A pending MFA challenge cannot authenticate whoami or yield an access
+token. Wrong session, changed request, repeated receipt and invalid
+redirects are rejected. Eight wire cases PASS including both complete
+flows and six existing redirect negatives.
+
+Scope limitation: the fixture explicitly approves the request and binds
+the authenticated test session before the wire call; it is not an
+interactive browser consent UI or production session/CSRF adapter.
+Existing product auth code is unchanged. Consent consumption and grant
+issuance currently use separate transactions: failure after consent
+consumption requires a new approval and cannot produce another code.
+No automatic consent expiry cleanup, approved retention policy or
+production schema migration exists yet. No registration endpoint or
+CIMD integration. The remaining production-owned authority/dispatch,
+client registration, real interactive login/consent, installed
+enable/disable and external-client/exact-HEAD CI remain open.

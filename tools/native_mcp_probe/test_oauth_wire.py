@@ -15,12 +15,15 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from tests.conftest import db_session, reset_db, db_engine, test_db_url, project_root, _guard_destructive_db_ops
 
-from app.auth.jwt_service import issue_access_token
+from app.auth.jwt_service import decode_token, TOKEN_TYPE_ACCESS
+from app.auth.security import get_password_hash
+from app.auth.login_throttle import reset_login_throttle_for_tests
 from app.catalog_pagination import TOTAL_HEADER
 from app.config import settings
 from app.main import app
 from app.native_mcp.catalog import Operation, ProviderPage, target_path
-from app.native_mcp.grant_store import GrantStore, Identity, Lifetime, grant_metadata, pkce_s256
+from app.native_mcp.grant_store import GrantStore, Identity, Lifetime, GrantRejected, grant_metadata, pkce_s256
+from app.native_mcp.consent_store import ConsentStore
 from app.native_mcp.grant_verifier import PersistentGrantVerifier
 from app.native_mcp.oauth_probe import RegisteredClient, ConsentRequest, build_oauth_issuer_probe
 from app.native_mcp.server import build_resource_catalog_probe
@@ -43,20 +46,43 @@ def test_invalid_static_redirect(url):
         RegisteredClient(CLIENT,(url,))
 
 
-def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monkeypatch):
+@pytest.mark.parametrize("mfa_required",[False,True])
+def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monkeypatch, mfa_required):
     _guard_destructive_db_ops(test_db_url)
     assert db_engine.url.database == "gdc_pytest"
     monkeypatch.setattr(settings,"REQUIRE_AUTH",True)
     monkeypatch.setattr(settings,"AUTH_DEV_HEADER_TRUST",False)
-    user=PlatformUser(username="oauth-wire-fixture-viewer",password_hash="fixture",
-                      role="VIEWER",status="ACTIVE",token_version=1)
-    db_session.add(user)
-    db_session.commit()
-    identity=Identity(user.id,1,"VIEWER",False)
-    jwt,_=issue_access_token(username=user.username,user_id=user.id,role=user.role,token_version=1)
-    headers={"Authorization":"Bearer "+jwt}
     client=TestClient(app)
-    consent={}
+    reset_login_throttle_for_tests()
+    username="oauth-wire-fixture-viewer"
+    from tests.test_platform_user_totp_mfa import begin_enrollment, PASSWORD, MFA_KEY
+    if mfa_required:
+        monkeypatch.setattr(settings,"GDC_MFA_ENCRYPTION_KEY_HEX",MFA_KEY)
+        user,_,recovery_codes,_=begin_enrollment(client,db_session,username=username)
+    else:
+        user=PlatformUser(username=username,password_hash=get_password_hash(PASSWORD),
+                          role="VIEWER",status="ACTIVE",token_version=1)
+        db_session.add(user)
+        db_session.commit()
+    path=settings.API_PREFIX.rstrip("/")+"/auth"
+    login=client.post(path+"/login",json={"username":username,"password":PASSWORD})
+    assert login.status_code==200, login.text
+    response=login.json()
+    if mfa_required:
+        assert response["mfa_required"] is True
+        assert "access_token" not in response and "refresh_token" not in response
+        pending=client.get(path+"/whoami",headers={"Authorization":"Bearer "+response["challenge_token"]})
+        assert pending.status_code==401
+        verified=client.post(path+"/mfa/verify",json={
+            "challenge_token":response["challenge_token"],"recovery_code":recovery_codes[0]})
+        assert verified.status_code==200, verified.text
+        response=verified.json()
+    jwt=response["access_token"]
+    claims=decode_token(jwt,expected_type=TOKEN_TYPE_ACCESS)
+    assert claims.mfa_verified is mfa_required
+    identity=Identity(claims.user_id,claims.token_version,claims.role,claims.mfa_verified)
+    headers={"Authorization":"Bearer "+jwt}
+    session_proof=secrets.token_urlsafe(32)
     enabled=[True]
     grant_metadata.create_all(db_engine)
     try:
@@ -71,15 +97,19 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
             store=GrantStore(db_engine,issuer=issuer,resource=resource,
                 lifetime=Lifetime(code=30,access=60,absolute=300),
                 current_identity=current_identity,enabled=lambda:enabled[0])
+            def make_consent():
+                return ConsentStore(db_engine,issuer=issuer,resource=resource,lifetime=60,
+                    current_identity=current_identity,enabled=lambda:enabled[0])
             async def consume(request,binding):
-                # Represents an already-approved, server-side consent receipt.
-                # Never derive an identity or an approval from query parameters.
-                receipt=request.cookies.get("fixture_consent")
-                approved=consent.get(receipt)
-                if approved != binding:
+                # The fixture has an authenticated product session; in a real
+                # browser the adapter must independently establish it per request.
+                from functools import partial
+                try:
+                    return await anyio.to_thread.run_sync(partial(make_consent().consume,
+                        receipt=request.cookies.get("fixture_consent"),binding=binding,
+                        identity=identity,session_proof=request.cookies.get("fixture_session")))
+                except GrantRejected:
                     return None
-                del consent[receipt]
-                return identity
             def fetch(principal,operation,offset,limit):
                 assert principal.subject==str(identity.subject)
                 assert not hasattr(principal,"token")
@@ -121,10 +151,12 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         denied=await http.get(issuer+"/authorize",params=params)
                         assert denied.status_code==403
                         assert "location" not in denied.headers
-                        receipt=secrets.token_urlsafe(32)
                         binding=ConsentRequest(CLIENT,REDIRECT,resource,params["code_challenge"],params["state"])
-                        consent[receipt]=binding
-                        cookie={"Cookie":"fixture_consent="+receipt}
+                        receipt=make_consent().approve(binding=binding,identity=identity,
+                            session_proof=session_proof,explicitly_approved=True)
+                        cookie={"Cookie":"fixture_consent="+receipt+"; fixture_session="+session_proof}
+                        wrong_session={"Cookie":"fixture_consent="+receipt+"; fixture_session="+secrets.token_urlsafe(32)}
+                        assert (await http.get(issuer+"/authorize",params=params,headers=wrong_session)).status_code==403
                         for changed,status in [
                             ({"redirect_uri":"https://unregistered.fixture.invalid/cb"},400),
                             ({"client_id":"unknown"},401),({"scope":"control.write"},400),
@@ -133,10 +165,9 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                         ]:
                             rejected=await http.get(issuer+"/authorize",params=params|changed,headers=cookie)
                             assert rejected.status_code==status,(changed,rejected.status_code)
-                            assert "location" not in rejected.headers and receipt in consent
+                            assert "location" not in rejected.headers
                         authorized=await http.get(issuer+"/authorize",params=params,headers=cookie)
                         assert authorized.status_code==302, authorized.text
-                        assert receipt not in consent
                         location=urlsplit(authorized.headers["location"])
                         assert (location.scheme,location.netloc,location.path)==("https","client.fixture.invalid","/callback")
                         fields=parse_qs(location.query)
@@ -176,7 +207,7 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                                         await session.initialize()
                                         result=await session.call_tool("get_control_capabilities",{})
                                         assert not result.is_error,result
-                                        assert result.structured_content["role"]=="VIEWER"
+                                        assert result.structured_content["role"]==identity.role
                                         assert not result.structured_content["configuration_mutations_exposed"]
                         async def denied_access(access):
                             result=await http.post(resource,headers={"Authorization":"Bearer "+access,
@@ -209,4 +240,5 @@ def test_oauth_wire_to_resource_catalog(db_session, db_engine, test_db_url, monk
                 assert not thread.is_alive()
     finally:
         client.close()
+        reset_login_throttle_for_tests()
         grant_metadata.drop_all(db_engine)

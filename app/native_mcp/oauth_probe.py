@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from app.native_mcp.grant_store import GrantRejected, GrantStore, Identity
+from app.native_mcp.consent_contract import ConsentRequest
 
 MAX_FORM = 8192
 SCOPE = "control.read"
@@ -52,15 +53,6 @@ class RegisteredClient:
             if {k for k,_ in parse_qsl(urlsplit(url).query)} & {"code","state","iss","error","error_description"}:
                 raise ValueError("reserved redirect parameter")
 
-
-@dataclass(frozen=True)
-class ConsentRequest:
-    client_id: str
-    redirect_uri: str
-    resource: str
-    challenge: str
-    state: str
-    scope: str = SCOPE
 
 
 class WireError(ValueError):

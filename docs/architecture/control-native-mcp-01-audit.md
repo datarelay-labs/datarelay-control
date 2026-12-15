@@ -261,3 +261,15 @@ and resource available for GrantStore. Explicit pre-registered public
 clients and one-use fixture consent only; no actual user login UI,
 dynamic registration, CIMD, public route, permission change or deployment.
 The production issuer approach and compatibility still require review.
+
+
+## 2026-12-15 — persistent consent and existing login/MFA regression
+
+16/16 consent contract tests plus 28/28 grant lifecycle regression
+PASS on private native PostgreSQL. Eight OAuth wire cases PASS, including
+actual Control login and enrolled MFA recovery-code verification flows,
+persistent single-use consent, session/request binding, HTTP token
+exchange, MCP SDK read, refresh and revocation. No production auth code
+or schema change. Consent approval and authenticated browser-session
+establishment remain fixture-owned; actual interactive UI and CSRF
+integration, client registration and exact CI remain unqualified.
