@@ -100,7 +100,7 @@ def _current(row, revision):
     return row is not None and row.updated_at is not None and as_utc(row.updated_at)==as_utc(revision)
 
 
-def _preflight(db, ref):
+def _preflight(db, ref, *, run_once=False):
     require_current_http_reference(db, ref.reference)
     stream = db.get(Stream, ref.stream_id)
     if (not _current(stream, ref.stream_updated_at)
@@ -146,7 +146,12 @@ def _preflight(db, ref):
         check_rule_inventory(db, ROUTE_MODELS, "route_id", route.id, choice.rules, False)
         # Initial profile accepts a disabled topology only. Do not silently
         # add an already enabled sibling to the selected deployment.
-        if route.enabled or route.status != "DISABLED":
+        if run_once:
+            # Product Run Now executes every enabled Route, not a subset.
+            if bool(route.enabled) != choice.selected or route.status != (
+                    "ENABLED" if choice.selected else "DISABLED"):
+                blockers.append("RUN_NOW_ROUTE_SELECTION_MISMATCH")
+        elif route.enabled or route.status != "DISABLED":
             blockers.append("DISABLED_ROUTE_INVENTORY_REQUIRED")
         route_blockers = []
         if choice.selected:

@@ -81,8 +81,8 @@ def _check_basic_transform(db, ref):
     return gm
 
 
-def _evaluate(db, ref, sample):
-    preflight = _preflight(db, ref)
+def _evaluate(db, ref, sample, *, run_once=False):
+    preflight = _preflight(db, ref, run_once=run_once)
     if not preflight.configuration_checks_passed:
         raise TopologyRejected("DEPLOYMENT_CONFIGURATION_REVIEW_REQUIRED")
     stream = db.get(Stream, ref.stream_id)

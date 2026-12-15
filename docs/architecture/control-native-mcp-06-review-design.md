@@ -221,3 +221,24 @@ This review has no mutation, authority, idempotency or execution semantics.
 
 The internal review also binds the exact bounded sample digest and original
 expiry; equivalent counts from a different sample cannot reuse the review.
+
+## Revision-bound Deploy and stopped Stream Run Now review
+
+Internal, read-only review of the existing saved configuration and bound
+Discovery evidence in one PostgreSQL snapshot. Deploy proposes only selected
+Route enabled/status changes and Stream start; never implicitly enables a
+shared Destination or clears a Route disable reason. Run Now uses the
+existing product semantics of all enabled Routes, not an arbitrary subset.
+The initial manual-run profile requires a stopped Stream with no local
+runtime owner and exact selected/enabled Route equality. No changes to
+public APIs, scheduler, grants, persistence schema or runtime state.
+Run Now requires explicit checkpoint absence or exact ID/revision; the existing
+Deploy review accepts an explicit reference or binds the observed one. The current
+checkpoint contents and bound sample are bound by internal content digests, not
+retained or returned payloads or proof of a valid future sync position.
+Reuse ConfigurationReview for actor/factory/draft/evidence/impact binding.
+The resulting plan is not approval, an executable token, durable idempotency
+or a lock spanning dispatch. Source request parity, sync position, independent
+receiver proof and approval are still required. Actual execution must reuse
+product services with atomic revision/ownership checks; a scheduled Stream
+Run Now and concurrent dispatch remain outside this initial review profile.
