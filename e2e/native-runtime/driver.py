@@ -15,6 +15,7 @@ import base64
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import urllib.error
@@ -28,10 +29,21 @@ import expected  # noqa: E402
 import scenario  # noqa: E402
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Api:
-    def __init__(self, base: str) -> None:
+    def __init__(self, base: str, *, ca: str | None = None) -> None:
         self.base = base.rstrip("/")
         self.token: str | None = None
+        self.opener = None
+        if ca is not None:
+            if not self.base.startswith("https://"):
+                raise ValueError("verified TLS requires HTTPS")
+            self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca)),NoRedirect())
 
     def call(self, method: str, path: str, body: Any = None, *, ok: tuple[int, ...] = (200, 201)) -> Any:
         data = None if body is None else json.dumps(body).encode("utf-8")
@@ -42,12 +54,15 @@ class Api:
         if self.token:
             req.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            opening = self.opener.open if self.opener is not None else urllib.request.urlopen
+            with opening(req, timeout=60) as resp:
                 status, raw = resp.status, resp.read()
         except urllib.error.HTTPError as exc:
             status, raw = exc.code, exc.read()
         if status not in ok:
-            raise RuntimeError(f"{method} {path} -> {status}: {raw[:2000]!r}")
+            # Attach mode never forwards server response bodies in errors.
+            raise RuntimeError(f"{method} {path} -> {status}" if self.opener is not None
+                               else f"{method} {path} -> {status}: {raw[:2000]!r}")
         return json.loads(raw) if raw else None
 
 
@@ -400,6 +415,7 @@ def db_checks(ids: dict[str, Any], checks: Checks) -> dict[str, Any]:
     out: dict[str, Any] = {}
     conn = psycopg2.connect(os.environ["DATABASE_URL"])
     try:
+        conn.set_session(readonly=True)
         cur = conn.cursor()
         cur.execute("SELECT checkpoint_type, checkpoint_value_json FROM checkpoints WHERE stream_id=%s", (sid,))
         row = cur.fetchone()
@@ -425,6 +441,7 @@ def db_checks(ids: dict[str, Any], checks: Checks) -> dict[str, Any]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--api", required=True)
+    ap.add_argument("--api-ca", help="Trusted HTTPS CA; disables proxy and redirects")
     ap.add_argument("--capture", required=True)
     ap.add_argument("--evidence", required=True)
     ap.add_argument("--source-url", required=True)
@@ -443,7 +460,7 @@ def main() -> int:
     checks = Checks()
     report: dict[str, Any] = {"started": time.time()}
 
-    api = Api(args.api)
+    api = Api(args.api, ca=args.api_ca)
     login(api)
     ids = configure(api, args)
     report["ids"] = ids

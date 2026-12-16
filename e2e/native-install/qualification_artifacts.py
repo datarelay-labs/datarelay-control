@@ -36,8 +36,10 @@ def identity():
     return {"commit": sha, "run_id": run_id, "attempt": attempt}
 
 
-def sign(artifact_dir, output, snapshot, context):
+def sign(artifact_dir, output, snapshot, context, *, variant="normal"):
     """Copy only validated unsigned artifacts and emit an ephemeral test pin."""
+    if variant not in ("normal","migration-failure"):
+        raise ValueError("unexpected qualification variant")
     if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", snapshot):
         raise ValueError("invalid snapshot")
     if output.exists():
@@ -72,7 +74,7 @@ def sign(artifact_dir, output, snapshot, context):
             doc = {"schema_version": 1, "kind": "product_release",
                    "product_ref": "datarelay.control", "version": version,
                    "publisher_key_ref": PUBLISHER,
-                   "release_ref": "control.fixture.noble." + snapshot.lower(),
+                   "release_ref": "control.fixture.noble." + snapshot.lower() + ("."+variant if variant!="normal" and version==VERSIONS[1] else ""),
                    "artifact_filename": name, "artifact_sha256": sha,
                    "artifact_bytes": archive.stat().st_size}
             manifest.write_text(json.dumps(doc, sort_keys=True) + "\n")
@@ -81,14 +83,14 @@ def sign(artifact_dir, output, snapshot, context):
                     "-rawin", "-in", str(manifest), "-out", str(signature))
             rows[version] = {"artifact_sha256": sha, "manifest_sha256": digest(manifest),
                              "signature_sha256": digest(signature)}
-    provenance = {"schema_version": 1, "scope": "test-only-not-release",
+    provenance = {"schema_version": 1, "scope": "test-only-not-release", "variant":variant,
                   **context, "snapshot": snapshot, "publisher": PUBLISHER,
                   "public_key_sha256": pin, "bundles": rows}
     (output / "qualification.json").write_text(json.dumps(provenance, sort_keys=True) + "\n")
     return provenance
 
 
-def verify(directory, context, *, expected_proof=None, expected_pin=None):
+def verify(directory, context, *, expected_proof=None, expected_pin=None, expected_variant="normal"):
     """Reject stale/cross-run artifacts and unexpected uploaded contents."""
     if directory.is_symlink() or {p.name for p in directory.iterdir()} != {
             *VERSIONS, "test-public.pem", "qualification.json"}:
@@ -101,6 +103,7 @@ def verify(directory, context, *, expected_proof=None, expected_pin=None):
     row = json.loads(proof.read_text())
     if (row.get("schema_version") != 1 or row.get("scope") != "test-only-not-release"
             or row.get("publisher") != PUBLISHER
+            or expected_variant not in ("normal","migration-failure") or row.get("variant")!=expected_variant
             or any(row.get(k) != v for k, v in context.items())
             or set(row.get("bundles", {})) != set(VERSIONS)):
         raise ValueError("qualification provenance differs")
@@ -127,7 +130,9 @@ def verify(directory, context, *, expected_proof=None, expected_pin=None):
         doc = json.loads(manifest.read_text())
         if (doc["version"] != version or doc["publisher_key_ref"] != PUBLISHER
                 or doc["artifact_sha256"] != row["bundles"][version]["artifact_sha256"]
-                or doc["artifact_bytes"] != (folder / name).stat().st_size):
+                or doc["artifact_bytes"] != (folder / name).stat().st_size
+                or doc["release_ref"]!="control.fixture.noble."+row["snapshot"].lower()+
+                   ("."+expected_variant if expected_variant!="normal" and version==VERSIONS[1] else "")):
             raise ValueError("test manifest binding differs")
         command("openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(public),
                 "-rawin", "-in", str(manifest), "-sigfile", str(folder / (manifest_name + ".sig")))
@@ -141,14 +146,16 @@ def main():
     a.add_argument("unsigned", type=Path)
     a.add_argument("output", type=Path)
     a.add_argument("--snapshot", required=True)
+    a.add_argument("--variant", choices=("normal","migration-failure"),default="normal")
     v = sub.add_parser("verify")
     v.add_argument("directory", type=Path)
+    v.add_argument("--variant", choices=("normal","migration-failure"),default="normal")
     args = p.parse_args()
     context = identity()
     if args.op == "sign":
-        result = sign(args.unsigned, args.output, args.snapshot, context)
+        result = sign(args.unsigned, args.output, args.snapshot, context,variant=args.variant)
     else:
-        result = verify(args.directory, context)
+        result = verify(args.directory, context,expected_variant=args.variant)
     print(json.dumps(result, sort_keys=True))
 
 

@@ -2350,3 +2350,65 @@ semantics; they do not establish any actual fresh, external, offline
 or alongside installed-host PASS. The failing-migration signed
 test-only candidate, installed functional attach, Browser/FUE and
 performance gates remain pending.
+
+
+### WP-I-D fault boundaries and installed runtime attach
+
+Hosted run 49928789922 at 3074a222 completed both the native contract
+job and the independent pg-nonsuperuser job successfully. The latter
+recorded PG_NONSUPERUSER=PASS using actual PostgreSQL 16 in its own
+unprivileged cluster, including full migration, restricted role and
+negative extension/reuse admission controls. This is not a full installed
+host PASS. The same run built and imported the Rust Wheel, but the
+legacy License field assertion failed before SBOM. The Control crate
+now declares a PEP 639 LicenseRef for its existing license and includes
+the exact LICENSE via license-files; the new installed-wheel check
+requires both metadata and byte-identical license text. Foundation
+metadata and all inventory gates remain unchanged.
+
+The pre-migration-failure and migration-failure scenario choices are
+distinct. A process-local pre-migration fixture invokes the real switch
+adapter, then injects a failure only after its confirmed return. Exit
+5 must be backed by the terminal rollback receipt, original pointer,
+unchanged DB system identifier and OID, original probe, configuration,
+TLS and alongside fixture. This is not a simulated success adapter.
+
+For migration-failure, the complete normal candidate must first pass
+the canonical artifact build, including SBOM. A separate private
+unsigned derivative adds a single new Alembic revision with a deliberate
+exception and regenerates both checksum inventories; original unsigned
+bytes are unchanged. The ephemeral signature and run provenance bind
+this variant, which normal qualification refuses. No fault file is
+added to production source migrations or an installed sealed tree.
+The installed migration unit must actually report the intended exception.
+The existing safety contract takes precedence over automatic destructive
+rollback after possible migration: exit 6, preserved receipt and no
+automatic replay. The fixture explicitly acknowledges only the failed
+migration unit state without replaying it, then runs the digest-bound
+recovery plan, safety backup, explicit restore and resource completion.
+Final evidence requires source health, original probe/configuration/TLS,
+unchanged alongside fixture, same cluster identifier, new dedicated
+database OID and terminal verified reversal. The §13.2 automatic rollback
+case is therefore split at the durable migration boundary. No weaker
+post-migration automatic rollback is introduced.
+
+The functional-attach choice installs a normal signed dedicated candidate
+and uses the existing e2e/native-runtime shell entrypoint with
+--attach-url and --attach-env. Attach admits only the canonical hosted
+loopback HTTPS endpoint, protected installed configuration, exact
+committed release and sealed file identity, and an empty fixture catalog.
+The public API driver uses explicit TLS trust with no proxy or redirect;
+its DB observations run read-only. It starts only its loopback fixture
+listeners, not a database, migration, seed, API or scheduler. The existing
+23-event five-route wire oracle, checkpoint, logs and metrics checks are
+unchanged. API/scheduler MainPID and InvocationID plus original lifecycle
+receipts must remain identical. The test rotates only the disposable seed
+administrator as part of the existing scenario. Fixture CA and private
+evidence remain in the disposable VM; only sanitized counts and run
+identity reach the job summary.
+
+The new scenario contracts run without Foundation redistribution
+approval. The signed failure bundle and installed attach scenarios
+remain NOT RUN until a complete qualified product bundle is available.
+Browser Surface Reconciliation, Full User E2E and the real native/Docker
+performance comparison remain separate pending gates.

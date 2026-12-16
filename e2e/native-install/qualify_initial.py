@@ -106,7 +106,7 @@ def root_binding():
     return result
 
 
-def operator_call(operator, base, operation, *options, effect=False, expected="SUCCESS"):
+def operator_call(operator, base, operation, *options, effect=False, expected="SUCCESS", expected_code=0):
     """Only known statuses and phase names may reach the public CI log."""
     stdout, stderr = io.StringIO(), io.StringIO()
     try:
@@ -115,7 +115,7 @@ def operator_call(operator, base, operation, *options, effect=False, expected="S
                     if effect else operator.main([operation, *base, *options]))
     except SystemExit as exc:
         raise RuntimeError(f"{operation} refused (exit {exc.code})") from None
-    if code != 0:
+    if code != expected_code:
         raise RuntimeError(f"{operation} failed (exit {code})")
     try:
         result = json.loads(stdout.getvalue())
@@ -142,7 +142,8 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
         pass
     else:
         raise RuntimeError("existing Control account")
-    row = verify(directory, ctx, expected_proof=expected_proof, expected_pin=expected_pin)
+    row = verify(directory, ctx, expected_proof=expected_proof, expected_pin=expected_pin,
+                 expected_variant="migration-failure" if scenario=="migration-failure" else "normal")
     run(["bash", str(LIB.parent/"preflight.sh")])
     operator = load_operator()
     base = ["--bundle", str(directory/VERSIONS[0]),
@@ -160,6 +161,10 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
             build = json.loads((payload/"BUILD_IDENTITY.json").read_text())
             require(build.get("git_sha") == ctx["commit"] and build.get("git_dirty") is False,
                     "embedded commit identity differs")
+            from fault_bundle import FILE, REVISION
+            fault=payload/"release/alembic/versions"/FILE
+            require(fault.is_file()==(scenario=="migration-failure" and version==VERSIONS[1]),
+                    "qualification migration variant differs")
     out.mkdir(mode=0o755, exist_ok=False)
     steps = {}
     def record(name, **evidence):
@@ -173,6 +178,24 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
     if scenario=="offline":
         from qualify_offline import qualify_offline
         return qualify_offline(operator,base,directory,record)
+    if scenario in ("pre-migration-failure","migration-failure"):
+        from qualify_failure import qualify_failure
+        return qualify_failure(operator,base,directory,scenario,record)
+    if scenario=="functional-attach":
+        from qualify_modes import plan_install,install_and_admit
+        before=fixture_snapshot()
+        _,sha=plan_install(operator,base,"dedicated")
+        install_and_admit(operator,base,sha,"dedicated")
+        result=subprocess.run(["bash",str(ROOT/"e2e/native-runtime/run-native-runtime-e2e.sh"),
+            "--attach-url","https://localhost:18443","--attach-env","/etc/datarelay-control/datarelay-control.env",
+            "--evidence",str(out/"functional")],capture_output=True,text=True,timeout=480)
+        require(result.returncode==0,"installed functional attach failed")
+        report=json.loads((out/"functional/attach-result.json").read_text())
+        require(all(report[k]==v for k,v in ctx.items()) and report["mode"]=="installed-https"
+                and report["failed"]==0 and report["routes"]==5 and report["same_service_processes"]
+                and report["checks"]>0 and fixture_snapshot()==before,"installed functional evidence differs")
+        record("native-runtime-functional-attach",checks=report["checks"],routes=5,same_service_processes=True)
+        return
     require(scenario=="alongside","unknown qualification scenario")
     before = fixture_snapshot()
     record("alongside-baseline", fingerprint=hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest())
@@ -217,7 +240,7 @@ def main():
     p.add_argument("--evidence", type=Path, required=True)
     p.add_argument("--expected-proof", required=True)
     p.add_argument("--expected-pin", required=True)
-    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline"), default="alongside")
+    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach"), default="alongside")
     args = p.parse_args()
     qualify(args.bundles.absolute(), args.evidence.absolute(), args.expected_proof, args.expected_pin,args.scenario)
 

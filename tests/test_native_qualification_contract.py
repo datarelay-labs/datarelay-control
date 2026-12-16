@@ -97,7 +97,7 @@ def test_workflow_is_private_hosted_qualification_not_release():
     assert set(doc["jobs"])=={"contract","pg-nonsuperuser","alongside-initial"}
     assert doc["jobs"]["pg-nonsuperuser"]["needs"]=="contract"
     assert "build-test-bundles" not in json.dumps(doc["jobs"]["pg-nonsuperuser"])
-    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline"]
+    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach"]
     for job in doc["jobs"].values():
         assert job["runs-on"]=="ubuntu-24.04"
         assert job["steps"][0]["with"]["persist-credentials"]=="false"
@@ -317,12 +317,14 @@ def test_dataplane_metadata_binds_existing_control_license():
     import tomllib
     path=ROOT/"native/crates/drc-py/pyproject.toml"
     project=tomllib.loads(path.read_text())["project"]
-    license_path=(path.parent/project["license"]["file"]).resolve()
+    assert project["license"]=="LicenseRef-DataRelay-Source-Available-1.0"
+    assert project["license-files"]==["LICENSE"]
+    license_path=(path.parent/project["license-files"][0]).resolve()
     assert license_path==path.parent/"LICENSE"
     assert license_path.read_bytes()==(ROOT/"LICENSE").read_bytes()
     assert license_path.read_text().startswith("Data Relay Source Available License 1.0\n")
     builder=(ROOT/"e2e/native-install/build-test-bundles.sh").read_text()
-    assert 'metadata("datarelay-dataplane").get("License")' in builder
+    assert "verify_control_wheel.py" in builder
     assert 'datarelay_dataplane._native.__file__' in builder
 
 @pytest.mark.parametrize("case",["exact","foreign","install","configure","duplicate"])
@@ -485,3 +487,121 @@ def test_offline_harness_records_only_after_guard_and_postconditions(monkeypatch
         with pytest.raises(RuntimeError): execute()
         assert not records
         if case in ("wrong-active","database-drift"): assert "uninstall" not in calls
+
+def test_fault_variant_cannot_be_admitted_as_normal(tmp_path,unsigned):
+    row=qa.sign(unsigned,tmp_path/"fault","20261215T000000Z",CONTEXT,variant="migration-failure")
+    assert row["variant"]=="migration-failure"
+    assert qa.verify(tmp_path/"fault",CONTEXT,expected_variant="migration-failure")==row
+    with pytest.raises(ValueError,match="provenance"):
+        qa.verify(tmp_path/"fault",CONTEXT)
+    normal=qa.sign(unsigned,tmp_path/"normal","20261215T000000Z",CONTEXT)
+    assert normal["variant"]=="normal"
+    with pytest.raises(ValueError,match="provenance"):
+        qa.verify(tmp_path/"normal",CONTEXT,expected_variant="migration-failure")
+
+
+def test_fault_migration_fixture_is_explicit_new_revision(tmp_path):
+    import ast
+    import fault_bundle as f
+    folder=tmp_path/"alembic/versions"
+    folder.mkdir(parents=True)
+    path=f.append_failure(tmp_path,"original_head")
+    source=path.read_text()
+    ns={}
+    exec(compile(source,str(path),"exec"),ns)
+    assert ns["revision"]==f.REVISION and ns["down_revision"]=="original_head"
+    with pytest.raises(RuntimeError,match="INTENTIONAL_MIGRATION_FAILURE"): ns["upgrade"]()
+    with pytest.raises(FileExistsError): f.append_failure(tmp_path,"original_head")
+    with pytest.raises(ValueError): f.append_failure(tmp_path,"unsafe'head")
+
+
+@pytest.mark.parametrize("outcome",[True,False])
+def test_pre_migration_injection_uses_real_adapter_and_restores_it(outcome):
+    from types import SimpleNamespace
+    from qualify_failure import fail_after_switch
+    calls=[]
+    class Host:
+        def upgrade_switch(self,execution):
+            calls.append(execution)
+            return outcome
+    original=Host.upgrade_switch
+    with fail_after_switch(SimpleNamespace(FreshHost=Host)) as triggered:
+        if outcome:
+            with pytest.raises(RuntimeError,match="intentional"): Host().upgrade_switch("fixture")
+        else:
+            assert Host().upgrade_switch("fixture") is False
+        assert triggered==([True] if outcome else [])
+    assert Host.upgrade_switch is original and calls==["fixture"]
+
+
+@pytest.mark.parametrize("expected_code,actual_code,expected,actual,accepted",[
+    (5,5,"ROLLED_BACK","ROLLED_BACK",True),(6,6,"RECOVERY_REQUIRED","RECOVERY_REQUIRED",True),
+    (6,6,"AWAITING_EXPLICIT_RESTORE","RECOVERY_REQUIRED",False),
+    (0,6,"RECOVERY_REQUIRED","RECOVERY_REQUIRED",False)])
+def test_expected_nonzero_lifecycle_result_is_exact(expected_code,actual_code,expected,actual,accepted):
+    from qualify_initial import operator_call
+    class Operator:
+        def _run(self,argv,*,effect_contract):
+            print(json.dumps({"status":actual}))
+            return actual_code
+    def call():
+        return operator_call(Operator(),[],"fixture",effect=True,expected=expected,expected_code=expected_code)
+    if accepted: assert call()=={"status":expected}
+    else:
+        with pytest.raises(RuntimeError): call()
+
+@pytest.mark.parametrize("case",["valid","wrong-expression","missing-file","changed-file"])
+def test_control_wheel_metadata_and_exact_license_content(tmp_path,case):
+    from email.message import Message
+    from types import SimpleNamespace
+    from pathlib import PurePosixPath
+    from verify_control_wheel import verify,EXPRESSION
+    m=Message()
+    m["License-Expression"]=EXPRESSION if case!="wrong-expression" else "MIT"
+    m["License-File"]="LICENSE"
+    rel=PurePosixPath("datarelay_dataplane-0.1.0.dist-info/licenses/LICENSE")
+    target=tmp_path/rel
+    target.parent.mkdir(parents=True)
+    expected=(ROOT/"LICENSE").read_bytes()
+    target.write_bytes(expected if case!="changed-file" else b"unrelated")
+    dist=SimpleNamespace(metadata=m,files=[] if case=="missing-file" else [rel],locate_file=lambda path:tmp_path/path)
+    if case=="valid": verify(dist,expected)
+    else:
+        with pytest.raises(ValueError): verify(dist,expected)
+
+
+def test_fault_bundle_derivation_preserves_original_and_verifies_inventory(tmp_path,monkeypatch):
+    import fault_bundle as f
+    import hashlib
+    import sys
+    monkeypatch.setattr(f,"identity",lambda:CONTEXT)
+    monkeypatch.setattr(sys,"dont_write_bytecode",True)
+    builder=f.module("fixture_builder",ROOT/"scripts/native-install/build/build-native-bundle.py")
+    verifier=f.module("fixture_verifier",ROOT/"scripts/native-install/lib/verify-bundle.py")
+    unsigned=tmp_path/"unsigned"
+    for version in qa.VERSIONS:
+        payload=tmp_path/("payload-"+version)
+        release=payload/"release"
+        versions=release/"alembic/versions"
+        versions.mkdir(parents=True)
+        (versions/"original_head.py").write_text("revision='original_head'\ndown_revision=None\nbranch_labels=None\ndepends_on=None\n")
+        (payload/"VERSION").write_text(version+"\n")
+        builder.checksums(release)
+        builder.checksums(payload)
+        folder=unsigned/version
+        folder.mkdir(parents=True)
+        archive=folder/f"datarelay-control-native-{version}-noble-amd64.tar.gz"
+        builder.write_archive(payload,archive)
+        (folder/(archive.name+".sha256")).write_text(f"{qa.digest(archive)}  {archive.name}\n")
+    originals={p.relative_to(unsigned):qa.digest(p) for p in unsigned.rglob("*") if p.is_file()}
+    output=tmp_path/"fault"
+    f.derive(unsigned,output)
+    assert {p.relative_to(unsigned):qa.digest(p) for p in unsigned.rglob("*") if p.is_file()}==originals
+    assert {p.relative_to(output):qa.digest(p) for p in (output/qa.VERSIONS[0]).iterdir()}=={k:v for k,v in originals.items() if k.parts[0]==qa.VERSIONS[0]}
+    target=tmp_path/"verified"
+    target.mkdir()
+    archive=next((output/qa.VERSIONS[1]).glob("*.tar.gz"))
+    verifier.extract_archive(archive,target)
+    verifier.verify_inventory(target)
+    verifier.verify_inventory(target/"release")
+    assert (target/"release/alembic/versions"/f.FILE).is_file()

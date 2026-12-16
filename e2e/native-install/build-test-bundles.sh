@@ -25,7 +25,7 @@ python3.12 -m venv "$WORK/runtime"
 "$WORK/runtime/bin/python" -m pip check
 # Verify the actual rebuilt wheel, not an older installed extension.
 "$WORK/runtime/bin/python" -c 'import datarelay_dataplane; from pathlib import Path; assert Path(datarelay_dataplane._native.__file__).suffix == ".so" and datarelay_dataplane.__version__'
-"$WORK/runtime/bin/python" -c 'from importlib.metadata import metadata; assert "Data Relay Source Available License 1.0" in (metadata("datarelay-dataplane").get("License") or ""), "Control wheel license metadata missing"'
+"$WORK/runtime/bin/python" e2e/native-install/verify_control_wheel.py "$ROOT/LICENSE"
 DRC_SBOM_TOOLS="$DRC_SBOM_TOOLS" bash scripts/native-install/build/build-sbom.sh \
     "$WORK/profile/runtime.lock.txt" "$WORK/runtime/bin/python" "$WORK/sbom"
 bash scripts/native-install/build/collect-noble-debs.sh --snapshot "$SNAPSHOT" --out "$WORK/os"
@@ -37,5 +37,12 @@ for version in 0.0.1 0.0.2; do
         --dataplane-checksum "$WORK/dataplane/SHA256SUMS" --debs-dir "$WORK/os/debs" \
         --sbom-dir "$WORK/sbom" --out "$WORK/unsigned/$version"
 done
-python e2e/native-install/qualification_artifacts.py sign "$WORK/unsigned" "$WORK/qualified" --snapshot "$SNAPSHOT"
-python e2e/native-install/qualification_artifacts.py verify "$WORK/qualified"
+variant=normal
+input="$WORK/unsigned"
+if [[ "${QUALIFICATION_SCENARIO:-alongside}" == migration-failure ]]; then
+    variant=migration-failure
+    "$WORK/runtime/bin/python" -B e2e/native-install/fault_bundle.py "$WORK/unsigned" "$WORK/fault-unsigned"
+    input="$WORK/fault-unsigned"
+fi
+python e2e/native-install/qualification_artifacts.py sign "$input" "$WORK/qualified" --snapshot "$SNAPSHOT" --variant "$variant"
+python e2e/native-install/qualification_artifacts.py verify "$WORK/qualified" --variant "$variant"

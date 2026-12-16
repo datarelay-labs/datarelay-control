@@ -14,6 +14,9 @@ on:
           - fresh
           - external-db
           - offline
+          - pre-migration-failure
+          - migration-failure
+          - functional-attach
 
 permissions:
   contents: read
@@ -43,7 +46,7 @@ jobs:
       - name: Native installer contracts
         run: |
           export PYTHONPATH="$PWD/vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl:$PWD"
-          python -m pytest --noconftest -q tests/test_native_qualification_contract.py tests/test_native_install_preflight_contract.py tests/test_requirements_lock_drift.py tests/test_native_installer_contract.py tests/test_native_upgrade_contract.py tests/test_native_bundle_contract.py
+          python -m pytest --noconftest -q tests/test_native_qualification_contract.py tests/test_native_runtime_attach_contract.py tests/test_native_install_preflight_contract.py tests/test_requirements_lock_drift.py tests/test_native_installer_contract.py tests/test_native_upgrade_contract.py tests/test_native_bundle_contract.py
   pg-nonsuperuser:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -114,6 +117,7 @@ jobs:
       - name: Build two test-only signed bundles
         env:
           DRC_SBOM_TOOLS: ${{ runner.temp }}/sbom-tools/bin
+          QUALIFICATION_SCENARIO: ${{ inputs.scenario || 'alongside' }}
         run: bash e2e/native-install/build-test-bundles.sh "$RUNNER_TEMP/native-qualification"
       - id: proof
         name: Bind artifact proof and key pin to build step outputs

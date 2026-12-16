@@ -17,6 +17,8 @@
 #                     (default: $NRE_PG_BIN, else `pg_config --bindir`)
 #   --app-root DIR    product source tree to run (default: this checkout)
 #   --evidence DIR    output directory (default: ./e2e/reports/native-runtime/<run-id>)
+#   --attach-url URL  attach to the admitted disposable native HTTPS instance
+#   --attach-env FILE canonical installed native env; attach never starts product processes
 #   --keep-pgdata     do not delete the throwaway cluster directory at the end
 #   --compare-with DIR  also compare every delivered message with the evidence of an
 #                     earlier run (e.g. the pre-migration oracle tree); see compare.py
@@ -34,18 +36,28 @@ PG_BIN="${NRE_PG_BIN:-$(pg_config --bindir 2>/dev/null || true)}"
 EVIDENCE=""
 KEEP_PGDATA=0
 COMPARE_WITH=""
+ATTACH_URL=""
+ATTACH_ENV=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --venv) VENV="$2"; shift 2 ;;
     --pg-bin) PG_BIN="$2"; shift 2 ;;
     --app-root) APP_ROOT="$(cd "$2" && pwd)"; shift 2 ;;
     --evidence) EVIDENCE="$2"; shift 2 ;;
+    --attach-url) ATTACH_URL="$2"; shift 2 ;;
+    --attach-env) ATTACH_ENV="$2"; shift 2 ;;
     --keep-pgdata) KEEP_PGDATA=1; shift ;;
     --compare-with) COMPARE_WITH="$(cd "$2" && pwd)"; shift 2 ;;
     -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "ERROR: unknown argument $1" >&2; exit 2 ;;
   esac
 done
+if [[ -n "$ATTACH_URL" || -n "$ATTACH_ENV" ]]; then
+  [[ -n "$ATTACH_URL" && -n "$ATTACH_ENV" && -n "$EVIDENCE" && "$KEEP_PGDATA" == 0 && -z "$COMPARE_WITH" ]] || {
+    echo "ERROR: attach requires both arguments, new evidence, and no standalone options" >&2; exit 2;
+  }
+  exec /usr/bin/python3.12 -B "$HERE/attach.py" --attach-url "$ATTACH_URL" --attach-env "$ATTACH_ENV" --evidence "$EVIDENCE"
+fi
 [[ -x "$VENV/bin/python" ]] || { echo "ERROR: --venv must point at a virtualenv" >&2; exit 2; }
 [[ -x "$PG_BIN/initdb" && -x "$PG_BIN/pg_ctl" ]] || { echo "ERROR: --pg-bin must contain initdb and pg_ctl" >&2; exit 2; }
 PY="$VENV/bin/python"

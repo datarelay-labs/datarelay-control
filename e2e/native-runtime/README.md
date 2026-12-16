@@ -112,3 +112,32 @@ counts; it is an extra check, the independent expected model stays the primary o
 Only the Route E RFC 5424 TIMESTAMP is normalised, and `sha256:` protection digests
 only when the two runs used different salts (`NRE_PROTECTION_HASH_SALT` is test-only;
 use a throwaway value).
+
+
+## Installed native HTTPS attach (hosted qualification)
+
+The Native Installer qualification workflow has a fixed
+`functional-attach` scenario. On its freshly installed dedicated
+disposable VM, the entrypoint is:
+
+```bash
+bash e2e/native-runtime/run-native-runtime-e2e.sh \
+  --attach-url https://localhost:18443 \
+  --attach-env /etc/datarelay-control/datarelay-control.env \
+  --evidence /path/to/new-private-evidence
+```
+
+Attach requires hosted run identity, the exact clean checkout and
+committed sealed installation, canonical protected env and certificate,
+the dedicated test DB, and an empty connector/stream/route/destination
+catalog. It rotates the disposable seed admin and creates the same
+fixture resources through the public HTTPS API, so it is not a
+production diagnostic. No new PostgreSQL, API or scheduler process
+is started, and no migration or seed is run. Only loopback source and
+destination fixtures are started and stopped. Certificate validation
+is strict and the driver never uses proxy or redirect for attach.
+Read-only database observations and the existing wire oracle remain
+required. The existing API/scheduler process identities and lifecycle
+receipts must be unchanged. The private evidence and test-only
+destination CA remain on the disposable VM. The actual installed
+scenario is a separate gate from its unit contracts.
