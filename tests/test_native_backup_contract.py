@@ -149,7 +149,7 @@ def test_real_postgres_backup_and_empty_restore(tmp_path, monkeypatch):
              f"-c listen_addresses=127.0.0.1 -c unix_socket_directories={sock} -c unix_socket_permissions=0700 -p {port}",
              "-w","-t","10","start"])
         admin("postgres", "CREATE ROLE fixture LOGIN PASSWORD 'fixture@password';")
-        for db in ("source_db","target_db","race_target"):
+        for db in ("source_db","target_db","race_target","empty_safety"):
             admin("postgres", f"CREATE DATABASE {db} OWNER fixture;")
             admin(db, "CREATE EXTENSION pg_stat_statements;")
         admin("postgres", "CREATE DATABASE restricted_target OWNER fixture_admin;")
@@ -210,6 +210,18 @@ def test_real_postgres_backup_and_empty_restore(tmp_path, monkeypatch):
                 backup.restore_empty_archive(directory,name,confirm="RESTORE",**args)
             assert admin("target_db","SELECT count(*) FROM public.probe;") == "1"
             assert admin("source_db","SELECT count(*) FROM public.probe;") == "1"
+        empty_dir = tmp_path/"empty_backup"
+        empty_dir.mkdir(mode=0o700)
+        empty_url = url.replace("/source_db?","/empty_safety?")
+        assert backup.require_no_other_sessions(empty_url)
+        blank = backup.create_backup(ROOT,empty_dir,url=empty_url,version="1.0.0",
+                     artifact_sha256="a"*64,mode="external",revision=None)
+        with backup.private_directory(empty_dir) as directory:
+            assert backup.verify_backup(directory,blank["dump"]["name"]) == blank
+            with pytest.raises(tx.RecoveryRequired,match="empty safety backup"):
+                backup.restore_empty_archive(directory,blank["dump"]["name"],url=empty_url,mode="external",
+                                             expected_receipt=blank,confirm="RESTORE")
+        assert admin("empty_safety","SELECT count(*) FROM pg_tables WHERE schemaname='public';") == "0"
     finally:
         if (data/"postmaster.pid").exists():
             run([bin/"pg_ctl","-D",data,"-m","fast","-w","-t","10","stop"])
@@ -264,3 +276,154 @@ def test_installed_backup_admission_holds_lock_and_preserves_source(tmp_path, mo
             h.backup_installed(with_config=True)
         assert not list(folder.iterdir())
     assert h.config.read_text() == "fixture-preserved"
+
+
+@pytest.mark.parametrize("case", ["success", "confirmation", "foreign-source", "nonempty",
+    "quiescence-failure", "backup-failure", "restore-failure", "migration-failure",
+    "activation-failure", "health-failure", "interrupted"])
+def test_external_restore_lifecycle_keeps_durable_phase_without_replay(tmp_path, monkeypatch, case):
+    import install_host as host
+    from types import SimpleNamespace
+    root, state = tmp_path/"journal", tmp_path/"state"
+    root.mkdir()
+    state.mkdir()
+    folder = state/"backups"
+    folder.mkdir(mode=0o700)
+    h = object.__new__(host.FreshHost)
+    h.payload, h.release, h.receipt = root, ROOT, root/".install-host.json"
+    h.config = tmp_path/"env"
+    h.config.write_text("unchanged")
+    h.dedicated = False
+    h.plan = {"mode":"external"}
+    h.doc = {"version":"1.0.0","artifact_sha256":"a"*64}
+    record = {**h.doc,"mode":"external","plan_sha256":host.plan_digest(h.plan)}
+    source = {"version":"1.0.0","artifact_sha256":"a"*64,"mode":"external",
+              "revision":"old_revision","dump":{"name":STAMP},"config":None}
+    if case == "foreign-source":
+        source["artifact_sha256"] = "b"*64
+    safety = {**source,"revision":None,"dump":{"name":"safety.dump"}}
+    h.save({})
+    monkeypatch.setattr(host,"ROOT",root)
+    monkeypatch.setattr(host,"STATE",state)
+    monkeypatch.setattr(host.prepare.verifier,"verify_inventory",lambda path:None)
+    def committed(*args,**kw):
+        row = h.read().get("restore")
+        if row and row["status"] != "VERIFIED" and not kw.get("allow_restore"):
+            raise tx.RecoveryRequired("restore requires reconciliation")
+        return record
+    monkeypatch.setattr(host,"_committed_install_record_locked",committed)
+    monkeypatch.setattr(host.database,"read_config",lambda *args:{"DATABASE_URL":URL})
+    monkeypatch.setattr(host.database,"compatible_revision",lambda *args:"new_revision")
+    monkeypatch.setattr(host.database,"migration_check",lambda *args,**kw:{"repo_heads":["new_revision"]})
+    h.verify_directory = lambda path:host.identity(path)
+    h.backup_config_snapshot = lambda:CONFIG
+    h.restore_static_admission = lambda:None
+    h.live_install_failure = lambda:"HTTPS health" if case == "health-failure" else None
+    calls = []
+    stopped = False
+    def quiesce():
+        nonlocal stopped
+        assert h.read()["restore"]["phase"] == "QUIESCING"
+        calls.append("quiesce")
+        stopped = case != "quiescence-failure"
+        return stopped
+    def resume():
+        nonlocal stopped
+        assert h.read()["restore"]["phase"] == "ACTIVATING"
+        calls.append("activate")
+        if case == "interrupted":
+            stopped = False
+            raise KeyboardInterrupt()
+        if case == "activation-failure":
+            return False
+        stopped = False
+        return True
+    h.units = SimpleNamespace(quiesce_for_restore=quiesce,
+        maintenance_stopped=lambda:stopped, resume_after_restore=resume,
+        start_migrate_unit=lambda:True)
+    def empty(env):
+        if case == "nonempty":
+            raise tx.RecoveryRequired("not empty")
+    monkeypatch.setattr(backup,"require_empty_target",empty)
+    monkeypatch.setattr(backup,"require_no_other_sessions",lambda url:True)
+    monkeypatch.setattr(backup,"verify_backup",lambda d,name,**kw:source if name==STAMP else safety)
+    def capture(*args,**kw):
+        assert stopped and h.read()["restore"]["phase"] == "BACKING_UP"
+        assert kw["revision"] is None and kw["config_files"] == CONFIG
+        calls.append("backup")
+        if case == "backup-failure":
+            raise tx.RecoveryRequired("backup failed")
+        assert kw["revalidate"]() is True
+        return safety
+    monkeypatch.setattr(backup,"create_backup",capture)
+    def restore(*args,**kw):
+        assert stopped and h.read()["restore"]["phase"] == "RESTORING"
+        assert h.read()["restore"]["pre_restore"] == safety
+        calls.append("restore")
+        if case == "restore-failure":
+            raise tx.RecoveryRequired("archive restore failed")
+    monkeypatch.setattr(backup,"restore_empty_archive",restore)
+    def migrate(*args,**kw):
+        assert stopped and h.read()["restore"]["phase"] == "MIGRATING"
+        calls.append("migrate")
+        if case == "migration-failure":
+            raise RuntimeError("migration failed")
+        return {"repo_heads":["new_revision"]}
+    monkeypatch.setattr(host.database,"migrate_restored",migrate)
+    monkeypatch.setattr(host.database,"recreate_dedicated_database",
+                        lambda **kw:pytest.fail("external DB recreation forbidden"))
+    if case in ("confirmation","foreign-source","nonempty"):
+        with pytest.raises((ValueError,tx.RecoveryRequired)):
+            h.restore_installed(STAMP,confirm="" if case=="confirmation" else "RESTORE",writers_quiesced=True)
+        assert calls == [] and not h.read()
+    elif case == "interrupted":
+        with pytest.raises(KeyboardInterrupt):
+            h.restore_installed(STAMP,confirm="RESTORE",writers_quiesced=True)
+        assert h.read()["restore"]["phase"] == "ACTIVATING"
+        assert h.reconcile_restore(confirm="RESTORE")["status"] == "RESTORED"
+        assert calls == ["quiesce","backup","restore","migrate","activate"]
+    else:
+        result = h.restore_installed(STAMP,confirm="RESTORE",writers_quiesced=True)
+        if case == "success":
+            assert result["status"] == "RESTORED"
+            assert h.read()["restore"]["status"] == "VERIFIED"
+            assert calls == ["quiesce","backup","restore","migrate","activate"]
+        else:
+            phase = {"quiescence-failure":"QUIESCING","backup-failure":"BACKING_UP",
+                     "restore-failure":"RESTORING","migration-failure":"MIGRATING",
+                     "activation-failure":"ACTIVATING","health-failure":"VERIFYING"}[case]
+            assert result["status"] == "RECOVERY_REQUIRED"
+            assert h.read()["restore"]["phase"] == phase
+            previous = list(calls)
+            with pytest.raises(tx.RecoveryRequired,match="reconciliation"):
+                h.restore_installed(STAMP,confirm="RESTORE",writers_quiesced=True)
+            assert calls == previous
+            if phase not in ("ACTIVATING","VERIFYING"):
+                with pytest.raises(tx.RecoveryRequired,match="operator recovery"):
+                    h.reconcile_restore(confirm="RESTORE")
+    assert h.config.read_text() == "unchanged"
+
+
+def test_existing_revision_migration_preserves_canonical_contract(monkeypatch,tmp_path):
+    import install_database as db
+    import subprocess
+    calls = []
+    def command(release,config,args,**kw):
+        calls.append(args)
+        if args[0] == "-c":
+            report = {"revision":"old","heads":["head"]}
+            code = 0
+        elif "--pre-upgrade" in args:
+            report = {"exit_code":3,"ok":True,"errors":[],"db_revision":"old",
+                      "repo_heads":["head"],"db_revision_in_repo":True}
+            code = 3
+        else:
+            report = {"exit_code":0,"ok":True,"errors":[],"db_revision":"head",
+                      "repo_heads":["head"],"db_revision_is_head":True}
+            code = 0
+        return subprocess.CompletedProcess(args,code,json.dumps(report),"")
+    monkeypatch.setattr(db,"app_command",command)
+    assert db.migrate_restored(tmp_path,tmp_path/"env","old",run_migrate_unit=lambda:True)["repo_heads"] == ["head"]
+    assert calls[1] == ["-m","app.db.validate_migrations","--json","--pre-upgrade"]
+    with pytest.raises(RuntimeError,match="migration unit failed"):
+        db.migrate_restored(tmp_path,tmp_path/"env","old",run_migrate_unit=lambda:False)

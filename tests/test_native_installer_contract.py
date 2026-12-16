@@ -1116,7 +1116,7 @@ def test_external_unit_plan_has_no_dedicated_postgres_dependency():
     assert all(b"postgresql@16-drcontrol.service" not in data for data in files.values())
 
 
-@pytest.mark.parametrize("change", ["partial-journal", "projection", "receipt", "inode", "mode", "pending-repair", "pending-unit-repair", "pending-runtime-repair", "wrong-unit-binding"])
+@pytest.mark.parametrize("change", ["partial-journal", "projection", "receipt", "inode", "mode", "pending-repair", "pending-unit-repair", "pending-runtime-repair", "wrong-unit-binding", "pending-restore"])
 def test_committed_install_record_requires_all_bound_evidence(tmp_path, change):
     import install_host as host
     import os
@@ -1157,6 +1157,13 @@ def test_committed_install_record_requires_all_bound_evidence(tmp_path, change):
         tx.atomic_json(root/".install-host.json", receipt)
         with tx.exclusive(root):
             assert host._committed_install_record_locked(root, state, allow_current_repair=True) == record
+    elif change == "pending-restore":
+        receipt = tx.read_json(root/".install-host.json")
+        receipt["restore"] = {k:record[k] for k in ("version","artifact_sha256","plan_sha256")}
+        receipt["restore"].update(status="RUNNING",phase="RESTORING")
+        tx.atomic_json(root/".install-host.json",receipt)
+        with tx.exclusive(root):
+            assert host._committed_install_record_locked(root,state,allow_restore=True) == record
     elif change in ("pending-unit-repair", "pending-runtime-repair", "wrong-unit-binding"):
         receipt = tx.read_json(root/".install-host.json")
         runtime = change == "pending-runtime-repair"
@@ -1681,3 +1688,59 @@ def test_host_runtime_repair_records_intent_and_never_restarts_active(tmp_path, 
             h.live_install_failure = lambda **kw: None
             assert h.repair_runtime()["status"] == "REPAIRED"
             assert calls == [svc.API]
+
+
+@pytest.mark.parametrize("case", ["normal","stop-failure","foreign-definition","activation-drift"])
+def test_maintenance_service_sequence_preserves_enabled_target(case):
+    import install_service as svc
+    import subprocess
+    rows = {name: {"LoadState":"loaded","ActiveState":"active","SubState":"running",
+                   "FragmentPath":str(svc.SYSTEMD/name),"DropInPaths":"",
+                   "NeedDaemonReload":"no","Job":"","UnitFileState":"static"} for name in svc.UNITS}
+    rows[svc.TARGET].update(UnitFileState="enabled",SubState="active")
+    rows[svc.MIGRATE].update(ActiveState="inactive",SubState="dead")
+    if case == "foreign-definition":
+        rows[svc.API]["FragmentPath"] = "/run/systemd/system/operator.service"
+    calls = []
+    def run(*args,timeout=30):
+        action, unit = args[1], args[-1]
+        if action == "show":
+            if any(x.startswith("--property=Wants,") for x in args):
+                row = {"Wants":f"{svc.API} {svc.SCHEDULER}" if unit == svc.TARGET else "network-online.target",
+                       "Requires":"","Requisite":"","BindsTo":"","Upholds":"","Conflicts":"",
+                       "OnFailure":"","OnSuccess":""}
+                if case == "activation-drift" and unit == svc.TARGET:
+                    row["Wants"] += " operator.service"
+            elif "--property=ActiveState,Job" in args:
+                row = {"ActiveState":"active","Job":""}
+            else:
+                row = rows[unit]
+            return subprocess.CompletedProcess(args,0,"\n".join(f"{k}={v}" for k,v in row.items()),"")
+        calls.append((action,unit))
+        assert args[2] == "--job-mode=fail"
+        if action == "stop":
+            if case == "stop-failure":
+                return subprocess.CompletedProcess(args,1,"","failure")
+            rows[unit].update(ActiveState="inactive",SubState="dead")
+        elif action == "start":
+            assert unit == svc.TARGET
+            for name in (svc.API,svc.SCHEDULER,svc.TARGET):
+                rows[name].update(ActiveState="active",SubState="active" if name==svc.TARGET else "running")
+        else:
+            pytest.fail("unexpected service effect")
+        return subprocess.CompletedProcess(args,0,"","")
+    h = svc.NativeServices(Path("/opt/datarelay-control/releases/1.0.0"),dedicated=False,run=run)
+    if case in ("stop-failure","foreign-definition"):
+        with pytest.raises(RuntimeError):
+            h.quiesce_for_restore()
+        assert calls == ([("stop",svc.SCHEDULER)] if case=="stop-failure" else [])
+    else:
+        assert h.quiesce_for_restore()
+        assert calls == [("stop",svc.SCHEDULER),("stop",svc.API),("stop",svc.TARGET)]
+        if case == "activation-drift":
+            with pytest.raises(tx.RecoveryRequired):
+                h.resume_after_restore()
+        else:
+            assert h.resume_after_restore()
+            assert calls[-1] == ("start",svc.TARGET)
+    assert rows[svc.TARGET]["UnitFileState"] == "enabled"

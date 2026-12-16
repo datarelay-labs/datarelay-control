@@ -200,7 +200,8 @@ def committed_install_record(root, state_dir):
 
 
 def _committed_install_record_locked(root, state_dir, *, allow_current_repair=False,
-                                     allow_unit_repair=False, allow_runtime_repair=False):
+                                     allow_unit_repair=False, allow_runtime_repair=False,
+                                     allow_restore=False):
     """Caller holds the lifecycle lock."""
     journal = tx.read_json(root / ".install-transaction.json")
     host = tx.read_json(root / ".install-host.json")
@@ -228,6 +229,12 @@ def _committed_install_record_locked(root, state_dir, *, allow_current_repair=Fa
             or runtime_repair.get("status") not in ("STARTING", "RECOVERY_REQUIRED", "VERIFIED")
             or (runtime_repair["status"] != "VERIFIED" and not allow_runtime_repair)):
         raise tx.RecoveryRequired("runtime repair requires reconciliation")
+    restore = host.get("restore")
+    if restore is not None and (not isinstance(restore, dict)
+            or any(restore.get(k) != journal.get(k) for k in ("version","artifact_sha256","plan_sha256"))
+            or restore.get("status") not in ("RUNNING","RECOVERY_REQUIRED","VERIFIED")
+            or (restore["status"] != "VERIFIED" and not allow_restore)):
+        raise tx.RecoveryRequired("restore requires reconciliation")
     if host.get("resource_receipts") != resource_receipt_digests(root):
         raise tx.RecoveryRequired("committed resource receipt changed")
     directory = os.open(state_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -264,7 +271,8 @@ def original_install_plan(root, state_dir):
         # A pending pointer repair must not prevent read-only recovery of
         # its original plan. The effect entrypoint separately binds intent.
         record = _committed_install_record_locked(root, state_dir, allow_current_repair=True,
-                                                 allow_unit_repair=True, allow_runtime_repair=True)
+                                                 allow_unit_repair=True, allow_runtime_repair=True,
+                                                 allow_restore=True)
         plan = tx.read_json(root / ".install-host.json").get("install_plan")
         if not isinstance(plan, dict) or plan_digest(plan) != record["plan_sha256"]:
             raise tx.RecoveryRequired("original install plan unavailable or changed")
@@ -650,7 +658,7 @@ class FreshHost:
         return True
 
     def collect_install_evidence(self, *, allow_missing_current=False, allow_missing_units=False,
-                                 allow_inactive_runtime=False):
+                                 allow_inactive_runtime=False, maintenance=False):
         """Check concrete receipts at the commit boundary; no new effects."""
         state = self.read()
         if (state.get("migration_verified") is not True or state.get("health_verified") is not True
@@ -683,7 +691,9 @@ class FreshHost:
         unit_files, _ = services.inspect_published_files(
             self.release, ROOT, dedicated=self.dedicated, replacements=replacements,
             allow_missing=allow_missing_units)
-        if allow_inactive_runtime:
+        if maintenance:
+            self.units.maintenance_snapshot()
+        elif allow_inactive_runtime:
             self.units.runtime_repair_candidates()
         else:
             unit_states = {name: self.units.state(name) for name in services.UNITS}
@@ -708,10 +718,11 @@ class FreshHost:
             raise tx.RecoveryRequired("nginx site evidence changed")
         tls = {STATE / "tls/server.crt": "tls_server_crt", STATE / "tls/server.key": "tls_server_key",
                ROOT / ".install-tls.crt": "tls_trust"}
-        for path, name in tls.items():
-            row = state.get(name, {})
-            if not same_identity(path, row.get("identity")) or packages.digest(path) != row.get("sha256"):
-                raise tx.RecoveryRequired("TLS evidence changed")
+        self.backup_config_snapshot()
+        row = state.get("tls_trust", {})
+        if (not same_identity(ROOT / ".install-tls.crt", row.get("identity"))
+                or packages.digest(ROOT / ".install-tls.crt") != row.get("sha256")):
+            raise tx.RecoveryRequired("TLS trust evidence changed")
         return sorted({str(self.config), str(site), str(ROOT / "current"), str(self.release),
                        str(STATE / "install-state.json"), *map(str, tls), *unit_files})
 
@@ -1095,3 +1106,187 @@ class FreshHost:
                 version=record["version"], artifact_sha256=record["artifact_sha256"],
                 mode=record["mode"], revision=revision, expected_directory=directory,
                 config_files=config, revalidate=revalidate)
+
+
+    def restore_static_admission(self):
+        """Verify immutable installed resources without assuming DB head/health."""
+        self.collect_install_evidence(maintenance=True)
+        if packages.planner.plan(self.payload / "debs", self.workspace,
+                                 mode=self.plan["mode"])["install_actions"]:
+            raise tx.RecoveryRequired("restore package closure differs")
+        if not self.dedicated:
+            self.verify_external_config()
+
+    def dedicated_restore_endpoint(self, url):
+        from urllib.parse import urlsplit
+        parsed = urlsplit(url)
+        if (parsed.hostname != "127.0.0.1" or parsed.port != self.plan["pg_port"]
+                or parsed.username != database.ROLE or parsed.path != "/" + database.DATABASE
+                or parsed.query):
+            raise tx.RecoveryRequired("dedicated restore URL differs")
+        return dict(socket_dir=Path("/run/postgresql"), data_directory=PGDATA,
+                    port=self.plan["pg_port"], administrator="postgres")
+
+    def restore_installed(self, name, *, confirm, writers_quiesced=False):
+        """Internal native restore; explicit operator exclusion is required.
+
+        Never call this on a live target without the specific destructive
+        approval. Unknown outcomes stay RECOVERY_REQUIRED; no replay,
+        automatic drop retry, credential reset or unverified activation.
+        """
+        if confirm != "RESTORE" or writers_quiesced is not True:
+            raise ValueError("RESTORE confirmation and exclusive writer quiescence required")
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            record = _committed_install_record_locked(root, STATE)
+            if any(record[k] != v for k,v in (
+                    ("version",self.doc["version"]), ("artifact_sha256",self.doc["artifact_sha256"]),
+                    ("plan_sha256",plan_digest(self.plan)), ("mode",self.plan["mode"]))):
+                raise tx.RecoveryRequired("restore installation identity differs")
+            self.restore_static_admission()
+            folder = STATE / "backups"
+            directory_identity = self.verify_directory(folder)
+            url = database.read_config(self.release,self.config)["DATABASE_URL"]
+            mode = record["mode"]
+            snapshot = self.backup_config_snapshot()
+            with backup.private_directory(folder,directory_identity) as directory:
+                source = backup.verify_backup(directory,name,mode=mode)
+                if source["revision"] is None:
+                    raise tx.RecoveryRequired("empty safety backup is not a restore source")
+                head = database.compatible_revision(self.release,self.config,source["revision"])
+                if tuple(map(int,source["version"].split("."))) > tuple(map(int,record["version"].split("."))):
+                    raise tx.RecoveryRequired("newer backup version cannot be restored")
+                if source["config"] is not None:
+                    cfg = backup.read_config_tar(directory,source["config"]["name"],source["config"])
+                    old = database.bootstrap_module(self.release).parse_native_env(
+                        cfg["etc/datarelay-control/datarelay-control.env"].decode())
+                    current = database.read_config(self.release,self.config)
+                    # Preserve existing configuration; never implicitly replace
+                    # secret keys. A different key requires explicit reconciliation.
+                    for key in ("ENCRYPTION_KEY","GDC_PROTECTION_HASH_SALT"):
+                        if old.get(key) != current.get(key):
+                            raise tx.RecoveryRequired("backup encryption configuration differs")
+                elif source["artifact_sha256"] != record["artifact_sha256"]:
+                    raise tx.RecoveryRequired("cross-version backup requires configuration evidence")
+                if self.dedicated:
+                    if self.live_install_failure() is not None:
+                        raise tx.RecoveryRequired("dedicated restore source not healthy")
+                    endpoint = self.dedicated_restore_endpoint(url)
+                    initial = database.dedicated_restore_identity(**endpoint)
+                    revision = database.migration_check(self.release,self.config,fresh=False)["repo_heads"][0]
+                else:
+                    # External restore never drops or recreates a DB. It must
+                    # already be empty, and the DBA must exclude all writers.
+                    backup.require_empty_target(backup.connection_env(url))
+                    endpoint, initial, revision = None, None, None
+                binding = {k:record[k] for k in ("version","artifact_sha256","plan_sha256")}
+                binding.update(source=source, pre_restore=None, database_before=initial,
+                               database_after=None, head=head, status="RUNNING", phase="QUIESCING")
+                self.update(restore=binding)
+                def mark(phase, **changes):
+                    nonlocal binding
+                    binding = {**binding, **changes, "phase":phase}
+                    self.update(restore=binding)
+                def quiescent():
+                    self.restore_static_admission()
+                    if not self.units.maintenance_stopped():
+                        raise tx.RecoveryRequired("restore runtime not quiescent")
+                    if database.read_config(self.release,self.config)["DATABASE_URL"] != url:
+                        raise tx.RecoveryRequired("restore database configuration changed")
+                    if self.backup_config_snapshot() != snapshot:
+                        raise tx.RecoveryRequired("restore config/TLS changed")
+                    if backup.require_no_other_sessions(url) is not True:
+                        raise tx.RecoveryRequired("restore writers not quiescent")
+                    return True
+                try:
+                    if self.units.quiesce_for_restore() is not True or quiescent() is not True:
+                        raise tx.RecoveryRequired("runtime quiescence failed")
+                    before = database.dedicated_restore_identity(**endpoint) if self.dedicated else None
+                    if self.dedicated and (before["database_oid"] != initial["database_oid"]
+                            or before["system_identifier"] != initial["system_identifier"] or before["sessions"] != 0):
+                        raise tx.RecoveryRequired("dedicated database identity changed")
+                    mark("BACKING_UP", database_before=before)
+                    def backup_source_unchanged():
+                        quiescent()
+                        if self.dedicated:
+                            if (database.dedicated_restore_identity(**endpoint) != before
+                                    or database.migration_check(self.release,self.config,fresh=False)["repo_heads"] != [revision]):
+                                raise tx.RecoveryRequired("pre-restore backup source changed")
+                        return True
+                    safety = backup.create_backup(self.release,folder,url=url,
+                        version=record["version"],artifact_sha256=record["artifact_sha256"],mode=mode,
+                        revision=revision,expected_directory=directory_identity,config_files=snapshot,
+                        revalidate=backup_source_unchanged)
+                    if backup.verify_backup(directory,safety["dump"]["name"],mode=mode) != safety:
+                        raise tx.RecoveryRequired("pre-restore backup verification failed")
+                    mark("BACKED_UP",pre_restore=safety)
+                    if backup.verify_backup(directory,name,mode=mode) != source or quiescent() is not True:
+                        raise tx.RecoveryRequired("restore source or target changed")
+                    if self.dedicated:
+                        mark("RECREATING")
+                        after = database.recreate_dedicated_database(**endpoint,expected=before,confirm=confirm)
+                        mark("RECREATED",database_after=after)
+                        if quiescent() is not True or database.dedicated_restore_identity(**endpoint) != after:
+                            raise tx.RecoveryRequired("recreated database identity changed")
+                    mark("RESTORING")
+                    backup.restore_empty_archive(directory,name,url=url,mode=mode,
+                                                 expected_receipt=source,confirm=confirm)
+                    mark("RESTORED")
+                    if quiescent() is not True:
+                        raise tx.RecoveryRequired("restored runtime not quiescent")
+                    mark("MIGRATING")
+                    migrated = database.migrate_restored(self.release,self.config,source["revision"],
+                                                          run_migrate_unit=self.units.start_migrate_unit)
+                    if migrated["repo_heads"] != [head]:
+                        raise tx.RecoveryRequired("restore head differs")
+                    mark("MIGRATED")
+                    if quiescent() is not True:
+                        raise tx.RecoveryRequired("runtime changed before activation")
+                    mark("ACTIVATING")
+                    if self.units.resume_after_restore() is not True:
+                        raise tx.RecoveryRequired("restore activation failed")
+                    mark("VERIFYING")
+                    if self.live_install_failure() is not None:
+                        raise tx.RecoveryRequired("restored installation health failed")
+                    mark("COMPLETE",status="VERIFIED")
+                    return {"status":"RESTORED","revision":head,"pre_restore":safety["dump"]["name"]}
+                except Exception:
+                    # No automatic replay or drop after ambiguous DB effect.
+                    mark(binding["phase"],status="RECOVERY_REQUIRED")
+                    return {"status":"RECOVERY_REQUIRED","phase":binding["phase"],
+                            "pre_restore":binding["pre_restore"]["dump"]["name"] if binding["pre_restore"] else None}
+
+    def reconcile_restore(self, *, confirm):
+        """Read-only postcondition reconciliation, never re-execute restore.
+
+        Only an activation/verification interruption may be completed this
+        way: data restore and migration must already be durably recorded.
+        """
+        if confirm != "RESTORE":
+            raise ValueError("explicit RESTORE confirmation required")
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            record = _committed_install_record_locked(root,STATE,allow_restore=True)
+            if any(record[k] != v for k,v in (
+                    ("version",self.doc["version"]), ("artifact_sha256",self.doc["artifact_sha256"]),
+                    ("plan_sha256",plan_digest(self.plan)), ("mode",self.plan["mode"]))):
+                raise tx.RecoveryRequired("restore reconciliation identity differs")
+            receipt = self.read().get("restore",{})
+            if receipt.get("status") == "VERIFIED":
+                return {"status":"ALREADY_RESTORED"}
+            if receipt.get("phase") not in ("ACTIVATING","VERIFYING"):
+                raise tx.RecoveryRequired("uncertain restore requires explicit operator recovery")
+            folder = STATE/"backups"
+            with backup.private_directory(folder,self.verify_directory(folder)) as directory:
+                for key in ("source","pre_restore"):
+                    item = receipt[key]
+                    if backup.verify_backup(directory,item["dump"]["name"],mode=record["mode"]) != item:
+                        raise tx.RecoveryRequired("restore recovery backup changed")
+                if self.live_install_failure() is not None:
+                    raise tx.RecoveryRequired("restored installation not healthy")
+                if database.migration_check(self.release,self.config,fresh=False)["repo_heads"] != [receipt["head"]]:
+                    raise tx.RecoveryRequired("restored revision differs")
+                self.update(restore={**receipt,"status":"VERIFIED","phase":"COMPLETE"})
+            return {"status":"RESTORED","revision":receipt["head"]}

@@ -291,3 +291,108 @@ def migrate_fresh(release, config, *, run_migrate_unit):
     if before["repo_heads"] != after["repo_heads"]:
         raise RuntimeError("candidate migration graph changed")
     return after
+
+
+def compatible_revision(release, config, revision):
+    """Validate exact archive revision against the sealed local graph, offline."""
+    if not isinstance(revision, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", revision):
+        raise ValueError("invalid archive revision")
+    code = (
+        "import json,sys; from app.db.migration_integrity import load_script_directory; "
+        "s=load_script_directory(); r=s.get_revision(sys.argv[1]); "
+        "print(json.dumps({'revision':r.revision,'heads':s.get_heads()}))"
+    )
+    result = app_command(release, config, ["-c", code, revision])
+    if result.returncode:
+        raise RuntimeError("archive revision not in candidate graph")
+    row = json.loads(result.stdout)
+    if row.get("revision") != revision or len(row.get("heads", [])) != 1:
+        raise RuntimeError("archive revision or candidate graph differs")
+    return row["heads"][0]
+
+
+def migrate_restored(release, config, revision, *, run_migrate_unit):
+    """Use canonical existing-revision pre-upgrade, never fresh admission."""
+    expected = compatible_revision(release, config, revision)
+    result = app_command(release, config,
+                         ["-m", "app.db.validate_migrations", "--json", "--pre-upgrade"])
+    row = json.loads(result.stdout)
+    if (result.returncode not in (0, 3) or row.get("exit_code") != result.returncode
+            or row.get("ok") is not True or row.get("errors") != []
+            or row.get("db_revision") != revision or row.get("repo_heads") != [expected]
+            or row.get("db_revision_in_repo") is not True):
+        raise RuntimeError("restored revision migration admission failed")
+    if run_migrate_unit() is not True:
+        raise RuntimeError("restored migration unit failed")
+    after = migration_check(release, config, fresh=False)
+    if after["repo_heads"] != [expected]:
+        raise RuntimeError("restored migration head differs")
+    return after
+
+
+def dedicated_restore_identity(*, socket_dir, data_directory, port, administrator):
+    """Read-only exact local cluster/database identity for confirmed restore."""
+    if os.geteuid() == 0 and (Path(data_directory).resolve() != Path("/var/lib/postgresql/16/drcontrol")
+                              or Path(socket_dir).resolve() != Path("/run/postgresql")):
+        raise ValueError("host restore restricted to dedicated 16/drcontrol")
+    result = json.loads(admin_query(socket_dir=socket_dir, port=port, administrator=administrator,
+        sql="""SELECT json_build_object(
+           'data_directory', current_setting('data_directory'),
+           'port', current_setting('port')::int,
+           'version', current_setting('server_version_num')::int,
+           'system_identifier', (SELECT system_identifier::text FROM pg_control_system()),
+           'primary', NOT pg_is_in_recovery(),
+           'database_oid', d.oid::int8, 'owner', pg_get_userbyid(d.datdba),
+           'encoding', pg_encoding_to_char(d.encoding),
+           'sessions', (SELECT count(*) FROM pg_stat_activity WHERE datid=d.oid),
+           'restricted', NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls),
+           'login', r.rolcanlogin, 'allows_connections', d.datallowconn)
+           FROM pg_database d JOIN pg_roles r ON r.rolname='datarelay_control'
+           WHERE d.datname='datarelay_control';"""))
+    if (not isinstance(result, dict) or result.get("data_directory") != str(data_directory)
+            or result.get("port") != port or not 160000 <= result.get("version", 0) < 170000
+            or result.get("primary") is not True or result.get("owner") != ROLE
+            or result.get("encoding") != "UTF8" or result.get("restricted") is not True
+            or result.get("login") is not True or result.get("allows_connections") is not True
+            or type(result.get("database_oid")) is not int or result["database_oid"] <= 0
+            or not re.fullmatch(r"[0-9]+", result.get("system_identifier", ""))):
+        raise RuntimeError("dedicated restore identity differs")
+    return result
+
+
+def recreate_dedicated_database(*, socket_dir, data_directory, port, administrator,
+                                expected, confirm):
+    """Explicit destructive boundary; caller must hold lock, quiesce and back up.
+
+    Refuse any active connections, use non-FORCE DROP so racing connections
+    fail closed. No other database, role, cluster or service is modified.
+    A partial recreation is not replayed automatically.
+    """
+    if confirm != "RESTORE":
+        raise ValueError("explicit RESTORE confirmation required")
+    endpoint = dict(socket_dir=socket_dir, port=port, administrator=administrator)
+    before = dedicated_restore_identity(data_directory=data_directory, **endpoint)
+    if before != expected or before["sessions"] != 0:
+        raise RuntimeError("dedicated restore target changed or has connections")
+    # Recheck immutable identity and absence of sessions inside the same psql
+    # connection as the DROP. The psql conditional is not shell interpolation.
+    # All interpolated values here are validated integers.
+    sql = rf"""SELECT (d.oid={before['database_oid']} AND
+       (SELECT system_identifier FROM pg_control_system())={int(before['system_identifier'])}
+       AND pg_get_userbyid(d.datdba)='datarelay_control'
+       AND NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datid=d.oid)) AS admitted
+       FROM pg_database d WHERE datname='datarelay_control' \gset
+\if :admitted
+DROP DATABASE datarelay_control;
+CREATE DATABASE datarelay_control OWNER datarelay_control ENCODING 'UTF8' TEMPLATE template0;
+\else
+SELECT 1/0;
+\endif
+"""
+    admin_query(**endpoint, sql=sql)
+    admin_query(**endpoint, database=DATABASE, sql="CREATE EXTENSION pg_stat_statements;")
+    after = dedicated_restore_identity(data_directory=data_directory, **endpoint)
+    if (after["system_identifier"] != before["system_identifier"]
+            or after["database_oid"] == before["database_oid"] or after["sessions"] != 0):
+        raise RuntimeError("dedicated recreation not confirmed")
+    return after

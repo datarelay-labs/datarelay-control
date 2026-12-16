@@ -148,7 +148,7 @@ def restore_list(body):
     return b"".join(result)
 
 
-def verify_dump(directory, name):
+def verify_dump(directory, name, *, allow_empty=False):
     if not DUMP.fullmatch(name):
         raise ValueError("native custom dump required")
     info = fingerprint(directory, name)
@@ -158,7 +158,9 @@ def verify_dump(directory, name):
     with artifact(directory, name) as stream:
         if stream.read(5) != b"PGDMP":
             raise tx.RecoveryRequired("not a PostgreSQL custom archive")
-        restore_list(archive_list(stream))
+        toc = archive_list(stream)
+        if not allow_empty:
+            restore_list(toc)
     return info
 
 
@@ -221,9 +223,11 @@ def create_backup(release, backups, *, url, version, artifact_sha256, mode,
     Incomplete publication is retained, never overwritten or accepted.
     """
     tx.validate_identity(version, artifact_sha256, mode, "0"*64)
-    if not REVISION.fullmatch(revision):
+    if revision is not None and not REVISION.fullmatch(revision):
         raise ValueError("invalid migration revision")
     env = connection_env(url)
+    if revision is None:
+        require_empty_target(env)
     with private_directory(backups, expected_directory) as directory:
         with tempfile.TemporaryDirectory(prefix=".native-backup-", dir=f"/proc/self/fd/{directory}") as staging:
             stage = os.open(staging, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -236,7 +240,7 @@ def create_backup(release, backups, *, url, version, artifact_sha256, mode,
                 if len(dumps) != 1 or set(names) != {dumps[0], dumps[0]+".sha256"}:
                     raise tx.RecoveryRequired("unexpected canonical backup output")
                 name = dumps[0]
-                dump = verify_dump(stage, name)
+                dump = verify_dump(stage, name, allow_empty=revision is None)
                 receipt = {"schema_version":1, "kind":"native_postgres_backup",
                            "version":version, "artifact_sha256":artifact_sha256,
                            "mode":mode, "revision":revision, "dump":dump, "config":None}
@@ -246,6 +250,8 @@ def create_backup(release, backups, *, url, version, artifact_sha256, mode,
                     config_tar(stage, cfg, config_files)
                     receipt["config"] = fingerprint(stage, cfg)
                     files.append(cfg)
+                if revision is None:
+                    require_empty_target(env)
                 if revalidate() is not True:
                     raise tx.RecoveryRequired("backup source changed during capture")
                 receipt_name = name+".native.json"
@@ -280,10 +286,11 @@ def verify_backup(directory, name, *, mode=None):
             or receipt.get("schema_version") != 1
             or receipt.get("kind") != "native_postgres_backup"
             or (mode is not None and receipt.get("mode") != mode)
-            or not REVISION.fullmatch(receipt.get("revision", ""))):
+            or (receipt.get("revision") is not None and
+                not REVISION.fullmatch(receipt["revision"]))):
         raise tx.RecoveryRequired("native backup receipt invalid")
     tx.validate_identity(receipt["version"], receipt["artifact_sha256"], receipt["mode"], "0"*64)
-    if receipt.get("dump") != verify_dump(directory, name):
+    if receipt.get("dump") != verify_dump(directory, name, allow_empty=receipt["revision"] is None):
         raise tx.RecoveryRequired("native backup receipt digest differs")
     cfg = receipt.get("config")
     if cfg is not None:
@@ -381,8 +388,8 @@ def restore_empty_archive(directory, name, *, url, mode, expected_receipt, confi
     if confirm != "RESTORE":
         raise ValueError("explicit RESTORE confirmation required")
     receipt = verify_backup(directory, name, mode=mode)
-    if receipt != expected_receipt:
-        raise tx.RecoveryRequired("restore receipt identity changed")
+    if receipt != expected_receipt or receipt["revision"] is None:
+        raise tx.RecoveryRequired("restore receipt identity changed or empty safety backup")
     env = connection_env(url)
     with artifact(directory, name) as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != receipt["dump"]["sha256"]:
@@ -401,3 +408,14 @@ def restore_empty_archive(directory, name, *, url, mode, expected_receipt, confi
                      "/proc/self/fd/"+str(fd)], env=env, pass_fds=(fd,lf))
     verify_restored_revision(env, receipt["revision"])
     return receipt
+
+
+def require_no_other_sessions(url):
+    env = connection_env(url)
+    row = readonly_query(env, """SELECT json_build_object(
+       'database', current_database(), 'role', current_user,
+       'sessions', (SELECT count(*) FROM pg_stat_activity
+                    WHERE datname=current_database() AND pid<>pg_backend_pid()));""")
+    if (any(row.get(k) != v for k,v in target_identity(env).items()) or row.get("sessions") != 0):
+        raise tx.RecoveryRequired("database writers not quiescent")
+    return True

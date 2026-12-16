@@ -1157,16 +1157,54 @@ required extension members and their internal dependencies, and refuses
 nonempty targets. The restore list omits the pg_stat_statements extension
 and its extension comment; pg_restore uses no-owner, no-privileges,
 exit-on-error and a single transaction. The restored Alembic revision
-is independently checked. This primitive does not drop/create databases,
-stop services or implement the public restore command. The operator-side
-restore transaction still needs mandatory pre-restore backup, exclusive
-quiescence (including external DBA writers), dedicated exact-cluster
-recreation, migration/activation and durable recovery admission. The
-separate admission connection alone is not a distributed exclusion
-mechanism; conflicting DDL fails atomically, but unrelated concurrent
-writers must be excluded by the lifecycle caller. The public CLI remains
-dry-run-only. No actual production or shared-host backup/restore has been
-performed.
+is independently checked.
+
+The internal installed-host restore orchestration holds the existing
+lifecycle lock and binds the authenticated installation, source archive,
+compatible exact Alembic revision and original configuration. Explicit
+RESTORE confirmation and an operator assertion of exclusive writer
+quiescence are mandatory. The optional archived encryption key and
+protection hash salt must match the current configuration; cross-artifact
+restore requires configuration evidence. An archive without configuration
+requires the operator to have preserved the original matching secrets;
+no secret reset or replacement is performed. Exact loaded unit definitions
+and settled states are checked. The scheduler, API, then target are
+stopped without disabling the installed target; a verified pre-restore
+backup (including configuration) is mandatory before a database effect.
+Empty external targets receive a safety archive with null revision,
+which cannot itself be selected as an application restore source.
+
+Dedicated mode revalidates the fixed cluster directory, system identifier,
+port, role, product database OID, owner and absence of connections.
+The database recreation implementation refuses active connections
+instead of forcibly terminating unknown clients; only the exact product
+database may be recreated with explicit confirmation, never other
+databases or the cluster. A non-FORCE drop is intended to refuse racing
+connections. Actual recreation qualification remains pending. External
+mode requires an already empty database and never performs cluster
+administration. Both modes check for other database sessions and
+revalidate the pre-restore backup and archive before restore. A session
+snapshot alone is not a distributed exclusion mechanism: unrelated
+concurrent writers must be excluded by the operator/DBA throughout.
+
+Durable host-receipt phases precede quiescence, backup, recreation,
+restore, migration and activation. A failure or interruption blocks
+ordinary reinstall/repair/backup admission. Unknown effects are not
+replayed; the verified safety archive and phase are retained. Only a
+durably restored and migrated operation interrupted during activation
+or verification can be reconciled by read-only backup, head and live
+health checks; earlier uncertain effects require explicit recovery.
+The canonical existing-revision pre-upgrade validator and migrate unit
+are reused; runtime activation requires exact settled unit definitions
+and dependencies, then HTTPS health and head verification. The public
+CLI remains dry-run-only.
+
+WP-I-A evidence: isolated PostgreSQL archive restore, empty-target
+safety backup and transaction rollback have real database coverage;
+service orchestration and interruption tests use controlled test
+adapters. The actual dedicated database recreation fixture and actual
+systemd lifecycle qualification have not been run. No production or
+shared-host database/service effects have been performed.
 
 The dedicated cluster is created with explicit data directory/socket/port,
 then its recorded identity and actual pg_lsclusters inventory are checked.

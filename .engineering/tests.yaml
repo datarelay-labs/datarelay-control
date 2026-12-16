@@ -366,6 +366,8 @@ scenarios:
       - "Optional configuration archive contains only exact env and TLS bytes, restrictive modes and fixed regular members; no path extraction."
       - "Native restore requires complete receipt, matching digest, valid custom archive, explicit confirmation, same-connection PostgreSQL 16 empty-target admission, single transaction, and exact restored revision. The pre-created pg_stat_statements entries are filtered."
       - "The opt-in isolated PostgreSQL test uses a nonroot private SCRAM loopback cluster, verifies actual pg_dump/pg_restore, schema/data/owner readback, nonempty denial and rollback of conflicting writes; no live host database or systemd effects. Supply NATIVE_TEST_PG16_ROOT with an extracted PostgreSQL 16 distribution."
+      - "Installed restore binds source, compatible revision, immutable installation and explicit confirmation; durable phases protect quiescence, verified pre-restore backup, restoration, migration, activation and health. Pending restore blocks ordinary lifecycle operations; ambiguous database effects are never replayed. Mocked service lifecycle and external restore cover ordered effects and interruption; actual dedicated recreation remains unqualified."
+      - "An empty external-target safety backup has null revision and cannot be selected for application restore. Actual isolated PG coverage validates empty safety capture and refusal as restore source."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

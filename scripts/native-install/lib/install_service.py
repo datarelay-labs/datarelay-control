@@ -302,14 +302,9 @@ class NativeServices:
             raise RuntimeError("incomplete systemd state")
         return result
 
-    def runtime_repair_candidates(self):
-        """Return stopped product services only with exact loaded definitions.
-
-        Do not enable a target, reload the manager, reset failures, or
-        start through operator-modified definitions. Target and migration
-        must remain in their normal committed states.
-        """
-        missing = []
+    def maintenance_snapshot(self):
+        """Exact loaded definitions and settled runtime, no effect."""
+        rows = {}
         for unit in UNITS:
             out = self.ctl("show", "--all",
                 "--property=LoadState,ActiveState,SubState,FragmentPath,DropInPaths,NeedDaemonReload,Job,UnitFileState",
@@ -323,16 +318,55 @@ class NativeServices:
                 raise RecoveryRequired("loaded product unit definition differs or has pending job")
             active = row.get("ActiveState")
             if unit == TARGET:
-                if active != "active" or row.get("UnitFileState") != "enabled":
-                    raise RecoveryRequired("runtime target is not active and enabled")
+                if active not in ("active", "inactive") or row.get("UnitFileState") != "enabled":
+                    raise RecoveryRequired("runtime target is not settled and enabled")
             elif unit == MIGRATE:
                 if active != "inactive":
                     raise RecoveryRequired("migration unit is not inactive")
-            elif active == "inactive" and row.get("SubState") == "dead":
-                missing.append(unit)
-            elif active != "active" or row.get("SubState") != "running":
+            elif not ((active == "inactive" and row.get("SubState") == "dead")
+                      or (active == "active" and row.get("SubState") == "running")):
                 raise RecoveryRequired("runtime unit is not active or cleanly inactive")
-        return missing
+            rows[unit] = active
+        return rows
+
+    def runtime_repair_candidates(self):
+        """Repair individual inactive services only with active target."""
+        rows = self.maintenance_snapshot()
+        if rows[TARGET] != "active":
+            raise RecoveryRequired("runtime target is not active and enabled")
+        return [name for name in (API, SCHEDULER) if rows[name] == "inactive"]
+
+    def maintenance_stopped(self):
+        return all(state == "inactive" for state in self.maintenance_snapshot().values())
+
+    def quiesce_for_restore(self):
+        # Stop scheduler first, then API, then target. Do not disable the
+        # installed target, reload the manager or touch database/nginx.
+        for unit in (SCHEDULER, API, TARGET):
+            if self.maintenance_snapshot()[unit] == "active":
+                self.ctl("stop", "--job-mode=fail", unit, timeout=180)
+                if self.maintenance_snapshot()[unit] != "inactive":
+                    raise RecoveryRequired("runtime stop not confirmed")
+        return self.maintenance_stopped()
+
+    def resume_after_restore(self):
+        if not self.maintenance_stopped():
+            raise RecoveryRequired("runtime not quiescent before activation")
+        for unit in (API, SCHEDULER):
+            self.verify_repair_dependencies(unit)
+        out = self.ctl("show", "--all", "--property=Wants,Requires,Requisite,BindsTo,Upholds,Conflicts,OnFailure,OnSuccess", TARGET)
+        row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        keys = ("Requires","Requisite","BindsTo","Upholds","Conflicts","OnFailure","OnSuccess")
+        if (set(row.get("Wants","").split()) != {API,SCHEDULER}
+                or any(row.get(k) != "" for k in keys if k != "Conflicts")
+                or "Conflicts" not in row
+                or set(row["Conflicts"].split()) - {"shutdown.target","soft-reboot.target"}):
+            raise RecoveryRequired("runtime target dependencies differ")
+        if not self.maintenance_stopped():
+            raise RecoveryRequired("runtime changed before activation")
+        self.ctl("start", "--job-mode=fail", TARGET, timeout=180)
+        rows = self.maintenance_snapshot()
+        return all(rows[name] == "active" for name in (API, SCHEDULER, TARGET))
 
     def verify_repair_dependencies(self, unit):
         """Refuse dependency activation or unrelated conflict effects."""
