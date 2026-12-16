@@ -3044,6 +3044,19 @@ class FreshHost:
                 or {(r["kind"],r["name"]):r for r in resources["units"]}!=replacements):
             raise tx.RecoveryRequired("rollback resource projection differs")
 
+    def plan_uncertain_upgrade_recovery(self, *, expected_receipt_sha256):
+        """Read-only archive/receipt assessment; no live database or service effects."""
+        with tx.exclusive(ROOT) as root:
+            original = _committed_install_record_locked(root, STATE, allow_upgrade=True)
+            if any(original[k] != v for k, v in (
+                    ("version", self.doc["version"]), ("artifact_sha256", self.doc["artifact_sha256"]),
+                    ("mode", self.plan["mode"]), ("plan_sha256", plan_digest(self.plan)))):
+                raise tx.RecoveryRequired("recovery original identity differs")
+            folder = STATE / "backups"
+            with backup.private_directory(folder, self.verify_directory(folder)) as directory:
+                return upgrade.uncertain_upgrade_recovery_plan(root, original, directory,
+                    expected_receipt_sha256=expected_receipt_sha256)
+
     def upgrade_version_history(self):
         """Historical version/receipt inventory; not an effect or health authorization."""
         with tx.exclusive(ROOT) as root:

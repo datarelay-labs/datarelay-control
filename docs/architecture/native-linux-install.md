@@ -1680,3 +1680,26 @@ replayed; read-only reconciliation is limited to proven postconditions.
 Controlled host-dispatch and identity-query unit tests do not qualify a
 live external PostgreSQL/DBA or installed-host lifecycle. Those gates
 remain outstanding.
+
+
+### Uncertain upgrade recovery assessment
+
+The internal recovery planner reads the validated original installation
+and complete linked journal under the lifecycle lock. Only unresolved
+upgrade phases with durable possible migration effects are eligible.
+The exact caller-supplied current receipt digest, protected backup
+directory and verified pre-upgrade archive must match; the journal is
+read again before returning the digest-bound plan. It exposes archive
+fingerprints and release/revision identities, not configuration contents.
+It does not read live DB state, exclude writers, authorize recovery,
+change the journal, restore, migrate or activate anything.
+
+A recorded historical DB identity is explicitly distinguished from live
+identity verification. Older external upgrades lack a recorded physical
+identity; they cannot be treated as proven same-database recoveries.
+Neither a plan nor a matching revision establishes absence of partial
+data changes. Actual recovery needs separate identity, writer exclusion,
+safety backup, explicit authorization, durable execution and independent
+postcondition verification. Existing read-only reconciliation for proven
+completed effects remains separate. The effectful recovery path is not
+implemented by this planner.

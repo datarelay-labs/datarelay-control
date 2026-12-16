@@ -224,7 +224,9 @@ def test_retention_uses_committed_history_not_directory_names():
         upgrade.retained_releases(entries[0],[{**entries[0],"artifact_sha256":"a"*64}])
 
 
-@pytest.mark.parametrize("case",["ok","wrong-version","wrong-revision","wrong-config","no-config","tampered","collision"])
+@pytest.mark.parametrize("case",["ok","wrong-version","wrong-revision","wrong-config","no-config","tampered","collision",
+    "recovery-plan","recovery-stale","recovery-tampered","recovery-pre-migration","recovery-no-archive",
+    "recovery-running"])
 @pytest.mark.parametrize("linked",[False,True])
 def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,case,linked):
     import install_backup as backup
@@ -278,6 +280,56 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
             other=upgrade.candidate_evidence({**source,"previous_sha256":"8"*64},changed,**inputs)
             with pytest.raises(tx.RecoveryRequired):
                 upgrade.verify_upgrade_backup(directory,label,other)
+        if case.startswith("recovery-"):
+            ref = {"name": label, "sha256": backup.fingerprint(directory,label)["sha256"],
+                   "database_before": None}
+            execution = upgrade.Execution.start(journal, source, prepared)
+            for phase in ("BACKING_UP", "BACKED_UP", "CONFIGURING", "CONFIGURED", "UPDATING_UNITS",
+                          "UNITS_UPDATED", "SWITCHING", "SWITCHED"):
+                execution.advance(phase, **({"backup_receipt": ref} if phase == "BACKED_UP" else {}))
+            if case != "recovery-pre-migration":
+                execution.advance("MIGRATING")
+            if case == "recovery-no-archive":
+                execution.save(backup_receipt=None)
+            if case != "recovery-running":
+                execution.fail()
+            expected = upgrade.digest(execution.row)
+            if case == "recovery-stale":
+                expected = "0"*64
+            if case == "recovery-tampered":
+                (folder/label).write_text(json.dumps({**row, "candidate": SOURCE}))
+            before = (journal/upgrade.RECEIPT).read_bytes()
+            if case in ("recovery-plan", "recovery-running"):
+                plan = upgrade.uncertain_upgrade_recovery_plan(journal,SOURCE,directory,
+                    expected_receipt_sha256=expected)
+                assert plan["status"] == "REQUIRES_EXPLICIT_RECOVERY"
+                assert plan["source"] == prepared["source"] and plan["candidate"] == prepared["candidate"]
+                assert plan["archive"]["sha256"] == ref["sha256"]
+                assert plan["receipt_sha256"] == expected
+                assert plan["failed_phase"] == "MIGRATING"
+                assert not any(plan[key] for key in ("database_identity_recorded","live_database_verified",
+                    "writers_excluded","recovery_authorized","automatic_replay_allowed"))
+                assert plan["recovery_plan_sha256"] == upgrade.digest({k:v for k,v in plan.items()
+                    if k!="recovery_plan_sha256"})
+                assert "fixture-password" not in json.dumps(plan)
+                h=object.__new__(host.FreshHost)
+                h.doc=SOURCE
+                h.plan={"mode": SOURCE["mode"]}
+                h.verify_directory=host.identity
+                monkeypatch.setattr(host,"ROOT",journal)
+                monkeypatch.setattr(host,"STATE",tmp_path)
+                monkeypatch.setattr(host,"plan_digest",lambda _:SOURCE["plan_sha256"])
+                monkeypatch.setattr(host,"_committed_install_record_locked",lambda *a,**kw:SOURCE)
+                assert h.plan_uncertain_upgrade_recovery(expected_receipt_sha256=expected)==plan
+                h.doc={**SOURCE,"artifact_sha256":"9"*64}
+                with pytest.raises(tx.RecoveryRequired,match="original identity differs"):
+                    h.plan_uncertain_upgrade_recovery(expected_receipt_sha256=expected)
+            else:
+                with pytest.raises(tx.RecoveryRequired):
+                    upgrade.uncertain_upgrade_recovery_plan(journal,SOURCE,directory,
+                        expected_receipt_sha256=expected)
+            assert (journal/upgrade.RECEIPT).read_bytes() == before
+            return
         if case=="tampered":
             (folder/label).write_text(json.dumps({**row,"candidate":SOURCE}))
             with pytest.raises(tx.RecoveryRequired):

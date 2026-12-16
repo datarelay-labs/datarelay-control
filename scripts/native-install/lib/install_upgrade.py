@@ -797,6 +797,56 @@ def verified_rollback_archive(directory,row):
     return receipt,files
 
 
+def uncertain_upgrade_recovery_plan(root, original, directory, *, expected_receipt_sha256):
+    """Inspect a pending DB-effect transition; never authorize or execute recovery.
+
+    Caller holds the existing lifecycle lock and pins the backup directory.
+    The archive is the pre-upgrade point, not proof of the live database.
+    """
+    chain = read_chain(root, original)
+    if not chain:
+        raise tx.RecoveryRequired("upgrade receipt missing")
+    row = chain[-1]
+    effects = row.get("execution", {})
+    phases = ("MIGRATING", "MIGRATED", "ACTIVATING", "VERIFYING", "COMMITTING")
+    phase = effects.get("failed_phase", row["phase"])
+    if (row["operation"] != "upgrade" or row["status"] not in ("RUNNING", "RECOVERY_REQUIRED")
+            or effects.get("migration_possible") is not True
+            or row["phase"] not in (*phases, "ROLLING_BACK")
+            or phase not in phases or effects.get("rollback_verified")
+            or effects.get("active") or effects.get("maintenance")):
+        raise tx.RecoveryRequired("pending database effects not admitted for recovery planning")
+    if digest(row) != expected_receipt_sha256:
+        raise tx.RecoveryRequired("recovery receipt changed")
+    ref = effects.get("backup_receipt")
+    if (not isinstance(ref, dict) or not isinstance(ref.get("name"), str)
+            or not isinstance(ref.get("sha256"), str) or not tx.DIGEST.fullmatch(ref["sha256"])):
+        raise tx.RecoveryRequired("recovery archive binding missing")
+    archive, _ = verified_rollback_archive(directory, row)
+    before = ref.get("database_before")
+    if row["mode"] == "external":
+        identity_recorded = backup.valid_external_rollback_identity(before)
+    else:
+        identity_recorded = (isinstance(before, dict)
+            and isinstance(before.get("system_identifier"), str)
+            and re.fullmatch(r"[0-9]+", before["system_identifier"]) is not None
+            and type(before.get("database_oid")) is int and before["database_oid"] > 0
+            and before.get("sessions") == 0)
+    if read_chain(root, original) != chain:
+        raise tx.RecoveryRequired("recovery receipt changed during planning")
+    plan = {"schema_version": 1, "kind": "uncertain_upgrade_recovery",
+            "status": "REQUIRES_EXPLICIT_RECOVERY", "receipt_sha256": expected_receipt_sha256,
+            "source": row["source"], "candidate": row["candidate"], "mode": row["mode"],
+            "failed_phase": phase, "source_revision": row["source_revision"],
+            "candidate_head": row["candidate_head"],
+            "archive": {"name": ref["name"], "sha256": ref["sha256"],
+                        "dump": archive["backup"]["dump"], "config": archive["backup"]["config"]},
+            "database_identity_recorded": bool(identity_recorded),
+            "live_database_verified": False, "writers_excluded": False,
+            "recovery_authorized": False, "automatic_replay_allowed": False}
+    return {**plan, "recovery_plan_sha256": digest(plan)}
+
+
 def prepared_view(row):
     """Return the exact immutable preparation embedded in a transition."""
     return {**{k:v for k,v in row.items() if k != "execution"},
