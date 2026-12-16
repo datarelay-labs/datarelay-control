@@ -1510,6 +1510,11 @@ class FreshHost:
                               candidate_doc,candidate_workspace,history=()):
         """Resolve authenticated payload inputs for a terminal transition."""
         if transition is not None:
+            if (transition.get("operation")=="rollback" and transition["candidate"]==
+                    upgrade.release_identity(self.doc["version"],self.doc["artifact_sha256"])):
+                if any(v is not None for v in (candidate_payload,candidate_doc,candidate_workspace)):
+                    raise tx.RecoveryRequired("unexpected original rollback bundle")
+                return self.payload,self.workspace,transition["candidate_head"]
             if (candidate_payload is None or candidate_doc is None or candidate_workspace is None
                     or upgrade.release_identity(candidate_doc["version"],candidate_doc["artifact_sha256"])
                         != transition["candidate"]):
@@ -1651,6 +1656,7 @@ class FreshHost:
                 "plan_sha256":ctx["record"]["plan_sha256"],
                 "source_revision":ctx["inputs"][2],"target_revision":receipt["revision"],
                 "target_payload_sha256":target_digest,
+                "target_identity":identity(target),
                 "target_tree_sha256":prepare.sealed_tree_digest(target),
                 "backup_receipt":selected["execution"]["backup_receipt"],
                 "archive":receipt["backup"],

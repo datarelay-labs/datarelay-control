@@ -1555,3 +1555,36 @@ not yet implemented; the planner does not authorize either.
 Tests cover current and named older receipt selection, selection after
 a reversal or repair, archive/receipt tamper, incorrect bundle/graph/
 configuration identity and unsettled transition rejection.
+
+
+### Rollback event and ordered execution contract
+
+An explicit rollback uses the same content-addressed transition chain, not
+a second live authority or a mutation of a previously committed upgrade.
+Its immutable plan binds the current history, selected pre-upgrade receipt,
+target release inode/tree/payload, source and target revisions, configuration
+and unit changes. The original committed receipt is archived before publishing
+the rollback intent. The active ancestry is folded separately from the full
+audit history; a rollback can select a committed ancestor, and a completed
+rollback reactivates the target without erasing historical commits.
+
+The internal adapter-driven engine requires exact revalidated plan equality,
+ROLLBACK confirmation and exclusive writers. Quiescence precedes the
+current-state safety backup; configuration and unit publication must have
+complete durable file evidence before pointer switch and restore. No
+downgrade migration is performed. Restore and activation intents are
+persisted before callbacks. Failure retains the uncertain phase, blocks
+ordinary admission and successor transitions, and never automatically
+replays database effects. Only durable restore followed by activation or
+verification can be reconciled via verified read-only postconditions.
+
+Isolated file fixtures exercise latest and named older rollback, prior unit
+repair, missing safety backup, missing configuration publication, missing
+confirmation, ambiguous restore, activation reconciliation, active release
+projection and subsequent successor intent. The original installation
+receipts and committed predecessors remain unchanged. DB and systemd
+effects are controlled adapters; the concrete host dispatch, live database
+identity/backup verification at each boundary, external empty-target
+admission and actual installed-host E2E are still outstanding. Test-only
+tmpfs was used for filesystem fixtures when ext4 fixture creation exceeded
+the remote command deadline; it does not qualify persistence after power loss.

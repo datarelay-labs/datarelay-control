@@ -1214,7 +1214,10 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "restore-dedicated-reconcile-drift","rollback-plan-latest","rollback-plan-older",
     "rollback-plan-after-reversal","rollback-plan-after-repair","rollback-plan-foreign",
     "rollback-plan-archive-drift","rollback-plan-receipt-drift","rollback-plan-target-drift",
-    "rollback-plan-graph-drift","rollback-plan-config-drift","rollback-plan-pending"])
+    "rollback-plan-graph-drift","rollback-plan-config-drift","rollback-plan-pending",
+    "rollback-plan-run-latest","rollback-plan-run-older","rollback-plan-run-after-repair",
+    "rollback-plan-run-uncertain","rollback-plan-run-reconcile","rollback-plan-run-unconfirmed",
+    "rollback-plan-run-missing-safety","rollback-plan-run-missing-file"])
 def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypatch,case):
     from types import SimpleNamespace
     dedicated=case.startswith("restore-dedicated-")
@@ -1479,13 +1482,13 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         monkeypatch.setattr(db,"bootstrap_module",lambda *a:SimpleNamespace(parse_native_env=lambda text:
             {**values,"ENCRYPTION_KEY":"changed"} if case=="rollback-plan-config-drift" else values))
         opts={"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
-        if case=="rollback-plan-after-repair":
+        if case in ("rollback-plan-after-repair","rollback-plan-run-after-repair"):
             (systemd/svc.API).unlink()
             assert h.repair_unit_files(**opts)["files_restored"]==1
             saved=(root/upgrade.RECEIPT).read_bytes()
-        choose_original=case in ("rollback-plan-older","rollback-plan-after-reversal")
+        choose_original=case in ("rollback-plan-older","rollback-plan-after-reversal","rollback-plan-run-older")
         selected=first if choose_original else upgrade.read_chain(root,original)[-1]
-        if case=="rollback-plan-older":
+        if case in ("rollback-plan-older","rollback-plan-run-older"):
             opts["receipt_name"]=first["execution"]["backup_receipt"]["name"]
         elif case=="rollback-plan-foreign":
             opts["receipt_name"]="foreign.json"
@@ -1518,6 +1521,134 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             assert result["rollback_plan_sha256"]==upgrade.digest({k:v for k,v in result.items() if k!="rollback_plan_sha256"})
             assert result["requires_confirmation"]=="ROLLBACK" and result["external_empty_target_required"] is True
             assert "fixture-key" not in json.dumps(result) and h.database_url not in json.dumps(result)
+            if case.startswith("rollback-plan-run-"):
+                target=old if choose_original else new
+                target_doc=selected["source"]
+                target_revision=selected["source_revision"]
+                calls=[]
+                with host.backup.private_directory(state_dir/"backups") as directory:
+                    _,files=upgrade.verified_rollback_archive(directory,selected)
+                    safety_name="gdc-postgres-20261216T000003Z.dump"
+                    safety_cfg=safety_name.removesuffix(".dump")+".config.tar"
+                    data=b"PGDMPsafety-fixture"
+                    host.backup.put(directory,safety_name,data)
+                    host.backup.put(directory,safety_name+".sha256",
+                        f"{hashlib.sha256(data).hexdigest()}  {safety_name}\n".encode())
+                    host.backup.config_tar(directory,safety_cfg,{
+                        "etc/datarelay-control/datarelay-control.env":conf.read_bytes(),
+                        "var/lib/datarelay-control/tls/server.crt":(state_dir/"tls/server.crt").read_bytes(),
+                        "var/lib/datarelay-control/tls/server.key":(state_dir/"tls/server.key").read_bytes()})
+                    safety={"schema_version":1,"kind":"native_postgres_backup",**active_doc,
+                        "mode":"external","revision":None,"dump":host.backup.fingerprint(directory,safety_name),
+                        "config":host.backup.fingerprint(directory,safety_cfg)}
+                    host.backup.put(directory,safety_name+".native.json",(json.dumps(safety)+"\n").encode())
+                    safety_ref={"archive":safety,
+                        "receipt_sha256":host.backup.fingerprint(directory,safety_name+".native.json")["sha256"]}
+                def quiesce(e):
+                    calls.append("stop")
+                    assert tx.read_json(root/upgrade.RECEIPT)==e.row
+                    return True
+                def capture(e):
+                    calls.append("backup")
+                    return None if case=="rollback-plan-run-missing-safety" else safety_ref
+                def configure(e):
+                    calls.append("configure")
+                    if case=="rollback-plan-run-missing-file":
+                        return True
+                    body=files["etc/datarelay-control/datarelay-control.env"]
+                    if conf.read_bytes()!=body:
+                        upgrade.replace_owned_file(conf,parent_identity=host.identity(etc),before=owned(conf),after=body,
+                            record=lambda r:e.record_file({"key":"configuration",**r}))
+                    return True
+                def units(e):
+                    calls.append("units")
+                    bodies=svc.expected_files(target,dedicated=False)
+                    for change in result["units"]:
+                        kind,name=change["kind"],change["name"]
+                        path={"unit":systemd,"tmpfiles":tmpfiles}[kind]/name
+                        upgrade.replace_owned_file(path,parent_identity=host.identity(path.parent),before=owned(path),
+                            after=bodies[kind,name],record=lambda r,k="unit:"+kind+":"+name:e.record_file({"key":k,**r}))
+                    return True
+                def switch(e):
+                    calls.append("switch")
+                    return tx.switch_current(root,expected="releases/"+active.name,target="releases/"+target.name)
+                def restore(e):
+                    calls.append("restore")
+                    assert e.row["execution"]["restore_possible"] is True
+                    if case=="rollback-plan-run-uncertain":
+                        raise RuntimeError("fixture restore uncertainty")
+                    return {"archive":result["archive"]["dump"],"revision":target_revision}
+                def activate(e):
+                    calls.append("activate")
+                    assert e.row["execution"]["restored"]["revision"]==target_revision
+                    return case!="rollback-plan-run-reconcile"
+                def verify(e):
+                    calls.append("verify")
+                    assert tx.current_target(root)=="releases/"+target.name
+                    assert conf.read_bytes()==files["etc/datarelay-control/datarelay-control.env"]
+                    return {"source":e.row["source"],"candidate":target_doc,"head":target_revision,
+                        "tree_sha256":seal(target),"configuration_sha256":host.packages.digest(conf),
+                        "plan_sha256":e.row["plan_sha256"],"backup_receipt":safety_ref,"verified":True}
+                callbacks=dict(quiesce=quiesce,capture=capture,configure=configure,update_units=units,
+                    switch=switch,restore=restore,activate=activate,verify=verify)
+                with tx.exclusive(root):
+                    if case=="rollback-plan-run-unconfirmed":
+                        with pytest.raises(ValueError):
+                            upgrade.run_rollback(root,original,result,expected_plan=result,confirm="",writers_quiesced=True,**callbacks)
+                        assert not calls and (root/upgrade.RECEIPT).read_bytes()==saved
+                        return
+                    status=upgrade.run_rollback(root,original,result,expected_plan=result,confirm="ROLLBACK",
+                        writers_quiesced=True,**callbacks)
+                    chain=upgrade.read_chain(root,original)
+                    event=chain[-1]
+                    assert event["operation"]=="rollback"
+                    assert tx.read_json(upgrade.history_path(root,upgrade.digest(chain[-2])))==chain[-2]
+                    if case in ("rollback-plan-run-uncertain","rollback-plan-run-missing-safety","rollback-plan-run-missing-file"):
+                        assert status==6 and event["status"]=="RECOVERY_REQUIRED"
+                        assert event["phase"]=={"rollback-plan-run-uncertain":"RESTORING",
+                            "rollback-plan-run-missing-safety":"BACKING_UP","rollback-plan-run-missing-file":"CONFIGURING"}[case]
+                        before_calls=list(calls)
+                        with pytest.raises(tx.RecoveryRequired):
+                            upgrade.reconcile_rollback(root,original,confirm="ROLLBACK",
+                                expected_plan_sha256=result["rollback_plan_sha256"],verify=verify)
+                        with pytest.raises(tx.RecoveryRequired):
+                            upgrade.run_rollback(root,original,result,expected_plan=result,confirm="ROLLBACK",
+                                writers_quiesced=True,**callbacks)
+                        assert calls==before_calls
+                        with pytest.raises(tx.RecoveryRequired):
+                            upgrade.begin_successor(root,original,last_doc,expected_previous=event)
+                    else:
+                        if case=="rollback-plan-run-reconcile":
+                            assert status==6 and event["phase"]=="ACTIVATING"
+                            before_calls=list(calls)
+                            assert upgrade.reconcile_rollback(root,original,confirm="ROLLBACK",
+                                expected_plan_sha256=result["rollback_plan_sha256"],verify=verify)==0
+                            assert calls==before_calls+["verify"]
+                        else:
+                            assert status==0
+                        chain=upgrade.read_chain(root,original)
+                        assert chain[-1]["status"]=="COMMITTED"
+                        assert chain[-1]["execution"]["migration_possible"] is False
+                        assert upgrade.committed_versions(original,chain)[0]==target_doc
+                        assert upgrade.rollback_ancestors(chain)==([] if choose_original else [(0,chain[0])])
+                        release,projection=h.history_resource_projection(h.read(),chain)
+                        assert release==target and projection["config_identity"]==host.identity(conf)
+                        assert projection["config_sha256"]==host.packages.digest(conf)
+                if case in ("rollback-plan-run-uncertain","rollback-plan-run-missing-safety","rollback-plan-run-missing-file"):
+                    assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                else:
+                    active=target
+                    revision=target_revision
+                    new_args={} if choose_original else dict(candidate_payload=active_payload,candidate_doc=target_doc,candidate_workspace=tmp_path)
+                    assert h.reinstall_admission(**new_args)["status"]=="ALREADY_INSTALLED"
+                    assert h.active_upgrade_record()["candidate"]==target_doc
+                    with tx.exclusive(root):
+                        latest=upgrade.read_chain(root,original)[-1]
+                        next_source,next_row=upgrade.begin_successor(root,original,last_doc,expected_previous=latest)
+                        assert next_source["version"]==target.name and next_row["previous_sha256"]==upgrade.digest(latest)
+                assert h.receipt.read_bytes()==original_host
+                assert (root/".install-units.json").read_bytes()==original_units
+                return
         assert (root/upgrade.RECEIPT).read_bytes()==saved
         assert h.receipt.read_bytes()==original_host
         assert (root/".install-units.json").read_bytes()==original_units

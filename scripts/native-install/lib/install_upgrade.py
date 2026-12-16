@@ -26,6 +26,9 @@ PHASES = ("STAGING", "STAGED", "QUIESCING", "BACKING_UP", "BACKED_UP",
           "CONFIGURING", "CONFIGURED", "UPDATING_UNITS", "UNITS_UPDATED",
           "SWITCHING", "SWITCHED", "MIGRATING", "MIGRATED",
           "ACTIVATING", "VERIFYING", "COMMITTING", "COMPLETE", "ROLLING_BACK")
+ROLLBACK_PHASES = ("QUIESCING","BACKING_UP","BACKED_UP","CONFIGURING","CONFIGURED",
+    "UPDATING_UNITS","UNITS_UPDATED","SWITCHING","SWITCHED","RESTORING","RESTORED",
+    "ACTIVATING","VERIFYING","COMMITTING","COMPLETE")
 # Terminal failed staging does not imply that the candidate is safe to reuse.
 STATUSES = ("PREPARING", "PREPARED", "RUNNING", "RECOVERY_REQUIRED",
             "ROLLED_BACK", "COMMITTED")
@@ -110,8 +113,9 @@ def maintenance_records(row, *, allow_pending=()):
 
 def validate_binding(receipt, record):
     if (not isinstance(receipt,dict) or receipt.get("schema_version") != 1
-            or receipt.get("operation") != "upgrade"
-            or receipt.get("status") not in STATUSES or receipt.get("phase") not in PHASES
+            or receipt.get("operation") not in ("upgrade","rollback")
+            or receipt.get("status") not in STATUSES
+            or receipt.get("phase") not in (ROLLBACK_PHASES if receipt.get("operation")=="rollback" else PHASES)
             or receipt.get("source") != release_identity(record["version"],record["artifact_sha256"])
             or receipt.get("mode") != record["mode"] or receipt.get("plan_sha256") != record["plan_sha256"]
             or receipt.get("previous_sha256") != record.get("previous_sha256")):
@@ -119,7 +123,8 @@ def validate_binding(receipt, record):
     tx.validate_identity(record["version"],record["artifact_sha256"],record["mode"],record["plan_sha256"])
     candidate = receipt.get("candidate",{})
     if (candidate != release_identity(candidate.get("version"),candidate.get("artifact_sha256"))
-            or not version_order(record["version"],candidate["version"])):
+            or not (version_order(candidate["version"],record["version"]) if receipt["operation"]=="rollback"
+                    else version_order(record["version"],candidate["version"]))):
         raise tx.RecoveryRequired("upgrade candidate identity differs")
     if receipt["status"] == "PREPARED" and (receipt["phase"] != "STAGED" or "execution" in receipt):
         raise tx.RecoveryRequired("upgrade stage not confirmed")
@@ -152,6 +157,8 @@ def validate_binding(receipt, record):
     if receipt["status"] == "ROLLED_BACK" and (
             receipt["phase"] != "ROLLING_BACK" or receipt.get("execution",{}).get("rollback_verified") is not True):
         raise tx.RecoveryRequired("upgrade rollback not confirmed")
+    if receipt["operation"]=="rollback":
+        validate_rollback_event(receipt)
     maintenance_records(receipt,allow_pending=tuple(MAINTENANCE_STATES))
     return receipt
 
@@ -248,9 +255,12 @@ def validated_chain(root, original, latest):
     versions = set()
     for i,row in enumerate(rows):
         validate_binding(row,source)
-        if row["candidate"]["version"] in versions:
-            raise tx.RecoveryRequired("duplicate upgrade candidate version in history")
-        versions.add(row["candidate"]["version"])
+        if row["operation"]=="rollback":
+            validate_rollback_lineage(rows[:i],row)
+        else:
+            if row["candidate"]["version"] in versions:
+                raise tx.RecoveryRequired("duplicate upgrade candidate version in history")
+            versions.add(row["candidate"]["version"])
         if "preparation_sha256" in row:
             if (expected_revision is not None and row["source_revision"]!=expected_revision
                     or expected_config is not None and row["configuration"]["before_sha256"]!=expected_config):
@@ -329,7 +339,13 @@ def committed_versions(original, chain):
     """Derive newest-first committed versions from an already verified chain."""
     history = [release_identity(original["version"],original["artifact_sha256"])]
     history.extend(row["candidate"] for row in chain if row["status"]=="COMMITTED")
-    return list(reversed(history))
+    # Rollback reactivates an existing version without erasing its earlier
+    # commit; report each identity once, most recently activated first.
+    result=[]
+    for entry in reversed(history):
+        if entry not in result:
+            result.append(entry)
+    return result
 
 
 def config_transition(source_release, candidate_release, original):
@@ -466,7 +482,7 @@ def upgrade_backup_receipt(directory, prepared, archived):
     exact pre-upgrade env digest. Native backup checksum is not publisher
     provenance; the operator must control the protected backup directory.
     """
-    if prepared.get("status") != "PREPARED" or prepared.get("phase") != "STAGED":
+    if prepared.get("operation")!="upgrade" or prepared.get("status") != "PREPARED" or prepared.get("phase") != "STAGED":
         raise tx.RecoveryRequired("upgrade preparation not confirmed")
     source = prepared["source"]
     validate_binding(prepared,{**source,"mode":prepared["mode"],"plan_sha256":prepared["plan_sha256"],
@@ -527,6 +543,152 @@ def verify_upgrade_backup(directory,name,prepared):
     return stored
 
 
+def rollback_ancestors(chain):
+    """Track the currently active ancestry without discarding audit history."""
+    stack=[]
+    for index,row in enumerate(chain):
+        if row["status"]!="COMMITTED":
+            continue
+        if row["operation"]=="upgrade":
+            stack.append((index,row))
+        else:
+            ref=row["rollback_plan"]["selected_transition_sha256"]
+            matches=[i for i,(_,prior) in enumerate(stack) if digest(prior)==ref]
+            if len(matches)!=1:
+                raise tx.RecoveryRequired("rollback ancestry differs")
+            stack=stack[:matches[0]]
+    return stack
+
+
+def validate_rollback_lineage(prior,row):
+    plan=row["rollback_plan"]
+    if not prior or digest(prior[-1])!=plan["current_history_sha256"]:
+        raise tx.RecoveryRequired("rollback predecessor differs")
+    index,selected=rollback_selection(prior,plan["backup_receipt"]["name"])
+    target=next((r for r in reversed(prior[:index]) if r["status"]=="COMMITTED"),None)
+    if target is not None and (target["candidate"]!=row["candidate"]
+            or target["candidate_identity"]!=row["candidate_identity"]
+            or target["candidate_tree_sha256"]!=row["candidate_tree_sha256"]
+            or target.get("candidate_payload_sha256")!=row["candidate_payload_sha256"]):
+        raise tx.RecoveryRequired("rollback target seal lineage differs")
+    if (digest(selected)!=plan["selected_transition_sha256"]
+            or selected["preparation_sha256"]!=plan["preparation_sha256"]
+            or selected["source"]!=row["candidate"]
+            or selected["source_revision"]!=row["candidate_head"]
+            or selected["configuration"]["before_sha256"]!=row["configuration"]["after_sha256"]
+            or selected["execution"]["backup_receipt"]!=plan["backup_receipt"]):
+        raise tx.RecoveryRequired("rollback selected transition differs")
+
+
+def rollback_fingerprint(value):
+    return (isinstance(value,dict) and set(value)=={"name","bytes","sha256"}
+        and isinstance(value["name"],str) and Path(value["name"]).name==value["name"]
+        and type(value["bytes"]) is int and value["bytes"]>0
+        and isinstance(value["sha256"],str) and tx.DIGEST.fullmatch(value["sha256"]) is not None)
+
+
+def rollback_archive_shape(archive):
+    if (not isinstance(archive,dict) or archive.get("kind")!="native_postgres_backup"
+            or archive.get("schema_version")!=1 or not rollback_fingerprint(archive.get("dump"))
+            or not rollback_fingerprint(archive.get("config"))):
+        return False
+    name=archive["dump"]["name"]
+    return (backup.DUMP.fullmatch(name) is not None
+            and archive["config"]["name"]==name.removesuffix(".dump")+".config.tar")
+
+
+def validate_rollback_event(row):
+    """Validate immutable plan and durable execution evidence, not live effects."""
+    plan=row.get("rollback_plan")
+    if not isinstance(plan,dict):
+        raise tx.RecoveryRequired("rollback plan missing")
+    bound={k:v for k,v in plan.items() if k!="rollback_plan_sha256"}
+    if (plan.get("schema_version")!=1 or plan.get("operation")!="rollback_plan"
+            or plan.get("status")!="PLANNED" or plan.get("rollback_plan_sha256")!=digest(bound)
+            or plan.get("requires_confirmation")!="ROLLBACK" or plan.get("requires_exclusive_writers") is not True
+            or plan.get("external_empty_target_required") is not (row["mode"]=="external")
+            or row["status"] not in ("RUNNING","RECOVERY_REQUIRED","COMMITTED")
+            or not row.get("previous_sha256") or row.get("package_actions")!=[]):
+        raise tx.RecoveryRequired("rollback plan binding differs")
+    pairs={"source":"source","candidate":"target","mode":"mode","plan_sha256":"plan_sha256",
+        "previous_sha256":"current_history_sha256","source_revision":"source_revision",
+        "candidate_head":"target_revision","candidate_identity":"target_identity",
+        "candidate_tree_sha256":"target_tree_sha256","candidate_payload_sha256":"target_payload_sha256",
+        "configuration":"configuration","units":"units"}
+    if any(k not in row or v not in plan or row[k]!=plan[v] for k,v in pairs.items()):
+        raise tx.RecoveryRequired("rollback immutable plan differs")
+    for key in ("current_history_sha256","selected_transition_sha256","preparation_sha256",
+                "target_tree_sha256","target_payload_sha256"):
+        if not isinstance(plan.get(key),str) or not tx.DIGEST.fullmatch(plan[key]):
+            raise tx.RecoveryRequired("rollback plan digest missing")
+    archive=plan.get("archive")
+    ref=plan.get("backup_receipt")
+    if (not rollback_archive_shape(archive) or not isinstance(ref,dict)
+            or any(archive.get(k)!=v for k,v in row["candidate"].items())
+            or archive.get("mode")!=row["mode"] or archive.get("revision")!=row["candidate_head"]
+            or not isinstance(archive.get("config"),dict) or not isinstance(archive.get("dump"),dict)):
+        raise tx.RecoveryRequired("rollback archive identity differs")
+    effects=row["execution"]
+    phase=ROLLBACK_PHASES.index(row["phase"])
+    if (effects.get("migration_possible") is not False
+            or effects.get("restore_possible") is not (phase>=ROLLBACK_PHASES.index("RESTORING"))
+            or effects.get("activation_possible") is not (phase>=ROLLBACK_PHASES.index("ACTIVATING"))):
+        raise tx.RecoveryRequired("rollback effect intent differs")
+    if phase>=ROLLBACK_PHASES.index("BACKED_UP"):
+        safety=effects.get("backup_receipt")
+        if (not isinstance(safety,dict) or not rollback_archive_shape(safety.get("archive"))
+                or safety["archive"]["dump"]["name"]==archive["dump"]["name"]
+                or any(safety["archive"].get(k)!=v for k,v in row["source"].items())
+                or safety["archive"].get("mode")!=row["mode"]
+                or safety["archive"].get("revision")!=(row["source_revision"] if row["mode"]=="dedicated" else None)
+                or not isinstance(safety["archive"].get("config"),dict)
+                or not isinstance(safety.get("receipt_sha256"),str) or not tx.DIGEST.fullmatch(safety["receipt_sha256"])):
+            raise tx.RecoveryRequired("rollback safety backup evidence missing")
+    configuration=row["configuration"]
+    units=row["units"]
+    if not isinstance(configuration,dict) or not isinstance(units,list):
+        raise tx.RecoveryRequired("rollback file plan invalid")
+    expected={}
+    if configuration.get("before_sha256")!=configuration.get("after_sha256"):
+        expected["configuration"]=configuration
+    for unit in units:
+        if not isinstance(unit,dict) or unit.get("kind") not in ("unit","tmpfiles") or not isinstance(unit.get("name"),str):
+            raise tx.RecoveryRequired("rollback unit plan invalid")
+        key="unit:"+unit["kind"]+":"+unit["name"]
+        if key in expected:
+            raise tx.RecoveryRequired("duplicate rollback file plan")
+        expected[key]=unit
+    for change in [configuration,*units]:
+        if any(not isinstance(change.get(k),str) or not tx.DIGEST.fullmatch(change[k])
+                for k in ("before_sha256","after_sha256")):
+            raise tx.RecoveryRequired("rollback file plan digest missing")
+    observed={}
+    for item in effects["files"]:
+        if not isinstance(item,dict) or not isinstance(item.get("key"),str):
+            raise tx.RecoveryRequired("rollback file evidence invalid")
+        key=item["key"]
+        change=expected.get(key)
+        start="CONFIGURING" if key=="configuration" else "UPDATING_UNITS"
+        done="CONFIGURED" if key=="configuration" else "UNITS_UPDATED"
+        if (change is None or key in observed or phase<ROLLBACK_PHASES.index(start)
+                or not isinstance(item.get("before"),dict)
+                or item["before"].get("sha256")!=change["before_sha256"]
+                or item.get("after_sha256")!=change["after_sha256"]
+                or item.get("status") not in ("PUBLISHING","PUBLISHED")
+                or phase>=ROLLBACK_PHASES.index(done) and item["status"]!="PUBLISHED"):
+            raise tx.RecoveryRequired("rollback file evidence differs")
+        observed[key]=item
+    required={key for key in expected if phase>=ROLLBACK_PHASES.index(
+        "CONFIGURED" if key=="configuration" else "UNITS_UPDATED")}
+    if not required<=observed.keys():
+        raise tx.RecoveryRequired("rollback file publication missing")
+    if phase>=ROLLBACK_PHASES.index("RESTORED"):
+        if effects.get("restored")!={"archive":archive["dump"],"revision":row["candidate_head"]}:
+            raise tx.RecoveryRequired("rollback restore evidence missing")
+    if (row["phase"]=="COMPLETE")!=(row["status"]=="COMMITTED"):
+        raise tx.RecoveryRequired("rollback completion differs")
+
+
 def rollback_selection(chain,receipt_name=None):
     """Select a committed transition from already validated history.
 
@@ -538,7 +700,7 @@ def rollback_selection(chain,receipt_name=None):
         raise tx.RecoveryRequired("rollback requires settled active history")
     for row in chain:
         maintenance_records(row)
-    candidates=[(index,row) for index,row in enumerate(chain) if row["status"]=="COMMITTED"]
+    candidates=rollback_ancestors(chain)
     if not candidates:
         raise tx.RecoveryRequired("no committed upgrade rollback target")
     if receipt_name is None:
@@ -661,6 +823,124 @@ class Execution:
     def fail(self):
         self.save(status="RECOVERY_REQUIRED",
                   failed_phase=self.row["execution"].get("failed_phase",self.row["phase"]))
+
+
+class RollbackExecution(Execution):
+    """Internal ordered rollback transaction; concrete adapters own admission."""
+
+    @classmethod
+    def begin(cls,root,original,plan,*,expected_plan,confirm,writers_quiesced):
+        if confirm!="ROLLBACK" or writers_quiesced is not True:
+            raise ValueError("ROLLBACK confirmation and exclusive writers required")
+        if plan!=expected_plan:
+            raise tx.RecoveryRequired("rollback plan changed")
+        chain=read_chain(root,original)
+        if not chain or len(chain)>=MAX_HISTORY or plan.get("current_history_sha256")!=digest(chain[-1]):
+            raise tx.RecoveryRequired("rollback plan is stale")
+        source=original
+        for prior in chain:
+            source=terminal_source(source,prior)
+        source={**source,"history_origin":original}
+        row={"schema_version":1,"operation":"rollback","status":"RUNNING","phase":"QUIESCING",
+            "source":plan["source"],"candidate":plan["target"],"mode":plan["mode"],
+            "plan_sha256":plan["plan_sha256"],"previous_sha256":plan["current_history_sha256"],
+            "candidate_identity":plan["target_identity"],"candidate_tree_sha256":plan["target_tree_sha256"],
+            "candidate_payload_sha256":plan["target_payload_sha256"],"source_revision":plan["source_revision"],
+            "candidate_head":plan["target_revision"],"configuration":plan["configuration"],
+            "units":plan["units"],"package_actions":[],"rollback_plan":plan}
+        row["preparation_sha256"]=digest({k:v for k,v in row.items() if k not in ("status","phase")})
+        row["execution"]={"schema_version":1,"migration_possible":False,"restore_possible":False,
+            "activation_possible":False,"backup_receipt":None,"files":[]}
+        validate_binding(row,source)
+        validate_rollback_lineage(chain,row)
+        ref=archive_terminal(root,chain[-1])
+        if ref!=row["previous_sha256"] or tx.read_json(root/RECEIPT)!=chain[-1]:
+            raise tx.RecoveryRequired("rollback predecessor changed")
+        write(root,source,row)
+        return cls(root,source,row)
+
+    def advance(self,phase,**evidence):
+        current=self.row["phase"]
+        if (self.row["status"]!="RUNNING" or phase=="COMPLETE"
+                or ROLLBACK_PHASES.index(phase)!=ROLLBACK_PHASES.index(current)+1):
+            raise tx.RecoveryRequired("unexpected rollback phase")
+        if phase=="RESTORING":
+            evidence["restore_possible"]=True
+        if phase=="ACTIVATING":
+            evidence["activation_possible"]=True
+        self.save(phase,**evidence)
+
+    def complete(self,proof):
+        if self.row["phase"]!="COMMITTING":
+            raise tx.RecoveryRequired("rollback commit phase differs")
+        self.save("COMPLETE",status="COMMITTED",active=proof,active_sha256=digest(proof))
+
+
+def run_rollback(root,original,plan,*,expected_plan,confirm,writers_quiesced,
+                 quiesce,capture,configure,update_units,switch,restore,activate,verify):
+    """Internal effect adapter sequence. No automatic replay or compensation."""
+    e=RollbackExecution.begin(root,original,plan,expected_plan=expected_plan,
+                              confirm=confirm,writers_quiesced=writers_quiesced)
+    def checked(fn):
+        if fn(e) is not True:
+            raise tx.RecoveryRequired("rollback phase not confirmed")
+    try:
+        checked(quiesce)
+        e.advance("BACKING_UP")
+        e.advance("BACKED_UP",backup_receipt=capture(e))
+        e.advance("CONFIGURING")
+        checked(configure)
+        e.advance("CONFIGURED")
+        e.advance("UPDATING_UNITS")
+        checked(update_units)
+        e.advance("UNITS_UPDATED")
+        e.advance("SWITCHING")
+        checked(switch)
+        e.advance("SWITCHED")
+        e.advance("RESTORING")
+        e.advance("RESTORED",restored=restore(e))
+        e.advance("ACTIVATING")
+        checked(activate)
+        e.advance("VERIFYING")
+        proof=verify(e)
+        e.advance("COMMITTING")
+        e.complete(proof)
+        return 0
+    except Exception:
+        e.fail()
+        return 6
+
+
+def reconcile_rollback(root,original,*,confirm,expected_plan_sha256,verify):
+    """Only read-only postcondition reconciliation after durable restore."""
+    if confirm!="ROLLBACK":
+        raise ValueError("explicit ROLLBACK confirmation required")
+    chain=read_chain(root,original)
+    if not chain:
+        raise tx.RecoveryRequired("rollback receipt missing")
+    row=chain[-1]
+    if (row["operation"]!="rollback"
+            or row["rollback_plan"]["rollback_plan_sha256"]!=expected_plan_sha256
+            or row["phase"] not in ("ACTIVATING","VERIFYING","COMMITTING","COMPLETE")):
+        raise tx.RecoveryRequired("rollback needs explicit operator recovery")
+    source=original
+    for prior in chain[:-1]:
+        source=terminal_source(source,prior)
+    source={**source,"history_origin":original}
+    e=RollbackExecution(root,source,row)
+    proof=verify(e)
+    if row["status"]=="COMMITTED":
+        if proof!=row["execution"]["active"]:
+            raise tx.RecoveryRequired("rollback reconciliation proof differs")
+        return 0
+    # Validate final evidence before changing the uncertain receipt.
+    final={**row,"phase":"COMPLETE","status":"COMMITTED",
+        "execution":{**row["execution"],"active":proof,"active_sha256":digest(proof)}}
+    validate_binding(final,source)
+    if read(root,source)!=row:
+        raise tx.RecoveryRequired("rollback receipt changed")
+    write(root,source,final)
+    return 0
 
 
 def file_identity(info):
