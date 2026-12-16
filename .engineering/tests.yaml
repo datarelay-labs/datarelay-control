@@ -329,6 +329,7 @@ scenarios:
       - "A protected lifecycle journal binds release, artifact and immutable install plan digests; durable intent precedes each ordered effect."
       - "All begun phases, including a partially failed phase, require verified reverse compensation; unknown or failed restoration stops with recovery required."
       - "An interrupted or completed transaction cannot be implicitly replayed. Recovery must match the original plan and use resource-specific idempotent compensation."
+      - "Verified retained resources are explicitly distinguished from restored or unknown effects; safe earlier cleanup can continue but retained effects always require exit 6. Dedicated cluster stop is intent-recorded and inventory-verified; internal recovery binds both resource and transaction receipts under the lifecycle lock."
       - "Current switches atomically only between expected product version paths; release preparation uses the final absolute venv path."
       - "The verified candidate is normalized to immutable runtime file modes without following links; only standard Python venv symlinks are allowed, and unexpected hardlinks or owners fail closed."
       - "Fresh native configuration reuses canonical secret bootstrap and refuses replacing existing files or following configuration symlinks."

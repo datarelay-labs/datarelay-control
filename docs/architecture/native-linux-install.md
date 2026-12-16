@@ -905,8 +905,12 @@ install-plan digest, mode and each phase intent/result, without secrets.
 Atomic fsync-backed writes precede each effect. A failed effect, including
 a partially completed phase, is compensated in reverse order. Compensation
 must independently confirm restoration; an unknown or failed restoration
-stops with exit 6 and retains dependency evidence. Exit 5 is reserved for
-all begun effects confirmed restored. Interrupted work cannot be silently
+stops with exit 6 and retains dependency evidence. A resource-specific
+callback may explicitly report RETAINED only after verifying identity and,
+for a database/migration, confirmed shutdown. This permits safe earlier
+non-destructive cleanup, but still records exit 6. Retained phases are
+rechecked on explicit recovery; active runtime phases cannot use this
+outcome. Exit 5 is reserved for all begun effects confirmed restored. Interrupted work cannot be silently
 replayed; explicit reconciliation binds the same artifact and install
 plan and requires resource-specific compensation handlers. Actual host
 handlers and completed-install repair are not yet implemented. Fixture
@@ -1057,6 +1061,15 @@ remain unavailable. The implementation preserves cluster data, secrets,
 candidate and ambiguous service-account/directory effects rather than
 automatically deleting them; after safe runtime shutdown such retained
 effects require explicit reconciliation (exit 6), not a false exit 5.
+Known retained configuration, release and service-account/directory
+identities permit earlier non-destructive compensation; unknown or
+changed identities still stop. Dedicated cluster recovery records stop
+intent, checks exact inventory/port/path and confirmed non-running state,
+and rechecks already stopped clusters without repeating a successful stop.
+The internal explicit recovery entrypoint binds the original resource
+receipt to the transaction under its lifecycle lock and never replays
+fresh admission or apply. Its caller must supply the original authenticated
+bundle and plan. No public recovery command is enabled.
 The pre-activation full restore path, actual installed-host APT
 concurrency and mark-preservation qualification, and complete
 install-state/host evidence still need closure. The public install command continues to allow dry-run only

@@ -17,6 +17,7 @@ import re
 import stat
 import tempfile
 from dataclasses import dataclass
+from enum import Enum
 
 # Order follows native-linux-install.md 10.3. Admission and cryptographic
 # verification happen before creating a transaction.
@@ -28,6 +29,12 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 
 class RecoveryRequired(RuntimeError):
     """A transaction cannot safely continue without explicit reconciliation."""
+
+
+class Compensation(Enum):
+    # Only a resource-specific callback that has independently established
+    # safety may return RETAINED. It is not restoration and never exit 5.
+    RETAINED = "RETAINED"
 
 
 @dataclass(frozen=True)
@@ -127,6 +134,7 @@ def compensate(path, state, steps):
     atomic_json(path, state)
     # An interrupted or failed apply may have partially changed its target.
     # Do not treat a missing completion record as absence of effects.
+    retained = False
     for row in reversed(state["phases"]):
         if row["status"] == "RESTORED":
             continue
@@ -134,7 +142,16 @@ def compensate(path, state, steps):
         row["status"] = "COMPENSATING"
         atomic_json(path, state)
         try:
-            if by_name[name].compensate() is not True:
+            outcome = by_name[name].compensate()
+            if outcome is Compensation.RETAINED:
+                # Retained is an explicit, verified non-restoration. The
+                # callback guarantees earlier compensation is safe without
+                # deleting its dependencies. Unknown effects still stop.
+                if name not in ("migration", "database", "configuration", "release",
+                                "directories", "packages", "install-state"):
+                    raise RecoveryRequired("retention not valid for active runtime phase")
+                retained = True
+            elif outcome is not True:
                 raise RecoveryRequired("compensation not independently confirmed")
         except Exception:
             row["status"] = "RECOVERY_REQUIRED"
@@ -143,11 +160,11 @@ def compensate(path, state, steps):
             # Stop rather than remove dependencies of a resource that may
             # still be running. Preserve the remaining rollback evidence.
             return 6
-        row["status"] = "RESTORED"
+        row["status"] = "RETAINED" if outcome is Compensation.RETAINED else "RESTORED"
         atomic_json(path, state)
-    state["status"] = "ROLLED_BACK"
+    state["status"] = "RECOVERY_REQUIRED" if retained else "ROLLED_BACK"
     atomic_json(path, state)
-    return 5
+    return 6 if retained else 5
 
 
 def execute(root, *, version, digest, mode, plan_digest, steps):
@@ -184,7 +201,7 @@ def execute(root, *, version, digest, mode, plan_digest, steps):
         return 0
 
 
-def recover(root, *, version, digest, mode, plan_digest, steps):
+def recover(root, *, version, digest, mode, plan_digest, steps, admit=None):
     """Explicit reconciliation only; never automatically resume unknown effects."""
     validate_steps(steps)
     validate_identity(version, digest, mode, plan_digest)
@@ -203,8 +220,12 @@ def recover(root, *, version, digest, mode, plan_digest, steps):
         if tuple(row.get("name") for row in rows) != PHASES[:len(rows)]:
             raise RecoveryRequired("invalid transaction phase order")
         if any(row.get("status") not in ("APPLYING", "APPLIED", "COMPENSATING",
-                                        "RECOVERY_REQUIRED", "RESTORED") for row in rows):
+                                        "RECOVERY_REQUIRED", "RESTORED", "RETAINED") for row in rows):
             raise RecoveryRequired("invalid transaction phase status")
+        # Concrete backends bind their separate resource receipt under the
+        # same lock before any compensation, not at a racy pre-lock check.
+        if admit is not None and admit() is not True:
+            raise RecoveryRequired("resource recovery admission not confirmed")
         # Explicit recovery requires the same verified artifact and
         # resource-specific, idempotent compensation handlers.
         return compensate(journal, state, steps)

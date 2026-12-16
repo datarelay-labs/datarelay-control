@@ -289,7 +289,20 @@ class FreshHost:
         # Never recursively erase service-writable data or remove an OS
         # account whose effects are not fully understood. Keep the receipt.
         state = self.read()
-        return state["account"] == "ABSENT" and not state["directories"]
+        if state["account"] == "ABSENT" and not state["directories"]:
+            return True
+        if state["account"] != "CREATED":
+            return False
+        user, group = pwd.getpwnam(ACCOUNT), grp.getgrnam(ACCOUNT)
+        if (user.pw_uid != state.get("service_uid") or user.pw_gid != state.get("service_gid")
+                or group.gr_gid != user.pw_gid or user.pw_dir != str(STATE)
+                or user.pw_shell != "/usr/sbin/nologin"):
+            return False
+        for path, row in state["directories"].items():
+            if row.get("status") != "CREATED" or not same_identity(Path(path), row.get("identity")):
+                return False
+        # Do not delete the account or any directory, even if empty.
+        return tx.Compensation.RETAINED
 
     def prepare_release(self):
         self.verify_directory(ROOT / "releases")
@@ -301,7 +314,13 @@ class FreshHost:
 
     def compensate_release(self):
         # Preserve incomplete or changed release candidates for reconciliation.
-        return not exists(self.release)
+        if not exists(self.release):
+            return True
+        state = self.read()
+        if (state.get("release_status") == "PREPARED"
+                and same_identity(self.release, state.get("release_identity"))):
+            return tx.Compensation.RETAINED
+        return False
 
     def configuration(self):
         state = self.read()
@@ -314,7 +333,11 @@ class FreshHost:
 
     def compensate_configuration(self):
         # Secrets are not deleted implicitly; keep recovery evidence.
-        return not exists(self.config)
+        if not exists(self.config):
+            return True
+        if same_identity(self.config, self.read().get("config_identity")):
+            return tx.Compensation.RETAINED
+        return False
 
     def cluster_state(self):
         result = json.loads(self.checked("/usr/bin/pg_lsclusters", "--json"))
@@ -371,20 +394,32 @@ class FreshHost:
     def compensate_database(self):
         if not self.dedicated:
             # Never delete or downgrade external database objects.
-            return not self.read().get("migration_started", False)
+            return (tx.Compensation.RETAINED if self.read().get("migration_started", False)
+                    else True)
         state = self.read()
         if state["cluster"] == "ABSENT":
             return not self.cluster_state() and not any(exists(p) for p in (PGDATA, PGCONF))
-        if state["cluster"] not in ("CREATED", "BOOTSTRAPPED"):
+        if state["cluster"] not in ("CREATED", "BOOTSTRAPPED", "STOPPING_RETAINED", "STOPPED_RETAINED"):
             return False
-        if (not same_identity(PGDATA, state["pgdata_identity"]) or
-                not same_identity(PGCONF, state["pgconf_identity"])):
-            return False
-        self.checked("/usr/bin/systemctl", "stop", PGUNIT, timeout=120)
+        def observed():
+            if (not same_identity(PGDATA, state["pgdata_identity"]) or
+                    not same_identity(PGCONF, state["pgconf_identity"])):
+                raise tx.RecoveryRequired("dedicated cluster identity changed")
+            rows = self.cluster_state()
+            if (len(rows) != 1 or int(rows[0]["port"]) != self.plan["pg_port"]
+                    or rows[0].get("pgdata") != str(PGDATA)
+                    or not isinstance(rows[0].get("running"), bool)):
+                raise tx.RecoveryRequired("dedicated cluster inventory changed")
+            return rows[0]["running"]
+        if observed():
+            self.update(cluster="STOPPING_RETAINED")
+            self.checked("/usr/bin/systemctl", "stop", PGUNIT, timeout=120)
+        if observed():
+            raise tx.RecoveryRequired("dedicated cluster still running")
         self.update(cluster="STOPPED_RETAINED")
-        # A stopped database is not restored to the prior absent state.
-        # Retain it for explicit recovery; do not pg_dropcluster.
-        return False
+        # Not restored to absent. Only a confirmed stopped owned cluster
+        # permits non-destructive earlier cleanup. No pg_dropcluster.
+        return tx.Compensation.RETAINED
 
     def migrate(self):
         self.update(migration_started=True)
@@ -393,7 +428,9 @@ class FreshHost:
     def compensate_migration(self):
         # Stop in-flight migration. External schema effects cannot be undone
         # automatically. Dedicated cluster compensation preserves its data.
-        return self.units.stop_migration() and self.dedicated
+        if not self.units.stop_migration():
+            return False
+        return True if self.dedicated else tx.Compensation.RETAINED
 
     def candidate_python(self, code, *args, timeout=30):
         # Root executes only the already verified, immutable release with
@@ -545,3 +582,23 @@ class FreshHost:
         self.begin()
         return tx.execute(ROOT, version=self.doc["version"], digest=self.doc["artifact_sha256"],
             mode=self.plan["mode"], plan_digest=plan_digest(self.plan), steps=self.steps())
+
+
+    def recover(self):
+        """Internal explicit recovery of the original verified install only.
+
+        The caller supplies the same authenticated bundle and immutable plan
+        as execute. No fresh admission, account creation or apply replay.
+        """
+        if not self.dedicated:
+            raise ValueError("external host recovery is not yet qualified")
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        def admit():
+            receipt = self.read()
+            return (receipt.get("schema_version") == 1
+                    and receipt.get("version") == self.doc["version"]
+                    and receipt.get("artifact_sha256") == self.doc["artifact_sha256"]
+                    and receipt.get("plan_sha256") == plan_digest(self.plan))
+        return tx.recover(ROOT, version=self.doc["version"], digest=self.doc["artifact_sha256"],
+            mode=self.plan["mode"], plan_digest=plan_digest(self.plan), steps=self.steps(), admit=admit)

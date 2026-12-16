@@ -677,15 +677,28 @@ def test_concrete_host_never_drops_database_on_compensation(tmp_path, monkeypatc
     monkeypatch.setattr(host,"PGCONF",conf)
     h=object.__new__(host.FreshHost)
     h.dedicated=True
+    h.plan={"pg_port":5433}
     receipt={"cluster":"BOOTSTRAPPED","pgdata_identity":host.identity(data),"pgconf_identity":host.identity(conf)}
     h.read=lambda:receipt
     h.update=lambda **values:receipt.update(values)
     calls=[]
-    h.checked=lambda *args,**kwargs:calls.append(args)
-    assert h.compensate_database() is False
+    row={"port":5433,"pgdata":str(data),"running":True}
+    h.cluster_state=lambda:[row.copy()]
+    def checked(*args, **kwargs):
+        calls.append(args)
+        assert receipt["cluster"]=="STOPPING_RETAINED"
+        row["running"]=False
+    h.checked=checked
+    assert h.compensate_database() is tx.Compensation.RETAINED
     assert calls==[("/usr/bin/systemctl","stop",host.PGUNIT)]
     assert receipt["cluster"]=="STOPPED_RETAINED"
+    assert h.compensate_database() is tx.Compensation.RETAINED
+    assert len(calls)==1
     assert (data/"owned-data").read_text()=="retain"
+    row["port"]=5434
+    with pytest.raises(tx.RecoveryRequired, match="inventory changed"):
+        h.compensate_database()
+    assert len(calls)==1
 
 
 def test_external_migration_compensation_never_claims_database_restore():
@@ -695,8 +708,10 @@ def test_external_migration_compensation_never_claims_database_restore():
     h.dedicated=False
     h.read=lambda:{"migration_started":True}
     h.units=SimpleNamespace(stop_migration=lambda:True)
+    assert h.compensate_migration() is tx.Compensation.RETAINED
+    assert h.compensate_database() is tx.Compensation.RETAINED
+    h.units.stop_migration=lambda:False
     assert h.compensate_migration() is False
-    assert h.compensate_database() is False
 
 
 
@@ -874,3 +889,144 @@ def test_package_working_marks_snapshot_preserves_live_file(tmp_path, monkeypatc
     with pytest.raises(tx.RecoveryRequired, match="APT marks changed before staging"):
         packages.stage_package_marks(tmp_path, before["extended_states_sha256"])
     assert marks.read_bytes() == b"operator change"
+
+
+def test_retained_effects_continue_safe_earlier_cleanup_and_never_exit_five(tmp_path):
+    steps, events = fixture_steps(tmp_path, fail="activation")
+    retained = {"database", "configuration", "release", "directories"}
+    for i, step in enumerate(steps):
+        if step.name in retained:
+            def keep(name=step.name):
+                events.append(("retain", name))
+                assert (tmp_path / ("owned-" + name)).is_file()
+                return tx.Compensation.RETAINED
+            steps[i] = tx.Step(step.name, step.apply, keep)
+    assert tx.execute(tmp_path, **IDENTITY, steps=steps) == 6
+    journal = tmp_path / ".install-transaction.json"
+    state = tx.read_json(journal)
+    assert state["status"] == "RECOVERY_REQUIRED"
+    assert {row["name"] for row in state["phases"] if row["status"] == "RETAINED"} == retained
+    assert events[-1] == ("undo", "packages")
+    assert {p.name for p in tmp_path.glob("owned-*")} == {"owned-" + n for n in retained}
+    events.clear()
+    assert tx.recover(tmp_path, **IDENTITY, steps=steps) == 6
+    assert events == [("retain", n) for n in reversed(tx.PHASES) if n in retained]
+
+
+def test_unknown_runtime_failure_cannot_be_reclassified_as_retained(tmp_path):
+    steps, events = fixture_steps(tmp_path, fail="activation")
+    i = tx.PHASES.index("activation")
+    steps[i] = tx.Step("activation", steps[i].apply, lambda: tx.Compensation.RETAINED)
+    assert tx.execute(tmp_path, **IDENTITY, steps=steps) == 6
+    state = tx.read_json(tmp_path / ".install-transaction.json")
+    assert state["phases"][-1]["status"] == "RECOVERY_REQUIRED"
+    assert (tmp_path / "owned-database").exists()
+
+
+def test_unknown_earlier_effect_still_stops_after_retained(tmp_path):
+    steps, events = fixture_steps(tmp_path, fail="activation", compensation_fail="configuration")
+    i = tx.PHASES.index("database")
+    steps[i] = tx.Step("database", steps[i].apply, lambda: tx.Compensation.RETAINED)
+    assert tx.execute(tmp_path, **IDENTITY, steps=steps) == 6
+    rows = {r["name"]:r["status"] for r in tx.read_json(tmp_path / ".install-transaction.json")["phases"]}
+    assert rows["database"] == "RETAINED"
+    assert rows["configuration"] == "RECOVERY_REQUIRED"
+    assert rows["packages"] == "APPLIED"
+    assert events[-1] == ("undo", "configuration")
+
+
+def test_concrete_retained_config_release_refuse_unknown_identity(tmp_path):
+    import install_host as host
+    h = object.__new__(host.FreshHost)
+    h.config = tmp_path / "config"
+    h.release = tmp_path / "release"
+    h.config.write_text("keep secrets")
+    h.release.mkdir()
+    receipt = {"config_identity": host.identity(h.config),
+               "release_status": "PREPARED", "release_identity": host.identity(h.release)}
+    h.read = lambda:receipt
+    assert h.compensate_configuration() is tx.Compensation.RETAINED
+    assert h.compensate_release() is tx.Compensation.RETAINED
+    h.config.rename(tmp_path / "old-config")
+    h.config.write_text("operator replacement")
+    receipt["release_status"] = "PREPARING"
+    assert h.compensate_configuration() is False
+    assert h.compensate_release() is False
+    assert h.config.read_text() == "operator replacement"
+
+
+def test_concrete_recovery_binds_host_receipt_without_replaying_apply(tmp_path, monkeypatch):
+    import install_host as host
+    monkeypatch.setattr(host, "ROOT", tmp_path)
+    monkeypatch.setattr(host.prepare.verifier, "verify_inventory", lambda path: None)
+    plan = {"mode": "dedicated"}
+    identity = {**IDENTITY, "plan_digest": host.plan_digest(plan)}
+    h = object.__new__(host.FreshHost)
+    h.dedicated = True
+    h.payload = tmp_path
+    h.plan = plan
+    h.doc = {"version": identity["version"], "artifact_sha256": identity["digest"]}
+    h.receipt = tmp_path / ".install-host.json"
+    h.begin = lambda: pytest.fail("fresh admission must not replay")
+    steps, events = fixture_steps(tmp_path, interrupted="database")
+    h.steps = lambda: steps
+    with pytest.raises(KeyboardInterrupt):
+        tx.execute(tmp_path, **identity, steps=steps)
+    original = tx.read_json(tmp_path / ".install-transaction.json")
+    tx.atomic_json(h.receipt, {"schema_version": 1, "version": "9.9.9",
+                            "artifact_sha256": identity["digest"],
+                            "plan_sha256": identity["plan_digest"]})
+    events.clear()
+    with pytest.raises(tx.RecoveryRequired, match="admission"):
+        h.recover()
+    assert events == []
+    assert tx.read_json(tmp_path / ".install-transaction.json") == original
+    receipt = tx.read_json(h.receipt)
+    receipt["version"] = identity["version"]
+    tx.atomic_json(h.receipt, receipt)
+    assert h.recover() == 5
+    assert all(kind == "undo" for kind, name in events)
+
+
+def test_retained_cluster_requires_observed_stop_not_command_success(tmp_path, monkeypatch):
+    import install_host as host
+    data, conf = tmp_path/"data", tmp_path/"conf"
+    data.mkdir(); conf.mkdir()
+    monkeypatch.setattr(host, "PGDATA", data)
+    monkeypatch.setattr(host, "PGCONF", conf)
+    h = object.__new__(host.FreshHost)
+    h.dedicated = True
+    h.plan = {"pg_port": 5433}
+    receipt = {"cluster": "BOOTSTRAPPED", "pgdata_identity": host.identity(data),
+               "pgconf_identity": host.identity(conf)}
+    h.read = lambda: receipt
+    h.update = lambda **values: receipt.update(values)
+    h.cluster_state = lambda: [{"port": 5433, "pgdata": str(data), "running": True}]
+    h.checked = lambda *args, **kwargs: ""
+    with pytest.raises(tx.RecoveryRequired, match="still running"):
+        h.compensate_database()
+    assert receipt["cluster"] == "STOPPING_RETAINED"
+
+
+def test_concrete_directory_retention_checks_identity_and_never_removes_data(tmp_path, monkeypatch):
+    import install_host as host
+    from types import SimpleNamespace
+    state = tmp_path / "state"
+    state.mkdir()
+    data = state / "user-data"
+    data.write_text("preserve")
+    monkeypatch.setattr(host, "STATE", state)
+    monkeypatch.setattr(host.pwd, "getpwnam", lambda name: SimpleNamespace(
+        pw_uid=1234, pw_gid=1234, pw_dir=str(state), pw_shell="/usr/sbin/nologin"))
+    monkeypatch.setattr(host.grp, "getgrnam", lambda name: SimpleNamespace(gr_gid=1234))
+    receipt = {"account": "CREATED", "service_uid": 1234, "service_gid": 1234,
+               "directories": {str(state): {"status": "CREATED", "identity": host.identity(state)}}}
+    h = object.__new__(host.FreshHost)
+    h.read = lambda: receipt
+    assert h.compensate_directories() is tx.Compensation.RETAINED
+    assert data.read_text() == "preserve"
+    receipt["directories"][str(state)]["status"] = "CREATING"
+    assert h.compensate_directories() is False
+    receipt["account"] = "CREATING_USER"
+    assert h.compensate_directories() is False
+    assert data.read_text() == "preserve"
