@@ -62,7 +62,21 @@ def sync_dir(path):
         os.close(fd)
 
 
-def atomic_json(path, value):
+def rename_noreplace(source, target):
+    """Linux-native atomic publication without overwriting an existing path."""
+    import ctypes
+    # Ubuntu Noble provides renameat2. Fail closed if the filesystem or
+    # kernel does not support RENAME_NOREPLACE; never fall back to replace.
+    libc = ctypes.CDLL(None,use_errno=True)
+    rename = libc.renameat2
+    rename.argtypes = (ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(-100,os.fsencode(source),-100,os.fsencode(target),1)!=0:
+        error=ctypes.get_errno()
+        raise OSError(error,os.strerror(error),str(target))
+
+
+def atomic_json(path, value, *, replace=True):
     fd, name = tempfile.mkstemp(prefix=".install-journal-", dir=path.parent)
     temp = Path(name)
     try:
@@ -71,7 +85,10 @@ def atomic_json(path, value):
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp, path)
+        if replace:
+            os.replace(temp, path)
+        else:
+            rename_noreplace(temp,path)
         sync_dir(path.parent)
     finally:
         temp.unlink(missing_ok=True)

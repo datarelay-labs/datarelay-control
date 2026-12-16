@@ -801,7 +801,8 @@ def test_execute_prepared_upgrade_connects_ordered_host_adapters(tmp_path,monkey
     "package-drift","revision-drift","health-drift","capture-drift",
     "rollback-resource-drift","rollback-reverse-drift","rollback-uncertain",
     "payload-drift","legacy-unbound"])
-def test_backup_resolves_terminal_upgrade_authority(tmp_path,monkeypatch,case):
+@pytest.mark.parametrize("operation",["backup","reinstall"])
+def test_backup_resolves_terminal_upgrade_authority(tmp_path,monkeypatch,case,operation):
     root=tmp_path/"install"
     old=candidate_tree(root/"releases"/SOURCE["version"])
     new=candidate_tree(root/"releases"/CANDIDATE["version"])
@@ -902,7 +903,13 @@ def test_backup_resolves_terminal_upgrade_authority(tmp_path,monkeypatch,case):
     args={} if rollback or case=="missing-candidate" else {
         "candidate_payload":candidate_payload,"candidate_workspace":tmp_path,
         "candidate_doc":SOURCE if case=="wrong-candidate" else CANDIDATE}
-    if case in ("committed","rollback"):
+    if operation=="reinstall":
+        h.begin=lambda:pytest.fail("reinstall must not apply")
+        result=h.reinstall_admission(**args)
+        assert result["changed"] is False
+        assert result["status"]==("ALREADY_INSTALLED" if case in ("committed","rollback","capture-drift") else "RECOVERY_REQUIRED")
+        assert not calls
+    elif case in ("committed","rollback"):
         assert h.backup_installed(with_config=True,**args)=={
             "version":(SOURCE if rollback else CANDIDATE)["version"],"revision":expected_revision}
         assert len(calls)==1 and len(checks)==2
@@ -972,3 +979,152 @@ def test_verified_payload_inventory_binds_content_not_directory_name(tmp_path):
         host.verified_payload_digest(payload)
     listing.write_text(hashlib.sha256(b"substituted").hexdigest()+"  file\n")
     assert host.verified_payload_digest(payload)!=expected
+
+
+def terminal_fixture(root,source,staged,*,revision="old_revision",head="new_revision",
+                     before="e"*64,after="f"*64,rollback=False):
+    inputs={**evidence(),"revision":revision,"head":head,
+        "configuration":{"before_sha256":before,"after_sha256":after,"added_keys":[]}}
+    prepared=upgrade.candidate_evidence(source,staged,**inputs)
+    upgrade.write(root,source,prepared)
+    ok=lambda e:True
+    def commit(e):
+        row=e.row
+        return {"candidate":row["candidate"],"source":row["source"],"head":row["candidate_head"],
+            "tree_sha256":row["candidate_tree_sha256"],"configuration_sha256":row["configuration"]["after_sha256"],
+            "plan_sha256":row["plan_sha256"],"backup_receipt":BACKUP_REF,"verified":True}
+    if rollback:
+        e=upgrade.Execution.start(root,source,prepared)
+        e.save("ROLLING_BACK",rollback_resources={"configuration":{},"units":[]})
+        e.save(status="ROLLED_BACK",rollback_verified=True)
+    else:
+        assert upgrade.run_transition(root,source,prepared,quiesce=ok,capture=lambda e:BACKUP_REF,
+            configure=ok,update_units=ok,switch=ok,migrate=ok,activate=ok,verify=ok,commit=commit,rollback=ok)==0
+    return upgrade.read(root,source)
+
+
+def test_sequential_upgrade_history_preserves_terminal_receipts(tmp_path,monkeypatch):
+    with tx.exclusive(tmp_path) as root:
+        first=terminal_fixture(root,SOURCE,upgrade.begin(root,SOURCE,CANDIDATE))
+        rejected={"version":"1.11.0","artifact_sha256":"1"*64}
+        next_doc={"version":"1.12.0","artifact_sha256":"2"*64}
+        last_doc={"version":"1.13.0","artifact_sha256":"3"*64}
+        source,staged=upgrade.begin_successor(root,SOURCE,rejected,expected_previous=first)
+        assert source["version"]==CANDIDATE["version"]
+        rollback=terminal_fixture(root,source,staged,revision="new_revision",head="candidate2",
+            before="f"*64,after="1"*64,rollback=True)
+        source,staged=upgrade.begin_successor(root,SOURCE,next_doc,expected_previous=rollback)
+        assert source["version"]==CANDIDATE["version"]
+        second=terminal_fixture(root,source,staged,revision="new_revision",head="candidate3",
+            before="f"*64,after="2"*64)
+        source,staged=upgrade.begin_successor(root,SOURCE,last_doc,expected_previous=second)
+        third=terminal_fixture(root,source,staged,revision="candidate3",head="candidate4",
+            before="2"*64,after="3"*64)
+        chain=upgrade.read_chain(root,SOURCE)
+        assert chain==[first,rollback,second,third]
+        assert upgrade.committed_versions(SOURCE,chain)==[last_doc,next_doc,CANDIDATE,
+            upgrade.release_identity(SOURCE["version"],SOURCE["artifact_sha256"])]
+        retained=upgrade.retained_releases(last_doc,upgrade.committed_versions(SOURCE,chain))
+        assert retained["keep"]==[last_doc,next_doc,CANDIDATE]
+        assert retained["cleanup_candidates"]==[upgrade.release_identity(SOURCE["version"],SOURCE["artifact_sha256"])]
+        for prior in chain[:-1]:
+            archived=upgrade.history_path(root,upgrade.digest(prior))
+            assert tx.read_json(archived)==prior
+            assert archived.stat().st_nlink==1
+        with pytest.raises(tx.RecoveryRequired):
+            upgrade.read(root,SOURCE)
+    # The history reader is wired to the internal host inventory and never
+    # claims that a terminal receipt proves actual host health.
+    h=object.__new__(host.FreshHost)
+    h.doc=SOURCE
+    h.plan={"mode":"external"}
+    monkeypatch.setattr(host,"ROOT",tmp_path)
+    monkeypatch.setattr(host,"plan_digest",lambda plan:SOURCE["plan_sha256"])
+    monkeypatch.setattr(host,"_committed_install_record_locked",lambda *args,**kw:SOURCE)
+    history=h.upgrade_version_history()
+    assert history["versions"]==upgrade.committed_versions(SOURCE,chain)
+    assert history["receipt_count"]==4
+
+
+@pytest.mark.parametrize("case",["missing","tamper","foreign-symlink","pending-predecessor",
+    "stale-expected","repeated-version","downgrade","revision","configuration","archive-collision",
+    "interrupted-publication","lost-ancestor","history-limit"])
+def test_upgrade_history_refuses_uncertain_or_foreign_lineage(tmp_path,monkeypatch,case):
+    next_doc={"version":"1.11.0","artifact_sha256":"1"*64}
+    with tx.exclusive(tmp_path) as root:
+        staged=upgrade.begin(root,SOURCE,CANDIDATE)
+        if case=="pending-predecessor":
+            with pytest.raises(tx.RecoveryRequired):
+                upgrade.begin_successor(root,SOURCE,next_doc,expected_previous=staged)
+            assert upgrade.read(root,SOURCE)==staged
+            return
+        first=terminal_fixture(root,SOURCE,staged)
+        archived=upgrade.history_path(root,upgrade.digest(first))
+        if case in ("stale-expected","repeated-version","downgrade","archive-collision","history-limit"):
+            if case=="archive-collision":
+                tx.atomic_json(archived,{"foreign":True})
+            if case=="history-limit":
+                monkeypatch.setattr(upgrade,"MAX_HISTORY",1)
+            doc=CANDIDATE if case=="repeated-version" else SOURCE if case=="downgrade" else next_doc
+            with pytest.raises((tx.RecoveryRequired,ValueError)):
+                upgrade.begin_successor(root,SOURCE,doc,
+                    expected_previous=staged if case=="stale-expected" else first)
+            assert upgrade.read(root,SOURCE)==first
+            if case=="archive-collision":
+                assert tx.read_json(archived)=={"foreign":True}
+            return
+        if case=="interrupted-publication":
+            write=upgrade.write
+            with monkeypatch.context() as patch:
+                def interrupted(*args,**kw):
+                    raise RuntimeError("fixture interrupted before current publication")
+                patch.setattr(upgrade,"write",interrupted)
+                with pytest.raises(RuntimeError,match="fixture interrupted"):
+                    upgrade.begin_successor(root,SOURCE,next_doc,expected_previous=first)
+            assert tx.read_json(archived)==first and upgrade.read(root,SOURCE)==first
+            assert upgrade.write is write
+        source,row=upgrade.begin_successor(root,SOURCE,next_doc,expected_previous=first)
+        if case in ("revision","configuration"):
+            inputs={**evidence(),"revision":"wrong" if case=="revision" else "new_revision",
+                "configuration":{"before_sha256":"1"*64 if case=="configuration" else "f"*64,
+                    "after_sha256":"2"*64,"added_keys":[]}}
+            with pytest.raises(tx.RecoveryRequired,match="lineage"):
+                upgrade.write(root,source,upgrade.candidate_evidence(source,row,**inputs))
+            assert upgrade.read(root,source)==row
+        elif case in ("missing","tamper","foreign-symlink","lost-ancestor"):
+            if case=="lost-ancestor":
+                second=terminal_fixture(root,source,row,revision="new_revision",head="candidate2",
+                    before="f"*64,after="2"*64)
+                source,row=upgrade.begin_successor(root,SOURCE,{"version":"1.12.0","artifact_sha256":"2"*64},
+                    expected_previous=second)
+            if case=="tamper":
+                tx.atomic_json(archived,{**first,"status":"PREPARING"})
+            else:
+                archived.unlink()
+                if case=="foreign-symlink":
+                    archived.symlink_to(root/upgrade.RECEIPT)
+            with pytest.raises(tx.RecoveryRequired):
+                upgrade.read_chain(root,SOURCE)
+            with pytest.raises(tx.RecoveryRequired):
+                upgrade.read(root,source)
+        else:
+            assert upgrade.read_chain(root,SOURCE)==[first,row]
+
+
+
+def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,monkeypatch):
+    with tx.exclusive(tmp_path) as root:
+        first=terminal_fixture(root,SOURCE,upgrade.begin(root,SOURCE,CANDIDATE))
+        archive=upgrade.history_path(root,upgrade.digest(first))
+        rename=tx.rename_noreplace
+        def race(source,target):
+            assert target==archive
+            tx.atomic_json(target,{"foreign":True})
+            rename(source,target)
+        monkeypatch.setattr(tx,"rename_noreplace",race)
+        with pytest.raises(FileExistsError):
+            upgrade.begin_successor(root,SOURCE,{"version":"1.11.0","artifact_sha256":"1"*64},
+                                    expected_previous=first)
+        assert tx.read_json(archive)=={"foreign":True}
+        assert upgrade.read(root,SOURCE)==first
+        assert not list(root.glob(".install-journal-*"))

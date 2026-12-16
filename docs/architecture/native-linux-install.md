@@ -1387,3 +1387,41 @@ as history but cannot authorize new candidate package/backup operations
 without reconciliation. No public effectful CLI, package mutation, database
 rollback, multi-version upgrade or actual installed-host E2E is qualified by
 this change.
+
+
+### Linked upgrade history and effective-version reinstall admission (2026-12-16)
+
+The protected current upgrade receipt remains the only transition pointer.
+A successor intent carries the SHA-256 of its predecessor receipt; the
+terminal predecessor is published without replacement under its content
+address before the current receipt is atomically replaced. The history
+reader follows only the referenced chain, checks each archive digest,
+original install identity, source/candidate identity, terminal predecessor
+status, revision and configuration digest continuity, and rejects repeated
+candidate versions, corrupt/missing links and excessive chain depth. No
+directory enumeration or second active-version database is introduced.
+The bounded history limit is 1024 receipts. A verified pre-migration reversal
+does not advance the committed version. Retention planning derives the
+current and two prior committed identities from this history; it does not
+delete releases or authorize any effect.
+
+An interruption before replacing the current journal preserves the previous
+authoritative receipt; an exact already-published archive can be reused.
+Archive publication uses Linux renameat2 RENAME_NOREPLACE after file fsync,
+then directory fsync, avoiding a transient multi-link journal. Unsupported
+no-replace filesystems fail closed rather than overwriting an existing path.
+All linked receipt reads/writes require the original install identity and
+validate the complete predecessor chain. These are internal journal
+primitives, exercised with controlled transition adapters and real private
+filesystem receipts; the host adapter still refuses a second upgrade
+until effective configuration/unit/resource lineage is wired throughout its
+effects. History inventory is not proof of current runtime health.
+
+Internal reinstall admission now shares the effective-release verification
+used by online backup for committed first upgrades and verified pre-migration
+reversals. Exact authenticated bundle inputs, live resources, package closure,
+migration head and HTTPS are required. Healthy admission is a no-op; pending
+or foreign evidence is refused without fresh install, repair or service
+restart. The original installation history remains unchanged. Restore,
+effectful repair, multi-version host effects, actual database rollback,
+package mutation and release cleanup remain unqualified.

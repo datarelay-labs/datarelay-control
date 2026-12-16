@@ -21,6 +21,7 @@ import install_backup as backup
 import install_service as services
 
 RECEIPT = ".install-upgrade.json"
+MAX_HISTORY = 1024
 PHASES = ("STAGING", "STAGED", "QUIESCING", "BACKING_UP", "BACKED_UP",
           "CONFIGURING", "CONFIGURED", "UPDATING_UNITS", "UNITS_UPDATED",
           "SWITCHING", "SWITCHED", "MIGRATING", "MIGRATED",
@@ -94,14 +95,19 @@ def validate_binding(receipt, record):
 
 
 def read(root, record):
-    return validate_binding(tx.read_json(tx.protected_dir(root)/RECEIPT), record)
+    root = tx.protected_dir(root)
+    row = validate_binding(tx.read_json(root/RECEIPT), record)
+    verify_linked_receipt(root,record,row)
+    return row
 
 
 def write(root, record, receipt):
     validate_binding(receipt,record)
     if len((json.dumps(receipt,sort_keys=True,indent=2)+"\n").encode())>65536:
         raise tx.RecoveryRequired("upgrade receipt too large")
-    tx.atomic_json(tx.protected_dir(root)/RECEIPT,receipt)
+    root = tx.protected_dir(root)
+    verify_linked_receipt(root,record,receipt)
+    tx.atomic_json(root/RECEIPT,receipt)
 
 
 def begin(root, record, doc):
@@ -118,6 +124,148 @@ def begin(root, record, doc):
            "mode":record["mode"],"plan_sha256":record["plan_sha256"]}
     write(root,record,row)
     return row
+
+
+def history_path(root, sha256):
+    if not isinstance(sha256,str) or not tx.DIGEST.fullmatch(sha256):
+        raise tx.RecoveryRequired("invalid upgrade history reference")
+    return root / (".install-upgrade-" + sha256 + ".json")
+
+
+def terminal_source(record, row):
+    """Resolve a terminal transition's historical source, never live authority."""
+    validate_binding(row, record)
+    if row["status"] == "COMMITTED":
+        return {**record, **row["candidate"], "previous_sha256":digest(row)}
+    if row["status"] == "ROLLED_BACK":
+        effects = row["execution"]
+        if (effects.get("migration_possible") is False and effects.get("activation_possible") is False
+                and isinstance(effects.get("rollback_resources"),dict)):
+            return {**record, "previous_sha256":digest(row)}
+    raise tx.RecoveryRequired("upgrade predecessor is not a verified terminal transition")
+
+
+def read_chain(root, original):
+    """Return oldest-first receipts from the single protected current journal.
+
+    Archive filenames are content addresses, not a catalog or a second active
+    pointer. Missing/corrupt links and nonterminal predecessors fail closed.
+    Caller holds lifecycle lock; this is historical evidence, not live admission.
+    """
+    root = tx.protected_dir(root)
+    path = root / RECEIPT
+    if not path.exists() and not path.is_symlink():
+        return []
+    return validated_chain(root,original,tx.read_json(path))
+
+
+def validated_chain(root, original, latest):
+    rows = [latest]
+    seen = set()
+    while True:
+        if not isinstance(rows[-1],dict):
+            raise tx.RecoveryRequired("invalid upgrade history row")
+        ref = rows[-1].get("previous_sha256")
+        if ref is None:
+            break
+        history_path(root,ref)  # validate before using as a set member
+        if len(rows) >= MAX_HISTORY or ref in seen:
+            raise tx.RecoveryRequired("upgrade history limit or cycle")
+        seen.add(ref)
+        try:
+            prior = tx.read_json(history_path(root,ref))
+        except (OSError,ValueError) as exc:
+            raise tx.RecoveryRequired("upgrade history unreadable") from exc
+        if digest(prior)!=ref:
+            raise tx.RecoveryRequired("upgrade history digest differs")
+        rows.append(prior)
+    rows.reverse()
+    source = original
+    expected_revision = expected_config = None
+    versions = set()
+    for i,row in enumerate(rows):
+        validate_binding(row,source)
+        if row["candidate"]["version"] in versions:
+            raise tx.RecoveryRequired("duplicate upgrade candidate version in history")
+        versions.add(row["candidate"]["version"])
+        if "preparation_sha256" in row:
+            if (expected_revision is not None and row["source_revision"]!=expected_revision
+                    or expected_config is not None and row["configuration"]["before_sha256"]!=expected_config):
+                raise tx.RecoveryRequired("upgrade historical revision or configuration lineage differs")
+        if i < len(rows)-1:
+            source = terminal_source(source,row)
+            if row["status"]=="COMMITTED":
+                expected_revision = row["candidate_head"]
+                expected_config = row["configuration"]["after_sha256"]
+            else:
+                expected_revision = row["source_revision"]
+                expected_config = row["configuration"]["before_sha256"]
+    return rows
+
+
+def verify_linked_receipt(root,record,row):
+    if row.get("previous_sha256") is not None:
+        original = record.get("history_origin")
+        if not isinstance(original,dict) or original.get("previous_sha256") is not None:
+            raise tx.RecoveryRequired("linked upgrade requires original history identity")
+        validated_chain(root,original,row)
+
+
+def archive_terminal(root, row):
+    """Publish a no-replace predecessor; retry is safe only for identical bytes."""
+    ref = digest(row)
+    dest = history_path(root,ref)
+    if row.get("status") not in ("COMMITTED","ROLLED_BACK"):
+        raise tx.RecoveryRequired("cannot archive nonterminal upgrade")
+    if dest.exists() or dest.is_symlink():
+        if tx.read_json(dest)!=row:
+            raise tx.RecoveryRequired("existing upgrade archive differs")
+        tx.sync_dir(root)
+        return ref
+    tx.atomic_json(dest,row,replace=False)
+    if tx.read_json(dest)!=row:
+        raise tx.RecoveryRequired("upgrade history publication differs")
+    return ref
+
+
+def begin_successor(root, original, doc, *, expected_previous):
+    """Internal journal primitive; caller must independently admit live source.
+
+    Archive first, then atomically replace the current journal with a linked
+    staging intent. A crash before replacement leaves the old terminal journal
+    authoritative; an identical already-published archive is reusable.
+    Not called by effectful host paths until multi-version resource admission
+    is qualified.
+    """
+    root = tx.protected_dir(root)
+    chain = read_chain(root,original)
+    if not chain or chain[-1]!=expected_previous or len(chain)>=MAX_HISTORY:
+        raise tx.RecoveryRequired("upgrade successor predecessor differs")
+    source = original
+    for row in chain:
+        source = terminal_source(source,row)
+    source = {**source,"history_origin":original}
+    if not version_order(source["version"],doc["version"]):
+        raise ValueError("upgrade requires a strictly newer release")
+    candidate = release_identity(doc["version"],doc["artifact_sha256"])
+    if any(row["candidate"]["version"]==candidate["version"] for row in chain):
+        raise tx.RecoveryRequired("candidate version already present in history")
+    ref = archive_terminal(root,expected_previous)
+    if tx.read_json(root/RECEIPT)!=expected_previous or ref!=source["previous_sha256"]:
+        raise tx.RecoveryRequired("upgrade predecessor changed during archive")
+    row = {"schema_version":1,"operation":"upgrade","status":"PREPARING","phase":"STAGING",
+           "source":release_identity(source["version"],source["artifact_sha256"]),
+           "candidate":candidate,"mode":source["mode"],"plan_sha256":source["plan_sha256"],
+           "previous_sha256":ref}
+    write(root,source,row)
+    return source,row
+
+
+def committed_versions(original, chain):
+    """Derive newest-first committed versions from an already verified chain."""
+    history = [release_identity(original["version"],original["artifact_sha256"])]
+    history.extend(row["candidate"] for row in chain if row["status"]=="COMMITTED")
+    return list(reversed(history))
 
 
 def config_transition(source_release, candidate_release, original):

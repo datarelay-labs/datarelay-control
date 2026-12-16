@@ -884,7 +884,7 @@ class FreshHost:
             mode=self.plan["mode"], plan_digest=plan_digest(self.plan), steps=self.steps(), admit=admit)
 
 
-    def reinstall_admission(self):
+    def reinstall_admission(self, *, candidate_payload=None, candidate_doc=None, candidate_workspace=None):
         """Internal same-version no-op admission. No implicit repair effects.
 
         Original authenticated bundle and plan are required. The caller must
@@ -893,6 +893,19 @@ class FreshHost:
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         with tx.exclusive(ROOT) as root:
+            if exists(root / upgrade.RECEIPT):
+                try:
+                    record,transition,reversal=self._active_lifecycle_locked(root)
+                    if transition is not None or reversal is not None:
+                        inputs=self._active_bundle_inputs(root,record,transition,reversal,
+                            candidate_payload=candidate_payload,candidate_doc=candidate_doc,
+                            candidate_workspace=candidate_workspace)
+                        self._verify_effective_release(record,transition,reversal,*inputs)
+                        return {"status":"ALREADY_INSTALLED","changed":False}
+                except (OSError,ValueError,RuntimeError,KeyError,TypeError):
+                    return {"status":"RECOVERY_REQUIRED","reason":"active release admission failed","changed":False}
+            if any(v is not None for v in (candidate_payload,candidate_doc,candidate_workspace)):
+                return {"status":"RECOVERY_REQUIRED","reason":"unexpected candidate inputs","changed":False}
             record = _committed_install_record_locked(root, STATE)
             if record["version"] != self.doc["version"]:
                 return {"status": "UPGRADE_REQUIRED", "changed": False}
@@ -1186,13 +1199,9 @@ class FreshHost:
                 config_files=config, revalidate=revalidate)
 
 
-    def _backup_active_upgrade_locked(self, root, record, transition, reversal, *,
-                                      with_config, candidate_payload, candidate_doc, candidate_workspace):
-        """Reuse the online backup engine under the existing lifecycle lock.
-
-        Candidate inputs follow the existing internal authenticated-bundle
-        caller contract. No public CLI or restore authority is granted here.
-        """
+    def _active_bundle_inputs(self,root,record,transition,reversal,*,candidate_payload,
+                              candidate_doc,candidate_workspace):
+        """Resolve authenticated payload inputs for a terminal transition."""
         if transition is not None:
             if (candidate_payload is None or candidate_doc is None or candidate_workspace is None
                     or upgrade.release_identity(candidate_doc["version"],candidate_doc["artifact_sha256"])
@@ -1204,28 +1213,45 @@ class FreshHost:
             if any(v is not None for v in (candidate_payload,candidate_doc,candidate_workspace)):
                 raise tx.RecoveryRequired("unexpected candidate inputs for verified reversal")
             payload, workspace = self.payload, self.workspace
-            rollback_receipt = upgrade.read(root,record)
-            revision = rollback_receipt["source_revision"]
+            revision = upgrade.read(root,record)["source_revision"]
+        return payload,workspace,revision
+
+    def _verify_effective_release(self,record,transition,reversal,payload,workspace,revision):
+        """Shared read-only active release admission for backup and reinstall."""
+        self.collect_install_evidence(transition=transition,rollback_evidence=reversal)
+        if transition is not None:
+            if (not transition.get("candidate_payload_sha256")
+                    or verified_payload_digest(payload)!=transition["candidate_payload_sha256"]):
+                raise tx.RecoveryRequired("active candidate payload inventory differs or unbound")
+        else:
+            tx.protected_dir(payload)
+            prepare.verifier.verify_inventory(payload)
+        if packages.planner.plan(payload/"debs",workspace,mode=record["mode"])["install_actions"]:
+            raise tx.RecoveryRequired("active package closure differs")
+        release,effective=self.lifecycle_resource_projection(
+            self.read(),transition=transition,rollback_evidence=reversal)
+        if (database.migration_check(release,self.config,fresh=False)["repo_heads"]!=[revision]
+                or self.reinstall_health() is not True):
+            raise tx.RecoveryRequired("active database revision or HTTPS differs")
+        return release,effective
+
+    def _backup_active_upgrade_locked(self, root, record, transition, reversal, *,
+                                      with_config, candidate_payload, candidate_doc, candidate_workspace):
+        """Reuse the online backup engine under the existing lifecycle lock.
+
+        Candidate inputs follow the existing internal authenticated-bundle
+        caller contract. No public CLI or restore authority is granted here.
+        """
+        payload,workspace,revision=self._active_bundle_inputs(root,record,transition,reversal,
+            candidate_payload=candidate_payload,candidate_doc=candidate_doc,candidate_workspace=candidate_workspace)
+        rollback_receipt=upgrade.read(root,record) if reversal is not None else None
         def checked():
             if reversal is not None and upgrade.read(root,record)!=rollback_receipt:
                 raise tx.RecoveryRequired("rollback receipt changed during backup")
             if self._active_lifecycle_locked(root)!=(record,transition,reversal):
                 raise tx.RecoveryRequired("active lifecycle changed during backup")
-            self.collect_install_evidence(transition=transition,rollback_evidence=reversal)
-            if transition is not None:
-                if (not transition.get("candidate_payload_sha256")
-                        or verified_payload_digest(payload)!=transition["candidate_payload_sha256"]):
-                    raise tx.RecoveryRequired("active candidate payload inventory differs or unbound")
-            else:
-                tx.protected_dir(payload)
-                prepare.verifier.verify_inventory(payload)
-            if packages.planner.plan(payload/"debs",workspace,mode=record["mode"])["install_actions"]:
-                raise tx.RecoveryRequired("active package closure differs")
-            release, effective = self.lifecycle_resource_projection(
-                self.read(),transition=transition,rollback_evidence=reversal)
-            if (database.migration_check(release,self.config,fresh=False)["repo_heads"]!=[revision]
-                    or self.reinstall_health() is not True):
-                raise tx.RecoveryRequired("active database revision or HTTPS differs")
+            release,effective=self._verify_effective_release(
+                record,transition,reversal,payload,workspace,revision)
             values=database.read_config(release,self.config)
             config=self.backup_config_snapshot(evidence=effective) if with_config else None
             return release,values["DATABASE_URL"],config
@@ -1953,6 +1979,19 @@ class FreshHost:
                 or len(resources["units"])!=len(replacements)
                 or {(r["kind"],r["name"]):r for r in resources["units"]}!=replacements):
             raise tx.RecoveryRequired("rollback resource projection differs")
+
+    def upgrade_version_history(self):
+        """Historical version/receipt inventory; not an effect or health authorization."""
+        with tx.exclusive(ROOT) as root:
+            original=_committed_install_record_locked(root,STATE,allow_upgrade=True)
+            if (original["version"]!=self.doc["version"] or original["artifact_sha256"]!=self.doc["artifact_sha256"]
+                    or original["plan_sha256"]!=plan_digest(self.plan) or original["mode"]!=self.plan["mode"]):
+                raise tx.RecoveryRequired("upgrade history original identity differs")
+            chain=upgrade.read_chain(root,original)
+            versions=upgrade.committed_versions(original,chain)
+            return {"versions":versions,"retention":upgrade.retained_releases(versions[0],versions),
+                    "latest_status":chain[-1]["status"] if chain else None,
+                    "receipt_count":len(chain)}
 
     def active_upgrade_record(self):
         """Read back the first committed active release, without rewriting install history."""
