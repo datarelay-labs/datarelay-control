@@ -1450,7 +1450,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
 
 
 
-@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","success","rollback","staged","config-drift","unit-drift",
+@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","success","rollback","staged","config-drift","unit-drift",
     "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
     "stage-success","stage-source-drift","stage-failure","stage-repeat",
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
@@ -1775,6 +1775,37 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         with pytest.raises(tx.RecoveryRequired,match="upgrade transition requires reconciliation"):
             host._committed_install_record_locked(root,state_dir)
     assert h.upgrade_version_history()["receipt_count"]==(1 if case in ("repair-first","repair-first-reversed") or case.startswith("reconcile-first-") else 2)
+    if case.startswith("uninstall-plan"):
+        h.database_url="postgresql://fixture@localhost/fixture"
+        args=dict(active_payload=active_payload,active_doc=active_doc,active_workspace=tmp_path)
+        before={str(path):path.read_bytes() for path in root.glob(".install*.json")}
+        if case=="uninstall-plan-foreign-root":
+            (root/"operator-file").write_text("keep")
+        elif case=="uninstall-plan-foreign-release":
+            (root/"releases"/"9.9.9").mkdir()
+        elif case=="uninstall-plan-release-drift":
+            (old/ENV_TEMPLATE).write_text("changed")
+        elif case=="uninstall-plan-unit-drift":
+            (systemd/svc.API).write_text("changed")
+        if case!="uninstall-plan":
+            with pytest.raises(tx.RecoveryRequired):
+                h.plan_uninstall(**args)
+        else:
+            plan=h.plan_uninstall(**args)
+            assert plan==h.plan_uninstall(**args)
+            assert plan["active_version"]==second.name
+            assert plan["current"]=="releases/"+second.name
+            assert {row["version"] for row in plan["releases"]}=={old.name,new.name,second.name}
+            assert plan["keep_database"] and plan["keep_os_packages"] and plan["keep_service_account"]
+            assert not plan["purge"] and str(state_dir) in plan["keep_paths"]
+            assert plan["uninstall_plan_sha256"]==upgrade.digest({k:v for k,v in plan.items() if k!="uninstall_plan_sha256"})
+            unit=next(row for row in plan["unit_files"] if row["path"]==str(systemd/svc.API))
+            assert unit["identity"]==host.identity(systemd/svc.API)
+            assert unit["sha256"]==host.packages.digest(systemd/svc.API)
+        assert before=={str(path):path.read_bytes() for path in root.glob(".install*.json")}
+        assert all(path.is_dir() for path in (old,new,second))
+        assert (root/"current").is_symlink()
+        return
     if case.startswith("retention-"):
         last=candidate_tree(root/"releases"/last_doc["version"])
         host.prepare.seal_release(last)
@@ -1848,6 +1879,17 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             assert not old.exists() and not list((root/"releases").glob(".retired-*"))
             assert all(tree.is_dir() for tree in (new,second,last))
             assert (foreign/"operator-file").read_text()=="untouched"
+            uninstall_args={k:v for k,v in args.items() if k!="expected_history_sha256"}
+            with pytest.raises(tx.RecoveryRequired,match="uninstall release inventory"):
+                h.plan_uninstall(**uninstall_args)
+            # Remove only the fixture-created unowned sentinel, then verify
+            # the retired original is excluded while its seal remains bound.
+            (foreign/"operator-file").unlink()
+            foreign.rmdir()
+            uninstall=h.plan_uninstall(**uninstall_args)
+            assert {row["version"] for row in uninstall["releases"]}=={new.name,second.name,last.name}
+            assert host.archived_release_seal_path(root,result["archived"][0]["tree_sha256"]).name in {
+                row["name"] for row in uninstall["root_inventory"]}
             assert h.active_upgrade_record()["candidate"]==last_doc
             assert h.reinstall_admission(candidate_payload=active_payload,candidate_doc=last_doc,
                 candidate_workspace=tmp_path)["status"]=="ALREADY_INSTALLED"

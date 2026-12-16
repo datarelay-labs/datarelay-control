@@ -3743,6 +3743,142 @@ class FreshHost:
             return {"status":"RETIRED","history_sha256":upgrade.digest(ctx["latest"]),
                     "retired":entry["releases"]}
 
+    def plan_uninstall(self, *, active_payload=None, active_doc=None, active_workspace=None):
+        """Read-only keep-data removal inventory; no authority to remove files."""
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            original=_committed_install_record_locked(root,STATE,allow_upgrade=True)
+            if any(original[k]!=v for k,v in (
+                    ("version",self.doc["version"]),("artifact_sha256",self.doc["artifact_sha256"]),
+                    ("plan_sha256",plan_digest(self.plan)),("mode",self.plan["mode"]))):
+                raise tx.RecoveryRequired("uninstall original identity differs")
+            chain=upgrade.read_chain(root,original)
+            inputs=dict(active_payload=active_payload,active_doc=active_doc,active_workspace=active_workspace)
+            if chain:
+                ctx=self._maintenance_context(root,"restore",**inputs,allow_pending=False)
+                release,state=self._maintenance_resources(ctx)
+            else:
+                if any(v is not None for v in inputs.values()):
+                    raise tx.RecoveryRequired("unexpected uninstall active bundle")
+                if self.live_install_failure() is not None:
+                    raise tx.RecoveryRequired("uninstall installed source differs")
+                release,state=self.release,self.read()
+                if not self.dedicated and database.read_config(release,self.config)["DATABASE_URL"]!=self.database_url:
+                    raise tx.RecoveryRequired("uninstall database endpoint differs")
+            # Loaded definitions must also match the verified files before any
+            # later stop/disable effect. Do not infer ownership from names.
+            self.units.maintenance_snapshot()
+            releases_parent=root/"releases"
+            parent_identity=self.verify_directory(releases_parent)
+            base=self.read()
+            seals={self.release.name:(base["release_identity"],base["release_tree_sha256"])}
+            for row in chain:
+                if row["status"] not in ("COMMITTED","ROLLED_BACK"):
+                    raise tx.RecoveryRequired("uninstall requires settled transition")
+                version=row["candidate"]["version"]
+                evidence=row["candidate_identity"],row["candidate_tree_sha256"]
+                if version in seals and seals[version]!=evidence:
+                    raise tx.RecoveryRequired("uninstall release lineage differs")
+                seals[version]=evidence
+            retired=upgrade.retired_releases(original,chain)
+            available={name:evidence for name,evidence in seals.items() if name not in retired}
+            if {p.name for p in releases_parent.iterdir()}!=set(available):
+                raise tx.RecoveryRequired("uninstall release inventory includes unknown or missing paths")
+            release_rows=[]
+            for name,(ident,sha) in sorted(available.items()):
+                path=releases_parent/name
+                if not same_identity(path,ident) or prepare.sealed_tree_digest(path)!=sha:
+                    raise tx.RecoveryRequired("uninstall release seal differs")
+                release_rows.append({"version":name,"identity":ident,"tree_sha256":sha})
+            # Reuse the exact effective unit inventory; collect_install_evidence
+            # already verifies receipt-owned inodes against the live bytes.
+            unit_receipt=tx.read_json(root/".install-units.json")
+            overlay={(row["kind"],row["name"]):row for row in state.get("unit_repair",{}).get("files",[])}
+            bases={"unit":services.SYSTEMD,"tmpfiles":services.TMPFILES_DIR}
+            files=[]
+            for prior in unit_receipt["files"]:
+                key=prior["kind"],prior["name"]
+                row=overlay.get(key,prior)
+                path=bases[key[0]]/key[1]
+                info,sha=services.checked_file(path)
+                ident=upgrade.file_identity(info)
+                if (ident["device"],ident["inode"],sha)!=(row["device"],row["inode"],row["sha256"]):
+                    raise tx.RecoveryRequired("uninstall effective unit differs")
+                files.append({"path":str(path),"identity":ident,"sha256":sha,
+                              "parent_identity":identity(tx.protected_dir(path.parent))})
+            dirs=[]
+            for row in unit_receipt["directories"]:
+                path=bases[row["kind"]]/row["name"]
+                ident=identity(tx.protected_dir(path))
+                if (ident["device"],ident["inode"])!=(row["device"],row["inode"]):
+                    raise tx.RecoveryRequired("uninstall drop-in identity differs")
+                expected={Path(item["path"]).name for item in files if Path(item["path"]).parent==path}
+                if {child.name for child in path.iterdir()}!=expected:
+                    raise tx.RecoveryRequired("uninstall drop-in contains unknown files")
+                dirs.append({"path":str(path),"identity":ident})
+            site=nginx.NGINX_DIR/nginx.SITE
+            info,sha=services.checked_file(site)
+            site_receipt=tx.read_json(root/".install-nginx.json")
+            if (info.st_dev,info.st_ino,sha)!=(site_receipt["device"],site_receipt["inode"],site_receipt["sha256"]):
+                raise tx.RecoveryRequired("uninstall nginx site differs")
+            # Bound the root inventory to canonical receipts and actual history.
+            # Unknown root files must never be silently erased.
+            expected_names={".install.lock",".install-host.json",".install-transaction.json",
+                            ".install-packages.json",".install-units.json",".install-nginx.json",
+                            ".install-tls.crt","current","releases"}
+            if chain:
+                expected_names.add(upgrade.RECEIPT)
+                expected_names.update(upgrade.history_path(root,upgrade.digest(row)).name for row in chain[:-1])
+            for row in chain:
+                if row["execution"].get("package_transition"):
+                    upgrade.verify_transition_packages(root,row)
+                    directory=upgrade.package_transition_directory(root,row)
+                    if {p.name for p in tx.protected_dir(directory).iterdir()}!={".install-packages.json"}:
+                        raise tx.RecoveryRequired("uninstall package receipt inventory differs")
+                    expected_names.add(directory.name)
+            for name,(_,sha) in seals.items():
+                archive=archived_release_seal_path(root,sha)
+                if exists(archive):
+                    read_archived_release_seal(root,sha)
+                    expected_names.add(archive.name)
+                elif name in retired:
+                    raise tx.RecoveryRequired("uninstall historical seal archive missing")
+            if {p.name for p in root.iterdir()}!=expected_names:
+                raise tx.RecoveryRequired("uninstall root inventory includes unknown or missing paths")
+            root_rows=[]
+            for name in sorted(expected_names-{"current","releases"}):
+                path=root/name
+                if path.is_dir() and not path.is_symlink():
+                    entry=path/".install-packages.json"
+                    root_rows.append({"name":name,"identity":identity(path),
+                        "receipt_sha256":upgrade.digest(tx.read_json(entry)),"receipt_identity":identity(entry)})
+                elif name.startswith(".install-release-seal-"):
+                    root_rows.append({"name":name,"identity":identity(path),"sha256":packages.digest(path)})
+                elif name==".install.lock":
+                    root_rows.append({"name":name,"identity":identity(path)})
+                elif name==".install-tls.crt":
+                    root_rows.append({"name":name,"identity":identity(path),"sha256":packages.digest(path)})
+                else:
+                    root_rows.append({"name":name,"identity":identity(path),"receipt_sha256":upgrade.digest(tx.read_json(path))})
+            keep=[str(ETC),str(STATE),str(LOG),str(RUNTIME)]
+            if self.dedicated:
+                keep.extend((str(PGDATA),str(PGCONF)))
+            plan={"schema_version":1,"operation":"uninstall_plan","status":"PLANNED","mode":original["mode"],
+                  "original":upgrade.release_identity(original["version"],original["artifact_sha256"]),
+                  "active_version":release.name,"install_plan_sha256":original["plan_sha256"],
+                  "history_sha256":upgrade.digest(chain[-1]) if chain else None,
+                  "root":str(root),"root_identity":identity(root),"root_inventory":root_rows,
+                  "current":tx.current_target(root),"releases_parent_identity":parent_identity,"releases":release_rows,
+                  "unit_files":files,"unit_directories":dirs,
+                  "nginx_site":{"path":str(site),"identity":upgrade.file_identity(info),"sha256":site_receipt["sha256"],
+                                "parent_identity":identity(tx.protected_dir(site.parent))},
+                  "keep_paths":keep,"keep_database":True,"keep_os_packages":True,"keep_service_account":True,
+                  "purge":False,"requires_confirmation":"UNINSTALL"}
+            if upgrade.read_chain(root,original)!=chain or tx.current_target(root)!="releases/"+release.name:
+                raise tx.RecoveryRequired("uninstall lifecycle changed during planning")
+            return {**plan,"uninstall_plan_sha256":upgrade.digest(plan)}
+
     def upgrade_version_history(self):
         """Historical version/receipt inventory; not an effect or health authorization."""
         with tx.exclusive(ROOT) as root:

@@ -1975,3 +1975,27 @@ Unknown backend outcomes fail closed; explicit DBA and recovery handoff
 states use exit 6 rather than imply completed recovery. Exit 10 denotes
 missing confirmation or required writer exclusion. No actual host
 effects or public effect qualification result is implied.
+
+### WP-I-C keep-data uninstall planning
+
+The public read-only `operator.sh uninstall-plan` resolves the original
+signed bundle and, where required, the verified active bundle under the
+existing lifecycle lock. The plan requires a settled committed install or
+terminal upgrade/reversal, exact effective configuration, units, package
+closure, database revision and HTTPS health. It also checks loaded unit
+definitions and the exact currently published unit and nginx inodes and
+digests rather than reusing the original install's stale inodes.
+
+Every remaining release tree must match its recorded identity and seal,
+including verified reversed candidates. Retired versions must have
+verified archived seal evidence and are excluded from removal inventory.
+Unrecognized release names, unknown root entries, extra drop-in files
+and unknown package receipt contents block planning. The canonical
+inventory and original/history binding are SHA-256 addressed. The plan
+preserves configuration, data, backups, logs, runtime directory, database,
+account/group and OS packages. This is observation only; no deletion,
+service stop, purge or recovery execution is authorized by the plan.
+The next implementation must re-admit this exact plan, preserve durable
+removal evidence outside the removed root and distinguish interrupted
+effects without deleting unowned content. Purge is separate explicit
+host-confirmed scope and remains unimplemented.

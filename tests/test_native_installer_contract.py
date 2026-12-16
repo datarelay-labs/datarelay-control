@@ -1756,6 +1756,7 @@ def load_operator():
 
 @pytest.mark.parametrize("operation,extra,expected",[
     ("history", [], 0),
+    ("uninstall-plan", ["--active-bundle","active"], 0),
     ("status", ["--active-bundle","active"], 0),
     ("rollback-plan", ["--active-bundle","active","--target-bundle","target",
                        "--receipt","receipt.json","--external-dba"], 0),
@@ -1791,6 +1792,10 @@ def test_operator_cli_readonly_dispatch(tmp_path,monkeypatch,capsys,operation,ex
             assert kw["candidate_doc"]["version"]=="active"
             calls.append(("status",))
             return {"status":"ALREADY_INSTALLED","changed":False}
+        def plan_uninstall(self,**kw):
+            assert kw["active_doc"]["version"]=="active"
+            calls.append(("uninstall-plan",))
+            return {"status":"PLANNED","keep_database":True}
         def plan_rollback(self,**kw):
             assert kw["active_doc"]["version"]=="active" and kw["target_doc"]["version"]=="target"
             assert kw["receipt_name"]=="receipt.json" and kw["external_dba"]

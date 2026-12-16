@@ -28,7 +28,7 @@ spec.loader.exec_module(install_plan)
 # Internal contract, not a public effect-enablement switch. The executable
 # entrypoint only registers READ_OPERATIONS. Qualification can exercise the
 # internal parser/dispatcher with disposable-host adapters.
-READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan")
+READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan", "uninstall-plan")
 # Confirmation, required writer exclusion, bundle roles, additional options.
 EFFECTS = {
     "install": ("INSTALL", False, (), ("expected_plan_sha256", "database_mode", "http_port", "https_port", "pg_port", "server_name")),
@@ -114,7 +114,7 @@ def validate_options(p, args):
     else:
         if operation != "rollback-plan" and (args.target_bundle or args.receipt or args.external_dba):
             p.error("rollback options require rollback-plan")
-        if operation not in ("status", "rollback-plan") and args.active_bundle:
+        if operation not in ("status", "rollback-plan", "uninstall-plan") and args.active_bundle:
             p.error("active bundle is not used by this operation")
         if operation == "recovery-plan":
             if not args.expected_receipt_sha256:
@@ -187,6 +187,10 @@ def dispatch(args, original, active, target):
             candidate_doc=active[1], candidate_workspace=active[2])
         result = backend.reinstall_admission(**options)
         return (0 if result["status"] == "ALREADY_INSTALLED" else 6), result
+    if args.operation == "uninstall-plan":
+        options={} if active is None else dict(active_payload=active[0],
+            active_doc=active[1],active_workspace=active[2])
+        return 0,backend.plan_uninstall(**options)
     if args.operation == "rollback-plan":
         options = {} if active is None else dict(active_payload=active[0],
             active_doc=active[1], active_workspace=active[2])
