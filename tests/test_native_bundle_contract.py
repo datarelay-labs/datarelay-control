@@ -1025,3 +1025,27 @@ def test_release_sealing_normalizes_runtime_permissions_without_following_links(
     assert stat.S_IMODE(executable.stat().st_mode) == 0o755
     assert (release / "venv/bin/python").readlink() == Path("python3.12")
     assert stat.S_IMODE(outside.stat().st_mode) == 0o600
+
+
+def test_sealed_release_fingerprint_detects_runtime_drift(tmp_path):
+    module = _release_preparation()
+    release = tmp_path / "release"
+    release.mkdir(mode=0o700)
+    (release / "venv").mkdir()
+    wheel_file = release / "venv" / "runtime.py"
+    wheel_file.write_text("original")
+    module.seal_release(release)
+    initial = module.sealed_tree_digest(release)
+    assert module.sealed_tree_digest(release) == initial
+    wheel_file.write_text("modified")
+    assert module.sealed_tree_digest(release) != initial
+    wheel_file.write_text("original")
+    assert module.sealed_tree_digest(release) == initial
+    wheel_file.chmod(0o666)
+    with pytest.raises(ValueError, match="mode or type"):
+        module.sealed_tree_digest(release)
+    assert wheel_file.stat().st_mode & 0o777 == 0o666
+    wheel_file.chmod(0o644)
+    (release / "unexpected").symlink_to(wheel_file)
+    with pytest.raises(ValueError, match="link changed"):
+        module.sealed_tree_digest(release)

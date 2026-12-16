@@ -8,6 +8,7 @@ database, user, service, or configuration is changed here.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -131,6 +132,50 @@ def write_receipt(path, data):
         temporary.unlink(missing_ok=True)
 
 
+RELEASE_LINKS = {
+    "venv/bin/python3.12": {"/usr/bin/python3.12", "python"},
+    "venv/bin/python": {"/usr/bin/python3.12", "python3.12"},
+    "venv/bin/python3": {"python", "python3.12"},
+    "venv/lib64": {"lib"},
+}
+
+
+def sealed_tree_digest(release):
+    """Read-only fingerprint of the sealed release, including installed wheels."""
+    private_parent(release.parent)
+    if release.is_symlink() or not release.is_dir():
+        raise ValueError("sealed release missing")
+    manifest = hashlib.sha256()
+    for path in sorted([release, *release.rglob("*")]):
+        info = path.lstat()
+        relative = path.relative_to(release).as_posix()
+        mode = stat.S_IMODE(info.st_mode)
+        if (info.st_uid, info.st_gid) != (os.geteuid(), os.getegid()):
+            raise ValueError("sealed release ownership changed")
+        if stat.S_ISLNK(info.st_mode):
+            target = os.readlink(path)
+            if target not in RELEASE_LINKS.get(relative, set()) or not path.exists():
+                raise ValueError("sealed release link changed")
+            kind, value = "link", target
+        elif stat.S_ISDIR(info.st_mode) and mode == 0o755:
+            kind, value = "directory", ""
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and mode in (0o644, 0o755):
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                observed = os.fstat(stream.fileno())
+                if (observed.st_dev, observed.st_ino, observed.st_mode, observed.st_nlink,
+                        observed.st_uid, observed.st_gid) != (info.st_dev, info.st_ino,
+                        info.st_mode, info.st_nlink, info.st_uid, info.st_gid):
+                    raise ValueError("sealed release file changed")
+                value = hashlib.file_digest(stream, "sha256").hexdigest()
+            kind = "file"
+        else:
+            raise ValueError("sealed release mode or type changed")
+        manifest.update((json.dumps([relative, kind, mode, value], ensure_ascii=True,
+                                    separators=(",", ":")) + "\n").encode())
+    return manifest.hexdigest()
+
+
 def seal_release(release):
     """Normalize only the new candidate to the immutable runtime layout.
 
@@ -139,12 +184,6 @@ def seal_release(release):
     any ability to write it. Permit only standard Python venv links.
     Never chmod through a symlink or hardlink.
     """
-    links = {
-        "venv/bin/python3.12": {"/usr/bin/python3.12", "python"},
-        "venv/bin/python": {"/usr/bin/python3.12", "python3.12"},
-        "venv/bin/python3": {"python", "python3.12"},
-        "venv/lib64": {"lib"},
-    }
     private_parent(release.parent)
     entries = [release, *release.rglob("*")]
     for path in entries:
@@ -152,7 +191,7 @@ def seal_release(release):
         if info.st_uid != os.geteuid() or info.st_gid != os.getegid():
             raise ValueError("unexpected release owner or group")
         if stat.S_ISLNK(info.st_mode):
-            if os.readlink(path) not in links.get(path.relative_to(release).as_posix(), set()):
+            if os.readlink(path) not in RELEASE_LINKS.get(path.relative_to(release).as_posix(), set()):
                 raise ValueError("unexpected release symlink")
             if not path.exists():
                 raise ValueError("dangling venv symlink")

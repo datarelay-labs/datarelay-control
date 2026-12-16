@@ -143,7 +143,10 @@ def verify_https(*, port, server_name, cert, password):
             except BaseException:
                 raw.close()
                 raise
-    for path in ("/health/live", "/health/ready", "/api/v1/auth/login"):
+    paths = ("/health/live", "/health/ready")
+    if password is not None:
+        paths += ("/api/v1/auth/login",)
+    for path in paths:
         connection = LocalConnection(host, port, context=context, timeout=10)
         try:
             if path.endswith("/login"):

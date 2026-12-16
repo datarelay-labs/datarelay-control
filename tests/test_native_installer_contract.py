@@ -458,8 +458,10 @@ def test_initial_nginx_real_tls_and_health_login(tmp_path):
     executable = shutil.which("nginx")
     if executable is None:
         pytest.skip("nginx not available")
+    requests = []
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            requests.append(("GET", self.path))
             assert self.path in ("/health/live", "/health/ready")
             data = b'{"status":"ok"}'
             self.send_response(200)
@@ -467,6 +469,7 @@ def test_initial_nginx_real_tls_and_health_login(tmp_path):
             self.end_headers()
             self.wfile.write(data)
         def do_POST(self):
+            requests.append(("POST", self.path))
             assert self.path == "/api/v1/auth/login"
             assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {
                 "username": "admin", "password": "fixture-only"}
@@ -522,6 +525,10 @@ def test_initial_nginx_real_tls_and_health_login(tmp_path):
         else:
             pytest.fail("private nginx TLS health/login did not pass")
         assert process.poll() is None
+        requests.clear()
+        assert proxy.verify_https(port=https, server_name="control.example.invalid",
+                                  cert=cert, password=None)
+        assert requests == [("GET", "/health/live"), ("GET", "/health/ready")]
     finally:
         if process is not None:
             process.terminate()
@@ -1225,3 +1232,76 @@ def test_verified_projection_before_commit_is_not_completed_install(tmp_path, mo
         host.committed_install_record(root, state)
     assert tx.recover(root, **IDENTITY, steps=steps) == 5
     assert json.loads((state/"install-state.json").read_text())["status"] == "RECOVERY_REQUIRED"
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("healthy", "ALREADY_INSTALLED"),
+    ("version", "UPGRADE_REQUIRED"),
+    ("artifact", "RECOVERY_REQUIRED"),
+    ("plan", "RECOVERY_REQUIRED"),
+    ("resources", "RECOVERY_REQUIRED"),
+    ("packages", "RECOVERY_REQUIRED"),
+    ("database", "RECOVERY_REQUIRED"),
+    ("https", "RECOVERY_REQUIRED"),
+])
+def test_same_version_admission_checks_live_state_without_effects(tmp_path, monkeypatch, case, expected):
+    import install_host as host
+    h = object.__new__(host.FreshHost)
+    h.payload = tmp_path
+    h.workspace = tmp_path
+    h.release = tmp_path / "release"
+    h.config = tmp_path / "config"
+    h.config.write_text("preserve credentials")
+    h.plan = {"mode": "external", "https_port": 18443, "server_name": "_"}
+    h.doc = {"version": "1.0.0", "artifact_sha256": "a"*64}
+    record = {**h.doc, "plan_sha256": host.plan_digest(h.plan), "mode": "external"}
+    if case == "version":
+        record["version"] = "1.0.1"
+    elif case == "artifact":
+        record["artifact_sha256"] = "b"*64
+    elif case == "plan":
+        record["plan_sha256"] = "c"*64
+    monkeypatch.setattr(host, "ROOT", tmp_path)
+    monkeypatch.setattr(host.prepare.verifier, "verify_inventory", lambda path: None)
+    monkeypatch.setattr(host, "_committed_install_record_locked", lambda *args: record)
+    calls = []
+    def resources():
+        calls.append("resources")
+        if case == "resources":
+            raise tx.RecoveryRequired("operator configuration changed")
+        return [str(h.config)]
+    h.collect_install_evidence = resources
+    def plan(*args, **kwargs):
+        calls.append("packages")
+        assert kwargs["mode"] == "external"
+        return {"install_actions": ["missing"] if case == "packages" else []}
+    monkeypatch.setattr(host.packages.planner, "plan", plan)
+    def migration(*args, **kwargs):
+        calls.append("database")
+        assert kwargs["fresh"] is False
+        return {"db_revision_is_head": case != "database"}
+    monkeypatch.setattr(host.database, "migration_check", migration)
+    def https(**kwargs):
+        calls.append("https")
+        assert kwargs["password"] is None
+        return case != "https"
+    monkeypatch.setattr(host.nginx, "verify_https", https)
+    h.begin = lambda: pytest.fail("fresh admission must not run")
+    h.steps = lambda: pytest.fail("apply must not run")
+    result = h.reinstall_admission()
+    assert result["status"] == expected and result["changed"] is False
+    order = ["resources", "packages", "database", "https"]
+    assert calls == (order if case == "healthy" else
+                     order[:order.index(case)+1] if case in order else [])
+    assert h.config.read_text() == "preserve credentials"
+
+
+def test_canonical_bootstrap_import_does_not_write_to_sealed_release(tmp_path):
+    import install_database as db
+    release = tmp_path / "release"
+    script = release / "scripts/release/bootstrap_env_secrets.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("value = 1\n")
+    before = sorted(p.relative_to(release) for p in release.rglob("*"))
+    assert db.bootstrap_module(release).value == 1
+    assert sorted(p.relative_to(release) for p in release.rglob("*")) == before

@@ -15,6 +15,7 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlsplit, parse_qsl
 
@@ -31,7 +32,14 @@ def bootstrap_module(release):
     path = release / "scripts/release/bootstrap_env_secrets.py"
     spec = importlib.util.spec_from_file_location("native_install_env_bootstrap", path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Root-side canonical configuration import must not populate a
+    # sealed release with new bytecode, including transitive imports.
+    original = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = original
     return module
 
 

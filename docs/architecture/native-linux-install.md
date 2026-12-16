@@ -1054,7 +1054,24 @@ COMMITTED. The internal committed-install reader requires all eleven
 APPLIED phases, matching transaction identity, unchanged receipt digests
 and the original projection inode, owner, mode and bytes. It supplies
 historical committed evidence for future lifecycle admission, not a live
-health check or repair authorization. Failed installs mark an existing
+health check or repair authorization.
+The sealed release (including the installed venv) is fingerprinted
+immediately after preparation and checked again at commit and reinstall
+admission. The fingerprint covers relative paths, types, modes, file
+contents and the permitted venv link targets. Root-side canonical
+configuration imports suppress bytecode writes to the sealed tree.
+Internal same-version reinstall admission requires the original
+authenticated bundle and immutable plan under the lifecycle lock;
+different versions require the upgrade workflow and same-version
+artifact or plan drift requires reconciliation. It checks live resource
+ownership/integrity, local package closure, current database revision,
+and certificate-verified HTTPS live/ready GETs without reusing the seed
+administrator password. A healthy installation yields ALREADY_INSTALLED
+with no resource changes. Changed, unavailable, or missing resources
+yield RECOVERY_REQUIRED without modifying operator data. Explicit
+effectful repair, including legitimate configuration/certificate
+rotation reconciliation, is still pending; the public CLI remains
+dry-run-only. Failed installs mark an existing
 owned projection RECOVERY_REQUIRED when directory compensation reaches
 it; the protected journal remains authoritative if recovery stops earlier.
 

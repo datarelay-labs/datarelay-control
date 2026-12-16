@@ -195,45 +195,49 @@ def committed_install_record(root, state_dir):
     separately reconcile live state and the authenticated candidate.
     """
     with tx.exclusive(root) as root:
-        journal = tx.read_json(root / ".install-transaction.json")
-        host = tx.read_json(root / ".install-host.json")
-        if (journal.get("schema_version") != 1 or journal.get("operation") != "install"
-                or journal.get("status") != "COMMITTED"
-                or journal.get("phases") != [{"name": name, "status": "APPLIED"} for name in tx.PHASES]
-                or host.get("schema_version") != 1 or host.get("final_state") != "VERIFIED"
-                or any(journal.get(k) != host.get(k) for k in ("version", "artifact_sha256", "plan_sha256"))):
-            raise tx.RecoveryRequired("committed installation evidence missing")
-        tx.validate_identity(journal["version"], journal["artifact_sha256"], journal["mode"], journal["plan_sha256"])
-        if host.get("resource_receipts") != resource_receipt_digests(root):
-            raise tx.RecoveryRequired("committed resource receipt changed")
-        directory = os.open(state_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            info = os.fstat(directory)
-            expected = host["directories"][str(state_dir)]
-            if (expected.get("status") != "CREATED" or
-                    (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) !=
-                    tuple(expected["identity"][k] for k in ("device", "inode", "uid", "gid", "mode"))):
-                raise tx.RecoveryRequired("install-state directory identity changed")
-            fd = os.open("install-state.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-            with os.fdopen(fd, "rb") as stream:
-                info = os.fstat(stream.fileno())
-                expected = host["state_file"]
-                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
-                        (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) !=
-                        tuple(expected[k] for k in ("device", "inode", "uid", "gid", "mode"))):
-                    raise tx.RecoveryRequired("install-state file identity changed")
-                body = stream.read(65537)
-            if len(body) > 65536 or hashlib.sha256(body).hexdigest() != host.get("projection_sha256"):
-                raise tx.RecoveryRequired("install-state content changed")
-            record = json.loads(body)
-            if (record.get("schema_version") != 2 or record.get("status") != "INSTALL_VERIFIED"
-                    or record.get("result") != "success"
-                    or any(record.get(k) != journal.get(k) for k in ("version", "artifact_sha256", "plan_sha256", "mode"))):
-                raise tx.RecoveryRequired("install-state transaction binding mismatch")
-            return record
-        finally:
-            os.close(directory)
+        return _committed_install_record_locked(root, state_dir)
 
+
+def _committed_install_record_locked(root, state_dir):
+    """Caller holds the lifecycle lock."""
+    journal = tx.read_json(root / ".install-transaction.json")
+    host = tx.read_json(root / ".install-host.json")
+    if (journal.get("schema_version") != 1 or journal.get("operation") != "install"
+            or journal.get("status") != "COMMITTED"
+            or journal.get("phases") != [{"name": name, "status": "APPLIED"} for name in tx.PHASES]
+            or host.get("schema_version") != 1 or host.get("final_state") != "VERIFIED"
+            or any(journal.get(k) != host.get(k) for k in ("version", "artifact_sha256", "plan_sha256"))):
+        raise tx.RecoveryRequired("committed installation evidence missing")
+    tx.validate_identity(journal["version"], journal["artifact_sha256"], journal["mode"], journal["plan_sha256"])
+    if host.get("resource_receipts") != resource_receipt_digests(root):
+        raise tx.RecoveryRequired("committed resource receipt changed")
+    directory = os.open(state_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory)
+        expected = host["directories"][str(state_dir)]
+        if (expected.get("status") != "CREATED" or
+                (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) !=
+                tuple(expected["identity"][k] for k in ("device", "inode", "uid", "gid", "mode"))):
+            raise tx.RecoveryRequired("install-state directory identity changed")
+        fd = os.open("install-state.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            expected = host["state_file"]
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                    (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) !=
+                    tuple(expected[k] for k in ("device", "inode", "uid", "gid", "mode"))):
+                raise tx.RecoveryRequired("install-state file identity changed")
+            body = stream.read(65537)
+        if len(body) > 65536 or hashlib.sha256(body).hexdigest() != host.get("projection_sha256"):
+            raise tx.RecoveryRequired("install-state content changed")
+        record = json.loads(body)
+        if (record.get("schema_version") != 2 or record.get("status") != "INSTALL_VERIFIED"
+                or record.get("result") != "success"
+                or any(record.get(k) != journal.get(k) for k in ("version", "artifact_sha256", "plan_sha256", "mode"))):
+            raise tx.RecoveryRequired("install-state transaction binding mismatch")
+        return record
+    finally:
+        os.close(directory)
 
 class FreshHost:
     def __init__(self, payload, workspace, doc, plan, trust, *, database_url=None):
@@ -375,7 +379,8 @@ class FreshHost:
         self.update(release_status="PREPARING")
         result = prepare.prepare_candidate(self.release, self.payload, self.doc, **self.trust)
         self.update(release_status="PREPARED", release_identity=identity(self.release),
-                    installed_distributions=result["installed_distributions"])
+                    installed_distributions=result["installed_distributions"],
+                    release_tree_sha256=prepare.sealed_tree_digest(self.release))
         return result["canonical"]["signature_verified"] is True
 
     def compensate_release(self):
@@ -616,6 +621,8 @@ class FreshHost:
             raise tx.RecoveryRequired("installed directory/account evidence missing")
         if state.get("release_status") != "PREPARED" or not same_identity(self.release, state["release_identity"]):
             raise tx.RecoveryRequired("candidate release identity changed")
+        if prepare.sealed_tree_digest(self.release) != state.get("release_tree_sha256"):
+            raise tx.RecoveryRequired("sealed release contents changed")
         if tx.current_target(ROOT) != self.units.target:
             raise tx.RecoveryRequired("active release changed")
         if (not same_identity(self.config, state["config_identity"])
@@ -760,3 +767,41 @@ class FreshHost:
                     and receipt.get("plan_sha256") == plan_digest(self.plan))
         return tx.recover(ROOT, version=self.doc["version"], digest=self.doc["artifact_sha256"],
             mode=self.plan["mode"], plan_digest=plan_digest(self.plan), steps=self.steps(), admit=admit)
+
+
+    def reinstall_admission(self):
+        """Internal same-version no-op admission. No implicit repair effects.
+
+        Original authenticated bundle and plan are required. The caller must
+        not treat a historical projection alone as live readiness.
+        """
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            record = _committed_install_record_locked(root, STATE)
+            if record["version"] != self.doc["version"]:
+                return {"status": "UPGRADE_REQUIRED", "changed": False}
+            if (record["artifact_sha256"] != self.doc["artifact_sha256"]
+                    or record["plan_sha256"] != plan_digest(self.plan)
+                    or record["mode"] != self.plan["mode"]):
+                return {"status": "RECOVERY_REQUIRED", "reason": "original install identity differs",
+                        "changed": False}
+            checks = (
+                ("installed resources", self.collect_install_evidence),
+                ("package closure", lambda: not packages.planner.plan(
+                    self.payload / "debs", self.workspace, mode=self.plan["mode"])["install_actions"]),
+                ("database revision", lambda: database.migration_check(
+                    self.release, self.config, fresh=False)["db_revision_is_head"]),
+                ("HTTPS health", lambda: nginx.verify_https(
+                    port=self.plan["https_port"], server_name=self.plan["server_name"],
+                    cert=ROOT / ".install-tls.crt", password=None)),
+            )
+            for name, check in checks:
+                try:
+                    if not check():
+                        raise tx.RecoveryRequired("postcondition not met")
+                except Exception:
+                    # Never forward sensitive command output or rewrite
+                    # operator-modified config/secrets/TLS/DB state.
+                    return {"status": "RECOVERY_REQUIRED", "reason": name, "changed": False}
+            return {"status": "ALREADY_INSTALLED", "changed": False}
