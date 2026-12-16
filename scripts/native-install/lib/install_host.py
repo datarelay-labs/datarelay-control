@@ -198,7 +198,8 @@ def committed_install_record(root, state_dir):
         return _committed_install_record_locked(root, state_dir)
 
 
-def _committed_install_record_locked(root, state_dir, *, allow_current_repair=False):
+def _committed_install_record_locked(root, state_dir, *, allow_current_repair=False,
+                                     allow_unit_repair=False, allow_runtime_repair=False):
     """Caller holds the lifecycle lock."""
     journal = tx.read_json(root / ".install-transaction.json")
     host = tx.read_json(root / ".install-host.json")
@@ -213,6 +214,19 @@ def _committed_install_record_locked(root, state_dir, *, allow_current_repair=Fa
     if repair is not None and (not isinstance(repair, dict) or
             (repair.get("status") != "VERIFIED" and not allow_current_repair)):
         raise tx.RecoveryRequired("current repair requires reconciliation")
+    unit_repair = host.get("unit_repair")
+    if unit_repair is not None and (not isinstance(unit_repair, dict)
+            or any(unit_repair.get(k) != journal.get(k) for k in ("version", "artifact_sha256", "plan_sha256"))
+            or unit_repair.get("status") not in ("PUBLISHING", "RECOVERY_REQUIRED", "VERIFIED")
+            or not isinstance(unit_repair.get("files"), list)
+            or (unit_repair["status"] != "VERIFIED" and not allow_unit_repair)):
+        raise tx.RecoveryRequired("unit repair requires reconciliation")
+    runtime_repair = host.get("runtime_repair")
+    if runtime_repair is not None and (not isinstance(runtime_repair, dict)
+            or any(runtime_repair.get(k) != journal.get(k) for k in ("version", "artifact_sha256", "plan_sha256"))
+            or runtime_repair.get("status") not in ("STARTING", "RECOVERY_REQUIRED", "VERIFIED")
+            or (runtime_repair["status"] != "VERIFIED" and not allow_runtime_repair)):
+        raise tx.RecoveryRequired("runtime repair requires reconciliation")
     if host.get("resource_receipts") != resource_receipt_digests(root):
         raise tx.RecoveryRequired("committed resource receipt changed")
     directory = os.open(state_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -248,7 +262,8 @@ def original_install_plan(root, state_dir):
     with tx.exclusive(root) as root:
         # A pending pointer repair must not prevent read-only recovery of
         # its original plan. The effect entrypoint separately binds intent.
-        record = _committed_install_record_locked(root, state_dir, allow_current_repair=True)
+        record = _committed_install_record_locked(root, state_dir, allow_current_repair=True,
+                                                 allow_unit_repair=True, allow_runtime_repair=True)
         plan = tx.read_json(root / ".install-host.json").get("install_plan")
         if not isinstance(plan, dict) or plan_digest(plan) != record["plan_sha256"]:
             raise tx.RecoveryRequired("original install plan unavailable or changed")
@@ -633,7 +648,8 @@ class FreshHost:
         self.update(health_verified=True)
         return True
 
-    def collect_install_evidence(self, *, allow_missing_current=False):
+    def collect_install_evidence(self, *, allow_missing_current=False, allow_missing_units=False,
+                                 allow_inactive_runtime=False):
         """Check concrete receipts at the commit boundary; no new effects."""
         state = self.read()
         if (state.get("migration_verified") is not True or state.get("health_verified") is not True
@@ -662,13 +678,19 @@ class FreshHost:
                 raise tx.RecoveryRequired("dedicated cluster not active")
         elif state.get("external_admitted") is not True:
             raise tx.RecoveryRequired("external admission evidence missing")
-        unit_files = services.verify_published_files(self.release, ROOT, dedicated=self.dedicated)
-        unit_states = {name: self.units.state(name) for name in services.UNITS}
-        if (unit_states[services.TARGET].get("UnitFileState") != "enabled"
-                or any(unit_states[name].get("ActiveState") != "active"
-                       for name in (services.TARGET, services.API, services.SCHEDULER))
-                or unit_states[services.MIGRATE].get("ActiveState") != "inactive"):
-            raise tx.RecoveryRequired("runtime activation evidence changed")
+        replacements = state.get("unit_repair", {}).get("files", [])
+        unit_files, _ = services.inspect_published_files(
+            self.release, ROOT, dedicated=self.dedicated, replacements=replacements,
+            allow_missing=allow_missing_units)
+        if allow_inactive_runtime:
+            self.units.runtime_repair_candidates()
+        else:
+            unit_states = {name: self.units.state(name) for name in services.UNITS}
+            if (unit_states[services.TARGET].get("UnitFileState") != "enabled"
+                    or any(unit_states[name].get("ActiveState") != "active"
+                           for name in (services.TARGET, services.API, services.SCHEDULER))
+                    or unit_states[services.MIGRATE].get("ActiveState") != "inactive"):
+                raise tx.RecoveryRequired("runtime activation evidence changed")
         package_receipt = tx.read_json(ROOT / ".install-packages.json")
         if (package_receipt.get("schema_version") != 2 or package_receipt.get("status") != "APPLIED"
                 or not packages.same_actions(package_receipt["actions"], self.plan["packages"])
@@ -815,9 +837,17 @@ class FreshHost:
             return {"status": "ALREADY_INSTALLED", "changed": False}
 
 
-    def live_install_failure(self, *, allow_missing_current=False, include_health=True):
-        resources = (lambda: self.collect_install_evidence(allow_missing_current=True)
-                     if allow_missing_current else self.collect_install_evidence())
+    def live_install_failure(self, *, allow_missing_current=False, allow_missing_units=False,
+                             allow_inactive_runtime=False, include_health=True):
+        def resources():
+            options = {}
+            if allow_missing_current:
+                options["allow_missing_current"] = True
+            if allow_missing_units:
+                options["allow_missing_units"] = True
+            if allow_inactive_runtime:
+                options["allow_inactive_runtime"] = True
+            return self.collect_install_evidence(**options)
         checks = [
             ("installed resources", resources),
             ("package closure", lambda: not packages.planner.plan(
@@ -903,3 +933,110 @@ class FreshHost:
                 return {"status": "RECOVERY_REQUIRED", "reason": "current repair postcondition",
                         "changed": changed, "effect_possible": True}
             return {"status": "REPAIRED", "changed": True}
+
+
+    def repair_unit_files(self):
+        """Restore missing committed unit files while runtime is active.
+
+        No daemon reload, service start, reset, or database effect. The
+        original receipt remains digest-bound; replacement identity is
+        recorded in the protected host receipt. Explicit reconciliation
+        verifies interrupted publication before returning success.
+        """
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            record = _committed_install_record_locked(root, STATE, allow_unit_repair=True)
+            if record["version"] != self.doc["version"]:
+                return {"status": "UPGRADE_REQUIRED", "changed": False}
+            if (record["artifact_sha256"] != self.doc["artifact_sha256"]
+                    or record["plan_sha256"] != plan_digest(self.plan)
+                    or record["mode"] != self.plan["mode"]):
+                return {"status": "RECOVERY_REQUIRED", "reason": "original install identity differs",
+                        "changed": False}
+            failure = self.live_install_failure(allow_missing_units=True)
+            if failure is not None:
+                return {"status": "RECOVERY_REQUIRED", "reason": failure, "changed": False}
+            state = self.read()
+            previous = state.get("unit_repair")
+            rows = previous["files"] if previous else []
+            _, missing = services.inspect_published_files(
+                self.release, root, dedicated=self.dedicated, replacements=rows, allow_missing=True)
+            pending = previous is not None and previous["status"] != "VERIFIED"
+            if not missing and not pending:
+                return {"status": "ALREADY_INSTALLED", "changed": False}
+            binding = {k: record[k] for k in ("version", "artifact_sha256", "plan_sha256")}
+            state["unit_repair"] = {**binding, "status": "PUBLISHING", "files": rows}
+            self.save(state)
+            count = 0
+            try:
+                count = services.repair_missing_files(
+                    self.release, root, self.receipt, state, dedicated=self.dedicated)
+                if self.live_install_failure() is not None:
+                    raise tx.RecoveryRequired("unit repair postconditions not confirmed")
+                state = self.read()
+                state["unit_repair"]["status"] = "VERIFIED"
+                self.save(state)
+            except Exception:
+                # Read back the durable receipt instead of overwriting a
+                # newly published inode with stale pre-effect evidence.
+                state = self.read()
+                state["unit_repair"]["status"] = "RECOVERY_REQUIRED"
+                self.save(state)
+                return {"status": "RECOVERY_REQUIRED", "reason": "unit repair postcondition",
+                        "changed": True if count else None, "effect_possible": True}
+            return {"status": "REPAIRED", "changed": bool(count), "files_restored": count}
+
+
+    def repair_runtime(self):
+        """Explicitly start cleanly inactive API/scheduler, never restart.
+
+        A stopped target, failed unit, pending job, changed loaded unit,
+        or unknown resource is not automatically repaired. No daemon
+        reload, enable, migration, or DB administration.
+        """
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            record = _committed_install_record_locked(root, STATE, allow_runtime_repair=True)
+            if record["version"] != self.doc["version"]:
+                return {"status": "UPGRADE_REQUIRED", "changed": False}
+            if (record["artifact_sha256"] != self.doc["artifact_sha256"]
+                    or record["plan_sha256"] != plan_digest(self.plan)
+                    or record["mode"] != self.plan["mode"]):
+                return {"status": "RECOVERY_REQUIRED", "reason": "original install identity differs",
+                        "changed": False}
+            failure = self.live_install_failure(allow_inactive_runtime=True, include_health=False)
+            if failure is not None:
+                return {"status": "RECOVERY_REQUIRED", "reason": failure, "changed": False}
+            candidates = self.units.runtime_repair_candidates()
+            previous = self.read().get("runtime_repair")
+            pending = previous is not None and previous["status"] != "VERIFIED"
+            if not candidates and not pending:
+                failure = self.live_install_failure()
+                return ({"status": "RECOVERY_REQUIRED", "reason": failure, "changed": False} if failure
+                        else {"status": "ALREADY_INSTALLED", "changed": False})
+            binding = {k: record[k] for k in ("version", "artifact_sha256", "plan_sha256")}
+            started = []
+            self.update(runtime_repair={**binding, "status": "STARTING", "unit": None})
+            try:
+                for unit in candidates:
+                    # Recheck the full resource admission and loaded state
+                    # before each effect. An already active unit is skipped.
+                    if self.live_install_failure(allow_inactive_runtime=True, include_health=False):
+                        raise tx.RecoveryRequired("runtime repair admission changed")
+                    if unit not in self.units.runtime_repair_candidates():
+                        continue
+                    self.update(runtime_repair={**binding, "status": "STARTING", "unit": unit})
+                    if self.units.start_repair_unit(unit) is not True:
+                        raise tx.RecoveryRequired("runtime start not confirmed")
+                    started.append(unit)
+                if self.units.runtime_repair_candidates() or self.live_install_failure() is not None:
+                    raise tx.RecoveryRequired("runtime repair health not confirmed")
+                self.update(runtime_repair={**binding, "status": "VERIFIED", "unit": None})
+            except Exception:
+                receipt = self.read()["runtime_repair"]
+                self.update(runtime_repair={**receipt, "status": "RECOVERY_REQUIRED"})
+                return {"status": "RECOVERY_REQUIRED", "reason": "runtime repair postcondition",
+                        "changed": True if started else None, "effect_possible": True}
+            return {"status": "REPAIRED", "changed": bool(started), "units_started": started}

@@ -1116,7 +1116,7 @@ def test_external_unit_plan_has_no_dedicated_postgres_dependency():
     assert all(b"postgresql@16-drcontrol.service" not in data for data in files.values())
 
 
-@pytest.mark.parametrize("change", ["partial-journal", "projection", "receipt", "inode", "mode", "pending-repair"])
+@pytest.mark.parametrize("change", ["partial-journal", "projection", "receipt", "inode", "mode", "pending-repair", "pending-unit-repair", "pending-runtime-repair", "wrong-unit-binding"])
 def test_committed_install_record_requires_all_bound_evidence(tmp_path, change):
     import install_host as host
     import os
@@ -1157,6 +1157,24 @@ def test_committed_install_record_requires_all_bound_evidence(tmp_path, change):
         tx.atomic_json(root/".install-host.json", receipt)
         with tx.exclusive(root):
             assert host._committed_install_record_locked(root, state, allow_current_repair=True) == record
+    elif change in ("pending-unit-repair", "pending-runtime-repair", "wrong-unit-binding"):
+        receipt = tx.read_json(root/".install-host.json")
+        runtime = change == "pending-runtime-repair"
+        field = "runtime_repair" if runtime else "unit_repair"
+        receipt[field] = {k: record[k] for k in ("version", "artifact_sha256", "plan_sha256")}
+        receipt[field].update(status="STARTING" if runtime else "PUBLISHING")
+        if not runtime:
+            receipt[field]["files"] = []
+        if change == "wrong-unit-binding":
+            receipt[field]["version"] = "9.9.9"
+        tx.atomic_json(root/".install-host.json", receipt)
+        with tx.exclusive(root):
+            if change == "wrong-unit-binding":
+                with pytest.raises(tx.RecoveryRequired):
+                    host._committed_install_record_locked(root, state, allow_unit_repair=True)
+            else:
+                assert host._committed_install_record_locked(root, state, **{
+                    "allow_runtime_repair" if runtime else "allow_unit_repair":True}) == record
     else:
         path.chmod(0o644)
     with pytest.raises(tx.RecoveryRequired):
@@ -1413,3 +1431,253 @@ def test_original_plan_recovery_uses_exact_digest(tmp_path, monkeypatch):
     tx.atomic_json(tmp_path/".install-host.json", {})
     with pytest.raises(tx.RecoveryRequired, match="plan unavailable or changed"):
         host.original_install_plan(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize("case", ["healthy", "missing", "multiple", "foreign", "identical",
+    "symlink", "race", "interrupted", "prelink", "failed-health", "missing-parent"])
+def test_missing_unit_repair_is_no_replace_and_reconciles_durable_intent(tmp_path, monkeypatch, case):
+    import install_host as host
+    import install_service as svc
+    root, systemd, tmpfiles = (tmp_path/name for name in ("journal", "systemd", "tmpfiles"))
+    for path in (root, systemd, tmpfiles):
+        path.mkdir()
+    dedicated = case == "missing-parent"
+    assert svc.stage_files(ROOT, root, dedicated=dedicated, systemd=systemd, tmpfiles=tmpfiles)
+    original = (root/".install-units.json").read_bytes()
+    h = object.__new__(host.FreshHost)
+    h.payload, h.release, h.receipt = root, ROOT, root/".install-host.json"
+    h.dedicated = dedicated
+    h.doc = {"version":"1.0.0", "artifact_sha256":"a"*64}
+    h.plan = {"mode":"dedicated" if dedicated else "external"}
+    record = {**h.doc, "plan_sha256":host.plan_digest(h.plan), "mode":h.plan["mode"]}
+    h.save({})
+    monkeypatch.setattr(host, "ROOT", root)
+    monkeypatch.setattr(host.prepare.verifier, "verify_inventory", lambda path: None)
+    monkeypatch.setattr(host, "_committed_install_record_locked", lambda *args, **kwargs: record)
+    inspect = svc.inspect_published_files
+    repair = svc.repair_missing_files
+    monkeypatch.setattr(svc, "inspect_published_files", lambda *args, **kw: inspect(
+        *args, **{**kw, "systemd":systemd, "tmpfiles":tmpfiles}))
+    monkeypatch.setattr(svc, "repair_missing_files", lambda *args, **kw: repair(
+        *args, **{**kw, "systemd":systemd, "tmpfiles":tmpfiles}))
+    def live_check(*, allow_missing_units=False):
+        try:
+            inspect(ROOT, root, dedicated=dedicated, systemd=systemd, tmpfiles=tmpfiles,
+                    replacements=h.read().get("unit_repair",{}).get("files",[]),
+                    allow_missing=allow_missing_units)
+        except (OSError, ValueError, tx.RecoveryRequired):
+            return "installed resources"
+        return "HTTPS health" if case == "failed-health" and not allow_missing_units else None
+    h.live_install_failure = live_check
+    h.begin = lambda: pytest.fail("fresh install replay")
+    h.steps = lambda: pytest.fail("effect replay")
+    victim = systemd/svc.API
+    original_bytes = victim.read_bytes()
+    other = tmpfiles/svc.TMPFILES
+    other_bytes = other.read_bytes()
+    if case == "identical":
+        victim.rename(systemd/"original-preserved")
+    elif case != "healthy":
+        victim.unlink()
+    if case == "multiple":
+        other.unlink()
+    elif case == "foreign":
+        victim.write_text("operator override")
+    elif case == "identical":
+        victim.write_bytes(original_bytes)
+    elif case == "symlink":
+        victim.symlink_to(other)
+    elif case == "missing-parent":
+        (systemd/(svc.MIGRATE+".d")/"50-dedicated-postgres.conf").unlink()
+        (systemd/(svc.MIGRATE+".d")).rmdir()
+    publish = svc.publish
+    if case in ("race", "interrupted", "prelink"):
+        def fault(path, data, receipt, receipt_path, row):
+            if case == "race":
+                path.write_text("racing operator")
+            if case == "prelink":
+                raise KeyboardInterrupt()
+            publish(path, data, receipt, receipt_path, row)
+            if case == "interrupted":
+                # Simulate the durable intent present after link but before
+                # completion was recorded.
+                row["status"] = "PUBLISHING"
+                tx.atomic_json(receipt_path, receipt)
+                raise KeyboardInterrupt()
+        monkeypatch.setattr(svc, "publish", fault)
+    if case in ("interrupted", "prelink"):
+        with pytest.raises(KeyboardInterrupt):
+            h.repair_unit_files()
+        assert h.read()["unit_repair"]["status"] == "PUBLISHING"
+        monkeypatch.setattr(svc, "publish", publish)
+        assert h.repair_unit_files()["status"] == "REPAIRED"
+        assert h.read()["unit_repair"]["status"] == "VERIFIED"
+    else:
+        result = h.repair_unit_files()
+        expected = ("ALREADY_INSTALLED" if case == "healthy" else
+                    "REPAIRED" if case in ("missing","multiple") else "RECOVERY_REQUIRED")
+        assert result["status"] == expected
+        if case in ("missing","multiple"):
+            assert result["files_restored"] == (2 if case == "multiple" else 1)
+        elif case in ("foreign","identical","symlink","missing-parent"):
+            assert not h.read()
+        elif case in ("race","failed-health"):
+            assert h.read()["unit_repair"]["status"] == "RECOVERY_REQUIRED"
+    assert (root/".install-units.json").read_bytes() == original
+    assert other.read_bytes() == other_bytes
+    if case in ("missing","multiple","interrupted","prelink"):
+        assert victim.read_bytes() == original_bytes
+        assert h.repair_unit_files()["status"] == "ALREADY_INSTALLED"
+        assert len(h.read()["unit_repair"]["files"]) == (2 if case == "multiple" else 1)
+    elif case == "foreign":
+        assert victim.read_text() == "operator override"
+    elif case == "race":
+        assert victim.read_text() == "racing operator"
+    elif case == "symlink":
+        assert victim.is_symlink()
+    elif case == "failed-health":
+        assert victim.read_bytes() == original_bytes
+        h.live_install_failure = lambda **kw: None
+        assert h.repair_unit_files()["status"] == "REPAIRED"
+
+
+@pytest.mark.parametrize("case", ["start-api", "start-scheduler", "healthy", "failed", "job",
+    "reload", "foreign-fragment", "foreign-dropin", "target-inactive", "migration-active",
+    "unexpected-state", "missing-property", "dedicated", "foreign-wants",
+    "inactive-dependency", "active-conflict", "failure-hook", "dependency-job"])
+def test_runtime_repair_requires_exact_loaded_definitions_and_clean_inactive(case):
+    import install_service as svc
+    import subprocess
+    dedicated = case == "dedicated"
+    rows = {}
+    for name in svc.UNITS:
+        rows[name] = {
+            "LoadState":"loaded", "ActiveState":"active", "SubState":"running",
+            "FragmentPath":str(svc.SYSTEMD/name), "DropInPaths":"",
+            "NeedDaemonReload":"no", "Job":"", "UnitFileState":"static",
+        }
+        if dedicated and name != svc.TARGET:
+            rows[name]["DropInPaths"] = str(svc.SYSTEMD/(name+".d/50-dedicated-postgres.conf"))
+    rows[svc.TARGET].update(UnitFileState="enabled", SubState="active")
+    rows[svc.MIGRATE].update(ActiveState="inactive", SubState="dead")
+    unit = svc.SCHEDULER if case == "start-scheduler" else svc.API
+    if case != "healthy":
+        rows[unit].update(ActiveState="inactive", SubState="dead")
+    if case == "failed":
+        rows[unit].update(ActiveState="failed", SubState="failed")
+    elif case == "job":
+        rows[unit]["Job"] = "123"
+    elif case == "reload":
+        rows[unit]["NeedDaemonReload"] = "yes"
+    elif case == "foreign-fragment":
+        rows[unit]["FragmentPath"] = "/run/systemd/system/operator.service"
+    elif case == "foreign-dropin":
+        rows[unit]["DropInPaths"] = "/etc/systemd/system/operator.conf"
+    elif case == "target-inactive":
+        rows[svc.TARGET]["ActiveState"] = "inactive"
+    elif case == "migration-active":
+        rows[svc.MIGRATE]["ActiveState"] = "active"
+    elif case == "unexpected-state":
+        rows[unit]["ActiveState"] = "activating"
+    elif case == "missing-property":
+        del rows[unit]["Job"]
+    effects = []
+    deps = {"Wants":"network-online.target" + (" postgresql@16-drcontrol.service" if dedicated else ""),
+            "Requires":"system.slice sysinit.target -.mount", "Requisite":"",
+            "BindsTo":"", "Upholds":"", "Conflicts":"shutdown.target", "OnFailure":"", "OnSuccess":""}
+    if case == "foreign-wants":
+        deps["Wants"] += " unrelated.service"
+    if case == "failure-hook":
+        deps["OnFailure"] = "unrelated.service"
+    def run(*args, timeout=30):
+        if args[1] == "show":
+            if any(arg.startswith("--property=Wants,") for arg in args):
+                row = deps
+            elif "--property=ActiveState,Job" in args:
+                active = "inactive" if args[-1] == "shutdown.target" else "active"
+                if case == "inactive-dependency" and args[-1] == "network-online.target":
+                    active = "inactive"
+                if case == "active-conflict" and args[-1] == "shutdown.target":
+                    active = "active"
+                row = {"ActiveState":active, "Job":"123" if case == "dependency-job" else ""}
+            else:
+                row = rows[args[-1]]
+            return subprocess.CompletedProcess(args, 0, "\n".join(
+                f"{k}={v}" for k,v in row.items()), "")
+        assert args[1:3] == ("start", "--job-mode=fail")
+        effects.append(args[-1])
+        rows[args[-1]].update(ActiveState="active", SubState="running")
+        return subprocess.CompletedProcess(args, 0, "", "")
+    host = svc.NativeServices(Path("/opt/datarelay-control/releases/1.0.0"), dedicated=dedicated, run=run)
+    if case == "healthy":
+        assert host.runtime_repair_candidates() == []
+        assert not host.start_repair_unit(unit)
+        assert effects == []
+    elif case in ("start-api","start-scheduler","dedicated"):
+        assert host.runtime_repair_candidates() == [unit]
+        assert host.start_repair_unit(unit)
+        assert effects == [unit]
+        assert not host.start_repair_unit(unit)
+    elif case in ("foreign-wants","inactive-dependency","active-conflict","failure-hook","dependency-job"):
+        assert host.runtime_repair_candidates() == [unit]
+        with pytest.raises(tx.RecoveryRequired):
+            host.start_repair_unit(unit)
+        assert effects == []
+    else:
+        with pytest.raises(tx.RecoveryRequired):
+            host.runtime_repair_candidates()
+        assert effects == []
+
+
+@pytest.mark.parametrize("case", ["healthy", "one", "both", "drift", "interrupted", "failed-health",
+                                   "ambiguous-start"])
+def test_host_runtime_repair_records_intent_and_never_restarts_active(tmp_path, monkeypatch, case):
+    import install_host as host
+    import install_service as svc
+    from types import SimpleNamespace
+    h = object.__new__(host.FreshHost)
+    h.payload, h.receipt = tmp_path, tmp_path/".install-host.json"
+    h.doc = {"version":"1.0.0", "artifact_sha256":"a"*64}
+    h.plan = {"mode":"external"}
+    record = {**h.doc, "plan_sha256":host.plan_digest(h.plan), "mode":"external"}
+    h.save({})
+    monkeypatch.setattr(host, "ROOT", tmp_path)
+    monkeypatch.setattr(host.prepare.verifier, "verify_inventory", lambda path: None)
+    monkeypatch.setattr(host, "_committed_install_record_locked", lambda *args, **kwargs: record)
+    stopped = [] if case == "healthy" else [svc.API,svc.SCHEDULER] if case == "both" else [svc.API]
+    calls = []
+    h.begin = lambda: pytest.fail("fresh install replay")
+    h.steps = lambda: pytest.fail("effect replay")
+    def start(unit):
+        assert h.read()["runtime_repair"]["status"] == "STARTING"
+        assert h.read()["runtime_repair"]["unit"] == unit
+        calls.append(unit)
+        stopped.remove(unit)
+        if case == "interrupted":
+            raise KeyboardInterrupt()
+        if case == "ambiguous-start":
+            raise RuntimeError("connection lost after start")
+        return True
+    h.units = SimpleNamespace(runtime_repair_candidates=lambda:list(stopped), start_repair_unit=start)
+    h.live_install_failure = lambda **kw: ("installed resources" if case == "drift" else
+        "HTTPS health" if case == "failed-health" and not kw.get("allow_inactive_runtime") else None)
+    if case == "interrupted":
+        with pytest.raises(KeyboardInterrupt):
+            h.repair_runtime()
+        assert h.read()["runtime_repair"]["status"] == "STARTING"
+        assert h.repair_runtime()["status"] == "REPAIRED"
+        assert calls == [svc.API]
+    else:
+        result = h.repair_runtime()
+        assert result["status"] == ("ALREADY_INSTALLED" if case == "healthy" else
+            "REPAIRED" if case in ("one","both") else "RECOVERY_REQUIRED")
+        if case in ("healthy","drift"):
+            assert calls == [] and not h.read()
+        elif case in ("one","both"):
+            assert result["units_started"] == ([svc.API,svc.SCHEDULER] if case == "both" else [svc.API])
+            assert h.repair_runtime()["status"] == "ALREADY_INSTALLED"
+        else:
+            assert h.read()["runtime_repair"]["status"] == "RECOVERY_REQUIRED"
+            h.live_install_failure = lambda **kw: None
+            assert h.repair_runtime()["status"] == "REPAIRED"
+            assert calls == [svc.API]

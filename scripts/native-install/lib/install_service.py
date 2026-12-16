@@ -117,8 +117,14 @@ def stage_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=T
     return True
 
 
-def verify_published_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
-    """Read-only verification of the complete, receipt-owned unit inventory."""
+def inspect_published_files(release, journal_root, *, dedicated, replacements=(),
+                            allow_missing=False, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+    """Inspect the original inventory plus receipt-owned replacement inodes.
+
+    Missing paths are repair candidates only when every other path is
+    confirmed. An existing foreign file, even with identical bytes, is not
+    a repair candidate. No directories or files are changed here.
+    """
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
     receipt = read_json(protected_dir(journal_root) / ".install-units.json")
     expected = expected_files(release, dedicated=dedicated)
@@ -127,18 +133,95 @@ def verify_published_files(release, journal_root, *, dedicated, systemd=SYSTEMD,
     rows = receipt["files"]
     if [(r["kind"], r["name"]) for r in rows] != list(expected):
         raise RecoveryRequired("unit receipt inventory incomplete")
-    paths = []
-    for row in rows:
+    dirs = receipt["directories"]
+    expected_dirs = [("unit", name + ".d") for name in (API, SCHEDULER, MIGRATE)] if dedicated else []
+    if [(r["kind"], r["name"]) for r in dirs] != expected_dirs:
+        raise RecoveryRequired("unit directory receipt inventory incomplete")
+    for row in dirs:
+        path = protected_dir(bases[row["kind"]] / row["name"])
+        info = path.stat()
+        if (row.get("status") != "CREATED" or
+                (info.st_dev, info.st_ino) != (row.get("device"), row.get("inode"))):
+            raise RecoveryRequired("unit directory identity changed")
+    overlay = {}
+    for row in replacements:
         key = row["kind"], row["name"]
+        if (key not in expected or key in overlay or
+                row.get("status") not in (("PUBLISHED", "PUBLISHING") if allow_missing else ("PUBLISHED",))):
+            raise RecoveryRequired("unexpected unit replacement receipt")
+        overlay[key] = row
+    paths, missing = [], []
+    for original in rows:
+        key = original["kind"], original["name"]
+        digest = hashlib.sha256(expected[key]).hexdigest()
+        if original.get("status") != "PUBLISHED" or original.get("sha256") != digest:
+            raise RecoveryRequired("original published unit evidence differs")
+        row = overlay.get(key, original)
+        if row.get("sha256") != digest:
+            raise RecoveryRequired("replacement unit digest differs")
         path = bases[key[0]] / key[1]
         protected_dir(path.parent)
-        info, digest = checked_file(path)
-        if (row.get("status") != "PUBLISHED"
-                or (info.st_dev, info.st_ino) != (row.get("device"), row.get("inode"))
-                or digest != row.get("sha256") or digest != hashlib.sha256(expected[key]).hexdigest()):
-            raise RecoveryRequired("published unit evidence differs")
         paths.append(str(path))
+        if allow_missing and not path.exists() and not path.is_symlink():
+            missing.append(key)
+            continue
+        info, actual = checked_file(path)
+        if ((info.st_dev, info.st_ino) != (row.get("device"), row.get("inode"))
+                or actual != digest):
+            raise RecoveryRequired("published unit evidence differs")
+    return paths, missing
+
+
+def verify_published_files(release, journal_root, *, dedicated, replacements=(),
+                           systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+    paths, _ = inspect_published_files(release, journal_root, dedicated=dedicated,
+                                      replacements=replacements, systemd=systemd, tmpfiles=tmpfiles)
     return paths
+
+
+def repair_missing_files(release, journal_root, host_receipt, host_state, *,
+                         dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+    """Publish only missing exact unit bytes using existing durable publish.
+
+    Caller holds lifecycle lock, verified original bundle and admitted all
+    other resources. The host receipt contains durable repair intent.
+    Original unit receipt stays immutable; replacement inodes are recorded
+    in the host receipt before publication.
+    """
+    root = protected_dir(journal_root)
+    if host_receipt != root / ".install-host.json":
+        raise RecoveryRequired("unexpected host receipt")
+    repair = host_state["unit_repair"]
+    if repair["status"] != "PUBLISHING":
+        raise RecoveryRequired("unit repair intent missing")
+    rows = repair["files"]
+    _, missing = inspect_published_files(release, root, dedicated=dedicated,
+        replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles)
+    expected = expected_files(release, dedicated=dedicated)
+    bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
+    # Reconcile a file published before an interrupted receipt update.
+    for row in rows:
+        key = row["kind"], row["name"]
+        if key not in missing and row["status"] == "PUBLISHING":
+            sync_dir((bases[key[0]] / key[1]).parent)
+            row["status"] = "PUBLISHED"
+            atomic_json(host_receipt, host_state)
+    for key in missing:
+        path = bases[key[0]] / key[1]
+        # A fresh complete inventory check before each publication.
+        _, still_missing = inspect_published_files(release, root, dedicated=dedicated,
+            replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles)
+        if key not in still_missing:
+            raise RecoveryRequired("unit appeared during repair")
+        row = {"kind": key[0], "name": key[1],
+               "sha256": hashlib.sha256(expected[key]).hexdigest(), "status": "PUBLISHING"}
+        rows[:] = [old for old in rows if (old["kind"], old["name"]) != key]
+        rows.append(row)
+        atomic_json(host_receipt, host_state)
+        publish(path, expected[key], host_state, host_receipt, row)
+    verify_published_files(release, root, dedicated=dedicated, replacements=rows,
+                           systemd=systemd, tmpfiles=tmpfiles)
+    return len(missing)
 
 
 def remove_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
@@ -218,6 +301,75 @@ class NativeServices:
         if not {"LoadState", "ActiveState", "SubState"} <= result.keys():
             raise RuntimeError("incomplete systemd state")
         return result
+
+    def runtime_repair_candidates(self):
+        """Return stopped product services only with exact loaded definitions.
+
+        Do not enable a target, reload the manager, reset failures, or
+        start through operator-modified definitions. Target and migration
+        must remain in their normal committed states.
+        """
+        missing = []
+        for unit in UNITS:
+            out = self.ctl("show", "--all",
+                "--property=LoadState,ActiveState,SubState,FragmentPath,DropInPaths,NeedDaemonReload,Job,UnitFileState",
+                unit)
+            row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+            dropins = [str(SYSTEMD / (unit + ".d/50-dedicated-postgres.conf"))] if (
+                self.dedicated and unit in (API, SCHEDULER, MIGRATE)) else []
+            if (row.get("LoadState") != "loaded" or row.get("FragmentPath") != str(SYSTEMD / unit)
+                    or row.get("DropInPaths", "").split() != dropins or "DropInPaths" not in row
+                    or row.get("NeedDaemonReload") != "no" or row.get("Job") != ""):
+                raise RecoveryRequired("loaded product unit definition differs or has pending job")
+            active = row.get("ActiveState")
+            if unit == TARGET:
+                if active != "active" or row.get("UnitFileState") != "enabled":
+                    raise RecoveryRequired("runtime target is not active and enabled")
+            elif unit == MIGRATE:
+                if active != "inactive":
+                    raise RecoveryRequired("migration unit is not inactive")
+            elif active == "inactive" and row.get("SubState") == "dead":
+                missing.append(unit)
+            elif active != "active" or row.get("SubState") != "running":
+                raise RecoveryRequired("runtime unit is not active or cleanly inactive")
+        return missing
+
+    def verify_repair_dependencies(self, unit):
+        """Refuse dependency activation or unrelated conflict effects."""
+        if unit not in (API, SCHEDULER):
+            raise ValueError("unexpected runtime repair unit")
+        keys = ("Wants", "Requires", "Requisite", "BindsTo", "Upholds",
+                "Conflicts", "OnFailure", "OnSuccess")
+        out = self.ctl("show", "--all", "--property=" + ",".join(keys), unit)
+        row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        wants = {"network-online.target"}
+        if self.dedicated:
+            wants.add("postgresql@16-drcontrol.service")
+        if (not set(keys) <= row.keys() or set(row["Wants"].split()) != wants
+                or any(row[name] for name in ("BindsTo", "Upholds", "OnFailure", "OnSuccess"))
+                or set(row["Conflicts"].split()) - {"shutdown.target", "soft-reboot.target"}):
+            raise RecoveryRequired("unexpected runtime dependency or conflict")
+        needed = wants | set(row["Requires"].split()) | set(row["Requisite"].split())
+        conflicts = set(row["Conflicts"].split())
+        if needed & conflicts:
+            raise RecoveryRequired("conflicting runtime dependency")
+        for name in sorted(needed | conflicts):
+            out = self.ctl("show", "--all", "--property=ActiveState,Job", "--", name)
+            state = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+            expected = "active" if name in needed else "inactive"
+            if state.get("ActiveState") != expected or state.get("Job") != "":
+                raise RecoveryRequired("runtime dependency or conflict not settled")
+
+    def start_repair_unit(self, unit):
+        if unit not in (API, SCHEDULER):
+            raise ValueError("unexpected runtime repair unit")
+        if unit not in self.runtime_repair_candidates():
+            return False
+        self.verify_repair_dependencies(unit)
+        if unit not in self.runtime_repair_candidates():
+            return False
+        self.ctl("start", "--job-mode=fail", unit, timeout=180)
+        return unit not in self.runtime_repair_candidates()
 
     def stage(self):
         if current_target(ROOT) is not None:

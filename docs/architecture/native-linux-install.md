@@ -1082,10 +1082,40 @@ Fresh installs also retain the exact non-secret planner record and its
 existing digest; read-only plan retrieval refuses missing or mismatched
 plans rather than inferring them from incomplete projection fields.
 No secret regeneration, service restart, database effect or overwrite
-of operator state occurs. Other repair cases (missing unit/config files,
-permissions, stopped services, legitimate configuration/TLS rotation)
-still require implementation or explicit reconciliation. The public CLI
-remains dry-run-only. Failed installs mark an existing
+of operator state occurs in pointer repair.
+
+Bounded unit-file repair uses the original committed unit inventory and
+sealed release bytes. Only absent unit, dedicated drop-in and tmpfiles
+configuration files with existing receipt-owned parent directories can
+be published; altered or foreign files (even byte-identical replacements)
+and missing/changed drop-in directories require reconciliation. All
+other resources, active runtime, package closure, database revision and
+HTTPS health must pass. Original resource receipts remain immutable:
+the protected host receipt records replacement inode/digest intent before
+atomic no-replace publication and reconciles interrupted writes. Normal
+admission uses verified replacement identities and refuses pending repair.
+This path does not reload the systemd manager, start services or create
+runtime directories. The initial-install compensation API remains scoped
+to its original receipt; future uninstall must account for the verified
+replacement identities.
+
+Explicit bounded runtime repair is separate. It requires an enabled active
+target, inactive migration, exact loaded product fragment and dedicated
+drop-in paths, no pending jobs, no required daemon reload and only active
+running or cleanly inactive/dead API/scheduler units. Other resource and
+database checks must pass before each start. Only a confirmed inactive
+API or scheduler is started, with --job-mode=fail; active units are not
+restarted. Direct dependencies must already be active and job-free;
+unexpected Wants, failure/success hooks, bindings or conflicts are
+refused, as are active shutdown conflicts. No enable, reset-failed,
+migration or cluster administration
+is issued. Durable intent precedes each start; ambiguous starts and
+health failures require revalidation rather than automatic restart.
+Both repair paths require verified postconditions and retain uncertain
+effects. Existing config/secret/TLS changes, missing directories, stopped
+targets, failed units and manager-reload reconciliation remain outside
+the bounded repair implementation. No shared-host service effects were
+executed for qualification. The public CLI remains dry-run-only. Failed installs mark an existing
 owned projection RECOVERY_REQUIRED when directory compensation reaches
 it; the protected journal remains authoritative if recovery stops earlier.
 
