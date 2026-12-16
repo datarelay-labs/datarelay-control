@@ -1488,3 +1488,41 @@ Linked host integration fixtures exercise actual committed transaction,
 resource receipt hashes and install-state inode/content binding rather
 than substituting the committed install reader. Service and database
 effects remain controlled test adapters.
+
+
+### Effective-release maintenance
+
+Internal repair of missing current, missing exact unit files and cleanly
+inactive runtime now resolves the effective release from terminal Upgrade
+history. Active source bundle identity, package closure, original resource
+receipts, current configuration/TLS, expected DB revision and applicable
+runtime health are checked before effects. No new runtime store or public
+CLI is introduced. Maintenance intent and results are held under the
+terminal transition's execution evidence, bound to active release, plan
+and immutable preparation digest. Ordinary admission and successor
+archiving reject unresolved maintenance; only the matching explicit
+maintenance path can reconcile it. Prior original receipts remain intact.
+
+Unit repair reuses the no-replace publisher and records source/effective
+unit lineage. Historical projections fold repaired inode evidence before
+the next transition. Missing files can be restored from the exact active
+inventory; foreign existing files are refused. Runtime repair does not
+reload or restart arbitrary units. A completed unit repair can be followed
+by another Upgrade without losing historical ownership.
+
+Internal restore and reconciliation reuse the existing ordered restore
+engine with the active release, compatible backup revision and original
+configuration/TLS. External databases still require an empty target.
+Dedicated recreation still requires explicit RESTORE confirmation,
+exclusive writers and verified safety backup; identity is checked
+throughout quiescent restore and at successful verification. Uncertain
+restore cannot replay. Activation/verification reconciliation rechecks
+archive receipts and active health without replaying database effects.
+No live destructive operation has been authorized or performed.
+
+Isolated real-file fixtures and controlled service/DB adapters qualify
+linked pointer/runtime/unit repair, repeated unit repair, interrupted
+publication, repair followed by upgrade, external and dedicated restore,
+including DB identity drift and archive tamper. Additional maintenance
+record schema hardening and first-terminal-transition coverage remain
+outstanding. Actual installed-host E2E and public CLI remain unqualified.

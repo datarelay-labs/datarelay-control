@@ -48,6 +48,44 @@ def version_order(source, target):
     return tuple(map(int, target.split("."))) > tuple(map(int, source.split(".")))
 
 
+MAINTENANCE_STATES = {
+    "current_repair": ("PUBLISHING","RECOVERY_REQUIRED","VERIFIED"),
+    "runtime_repair": ("STARTING","RECOVERY_REQUIRED","VERIFIED"),
+    "unit_repair": ("PUBLISHING","RECOVERY_REQUIRED","VERIFIED"),
+    "restore": ("RUNNING","RECOVERY_REQUIRED","VERIFIED"),
+}
+
+
+def maintenance_binding(row):
+    if row["status"] not in ("COMMITTED","ROLLED_BACK"):
+        raise tx.RecoveryRequired("maintenance requires terminal upgrade")
+    active=row["candidate"] if row["status"]=="COMMITTED" else row["source"]
+    return {**active,"plan_sha256":row["plan_sha256"],
+            "preparation_sha256":row["preparation_sha256"]}
+
+
+def maintenance_records(row, *, allow_pending=()):
+    """Maintenance evidence belongs to this terminal transition, not install history."""
+    entries=row.get("execution",{}).get("maintenance",{})
+    if not isinstance(entries,dict) or set(entries)-MAINTENANCE_STATES.keys():
+        raise tx.RecoveryRequired("invalid upgrade maintenance inventory")
+    if entries:
+        binding=maintenance_binding(row)
+        for kind,item in entries.items():
+            if (not isinstance(item,dict) or any(item.get(k)!=v for k,v in binding.items())
+                    or item.get("status") not in MAINTENANCE_STATES[kind]):
+                raise tx.RecoveryRequired("upgrade maintenance identity differs")
+            if item["status"]!="VERIFIED" and kind not in allow_pending:
+                raise tx.RecoveryRequired("upgrade maintenance requires reconciliation")
+            if kind=="current_repair" and item.get("target")!="releases/"+binding["version"]:
+                raise tx.RecoveryRequired("maintenance current target differs")
+            if kind=="runtime_repair" and item.get("unit") not in (None,services.API,services.SCHEDULER):
+                raise tx.RecoveryRequired("maintenance runtime unit differs")
+            if kind=="unit_repair" and not isinstance(item.get("files"),list):
+                raise tx.RecoveryRequired("maintenance unit inventory missing")
+    return entries
+
+
 def validate_binding(receipt, record):
     if (not isinstance(receipt,dict) or receipt.get("schema_version") != 1
             or receipt.get("operation") != "upgrade"
@@ -92,6 +130,7 @@ def validate_binding(receipt, record):
     if receipt["status"] == "ROLLED_BACK" and (
             receipt["phase"] != "ROLLING_BACK" or receipt.get("execution",{}).get("rollback_verified") is not True):
         raise tx.RecoveryRequired("upgrade rollback not confirmed")
+    maintenance_records(receipt,allow_pending=tuple(MAINTENANCE_STATES))
     return receipt
 
 
@@ -136,6 +175,7 @@ def history_path(root, sha256):
 def terminal_source(record, row):
     """Resolve a terminal transition's historical source, never live authority."""
     validate_binding(row, record)
+    maintenance_records(row)
     if row["status"] == "COMMITTED":
         return {**record, **row["candidate"], "previous_sha256":digest(row)}
     if row["status"] == "ROLLED_BACK":
@@ -218,6 +258,7 @@ def archive_terminal(root, row):
     dest = history_path(root,ref)
     if row.get("status") not in ("COMMITTED","ROLLED_BACK"):
         raise tx.RecoveryRequired("cannot archive nonterminal upgrade")
+    maintenance_records(row)
     if dest.exists() or dest.is_symlink():
         if tx.read_json(dest)!=row:
             raise tx.RecoveryRequired("existing upgrade archive differs")

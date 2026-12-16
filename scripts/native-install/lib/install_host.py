@@ -251,6 +251,10 @@ def _committed_install_record_locked(root, state_dir, *, allow_current_repair=Fa
     upgrade_path = root / upgrade.RECEIPT
     if exists(upgrade_path):
         chain = upgrade.read_chain(root, journal)
+        pending=tuple(kind for kind,allowed in (
+            ("current_repair",allow_current_repair),("runtime_repair",allow_runtime_repair),
+            ("unit_repair",allow_unit_repair),("restore",allow_restore)) if allowed)
+        upgrade.maintenance_records(chain[-1],allow_pending=pending)
         if (len(chain)>1 or chain[-1]["phase"] not in ("STAGING", "STAGED")) and not allow_upgrade:
             raise tx.RecoveryRequired("upgrade transition requires reconciliation")
     if host.get("resource_receipts") != resource_receipt_digests(root):
@@ -290,7 +294,7 @@ def original_install_plan(root, state_dir):
         # its original plan. The effect entrypoint separately binds intent.
         record = _committed_install_record_locked(root, state_dir, allow_current_repair=True,
                                                  allow_unit_repair=True, allow_runtime_repair=True,
-                                                 allow_restore=True)
+                                                 allow_restore=True,allow_upgrade=True)
         plan = tx.read_json(root / ".install-host.json").get("install_plan")
         if not isinstance(plan, dict) or plan_digest(plan) != record["plan_sha256"]:
             raise tx.RecoveryRequired("original install plan unavailable or changed")
@@ -701,6 +705,29 @@ class FreshHost:
                 raise tx.RecoveryRequired("upgrade configuration digest differs")
         return active_release, state
 
+    def _maintenance_unit_projection(self,release,state,row):
+        repair=row.get("execution",{}).get("maintenance",{}).get("unit_repair")
+        if repair is None:
+            return state
+        expected=services.expected_files(release,dedicated=self.dedicated)
+        baseline={(r["kind"],r["name"]):r for r in tx.read_json(ROOT/".install-units.json")["files"]}
+        replacements={(r["kind"],r["name"]):r for r in state.get("unit_repair",{}).get("files",[])}
+        baseline.update(replacements)
+        seen=set()
+        for item in repair["files"]:
+            after=item["after"]
+            key=after["kind"],after["name"]
+            if (key in seen or key not in expected or item["before"]!=baseline.get(key)
+                    or after["sha256"]!=hashlib.sha256(expected[key]).hexdigest()
+                    or after["status"] not in ("PUBLISHING","PUBLISHED")
+                    or (repair["status"]=="VERIFIED" and after["status"]!="PUBLISHED")
+                    or (after["status"]=="PUBLISHED" and
+                        any(type(after.get(k)) is not int or after[k]<=0 for k in ("device","inode")))):
+                raise tx.RecoveryRequired("maintenance unit lineage differs")
+            seen.add(key)
+            replacements[key]=after
+        return {**state,"unit_repair":{"files":list(replacements.values())}}
+
     def history_resource_projection(self,state,history,*,pending_transition=None):
         """Fold terminal receipts from original ownership to effective resources.
 
@@ -733,6 +760,7 @@ class FreshHost:
                 self._verify_rollback_projection(row,evidence,state=state)
                 state={**state,"config_identity":evidence["configuration"]["identity"],
                     "config_sha256":evidence["configuration"]["sha256"],"unit_repair":{"files":evidence["units"]}}
+                state=self._maintenance_unit_projection(release,state,row)
                 continue
             if row["status"]!="COMMITTED" and row is not pending_transition:
                 raise tx.RecoveryRequired("nonterminal resource history")
@@ -784,6 +812,7 @@ class FreshHost:
                 raise tx.RecoveryRequired("historical configuration projection differs")
             state={**state,"unit_repair":{"files":list(replacements.values())}}
             release=candidate
+            state=self._maintenance_unit_projection(release,state,row)
         return release,state
 
     def collect_install_evidence(self, *, allow_missing_current=False, allow_missing_units=False,
@@ -1049,7 +1078,171 @@ class FreshHost:
         return nginx.verify_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
                                   cert=ROOT / ".install-tls.crt", password=None)
 
-    def repair_current(self):
+    def _effective_maintenance_required(self,root):
+        if not exists(root/upgrade.RECEIPT):
+            return False
+        row=tx.read_json(root/upgrade.RECEIPT)
+        # Preserve first-install repair compatibility while the first candidate
+        # is only staged; all later or effectful transitions need active admission.
+        return row.get("previous_sha256") is not None or row.get("phase") not in ("STAGING","STAGED")
+
+    def _maintenance_context(self,root,kind,*,active_payload,active_doc,active_workspace,allow_pending=True):
+        options={"allow_upgrade":True}
+        if allow_pending:
+            options["allow_"+kind]=True
+        original=_committed_install_record_locked(root,STATE,**options)
+        if any(original[k]!=v for k,v in (("version",self.doc["version"]),
+                ("artifact_sha256",self.doc["artifact_sha256"]),("plan_sha256",plan_digest(self.plan)),
+                ("mode",self.plan["mode"]))):
+            raise tx.RecoveryRequired("maintenance original identity differs")
+        chain=upgrade.read_chain(root,original)
+        if not chain or chain[-1]["status"] not in ("COMMITTED","ROLLED_BACK"):
+            raise tx.RecoveryRequired("maintenance requires terminal active upgrade")
+        latest=chain[-1]
+        entries=upgrade.maintenance_records(latest,allow_pending=(kind,) if allow_pending else ())
+        active=next((r for r in reversed(chain) if r["status"]=="COMMITTED"),None)
+        record={**original,**upgrade.maintenance_binding(latest)}
+        inputs=self._active_bundle_inputs(root,record,active,None,history=tuple(chain),
+            candidate_payload=active_payload,candidate_doc=active_doc,candidate_workspace=active_workspace)
+        source=original
+        for row in chain[:-1]:
+            source=upgrade.terminal_source(source,row)
+        if len(chain)>1:
+            source={**source,"history_origin":original}
+        return dict(root=root,source=source,latest=latest,history=tuple(chain),record=record,
+            binding=upgrade.maintenance_binding(latest),entries=entries,active=active,inputs=inputs)
+
+    def _maintenance_mark(self,context,kind,item):
+        latest=context["latest"]
+        root=context["root"]
+        if upgrade.read(root,context["source"])!=latest:
+            raise tx.RecoveryRequired("maintenance lifecycle receipt changed")
+        entries={**context["entries"],kind:{**context["binding"],**item}}
+        row={**latest,"execution":{**latest["execution"],"maintenance":entries}}
+        upgrade.write(root,context["source"],row)
+        context.update(latest=row,entries=entries,history=(*context["history"][:-1],row))
+
+    def _maintenance_resources(self,context,*,check_revision=True,include_health=True,**options):
+        root=context["root"]
+        if upgrade.read(root,context["source"])!=context["latest"]:
+            raise tx.RecoveryRequired("maintenance lifecycle receipt changed")
+        self.collect_install_evidence(history=context["history"],**options)
+        release,state=self.history_resource_projection(self.read(),context["history"])
+        payload,workspace,revision=context["inputs"]
+        active=context["active"]
+        if active is not None:
+            if verified_payload_digest(payload)!=active.get("candidate_payload_sha256"):
+                raise tx.RecoveryRequired("maintenance active payload differs")
+        else:
+            prepare.verifier.verify_inventory(payload)
+        if packages.planner.plan(payload/"debs",workspace,mode=context["record"]["mode"])["install_actions"]:
+            raise tx.RecoveryRequired("maintenance package closure differs")
+        if not self.dedicated and database.read_config(release,self.config)["DATABASE_URL"]!=self.database_url:
+            raise tx.RecoveryRequired("maintenance database endpoint differs")
+        if check_revision and database.migration_check(release,self.config,fresh=False)["repo_heads"]!=[revision]:
+            raise tx.RecoveryRequired("maintenance revision differs")
+        if include_health and self.reinstall_health() is not True:
+            raise tx.RecoveryRequired("maintenance HTTPS health differs")
+        return release,state
+
+    def _repair_effective_current(self,root,**inputs):
+        ctx=self._maintenance_context(root,"current_repair",**inputs)
+        target="releases/"+ctx["record"]["version"]
+        previous=ctx["entries"].get("current_repair")
+        current=tx.current_target(root)
+        if current not in (None,target):
+            raise tx.RecoveryRequired("different current release")
+        self._maintenance_resources(ctx,allow_missing_current=current is None,include_health=current is not None)
+        pending=previous is not None and previous["status"]!="VERIFIED"
+        if current==target:
+            if pending:
+                tx.sync_dir(root)
+                self._maintenance_resources(ctx)
+                self._maintenance_mark(ctx,"current_repair",dict(target=target,status="VERIFIED"))
+                return {"status":"REPAIRED","changed":False,"reconciled":True}
+            return {"status":"ALREADY_INSTALLED","changed":False}
+        self._maintenance_mark(ctx,"current_repair",dict(target=target,status="PUBLISHING"))
+        changed=False
+        try:
+            self._maintenance_resources(ctx,allow_missing_current=True,include_health=False)
+            if not tx.switch_current(root,expected=None,target=target):
+                raise tx.RecoveryRequired("current publication not confirmed")
+            changed=True
+            self._maintenance_resources(ctx)
+            self._maintenance_mark(ctx,"current_repair",dict(target=target,status="VERIFIED"))
+            return {"status":"REPAIRED","changed":True}
+        except Exception:
+            self._maintenance_mark(ctx,"current_repair",dict(target=target,status="RECOVERY_REQUIRED"))
+            return {"status":"RECOVERY_REQUIRED","changed":changed,"effect_possible":True}
+
+    def _repair_effective_runtime(self,root,**inputs):
+        ctx=self._maintenance_context(root,"runtime_repair",**inputs)
+        self._maintenance_resources(ctx,allow_inactive_runtime=True,include_health=False)
+        candidates=self.units.runtime_repair_candidates()
+        previous=ctx["entries"].get("runtime_repair")
+        if not candidates and (previous is None or previous["status"]=="VERIFIED"):
+            self._maintenance_resources(ctx)
+            return {"status":"ALREADY_INSTALLED","changed":False}
+        self._maintenance_mark(ctx,"runtime_repair",dict(status="STARTING",unit=None))
+        started=[]
+        try:
+            for unit in candidates:
+                self._maintenance_resources(ctx,allow_inactive_runtime=True,include_health=False)
+                if unit not in self.units.runtime_repair_candidates():
+                    continue
+                self._maintenance_mark(ctx,"runtime_repair",dict(status="STARTING",unit=unit))
+                if self.units.start_repair_unit(unit) is not True:
+                    raise tx.RecoveryRequired("runtime start not confirmed")
+                started.append(unit)
+            if self.units.runtime_repair_candidates():
+                raise tx.RecoveryRequired("runtime repair incomplete")
+            self._maintenance_resources(ctx)
+            self._maintenance_mark(ctx,"runtime_repair",dict(status="VERIFIED",unit=None))
+            return {"status":"REPAIRED","changed":bool(started),"units_started":started}
+        except Exception:
+            self._maintenance_mark(ctx,"runtime_repair",dict(status="RECOVERY_REQUIRED",unit=ctx["entries"]["runtime_repair"]["unit"]))
+            return {"status":"RECOVERY_REQUIRED","changed":True if started else None,"effect_possible":True}
+
+    def _repair_effective_units(self,root,**inputs):
+        ctx=self._maintenance_context(root,"unit_repair",**inputs)
+        release,state=self._maintenance_resources(ctx,allow_missing_units=True)
+        rows=[dict(r) for r in state.get("unit_repair",{}).get("files",[])]
+        _,missing=services.inspect_published_files(release,root,dedicated=self.dedicated,
+            replacements=rows,allow_missing=True,historical_release=self.release)
+        previous=ctx["entries"].get("unit_repair")
+        if not missing and (previous is None or previous["status"]=="VERIFIED"):
+            return {"status":"ALREADY_INSTALLED","changed":False}
+        # Bind repair effects to the pre-maintenance projection of this
+        # exact terminal transition, not to historical installed file bytes.
+        latest=ctx["latest"]
+        without={**latest,"execution":{**latest["execution"],"maintenance":{
+            k:v for k,v in ctx["entries"].items() if k!="unit_repair"}}}
+        _,prior=self.history_resource_projection(self.read(),(*ctx["history"][:-1],without))
+        baseline={(r["kind"],r["name"]):r for r in tx.read_json(root/".install-units.json")["files"]}
+        baseline.update({(r["kind"],r["name"]):r for r in prior.get("unit_repair",{}).get("files",[])})
+        repair_state={"unit_repair":{"status":"PUBLISHING","files":rows}}
+        def persist(status="PUBLISHING"):
+            entries=[]
+            for r in rows:
+                key=r["kind"],r["name"]
+                if r!=baseline[key]:
+                    entries.append({"before":baseline[key],"after":dict(r)})
+            self._maintenance_mark(ctx,"unit_repair",dict(status=status,files=entries))
+        persist()
+        count=0
+        try:
+            count=services.repair_missing_files(release,root,None,repair_state,
+                dedicated=self.dedicated,historical_release=self.release,persist=persist)
+            self._maintenance_resources(ctx)
+            persist("VERIFIED")
+            return {"status":"REPAIRED","changed":bool(count),"files_restored":count}
+        except Exception:
+            # Only durable publication evidence can authorize reconciliation.
+            self._maintenance_mark(ctx,"unit_repair",dict(status="RECOVERY_REQUIRED",
+                files=ctx["entries"]["unit_repair"]["files"]))
+            return {"status":"RECOVERY_REQUIRED","changed":True if count else None,"effect_possible":True}
+
+    def repair_current(self,*,active_payload=None,active_doc=None,active_workspace=None):
         """Explicit bounded repair of an absent current pointer.
 
         No fresh install, service restart, secret replacement, or database
@@ -1059,6 +1252,11 @@ class FreshHost:
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         with tx.exclusive(ROOT) as root:
+            if self._effective_maintenance_required(root):
+                return self._repair_effective_current(root,active_payload=active_payload,
+                    active_doc=active_doc,active_workspace=active_workspace)
+            if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                raise tx.RecoveryRequired("unexpected maintenance active bundle")
             record = _committed_install_record_locked(root, STATE, allow_current_repair=True)
             if record["version"] != self.doc["version"]:
                 return {"status": "UPGRADE_REQUIRED", "changed": False}
@@ -1114,7 +1312,7 @@ class FreshHost:
             return {"status": "REPAIRED", "changed": True}
 
 
-    def repair_unit_files(self):
+    def repair_unit_files(self,*,active_payload=None,active_doc=None,active_workspace=None):
         """Restore missing committed unit files while runtime is active.
 
         No daemon reload, service start, reset, or database effect. The
@@ -1125,6 +1323,11 @@ class FreshHost:
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         with tx.exclusive(ROOT) as root:
+            if self._effective_maintenance_required(root):
+                return self._repair_effective_units(root,active_payload=active_payload,
+                    active_doc=active_doc,active_workspace=active_workspace)
+            if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                raise tx.RecoveryRequired("unexpected maintenance active bundle")
             record = _committed_install_record_locked(root, STATE, allow_unit_repair=True)
             if record["version"] != self.doc["version"]:
                 return {"status": "UPGRADE_REQUIRED", "changed": False}
@@ -1167,7 +1370,7 @@ class FreshHost:
             return {"status": "REPAIRED", "changed": bool(count), "files_restored": count}
 
 
-    def repair_runtime(self):
+    def repair_runtime(self,*,active_payload=None,active_doc=None,active_workspace=None):
         """Explicitly start cleanly inactive API/scheduler, never restart.
 
         A stopped target, failed unit, pending job, changed loaded unit,
@@ -1177,6 +1380,11 @@ class FreshHost:
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         with tx.exclusive(ROOT) as root:
+            if self._effective_maintenance_required(root):
+                return self._repair_effective_runtime(root,active_payload=active_payload,
+                    active_doc=active_doc,active_workspace=active_workspace)
+            if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                raise tx.RecoveryRequired("unexpected maintenance active bundle")
             record = _committed_install_record_locked(root, STATE, allow_runtime_repair=True)
             if record["version"] != self.doc["version"]:
                 return {"status": "UPGRADE_REQUIRED", "changed": False}
@@ -1381,7 +1589,8 @@ class FreshHost:
         return dict(socket_dir=Path("/run/postgresql"), data_directory=PGDATA,
                     port=self.plan["pg_port"], administrator="postgres")
 
-    def restore_installed(self, name, *, confirm, writers_quiesced=False):
+    def restore_installed(self, name, *, confirm, writers_quiesced=False,
+                          active_payload=None,active_doc=None,active_workspace=None):
         """Internal native restore; explicit operator exclusion is required.
 
         Never call this on a live target without the specific destructive
@@ -1393,29 +1602,57 @@ class FreshHost:
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         with tx.exclusive(ROOT) as root:
-            record = _committed_install_record_locked(root, STATE)
-            if any(record[k] != v for k,v in (
-                    ("version",self.doc["version"]), ("artifact_sha256",self.doc["artifact_sha256"]),
-                    ("plan_sha256",plan_digest(self.plan)), ("mode",self.plan["mode"]))):
-                raise tx.RecoveryRequired("restore installation identity differs")
-            self.restore_static_admission()
+            linked=self._effective_maintenance_required(root)
+            if linked:
+                ctx=self._maintenance_context(root,"restore",active_payload=active_payload,
+                    active_doc=active_doc,active_workspace=active_workspace,allow_pending=False)
+                record=ctx["record"]
+                release,state=self._maintenance_resources(ctx,check_revision=False,
+                    include_health=False,maintenance=True)
+                def static_admission():
+                    return self._maintenance_resources(ctx,check_revision=False,
+                        include_health=False,maintenance=True)
+                def snapshot_config():
+                    return self.backup_config_snapshot(evidence=state)
+                def live_failure():
+                    self._maintenance_resources(ctx)
+                    return None
+                def save_restore(binding):
+                    self._maintenance_mark(ctx,"restore",binding)
+            else:
+                if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                    raise tx.RecoveryRequired("unexpected maintenance active bundle")
+                record = _committed_install_record_locked(root, STATE)
+                if any(record[k] != v for k,v in (
+                        ("version",self.doc["version"]), ("artifact_sha256",self.doc["artifact_sha256"]),
+                        ("plan_sha256",plan_digest(self.plan)), ("mode",self.plan["mode"]))):
+                    raise tx.RecoveryRequired("restore installation identity differs")
+                release=self.release
+                static_admission=self.restore_static_admission
+                snapshot_config=self.backup_config_snapshot
+                live_failure=self.live_install_failure
+                def save_restore(binding):
+                    self.update(restore=binding)
+                static_admission()
             folder = STATE / "backups"
             directory_identity = self.verify_directory(folder)
-            url = database.read_config(self.release,self.config)["DATABASE_URL"]
+            url = database.read_config(release,self.config)["DATABASE_URL"]
             mode = record["mode"]
-            snapshot = self.backup_config_snapshot()
+            snapshot = snapshot_config()
             with backup.private_directory(folder,directory_identity) as directory:
                 source = backup.verify_backup(directory,name,mode=mode)
                 if source["revision"] is None:
                     raise tx.RecoveryRequired("empty safety backup is not a restore source")
-                head = database.compatible_revision(self.release,self.config,source["revision"])
+                head = database.compatible_revision(release,self.config,source["revision"])
+                if linked and head!=ctx["inputs"][2]:
+                    raise tx.RecoveryRequired("restore graph head differs from active release")
                 if tuple(map(int,source["version"].split("."))) > tuple(map(int,record["version"].split("."))):
                     raise tx.RecoveryRequired("newer backup version cannot be restored")
                 if source["config"] is not None:
                     cfg = backup.read_config_tar(directory,source["config"]["name"],source["config"])
-                    old = database.bootstrap_module(self.release).parse_native_env(
+                    old = database.bootstrap_module(release).parse_native_env(
                         cfg["etc/datarelay-control/datarelay-control.env"].decode())
-                    current = database.read_config(self.release,self.config)
+                    current = database.read_config(release,self.config)
                     # Preserve existing configuration; never implicitly replace
                     # secret keys. A different key requires explicit reconciliation.
                     for key in ("ENCRYPTION_KEY","GDC_PROTECTION_HASH_SALT"):
@@ -1424,11 +1661,11 @@ class FreshHost:
                 elif source["artifact_sha256"] != record["artifact_sha256"]:
                     raise tx.RecoveryRequired("cross-version backup requires configuration evidence")
                 if self.dedicated:
-                    if self.live_install_failure() is not None:
+                    if live_failure() is not None:
                         raise tx.RecoveryRequired("dedicated restore source not healthy")
                     endpoint = self.dedicated_restore_endpoint(url)
                     initial = database.dedicated_restore_identity(**endpoint)
-                    revision = database.migration_check(self.release,self.config,fresh=False)["repo_heads"][0]
+                    revision = database.migration_check(release,self.config,fresh=False)["repo_heads"][0]
                 else:
                     # External restore never drops or recreates a DB. It must
                     # already be empty, and the DBA must exclude all writers.
@@ -1437,21 +1674,27 @@ class FreshHost:
                 binding = {k:record[k] for k in ("version","artifact_sha256","plan_sha256")}
                 binding.update(source=source, pre_restore=None, database_before=initial,
                                database_after=None, head=head, status="RUNNING", phase="QUIESCING")
-                self.update(restore=binding)
+                save_restore(binding)
                 def mark(phase, **changes):
                     nonlocal binding
                     binding = {**binding, **changes, "phase":phase}
-                    self.update(restore=binding)
+                    save_restore(binding)
                 def quiescent():
-                    self.restore_static_admission()
+                    static_admission()
                     if not self.units.maintenance_stopped():
                         raise tx.RecoveryRequired("restore runtime not quiescent")
-                    if database.read_config(self.release,self.config)["DATABASE_URL"] != url:
+                    if database.read_config(release,self.config)["DATABASE_URL"] != url:
                         raise tx.RecoveryRequired("restore database configuration changed")
-                    if self.backup_config_snapshot() != snapshot:
+                    if snapshot_config() != snapshot:
                         raise tx.RecoveryRequired("restore config/TLS changed")
                     if backup.require_no_other_sessions(url) is not True:
                         raise tx.RecoveryRequired("restore writers not quiescent")
+                    if linked and self.dedicated:
+                        expected=binding["database_after"] or binding["database_before"]
+                        observed=database.dedicated_restore_identity(**endpoint)
+                        if (observed["sessions"]!=0 or any(observed[k]!=expected[k]
+                                for k in ("system_identifier","database_oid"))):
+                            raise tx.RecoveryRequired("restore database identity changed")
                     return True
                 try:
                     if self.units.quiesce_for_restore() is not True or quiescent() is not True:
@@ -1465,10 +1708,10 @@ class FreshHost:
                         quiescent()
                         if self.dedicated:
                             if (database.dedicated_restore_identity(**endpoint) != before
-                                    or database.migration_check(self.release,self.config,fresh=False)["repo_heads"] != [revision]):
+                                    or database.migration_check(release,self.config,fresh=False)["repo_heads"] != [revision]):
                                 raise tx.RecoveryRequired("pre-restore backup source changed")
                         return True
-                    safety = backup.create_backup(self.release,folder,url=url,
+                    safety = backup.create_backup(release,folder,url=url,
                         version=record["version"],artifact_sha256=record["artifact_sha256"],mode=mode,
                         revision=revision,expected_directory=directory_identity,config_files=snapshot,
                         revalidate=backup_source_unchanged)
@@ -1490,7 +1733,7 @@ class FreshHost:
                     if quiescent() is not True:
                         raise tx.RecoveryRequired("restored runtime not quiescent")
                     mark("MIGRATING")
-                    migrated = database.migrate_restored(self.release,self.config,source["revision"],
+                    migrated = database.migrate_restored(release,self.config,source["revision"],
                                                           run_migrate_unit=self.units.start_migrate_unit)
                     if migrated["repo_heads"] != [head]:
                         raise tx.RecoveryRequired("restore head differs")
@@ -1501,8 +1744,12 @@ class FreshHost:
                     if self.units.resume_after_restore() is not True:
                         raise tx.RecoveryRequired("restore activation failed")
                     mark("VERIFYING")
-                    if self.live_install_failure() is not None:
+                    if live_failure() is not None:
                         raise tx.RecoveryRequired("restored installation health failed")
+                    if linked and self.dedicated:
+                        observed=database.dedicated_restore_identity(**endpoint)
+                        if any(observed[k]!=binding["database_after"][k] for k in ("system_identifier","database_oid")):
+                            raise tx.RecoveryRequired("restored database identity differs")
                     mark("COMPLETE",status="VERIFIED")
                     return {"status":"RESTORED","revision":head,"pre_restore":safety["dump"]["name"]}
                 except Exception:
@@ -1511,7 +1758,7 @@ class FreshHost:
                     return {"status":"RECOVERY_REQUIRED","phase":binding["phase"],
                             "pre_restore":binding["pre_restore"]["dump"]["name"] if binding["pre_restore"] else None}
 
-    def reconcile_restore(self, *, confirm):
+    def reconcile_restore(self, *, confirm,active_payload=None,active_doc=None,active_workspace=None):
         """Read-only postcondition reconciliation, never re-execute restore.
 
         Only an activation/verification interruption may be completed this
@@ -1522,12 +1769,41 @@ class FreshHost:
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         with tx.exclusive(ROOT) as root:
-            record = _committed_install_record_locked(root,STATE,allow_restore=True)
-            if any(record[k] != v for k,v in (
-                    ("version",self.doc["version"]), ("artifact_sha256",self.doc["artifact_sha256"]),
-                    ("plan_sha256",plan_digest(self.plan)), ("mode",self.plan["mode"]))):
-                raise tx.RecoveryRequired("restore reconciliation identity differs")
-            receipt = self.read().get("restore",{})
+            linked=self._effective_maintenance_required(root)
+            if linked:
+                ctx=self._maintenance_context(root,"restore",active_payload=active_payload,
+                    active_doc=active_doc,active_workspace=active_workspace)
+                record=ctx["record"]
+                receipt=ctx["entries"].get("restore",{})
+                if receipt.get("phase") not in ("ACTIVATING","VERIFYING","COMPLETE"):
+                    raise tx.RecoveryRequired("uncertain restore requires explicit operator recovery")
+                release,_=self._maintenance_resources(ctx)
+                if receipt.get("head")!=ctx["inputs"][2]:
+                    raise tx.RecoveryRequired("restore active head differs")
+                if self.dedicated:
+                    endpoint=self.dedicated_restore_endpoint(database.read_config(release,self.config)["DATABASE_URL"])
+                    expected=receipt.get("database_after")
+                    observed=database.dedicated_restore_identity(**endpoint)
+                    if not expected or any(observed[k]!=expected[k] for k in ("system_identifier","database_oid")):
+                        raise tx.RecoveryRequired("restored database identity differs")
+                def live_failure():
+                    self._maintenance_resources(ctx)
+                    return None
+                def save_restore(binding):
+                    self._maintenance_mark(ctx,"restore",binding)
+            else:
+                if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                    raise tx.RecoveryRequired("unexpected maintenance active bundle")
+                record = _committed_install_record_locked(root,STATE,allow_restore=True)
+                if any(record[k] != v for k,v in (
+                        ("version",self.doc["version"]), ("artifact_sha256",self.doc["artifact_sha256"]),
+                        ("plan_sha256",plan_digest(self.plan)), ("mode",self.plan["mode"]))):
+                    raise tx.RecoveryRequired("restore reconciliation identity differs")
+                receipt = self.read().get("restore",{})
+                release=self.release
+                live_failure=self.live_install_failure
+                def save_restore(binding):
+                    self.update(restore=binding)
             if receipt.get("status") == "VERIFIED":
                 return {"status":"ALREADY_RESTORED"}
             if receipt.get("phase") not in ("ACTIVATING","VERIFYING"):
@@ -1538,11 +1814,11 @@ class FreshHost:
                     item = receipt[key]
                     if backup.verify_backup(directory,item["dump"]["name"],mode=record["mode"]) != item:
                         raise tx.RecoveryRequired("restore recovery backup changed")
-                if self.live_install_failure() is not None:
+                if live_failure() is not None:
                     raise tx.RecoveryRequired("restored installation not healthy")
-                if database.migration_check(self.release,self.config,fresh=False)["repo_heads"] != [receipt["head"]]:
+                if database.migration_check(release,self.config,fresh=False)["repo_heads"] != [receipt["head"]]:
                     raise tx.RecoveryRequired("restored revision differs")
-                self.update(restore={**receipt,"status":"VERIFIED","phase":"COMPLETE"})
+                save_restore({**receipt,"status":"VERIFIED","phase":"COMPLETE"})
             return {"status":"RESTORED","revision":receipt["head"]}
 
 
@@ -2172,7 +2448,7 @@ class FreshHost:
             return record, None, None, ()
         chain=upgrade.read_chain(root,record)
         row=chain[-1]
-        if len(chain)>1:
+        if len(chain)>1 or row.get("execution",{}).get("maintenance"):
             # A staging successor has no live effects; any other unsettled
             # latest row is not authority to read or act on the host.
             if row["phase"] not in ("STAGING","STAGED") and row["status"] not in ("COMMITTED","ROLLED_BACK"):

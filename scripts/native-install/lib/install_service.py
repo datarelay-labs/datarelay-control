@@ -54,7 +54,7 @@ def checked_file(path):
     return info, hashlib.sha256(data).hexdigest()
 
 
-def publish(path, data, receipt, receipt_path, row):
+def publish(path, data, receipt, receipt_path, row, *, persist=None):
     # Create the inode in the same directory, record its identity before
     # publication, then atomically link without replacing an existing file.
     fd, name = tempfile.mkstemp(prefix=".datarelay-unit-", dir=path.parent)
@@ -67,12 +67,12 @@ def publish(path, data, receipt, receipt_path, row):
             os.fsync(stream.fileno())
             info = os.fstat(stream.fileno())
         row.update(device=info.st_dev, inode=info.st_ino, status="PUBLISHING")
-        atomic_json(receipt_path, receipt)
+        (persist() if persist is not None else atomic_json(receipt_path, receipt))
         os.link(temporary, path, follow_symlinks=False)
         temporary.unlink()
         sync_dir(path.parent)
         row["status"] = "PUBLISHED"
-        atomic_json(receipt_path, receipt)
+        (persist() if persist is not None else atomic_json(receipt_path, receipt))
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -186,7 +186,8 @@ def verify_published_files(release, journal_root, *, dedicated, replacements=(),
 
 
 def repair_missing_files(release, journal_root, host_receipt, host_state, *,
-                         dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+                         dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,
+                         historical_release=None,persist=None):
     """Publish only missing exact unit bytes using existing durable publish.
 
     Caller holds lifecycle lock, verified original bundle and admitted all
@@ -195,14 +196,20 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
     in the host receipt before publication.
     """
     root = protected_dir(journal_root)
-    if host_receipt != root / ".install-host.json":
+    if persist is None and host_receipt != root / ".install-host.json":
         raise RecoveryRequired("unexpected host receipt")
+    def save():
+        if persist is None:
+            atomic_json(host_receipt,host_state)
+        else:
+            persist()
     repair = host_state["unit_repair"]
     if repair["status"] != "PUBLISHING":
         raise RecoveryRequired("unit repair intent missing")
     rows = repair["files"]
     _, missing = inspect_published_files(release, root, dedicated=dedicated,
-        replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles)
+        replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles,
+        historical_release=historical_release)
     expected = expected_files(release, dedicated=dedicated)
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
     # Reconcile a file published before an interrupted receipt update.
@@ -211,22 +218,26 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
         if key not in missing and row["status"] == "PUBLISHING":
             sync_dir((bases[key[0]] / key[1]).parent)
             row["status"] = "PUBLISHED"
-            atomic_json(host_receipt, host_state)
+            save()
     for key in missing:
         path = bases[key[0]] / key[1]
         # A fresh complete inventory check before each publication.
         _, still_missing = inspect_published_files(release, root, dedicated=dedicated,
-            replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles)
+            replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles,
+        historical_release=historical_release)
         if key not in still_missing:
             raise RecoveryRequired("unit appeared during repair")
         row = {"kind": key[0], "name": key[1],
                "sha256": hashlib.sha256(expected[key]).hexdigest(), "status": "PUBLISHING"}
         rows[:] = [old for old in rows if (old["kind"], old["name"]) != key]
         rows.append(row)
-        atomic_json(host_receipt, host_state)
-        publish(path, expected[key], host_state, host_receipt, row)
+        save()
+        if persist is None:
+            publish(path, expected[key], host_state, host_receipt, row)
+        else:
+            publish(path, expected[key], host_state, host_receipt, row,persist=save)
     verify_published_files(release, root, dedicated=dedicated, replacements=rows,
-                           systemd=systemd, tmpfiles=tmpfiles)
+                           systemd=systemd, tmpfiles=tmpfiles,historical_release=historical_release)
     return len(missing)
 
 

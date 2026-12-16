@@ -1172,9 +1172,19 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "stage-success","stage-source-drift","stage-failure","stage-repeat",
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
     "execute-backup-error","execute-source-drift","execute-package-drift","execute-unconfirmed",
-    "execute-active-payload-drift","execute-after-reversal","execute-candidate-drift"])
+    "execute-active-payload-drift","execute-after-reversal","execute-candidate-drift",
+    "repair-pointer","repair-pointer-reversal","repair-pointer-reconcile","repair-pointer-foreign",
+    "repair-runtime","repair-runtime-reconcile","repair-runtime-foreign","repair-wrong-bundle",
+    "repair-then-successor","repair-unit","repair-unit-reversal","repair-unit-reconcile",
+    "repair-unit-foreign","repair-unit-repeat","execute-after-unit-repair",
+    "restore-success","restore-after-reversal","restore-older","restore-migration-error",
+    "restore-reconcile","restore-tampered","restore-foreign","restore-unconfirmed",
+    "restore-nonempty","restore-after-repair","restore-head-drift","restore-dedicated-success",
+    "restore-dedicated-reconcile","restore-dedicated-identity-drift","restore-dedicated-recreate-error",
+    "restore-dedicated-reconcile-drift"])
 def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypatch,case):
     from types import SimpleNamespace
+    dedicated=case.startswith("restore-dedicated-")
     root=tmp_path/"install"
     state_dir=tmp_path/"state"
     etc=tmp_path/"etc"
@@ -1201,12 +1211,14 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     conf=etc/"env"
     conf.write_bytes(ORIGINAL)
     conf.chmod(0o640)
-    svc.stage_files(old,root,dedicated=False,systemd=systemd,tmpfiles=tmpfiles)
+    svc.stage_files(old,root,dedicated=dedicated,systemd=systemd,tmpfiles=tmpfiles)
     original_units=(root/".install-units.json").read_bytes()
-    plan={"mode":"external","packages":[]}
-    original={**SOURCE,"plan_sha256":host.plan_digest(plan)}
+    plan={"mode":"dedicated" if dedicated else "external","packages":[]}
+    if dedicated:
+        plan["pg_port"]=55433
+    original={**SOURCE,"mode":plan["mode"],"plan_sha256":host.plan_digest(plan)}
     h=object.__new__(host.FreshHost)
-    h.release,h.config,h.doc,h.plan,h.dedicated=old,conf,SOURCE,plan,False
+    h.release,h.config,h.doc,h.plan,h.dedicated=old,conf,SOURCE,plan,dedicated
     h.payload,h.workspace=payload,tmp_path
     h.receipt=root/".install-host.json"
     h.units=SimpleNamespace(state=lambda name:{"UnitFileState":"enabled",
@@ -1233,6 +1245,9 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     verify_units=svc.verify_published_files
     monkeypatch.setattr(svc,"verify_published_files",lambda *a,**kw:verify_units(*a,**{
         **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
+    repair_units=svc.repair_missing_files
+    monkeypatch.setattr(svc,"repair_missing_files",lambda *a,**kw:repair_units(*a,**{
+        **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
     monkeypatch.setattr(host.prepare.verifier,"verify_inventory",lambda path:None)
     monkeypatch.setattr(host.packages.planner,"plan",lambda *a,**kw:{"install_actions":[]})
     def seal(path):
@@ -1256,6 +1271,15 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         "nginx_activation":"ACTIVE","external_admitted":True,
         "tls_server_crt":owned(state_dir/"tls/server.crt"),
         "tls_server_key":owned(state_dir/"tls/server.key"),"tls_trust":owned(root/".install-tls.crt")}
+    if dedicated:
+        pgdata,pgconf=tmp_path/"pgdata",tmp_path/"pgconf"
+        pgdata.mkdir()
+        pgconf.mkdir()
+        monkeypatch.setattr(host,"PGDATA",pgdata)
+        monkeypatch.setattr(host,"PGCONF",pgconf)
+        h.cluster_state=lambda:[{"port":55433,"pgdata":str(pgdata),"running":True}]
+        initial.update(cluster="BOOTSTRAPPED",pgdata_identity=host.identity(pgdata),
+                       pgconf_identity=host.identity(pgconf))
     # Real original installation evidence, including state inode and receipt digests.
     original={**original,"schema_version":2,"status":"INSTALL_VERIFIED","result":"success"}
     state_bytes=(json.dumps(original,sort_keys=True,indent=2)+"\n").encode()
@@ -1282,7 +1306,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         before=owned(conf)
         old_body=conf.read_bytes()
         after,configuration=upgrade.config_transition(source_release,target,old_body)
-        units=upgrade.unit_transition(source_release,target,dedicated=False)
+        units=upgrade.unit_transition(source_release,target,dedicated=dedicated)
         prepared=upgrade.candidate_evidence(source,staged,identity=host.identity(target),
             tree_sha256=seal(target),revision=revision,head=head,configuration=configuration,
             units=units,package_actions=[],payload_sha256=payload_digest)
@@ -1293,8 +1317,8 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                     record=lambda r:e.record_file({"key":"configuration",**r}))
             return True
         def update_units(e):
-            old_files=svc.expected_files(source_release,dedicated=False)
-            new_files=svc.expected_files(target,dedicated=False)
+            old_files=svc.expected_files(source_release,dedicated=dedicated)
+            new_files=svc.expected_files(target,dedicated=dedicated)
             for key in old_files:
                 if old_files[key]==new_files[key]: continue
                 path={"unit":systemd,"tmpfiles":tmpfiles}[key[0]]/key[1]
@@ -1318,7 +1342,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 else:
                     _,kind,name=key.split(":",2)
                     path={"unit":systemd,"tmpfiles":tmpfiles}[kind]/name
-                    body=svc.expected_files(source_release,dedicated=False)[kind,name]
+                    body=svc.expected_files(source_release,dedicated=dedicated)[kind,name]
                 result=upgrade.revert_owned_file(path,item,body,
                     record=lambda r,k=key:e.record_file({"key":"rollback:"+k,**r}))
                 if key=="configuration":
@@ -1352,7 +1376,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             active_doc=CANDIDATE
             terminal=None
         else:
-            reversed_source=case in ("rollback","execute-after-reversal")
+            reversed_source=case in ("rollback","execute-after-reversal","repair-pointer-reversal","repair-unit-reversal","restore-after-reversal")
             terminal=commit_transition(source,staged,new,second,"head2",reverse=reversed_source)
             active=new if reversed_source else second
             active_doc=CANDIDATE if reversed_source else second_doc
@@ -1383,8 +1407,305 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         (active_payload/"SHA256SUMS").write_text("changed")
     args={"candidate_payload":active_payload,"candidate_doc":SOURCE if case=="wrong-bundle" else active_doc,
         "candidate_workspace":tmp_path}
+    if case.startswith("restore-"):
+        # Controlled DB/service adapters only; actual receipt/archive files
+        # remain in pytest's isolated temporary directory.
+        h.database_url=("postgresql://datarelay_control:fixture@127.0.0.1:55433/datarelay_control"
+                        if dedicated else "postgresql://fixture:fixture@localhost/fixture")
+        values={"DATABASE_URL":h.database_url,"ENCRYPTION_KEY":"fixture-key",
+                "GDC_PROTECTION_HASH_SALT":"fixture-salt"}
+        monkeypatch.setattr(db,"read_config",lambda *a:values)
+        monkeypatch.setattr(db,"bootstrap_module",lambda *a:SimpleNamespace(
+            parse_native_env=lambda text:values))
+        source_args={"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
+        if case=="restore-after-repair":
+            (systemd/svc.API).unlink()
+            assert h.repair_unit_files(**source_args)["files_restored"]==1
+            saved=(root/upgrade.RECEIPT).read_bytes()
+        name="gdc-postgres-20261216T010000Z.dump"
+        safety_name="gdc-postgres-20261216T010001Z.dump"
+        folder=state_dir/"backups"
+        canonical={
+            "etc/datarelay-control/datarelay-control.env":str(conf).lstrip("/"),
+            "var/lib/datarelay-control/tls/server.crt":str(state_dir/"tls/server.crt").lstrip("/"),
+            "var/lib/datarelay-control/tls/server.key":str(state_dir/"tls/server.key").lstrip("/")}
+        monkeypatch.setattr(host.backup,"archive_list",lambda stream:b"1; 1259 100 TABLE public fixture fixture\n")
+        def fixture_archive(filename,doc,rev,files=None):
+            with host.backup.private_directory(folder) as directory:
+                data=b"PGDMPfixture"
+                host.backup.put(directory,filename,data)
+                host.backup.put(directory,filename+".sha256",f"{hashlib.sha256(data).hexdigest()}  {filename}\n".encode())
+                config=None
+                if files is not None:
+                    config_name=filename.removesuffix(".dump")+".config.tar"
+                    host.backup.config_tar(directory,config_name,files)
+                    config=host.backup.fingerprint(directory,config_name)
+                archive={"schema_version":1,"kind":"native_postgres_backup",**doc,
+                    "mode":plan["mode"],"revision":rev,"dump":host.backup.fingerprint(directory,filename),"config":config}
+                host.backup.put(directory,filename+".native.json",(json.dumps(archive)+"\n").encode())
+                return archive
+        source_doc=active_doc
+        source_revision=revision
+        source_config=None
+        if case=="restore-older":
+            source_doc=CANDIDATE
+            source_revision="head1"
+            source_config={"etc/datarelay-control/datarelay-control.env":ORIGINAL,
+                "var/lib/datarelay-control/tls/server.crt":b"fixture cert",
+                "var/lib/datarelay-control/tls/server.key":b"fixture key"}
+        if case=="restore-foreign":
+            source_doc={**active_doc,"artifact_sha256":"8"*64}
+        archive=fixture_archive(name,source_doc,source_revision,source_config)
+        running=True
+        calls=[]
+        def unit_state(unit):
+            return {"UnitFileState":"enabled",
+                    "ActiveState":"active" if running and unit!=svc.MIGRATE else "inactive"}
+        def stop():
+            nonlocal running
+            calls.append("stop")
+            running=False
+            return True
+        def resume():
+            nonlocal running
+            calls.append("activate")
+            running=True
+            return True
+        h.units=SimpleNamespace(state=unit_state,
+            maintenance_snapshot=lambda **kw:{unit:unit_state(unit)["ActiveState"] for unit in svc.UNITS},
+            maintenance_stopped=lambda:not running,quiesce_for_restore=stop,
+            resume_after_restore=resume,start_migrate_unit=lambda:True)
+        def latest_restore():
+            return tx.read_json(root/upgrade.RECEIPT)["execution"]["maintenance"]["restore"]
+        def compatible(release,config,rev):
+            assert release==active and rev==source_revision
+            return "wrong_head" if case=="restore-head-drift" else revision
+        monkeypatch.setattr(db,"compatible_revision",compatible)
+        def empty(env):
+            if case=="restore-nonempty":
+                raise tx.RecoveryRequired("fixture target not empty")
+        monkeypatch.setattr(host.backup,"require_empty_target",empty)
+        monkeypatch.setattr(host.backup,"require_no_other_sessions",lambda url:True)
+        database_identity={"system_identifier":"123456","database_oid":100,"sessions":0}
+        if dedicated:
+            monkeypatch.setattr(db,"dedicated_restore_identity",lambda **kw:dict(database_identity))
+            def recreate(**kw):
+                assert not running and latest_restore()["phase"]=="RECREATING"
+                assert kw["expected"]==database_identity and kw["confirm"]=="RESTORE"
+                calls.append("recreate")
+                if case=="restore-dedicated-recreate-error":
+                    raise RuntimeError("fixture recreation uncertainty")
+                database_identity["database_oid"]=101
+                return dict(database_identity)
+            monkeypatch.setattr(db,"recreate_dedicated_database",recreate)
+        else:
+            monkeypatch.setattr(db,"recreate_dedicated_database",lambda **kw:pytest.fail("external recreation forbidden"))
+        def capture(release,folder,**kw):
+            assert not running and release==active
+            assert latest_restore()["phase"]=="BACKING_UP"
+            assert kw["revision"]==(revision if dedicated else None) and kw["version"]==active.name
+            assert kw["revalidate"]()
+            calls.append("backup")
+            return fixture_archive(safety_name,active_doc,revision if dedicated else None,
+                {name:kw["config_files"][path] for name,path in canonical.items()})
+        monkeypatch.setattr(host.backup,"create_backup",capture)
+        def restore(directory,name,**kw):
+            assert not running and latest_restore()["phase"]=="RESTORING"
+            assert latest_restore()["pre_restore"]["dump"]["name"]==safety_name
+            assert host.backup.verify_backup(directory,name,mode=plan["mode"])==archive
+            calls.append("restore")
+            if case=="restore-dedicated-identity-drift":
+                database_identity["database_oid"]=102
+        monkeypatch.setattr(host.backup,"restore_empty_archive",restore)
+        def migrate(release,config,rev,**kw):
+            assert not running and release==active and rev==source_revision
+            calls.append("migrate")
+            if case=="restore-migration-error":
+                raise RuntimeError("fixture migration error")
+            return {"repo_heads":[revision]}
+        monkeypatch.setattr(db,"migrate_restored",migrate)
+        if case in ("restore-foreign","restore-unconfirmed","restore-nonempty","restore-head-drift"):
+            with pytest.raises((ValueError,tx.RecoveryRequired)):
+                h.restore_installed(name,confirm="" if case=="restore-unconfirmed" else "RESTORE",
+                    writers_quiesced=True,**source_args)
+            assert not calls and (root/upgrade.RECEIPT).read_bytes()==saved
+        else:
+            reconcile_cases=("restore-reconcile","restore-tampered","restore-dedicated-reconcile","restore-dedicated-reconcile-drift")
+            if case in reconcile_cases:
+                # Dedicated source health must pass before restoration.
+                h.reinstall_health=lambda:"activate" not in calls
+            result=h.restore_installed(name,confirm="RESTORE",writers_quiesced=True,**source_args)
+            if case in ("restore-dedicated-recreate-error","restore-dedicated-identity-drift"):
+                assert result["status"]=="RECOVERY_REQUIRED"
+                expected_phase="RECREATING" if case=="restore-dedicated-recreate-error" else "RESTORED"
+                assert result["phase"]==expected_phase
+                before_calls=list(calls)
+                with pytest.raises(tx.RecoveryRequired):
+                    h.restore_installed(name,confirm="RESTORE",writers_quiesced=True,**source_args)
+                with pytest.raises(tx.RecoveryRequired,match="operator recovery"):
+                    h.reconcile_restore(confirm="RESTORE",**source_args)
+                assert calls==before_calls and "migrate" not in calls
+            elif case=="restore-migration-error":
+                assert result["status"]=="RECOVERY_REQUIRED" and result["phase"]=="MIGRATING"
+                with pytest.raises(tx.RecoveryRequired,match="operator recovery"):
+                    h.reconcile_restore(confirm="RESTORE",**source_args)
+                assert calls==["stop","backup","restore","migrate"]
+            else:
+                expected_calls=["stop","backup"]+(["recreate"] if dedicated else [])+["restore","migrate","activate"]
+                assert calls==expected_calls
+                if case in reconcile_cases:
+                    assert result["status"]=="RECOVERY_REQUIRED" and result["phase"]=="VERIFYING"
+                    assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                    with pytest.raises(tx.RecoveryRequired):
+                        h.restore_installed(name,confirm="RESTORE",writers_quiesced=True,**source_args)
+                    h.reinstall_health=lambda:True
+                    if case in ("restore-tampered","restore-dedicated-reconcile-drift"):
+                        if case=="restore-tampered":
+                            (folder/safety_name).write_bytes(b"changed fixture")
+                        else:
+                            database_identity["database_oid"]=102
+                        with pytest.raises(tx.RecoveryRequired):
+                            h.reconcile_restore(confirm="RESTORE",**source_args)
+                    else:
+                        assert h.reconcile_restore(confirm="RESTORE",**source_args)["status"]=="RESTORED"
+                else:
+                    assert result["status"]=="RESTORED"
+                if case not in ("restore-tampered","restore-dedicated-reconcile-drift"):
+                    assert latest_restore()["status"]=="VERIFIED"
+                    assert latest_restore()["version"]==active.name
+                    assert h.reinstall_admission(**args)["status"]=="ALREADY_INSTALLED"
+                    assert h.reconcile_restore(confirm="RESTORE",**source_args)["status"]=="ALREADY_RESTORED"
+                assert calls==expected_calls
+        assert h.receipt.read_bytes()==original_host
+        assert (root/".install-units.json").read_bytes()==original_units
+        assert tx.current_target(root)=="releases/"+active.name
+        return
+    if case.startswith("repair-"):
+        h.database_url="postgresql://fixture@localhost/fixture"
+        source_args={"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
+        if case=="repair-wrong-bundle":
+            with pytest.raises(tx.RecoveryRequired):
+                h.repair_current(**{**source_args,"active_doc":SOURCE})
+            assert (root/upgrade.RECEIPT).read_bytes()==saved
+        elif case.startswith("repair-unit"):
+            unit=systemd/svc.API
+            expected=unit.read_bytes()
+            unit.unlink()
+            if case=="repair-unit-foreign":
+                unit.write_bytes(b"foreign fixture")
+                with pytest.raises(tx.RecoveryRequired):
+                    h.repair_unit_files(**source_args)
+                assert unit.read_bytes()==b"foreign fixture"
+                assert (root/upgrade.RECEIPT).read_bytes()==saved
+            else:
+                if case=="repair-unit-reconcile":
+                    publish=svc.publish
+                    def interrupted(*a,**kw):
+                        persist=kw["persist"]
+                        calls=0
+                        def fault():
+                            nonlocal calls
+                            calls+=1
+                            if calls==2:
+                                raise RuntimeError("fixture receipt interruption")
+                            persist()
+                        return publish(*a,**{**kw,"persist":fault})
+                    with monkeypatch.context() as patch:
+                        patch.setattr(svc,"publish",interrupted)
+                        assert h.repair_unit_files(**source_args)["status"]=="RECOVERY_REQUIRED"
+                    assert unit.read_bytes()==expected
+                    inode=unit.stat().st_ino
+                    assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                    assert h.repair_unit_files(**source_args)["files_restored"]==0
+                    assert unit.stat().st_ino==inode
+                else:
+                    assert h.repair_unit_files(**source_args)["files_restored"]==1
+                assert unit.read_bytes()==expected
+                assert h.reinstall_admission(**args)["status"]=="ALREADY_INSTALLED"
+                assert h.repair_unit_files(**source_args)["status"]=="ALREADY_INSTALLED"
+                if case=="repair-unit-repeat":
+                    unit.unlink()
+                    assert h.repair_unit_files(**source_args)["files_restored"]==1
+                    assert h.reinstall_admission(**args)["status"]=="ALREADY_INSTALLED"
+                latest=upgrade.read_chain(root,original)[-1]
+                repair=latest["execution"]["maintenance"]["unit_repair"]
+                assert repair["status"]=="VERIFIED"
+                assert repair["files"][0]["after"]["inode"]==unit.stat().st_ino
+        elif case.startswith("repair-runtime"):
+            inactive=[svc.API]
+            started=[]
+            h.units.runtime_repair_candidates=lambda:list(inactive)
+            h.units.state=lambda name:{"UnitFileState":"enabled",
+                "ActiveState":"inactive" if name in inactive or name==svc.MIGRATE else "active"}
+            def start(unit):
+                assert unit in inactive
+                started.append(unit)
+                inactive.remove(unit)
+                return True
+            h.units.start_repair_unit=start
+            if case=="repair-runtime-foreign":
+                (systemd/svc.API).write_bytes(b"foreign fixture")
+                with pytest.raises(tx.RecoveryRequired):
+                    h.repair_runtime(**source_args)
+                assert not started and (root/upgrade.RECEIPT).read_bytes()==saved
+            else:
+                if case=="repair-runtime-reconcile":
+                    h.reinstall_health=lambda:False
+                    assert h.repair_runtime(**source_args)["status"]=="RECOVERY_REQUIRED"
+                    assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                    with pytest.raises(tx.RecoveryRequired):
+                        h.repair_current(**source_args)
+                    h.reinstall_health=lambda:True
+                assert h.repair_runtime(**source_args)["status"]=="REPAIRED"
+                assert started==[svc.API]
+                assert h.repair_runtime(**source_args)["status"]=="ALREADY_INSTALLED"
+                assert h.reinstall_admission(**args)["status"]=="ALREADY_INSTALLED"
+        else:
+            if case=="repair-pointer-foreign":
+                (root/"current").unlink()
+                (root/"current").symlink_to("releases/"+old.name)
+                with pytest.raises(tx.RecoveryRequired):
+                    h.repair_current(**source_args)
+                assert tx.current_target(root)=="releases/"+old.name
+                assert (root/upgrade.RECEIPT).read_bytes()==saved
+            else:
+                (root/"current").unlink()
+                if case=="repair-pointer-reconcile":
+                    h.reinstall_health=lambda:False
+                    assert h.repair_current(**source_args)["status"]=="RECOVERY_REQUIRED"
+                    assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                    with pytest.raises(tx.RecoveryRequired):
+                        h.repair_runtime(**source_args)
+                    with tx.exclusive(root):
+                        latest=upgrade.read_chain(root,original)[-1]
+                        with pytest.raises(tx.RecoveryRequired):
+                            upgrade.begin_successor(root,original,last_doc,expected_previous=latest)
+                    h.reinstall_health=lambda:True
+                    assert h.repair_current(**source_args)=={"status":"REPAIRED","changed":False,"reconciled":True}
+                else:
+                    assert h.repair_current(**source_args)=={"status":"REPAIRED","changed":True}
+                assert h.repair_current(**source_args)["status"]=="ALREADY_INSTALLED"
+                assert h.reinstall_admission(**args)["status"]=="ALREADY_INSTALLED"
+                assert tx.current_target(root)=="releases/"+active.name
+                if case=="repair-then-successor":
+                    monkeypatch.setattr(db,"pre_upgrade_existing",lambda *a:"head3")
+                    monkeypatch.setattr(host.prepare,"prepare_candidate",lambda path,*a,**kw:
+                        (candidate_tree(path),{"canonical":{"signature_verified":True}})[1])
+                    latest=upgrade.read_chain(root,original)[-1]
+                    prepared=h.prepare_upgrade(payload,last_doc,{},tmp_path,**source_args)
+                    assert prepared["previous_sha256"]==upgrade.digest(latest)
+                    assert tx.read_json(upgrade.history_path(root,upgrade.digest(latest)))==latest
+                    assert h.verify_upgrade_prepared(payload,last_doc,tmp_path,**source_args)==prepared
+        assert h.receipt.read_bytes()==original_host
+        assert (root/".install-units.json").read_bytes()==original_units
+        return
     if case.startswith(("stage-","execute-")):
         source_args={"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
+        if case=="execute-after-unit-repair":
+            h.database_url="postgresql://fixture@localhost/fixture"
+            (systemd/svc.API).unlink()
+            assert h.repair_unit_files(**source_args)["files_restored"]==1
+            saved=(root/upgrade.RECEIPT).read_bytes()
         monkeypatch.setattr(db,"pre_upgrade_existing",lambda candidate,config,rev:"head3")
         def stage(path,*args,**kw):
             if case=="stage-failure":
@@ -1510,7 +1831,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 result=h.execute_prepared_upgrade(payload,last_doc,tmp_path,
                     confirm="UPGRADE",writers_quiesced=True,**source_args)
                 latest=tx.read_json(root/upgrade.RECEIPT)
-                if case in ("execute-success","execute-after-reversal"):
+                if case in ("execute-success","execute-after-reversal","execute-after-unit-repair"):
                     assert result==0 and latest["status"]=="COMMITTED" and running
                     assert calls==["stop","backup","reload","migrate","start"]
                     assert b"THIRD_SETTING=true" in conf.read_bytes()
