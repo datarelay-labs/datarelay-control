@@ -1116,7 +1116,7 @@ def test_external_unit_plan_has_no_dedicated_postgres_dependency():
     assert all(b"postgresql@16-drcontrol.service" not in data for data in files.values())
 
 
-@pytest.mark.parametrize("change", ["partial-journal", "projection", "receipt", "inode", "mode"])
+@pytest.mark.parametrize("change", ["partial-journal", "projection", "receipt", "inode", "mode", "pending-repair"])
 def test_committed_install_record_requires_all_bound_evidence(tmp_path, change):
     import install_host as host
     import os
@@ -1151,6 +1151,12 @@ def test_committed_install_record_requires_all_bound_evidence(tmp_path, change):
     elif change == "inode":
         path.rename(state/"old")
         path.write_bytes(body); path.chmod(0o600)
+    elif change == "pending-repair":
+        receipt = tx.read_json(root/".install-host.json")
+        receipt["current_repair"] = {"status":"PUBLISHING"}
+        tx.atomic_json(root/".install-host.json", receipt)
+        with tx.exclusive(root):
+            assert host._committed_install_record_locked(root, state, allow_current_repair=True) == record
     else:
         path.chmod(0o644)
     with pytest.raises(tx.RecoveryRequired):
@@ -1305,3 +1311,105 @@ def test_canonical_bootstrap_import_does_not_write_to_sealed_release(tmp_path):
     before = sorted(p.relative_to(release) for p in release.rglob("*"))
     assert db.bootstrap_module(release).value == 1
     assert sorted(p.relative_to(release) for p in release.rglob("*")) == before
+
+
+@pytest.mark.parametrize("case", ["success", "healthy", "other", "operator-file",
+                                  "drift", "failed-health", "interrupted", "race"])
+def test_bounded_current_repair_preserves_operator_state(tmp_path, monkeypatch, case):
+    import install_host as host
+    from types import SimpleNamespace
+    root = tmp_path
+    release = root / "releases/1.0.0"
+    release.mkdir(parents=True)
+    (release / "marker").write_text("verified")
+    (root / "releases/1.0.1").mkdir()
+    config = root / "config"
+    config.write_text("preserved credentials")
+    h = object.__new__(host.FreshHost)
+    h.payload = root
+    h.release = release
+    h.plan = {"mode": "external"}
+    h.doc = {"version": "1.0.0", "artifact_sha256": "a"*64}
+    h.units = SimpleNamespace(target="releases/1.0.0")
+    h.receipt = root / ".install-host.json"
+    record = {**h.doc, "plan_sha256": host.plan_digest(h.plan), "mode": "external"}
+    h.save({})
+    monkeypatch.setattr(host, "ROOT", root)
+    monkeypatch.setattr(host.prepare.verifier, "verify_inventory", lambda path: None)
+    monkeypatch.setattr(host, "_committed_install_record_locked",
+                        lambda *args, **kwargs: record)
+    h.begin = lambda: pytest.fail("fresh install replay")
+    h.steps = lambda: pytest.fail("effect replay")
+    calls = []
+    def check(**kwargs):
+        calls.append(kwargs)
+        return "installed resources" if case == "drift" else None
+    h.live_install_failure = check
+    h.reinstall_health = lambda: case != "failed-health"
+    if case in ("healthy", "interrupted"):
+        (root / "current").symlink_to(h.units.target)
+    elif case == "other":
+        (root / "current").symlink_to("releases/1.0.1")
+    elif case == "operator-file":
+        (root / "current").write_text("operator")
+    if case == "interrupted":
+        h.update(current_repair={**h.doc, "plan_sha256": record["plan_sha256"],
+                                 "target": h.units.target, "status": "PUBLISHING"})
+    if case == "race":
+        original = tx.switch_current
+        def racing(root, **kwargs):
+            (root/"current").write_text("operator during repair")
+            return original(root, **kwargs)
+        monkeypatch.setattr(tx, "switch_current", racing)
+    result = h.repair_current()
+    assert result["status"] == ({"success":"REPAIRED", "healthy":"ALREADY_INSTALLED",
+                                "interrupted":"REPAIRED"}.get(case,"RECOVERY_REQUIRED"))
+    assert result["changed"] is (case in ("success", "failed-health"))
+    assert config.read_text() == "preserved credentials"
+    assert (release / "marker").read_text() == "verified"
+    if case in ("success", "interrupted"):
+        assert h.read()["current_repair"]["status"] == "VERIFIED"
+        assert h.repair_current()["status"] == "ALREADY_INSTALLED"
+    elif case in ("failed-health", "race"):
+        assert h.read()["current_repair"]["status"] == "RECOVERY_REQUIRED"
+    if case == "failed-health":
+        assert tx.current_target(root) == h.units.target
+        h.reinstall_health = lambda: True
+        assert h.repair_current()["reconciled"] is True
+    elif case == "other":
+        assert tx.current_target(root) == "releases/1.0.1"
+    elif case in ("operator-file", "race"):
+        assert (root/"current").read_text().startswith("operator")
+    elif case == "drift":
+        assert not (root/"current").exists()
+        assert not h.read()
+
+
+def test_current_create_never_overwrites_racing_file(tmp_path, monkeypatch):
+    release = tmp_path / "releases/1.0.0"
+    release.mkdir(parents=True)
+    original = Path.symlink_to
+    def race(path, target, **kwargs):
+        if path == tmp_path / "current":
+            path.write_text("operator")
+        return original(path, target, **kwargs)
+    monkeypatch.setattr(Path, "symlink_to", race)
+    with tx.exclusive(tmp_path):
+        with pytest.raises(tx.RecoveryRequired, match="appeared during creation"):
+            tx.switch_current(tmp_path, expected=None, target="releases/1.0.0")
+    assert (tmp_path/"current").read_text() == "operator"
+
+
+def test_original_plan_recovery_uses_exact_digest(tmp_path, monkeypatch):
+    import install_host as host
+    plan = {"mode":"external", "packages":[]}
+    record = {"plan_sha256":host.plan_digest(plan)}
+    tx.atomic_json(tmp_path/".install-host.json", {"install_plan":plan})
+    monkeypatch.setattr(host, "_committed_install_record_locked", lambda *args, **kwargs: record)
+    assert host.original_install_plan(tmp_path, tmp_path) == plan
+    tx.atomic_json(tmp_path/".install-host.json", {"install_plan":{**plan,"mode":"dedicated"}})
+    with pytest.raises(tx.RecoveryRequired, match="plan unavailable or changed"):
+        host.original_install_plan(tmp_path, tmp_path)
+    tx.atomic_json(tmp_path/".install-host.json", {})
+    with pytest.raises(tx.RecoveryRequired, match="plan unavailable or changed"):
+        host.original_install_plan(tmp_path, tmp_path)

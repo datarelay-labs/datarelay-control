@@ -265,6 +265,15 @@ def switch_current(root, *, expected, target):
     candidate = root / target
     if candidate.is_symlink() or not candidate.is_dir() or (root / "releases").is_symlink():
         raise ValueError("release target missing")
+    if expected is None:
+        # Atomic no-replace creation: even a non-cooperating operator who
+        # creates current after the check must not be overwritten.
+        try:
+            (root / "current").symlink_to(target)
+        except FileExistsError:
+            raise RecoveryRequired("current appeared during creation") from None
+        sync_dir(root)
+        return current_target(root) == target
     # Private temporary directory avoids a predictable replacement link.
     with tempfile.TemporaryDirectory(prefix=".current-", dir=root) as directory:
         temp = Path(directory) / "current"

@@ -1068,10 +1068,24 @@ ownership/integrity, local package closure, current database revision,
 and certificate-verified HTTPS live/ready GETs without reusing the seed
 administrator password. A healthy installation yields ALREADY_INSTALLED
 with no resource changes. Changed, unavailable, or missing resources
-yield RECOVERY_REQUIRED without modifying operator data. Explicit
-effectful repair, including legitimate configuration/certificate
-rotation reconciliation, is still pending; the public CLI remains
-dry-run-only. Failed installs mark an existing
+yield RECOVERY_REQUIRED without modifying operator data. The internal bounded current-link repair restores only a missing
+`current` symlink to the exact committed version, after all other
+resource, package and database checks pass with the product runtime
+already active. Publication is atomic no-replace, including a racing
+operator file. Protected host-receipt intent precedes publication;
+certificate-verified health and exact pointer readback precede verified
+repair status. A failed/interrupted repair retains its intent and any
+published pointer for explicit revalidation; normal reinstall admission
+refuses pending repair. The original install projection remains historical;
+the protected host receipt records the latest pointer repair.
+Fresh installs also retain the exact non-secret planner record and its
+existing digest; read-only plan retrieval refuses missing or mismatched
+plans rather than inferring them from incomplete projection fields.
+No secret regeneration, service restart, database effect or overwrite
+of operator state occurs. Other repair cases (missing unit/config files,
+permissions, stopped services, legitimate configuration/TLS rotation)
+still require implementation or explicit reconciliation. The public CLI
+remains dry-run-only. Failed installs mark an existing
 owned projection RECOVERY_REQUIRED when directory compensation reaches
 it; the protected journal remains authoritative if recovery stops earlier.
 

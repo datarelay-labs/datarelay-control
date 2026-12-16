@@ -198,7 +198,7 @@ def committed_install_record(root, state_dir):
         return _committed_install_record_locked(root, state_dir)
 
 
-def _committed_install_record_locked(root, state_dir):
+def _committed_install_record_locked(root, state_dir, *, allow_current_repair=False):
     """Caller holds the lifecycle lock."""
     journal = tx.read_json(root / ".install-transaction.json")
     host = tx.read_json(root / ".install-host.json")
@@ -209,6 +209,10 @@ def _committed_install_record_locked(root, state_dir):
             or any(journal.get(k) != host.get(k) for k in ("version", "artifact_sha256", "plan_sha256"))):
         raise tx.RecoveryRequired("committed installation evidence missing")
     tx.validate_identity(journal["version"], journal["artifact_sha256"], journal["mode"], journal["plan_sha256"])
+    repair = host.get("current_repair")
+    if repair is not None and (not isinstance(repair, dict) or
+            (repair.get("status") != "VERIFIED" and not allow_current_repair)):
+        raise tx.RecoveryRequired("current repair requires reconciliation")
     if host.get("resource_receipts") != resource_receipt_digests(root):
         raise tx.RecoveryRequired("committed resource receipt changed")
     directory = os.open(state_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -238,6 +242,18 @@ def _committed_install_record_locked(root, state_dir):
         return record
     finally:
         os.close(directory)
+
+def original_install_plan(root, state_dir):
+    """Recover the original non-secret plan from committed evidence."""
+    with tx.exclusive(root) as root:
+        # A pending pointer repair must not prevent read-only recovery of
+        # its original plan. The effect entrypoint separately binds intent.
+        record = _committed_install_record_locked(root, state_dir, allow_current_repair=True)
+        plan = tx.read_json(root / ".install-host.json").get("install_plan")
+        if not isinstance(plan, dict) or plan_digest(plan) != record["plan_sha256"]:
+            raise tx.RecoveryRequired("original install plan unavailable or changed")
+        return plan
+
 
 class FreshHost:
     def __init__(self, payload, workspace, doc, plan, trust, *, database_url=None):
@@ -274,6 +290,11 @@ class FreshHost:
 
     def begin(self):
         """Record admission and create the protected journal root, no reuse."""
+        allowed = {"mode", "http_port", "https_port", "pg_port", "api_port", "server_name",
+                   "shared_nginx_ports", "packages", "installation_authorized", "requires_activation_checks"}
+        if set(self.plan) != allowed or any(set(row) != {"package", "previous", "candidate"}
+                                             for row in self.plan["packages"]):
+            raise ValueError("unrecognized original install plan fields")
         account_absent()
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
@@ -287,7 +308,8 @@ class FreshHost:
         tx.sync_dir(ROOT.parent)
         self.save({"schema_version": 1, "version": self.doc["version"],
                    "artifact_sha256": self.doc["artifact_sha256"],
-                   "plan_sha256": plan_digest(self.plan), "directories": {},
+                   "plan_sha256": plan_digest(self.plan), "install_plan": self.plan,
+                   "directories": {},
                    "nginx_existed": shutil.which("nginx") is not None,
                    "account": "ABSENT", "cluster": "ABSENT"})
 
@@ -611,7 +633,7 @@ class FreshHost:
         self.update(health_verified=True)
         return True
 
-    def collect_install_evidence(self):
+    def collect_install_evidence(self, *, allow_missing_current=False):
         """Check concrete receipts at the commit boundary; no new effects."""
         state = self.read()
         if (state.get("migration_verified") is not True or state.get("health_verified") is not True
@@ -623,7 +645,8 @@ class FreshHost:
             raise tx.RecoveryRequired("candidate release identity changed")
         if prepare.sealed_tree_digest(self.release) != state.get("release_tree_sha256"):
             raise tx.RecoveryRequired("sealed release contents changed")
-        if tx.current_target(ROOT) != self.units.target:
+        current = tx.current_target(ROOT)
+        if current != self.units.target and not (allow_missing_current and current is None):
             raise tx.RecoveryRequired("active release changed")
         if (not same_identity(self.config, state["config_identity"])
                 or packages.digest(self.config) != state["config_sha256"]):
@@ -786,22 +809,97 @@ class FreshHost:
                     or record["mode"] != self.plan["mode"]):
                 return {"status": "RECOVERY_REQUIRED", "reason": "original install identity differs",
                         "changed": False}
-            checks = (
-                ("installed resources", self.collect_install_evidence),
-                ("package closure", lambda: not packages.planner.plan(
-                    self.payload / "debs", self.workspace, mode=self.plan["mode"])["install_actions"]),
-                ("database revision", lambda: database.migration_check(
-                    self.release, self.config, fresh=False)["db_revision_is_head"]),
-                ("HTTPS health", lambda: nginx.verify_https(
-                    port=self.plan["https_port"], server_name=self.plan["server_name"],
-                    cert=ROOT / ".install-tls.crt", password=None)),
-            )
-            for name, check in checks:
-                try:
-                    if not check():
-                        raise tx.RecoveryRequired("postcondition not met")
-                except Exception:
-                    # Never forward sensitive command output or rewrite
-                    # operator-modified config/secrets/TLS/DB state.
-                    return {"status": "RECOVERY_REQUIRED", "reason": name, "changed": False}
+            failure = self.live_install_failure()
+            if failure is not None:
+                return {"status": "RECOVERY_REQUIRED", "reason": failure, "changed": False}
             return {"status": "ALREADY_INSTALLED", "changed": False}
+
+
+    def live_install_failure(self, *, allow_missing_current=False, include_health=True):
+        resources = (lambda: self.collect_install_evidence(allow_missing_current=True)
+                     if allow_missing_current else self.collect_install_evidence())
+        checks = [
+            ("installed resources", resources),
+            ("package closure", lambda: not packages.planner.plan(
+                self.payload / "debs", self.workspace, mode=self.plan["mode"])["install_actions"]),
+            ("database revision", lambda: database.migration_check(
+                self.release, self.config, fresh=False)["db_revision_is_head"]),
+        ]
+        if include_health:
+            checks.append(("HTTPS health", self.reinstall_health))
+        for name, check in checks:
+            try:
+                if not check():
+                    return name
+            except Exception:
+                # Only bounded structural diagnostics, never DB/command output.
+                return name
+        return None
+
+    def reinstall_health(self):
+        return nginx.verify_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
+                                  cert=ROOT / ".install-tls.crt", password=None)
+
+    def repair_current(self):
+        """Explicit bounded repair of an absent current pointer.
+
+        No fresh install, service restart, secret replacement, or database
+        change. A failed postcheck retains the new pointer and durable
+        intent for reconciliation; never deletes a possibly in-use release.
+        """
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            record = _committed_install_record_locked(root, STATE, allow_current_repair=True)
+            if record["version"] != self.doc["version"]:
+                return {"status": "UPGRADE_REQUIRED", "changed": False}
+            if (record["artifact_sha256"] != self.doc["artifact_sha256"]
+                    or record["plan_sha256"] != plan_digest(self.plan)
+                    or record["mode"] != self.plan["mode"]):
+                return {"status": "RECOVERY_REQUIRED", "reason": "original install identity differs",
+                        "changed": False}
+            target = "releases/" + record["version"]
+            if self.units.target != target:
+                raise tx.RecoveryRequired("repair target identity differs")
+            binding = {"version": record["version"], "artifact_sha256": record["artifact_sha256"],
+                       "plan_sha256": record["plan_sha256"], "target": target}
+            previous = self.read().get("current_repair")
+            if previous is not None and (any(previous.get(k) != v for k, v in binding.items())
+                    or previous.get("status") not in ("PUBLISHING", "RECOVERY_REQUIRED", "VERIFIED")):
+                raise tx.RecoveryRequired("current repair receipt identity mismatch")
+            try:
+                current = tx.current_target(root)
+            except tx.RecoveryRequired:
+                return {"status": "RECOVERY_REQUIRED", "reason": "unknown current pointer",
+                        "changed": False}
+            if current not in (None, target):
+                return {"status": "RECOVERY_REQUIRED", "reason": "different current release",
+                        "changed": False}
+            pending = previous is not None and previous["status"] != "VERIFIED"
+            failure = self.live_install_failure(allow_missing_current=current is None,
+                                                include_health=current is not None)
+            if failure is not None:
+                return {"status": "RECOVERY_REQUIRED", "reason": failure, "changed": False}
+            if current == target:
+                if pending:
+                    tx.sync_dir(root)
+                    if tx.current_target(root) != target:
+                        raise tx.RecoveryRequired("current changed during reconciliation")
+                    self.update(current_repair={**binding, "status": "VERIFIED"})
+                    return {"status": "REPAIRED", "changed": False, "reconciled": True}
+                return {"status": "ALREADY_INSTALLED", "changed": False}
+            # Record intent before atomic no-replace publication.
+            self.update(current_repair={**binding, "status": "PUBLISHING"})
+            changed = False
+            try:
+                if not tx.switch_current(root, expected=None, target=target):
+                    raise tx.RecoveryRequired("current publication not confirmed")
+                changed = True
+                if not self.reinstall_health() or tx.current_target(root) != target:
+                    raise tx.RecoveryRequired("HTTPS health or current not confirmed")
+                self.update(current_repair={**binding, "status": "VERIFIED"})
+            except Exception:
+                self.update(current_repair={**binding, "status": "RECOVERY_REQUIRED"})
+                return {"status": "RECOVERY_REQUIRED", "reason": "current repair postcondition",
+                        "changed": changed, "effect_possible": True}
+            return {"status": "REPAIRED", "changed": True}

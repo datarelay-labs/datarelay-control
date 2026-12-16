@@ -346,6 +346,7 @@ scenarios:
       - "Rollback must retain databases and uncertain service-writable state; recovery-required is not a successful rollback. The final state receipt is verified against its original inode and the protected transaction journal remains authoritative."
       - "Final install evidence verifies owned resources and binds the exact schema-2 projection and protected resource receipts before commit. The committed-install reader rejects partial journal, modified projection, receipt, inode or mode; historical evidence never substitutes for live repair admission."
       - "Same-version internal reinstall admission binds the original bundle and plan, sealed release including venv content/modes/links, live resources, package closure, DB revision and HTTPS GET health. Healthy admission is a no-op; drift requires reconciliation and never replays fresh install or logs in with the seed password."
+      - "Bounded current repair publishes only an absent exact committed pointer after other resource/DB/package checks; no-replace creation preserves racing operator files. Durable intent, HTTPS health and pointer readback distinguish verified repair from interruption; pending repair cannot count as normal committed admission. Exact original non-secret plan recovery is digest-bound."
       - "Fixture transaction results and dry-run plans do not qualify actual OS installation, systemd service activation, repair or rollback."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
