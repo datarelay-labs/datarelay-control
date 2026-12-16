@@ -2196,3 +2196,55 @@ Systemd, nginx, package and database callbacks in retained activation
 tests are controlled adapters; filesystem publication uses temporary
 trees. Real Ubuntu Noble lifecycle qualification and public effect
 activation remain pending.
+
+### WP-I-D first hosted qualification batch
+
+The branch-scoped `.github/workflows/native-install.yml` implements
+the first part of §13.1/13.2 without changing the public installer
+effect gate or the general product release approval contract.
+The named Native Installer development lane is the only automatic
+push trigger; the manual trigger is restricted to that same lane.
+This is an internal candidate qualification workflow, not a release
+candidate freeze, deployment, publishing workflow, or replacement
+for the separately required browser and Full User E2E.
+
+The contract job checks the existing native contracts and new CI
+artifact handoff contracts. The alongside-initial job builds in its
+own disposable hosted VM using the exact checkout,
+committed runtime lock, existing private frontend package access,
+Rust release wheel, vendored first-party security wheel, component
+inventory and authenticated Noble APT snapshot 20261215T000000Z.
+It constructs complete unsigned versions 0.0.1 and 0.0.2 from the
+same exact commit as the first §13.2 N-1 test pair, then signs them
+only with a newly generated, run-local Ed25519 test key using the
+fixture publisher. The private key never enters an artifact. The
+repository is currently public, so no complete bundle is uploaded to
+Actions artifacts and no private package cache is saved. The bundle
+remains in the disposable VM. Its source SHA, run ID, attempt, hashes
+and public key pin are checked against distinct build-step outputs.
+A retry rebuilds its own complete artifact set. Only sanitized result
+fields are written to the job summary. The key pin is a run-local
+test trust assertion, not independent production trust.
+
+After the build, the same disposable hosted Noble VM establishes a
+sample database in 16/main and an unrelated
+nginx site, and verifies both complete signed payloads and embedded
+commit before initial install. It compares canonicalized existing
+cluster inventory, existing configuration bytes, sample DB checksum
+and extra site response around the real install and backup. Only the
+product-owned new cluster and site are excluded from that comparison.
+It checks two same-version live admissions without changing receipt,
+configuration or TLS identities/bytes, actual HTTPS health, the
+restricted PostgreSQL role and real online backup. No customer
+credential, release key, package token or production host is used
+for installed qualification. It uses the internal dispatcher from
+test code; public effects remain disabled.
+
+This batch deliberately records `complete_lifecycle_qualified=false`.
+It does not substitute for fresh-package installation, upgrade and
+rollback, real restore, retained reinstall, uninstall/purge snapshot,
+offline egress qualification, external mode, failure injection,
+installed functional/Browser/FUE or performance gates. These remain
+in the prescribed §13/WP-I-D queue. Do not count the new workflow
+or private contract results as actual installed-host PASS before
+its exact-head hosted job evidence has been obtained.
