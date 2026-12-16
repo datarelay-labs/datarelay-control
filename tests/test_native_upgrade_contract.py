@@ -1128,3 +1128,235 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
         assert tx.read_json(archive)=={"foreign":True}
         assert upgrade.read(root,SOURCE)==first
         assert not list(root.glob(".install-journal-*"))
+
+
+
+@pytest.mark.parametrize("case",["success","rollback","staged","config-drift","unit-drift",
+    "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
+    "stage-success","stage-source-drift","stage-failure","stage-repeat"])
+def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypatch,case):
+    from types import SimpleNamespace
+    root=tmp_path/"install"
+    state_dir=tmp_path/"state"
+    etc=tmp_path/"etc"
+    systemd=tmp_path/"systemd"
+    tmpfiles=tmp_path/"tmpfiles"
+    nginx_dir=tmp_path/"nginx"
+    payload=tmp_path/"payload"
+    active_payload=tmp_path/"active-payload"
+    for directory in (state_dir, etc, systemd, tmpfiles, nginx_dir, payload, active_payload):
+        directory.mkdir()
+    (state_dir/"tls").mkdir()
+    (state_dir/"backups").mkdir()
+    old=candidate_tree(root/"releases"/SOURCE["version"])
+    new=candidate_tree(root/"releases"/CANDIDATE["version"])
+    second_doc={"version":"1.11.0","artifact_sha256":"1"*64}
+    second=candidate_tree(root/"releases"/second_doc["version"])
+    last_doc={"version":"1.12.0","artifact_sha256":"2"*64}
+    for release,comment in ((new,b"first"),(second,b"second")):
+        path=release/"packaging/native/systemd"/svc.API
+        path.write_bytes(path.read_bytes()+b"\n# "+comment+b"\n")
+    (second/ENV_TEMPLATE).write_text((second/ENV_TEMPLATE).read_text()+"SUCCESSOR_SETTING=true\n")
+    (root/"current").symlink_to("releases/"+old.name)
+    conf=etc/"env"
+    conf.write_bytes(ORIGINAL)
+    conf.chmod(0o640)
+    svc.stage_files(old,root,dedicated=False,systemd=systemd,tmpfiles=tmpfiles)
+    original_units=(root/".install-units.json").read_bytes()
+    plan={"mode":"external","packages":[]}
+    original={**SOURCE,"plan_sha256":host.plan_digest(plan)}
+    h=object.__new__(host.FreshHost)
+    h.release,h.config,h.doc,h.plan,h.dedicated=old,conf,SOURCE,plan,False
+    h.payload,h.workspace=payload,tmp_path
+    h.receipt=root/".install-host.json"
+    h.units=SimpleNamespace(state=lambda name:{"UnitFileState":"enabled",
+        "ActiveState":"inactive" if name==svc.MIGRATE else "active"},
+        maintenance_snapshot=lambda:{"fixture":"active"})
+    h.owned_directories_confirmed=lambda state:True
+    h.verify_directory=host.identity
+    h.reinstall_health=lambda:True
+    monkeypatch.setattr(host,"ROOT",root)
+    monkeypatch.setattr(host,"STATE",state_dir)
+    monkeypatch.setattr(host.nginx,"NGINX_DIR",nginx_dir)
+    monkeypatch.setattr(svc,"SYSTEMD",systemd)
+    monkeypatch.setattr(svc,"TMPFILES_DIR",tmpfiles)
+    inspect=svc.inspect_published_files
+    monkeypatch.setattr(svc,"inspect_published_files",lambda *a,**kw:inspect(*a,**{
+        **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
+    verify_upgrade=svc.verify_upgrade_files
+    monkeypatch.setattr(svc,"verify_upgrade_files",lambda *a,**kw:verify_upgrade(*a,**{
+        **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
+    monkeypatch.setattr(host,"_committed_install_record_locked",lambda *a,**kw:original)
+    monkeypatch.setattr(host.prepare.verifier,"verify_inventory",lambda path:None)
+    monkeypatch.setattr(host.packages.planner,"plan",lambda *a,**kw:{"install_actions":[]})
+    def seal(path):
+        return upgrade.digest([(str(p.relative_to(path)),hashlib.sha256(p.read_bytes()).hexdigest())
+            for p in sorted(path.rglob("*")) if p.is_file()])
+    monkeypatch.setattr(host.prepare,"sealed_tree_digest",seal)
+    for name in ("server.crt","server.key"):
+        (state_dir/"tls"/name).write_bytes(name.encode())
+    (root/".install-tls.crt").write_bytes(b"trust")
+    site=nginx_dir/host.nginx.SITE
+    site.write_bytes(b"fixture site")
+    site.chmod(0o644)
+    info=site.stat()
+    tx.atomic_json(root/".install-nginx.json",{"schema_version":1,"device":info.st_dev,
+        "inode":info.st_ino,"sha256":host.packages.digest(site)})
+    tx.atomic_json(root/".install-packages.json",{"schema_version":2,"status":"APPLIED",
+        "actions":[],"effect_started":False})
+    initial={"release_status":"PREPARED","release_identity":host.identity(old),
+        "release_tree_sha256":seal(old),"config_identity":host.identity(conf),
+        "config_sha256":host.packages.digest(conf),"migration_verified":True,"health_verified":True,
+        "nginx_activation":"ACTIVE","external_admitted":True,
+        "tls_server_crt":owned(state_dir/"tls/server.crt"),
+        "tls_server_key":owned(state_dir/"tls/server.key"),"tls_trust":owned(root/".install-tls.crt")}
+    h.save(initial)
+    (active_payload/"SHA256SUMS").write_text("fixture inventory")
+    (payload/"SHA256SUMS").write_text("original fixture inventory")
+    payload_digest=host.packages.digest(active_payload/"SHA256SUMS")
+    revision="old_revision"
+    def commit_transition(source,staged,source_release,target,head,*,reverse=False):
+        nonlocal revision
+        before=owned(conf)
+        old_body=conf.read_bytes()
+        after,configuration=upgrade.config_transition(source_release,target,old_body)
+        units=upgrade.unit_transition(source_release,target,dedicated=False)
+        prepared=upgrade.candidate_evidence(source,staged,identity=host.identity(target),
+            tree_sha256=seal(target),revision=revision,head=head,configuration=configuration,
+            units=units,package_actions=[],payload_sha256=payload_digest)
+        upgrade.write(root,source,prepared)
+        def configure(e):
+            if after!=old_body:
+                upgrade.replace_owned_file(conf,parent_identity=host.identity(etc),before=before,after=after,
+                    record=lambda r:e.record_file({"key":"configuration",**r}))
+            return True
+        def update_units(e):
+            old_files=svc.expected_files(source_release,dedicated=False)
+            new_files=svc.expected_files(target,dedicated=False)
+            for key in old_files:
+                if old_files[key]==new_files[key]: continue
+                path={"unit":systemd,"tmpfiles":tmpfiles}[key[0]]/key[1]
+                upgrade.replace_owned_file(path,parent_identity=host.identity(path.parent),before=owned(path),
+                    after=new_files[key],record=lambda r,k=key:e.record_file({"key":"unit:"+k[0]+":"+k[1],**r}))
+            return True
+        def switch(e):
+            return tx.switch_current(root,expected="releases/"+source_release.name,target="releases/"+target.name)
+        def commit(e):
+            return {"candidate":e.row["candidate"],"source":e.row["source"],"head":head,
+                "tree_sha256":seal(target),"configuration_sha256":configuration["after_sha256"],
+                "plan_sha256":e.row["plan_sha256"],"backup_receipt":BACKUP_REF,"verified":True}
+        def rollback(e):
+            _,baseline=h.history_resource_projection(h.read(),upgrade.read_chain(root,original)[:-1])
+            config=owned(conf)
+            overlays={(r["kind"],r["name"]):r for r in baseline["unit_repair"]["files"]}
+            for item in list(e.row["execution"]["files"]):
+                key=item["key"]
+                if key=="configuration":
+                    path,body=conf,old_body
+                else:
+                    _,kind,name=key.split(":",2)
+                    path={"unit":systemd,"tmpfiles":tmpfiles}[kind]/name
+                    body=svc.expected_files(source_release,dedicated=False)[kind,name]
+                result=upgrade.revert_owned_file(path,item,body,
+                    record=lambda r,k=key:e.record_file({"key":"rollback:"+k,**r}))
+                if key=="configuration":
+                    config=result
+                else:
+                    overlays[kind,name]={"kind":kind,"name":name,"status":"PUBLISHED",
+                        "device":result["identity"]["device"],"inode":result["identity"]["inode"],"sha256":result["sha256"]}
+            e.save(rollback_resources={"configuration":config,"units":list(overlays.values())})
+            return True
+        ok=lambda e:True
+        status=upgrade.run_transition(root,source,prepared,quiesce=ok,capture=lambda e:BACKUP_REF,
+            configure=configure,update_units=update_units,switch=(lambda e:False) if reverse else switch,
+            migrate=ok,activate=ok,verify=ok,commit=commit,rollback=rollback)
+        assert status==(5 if reverse else 0)
+        if not reverse: revision=head
+        return upgrade.read(root,source)
+    with tx.exclusive(root):
+        first=commit_transition(original,upgrade.begin(root,original,CANDIDATE),old,new,"head1")
+        source,staged=upgrade.begin_successor(root,original,second_doc,expected_previous=first)
+        if case=="staged":
+            terminal=None
+            active=new
+            active_doc=CANDIDATE
+        elif case=="pending":
+            inputs={**evidence(),"identity":host.identity(second),"tree_sha256":seal(second),
+                "revision":"head1","configuration":upgrade.config_transition(new,second,conf.read_bytes())[1]}
+            prepared=upgrade.candidate_evidence(source,staged,**inputs)
+            upgrade.write(root,source,prepared)
+            upgrade.Execution.start(root,source,prepared)
+            active=new
+            active_doc=CANDIDATE
+            terminal=None
+        else:
+            terminal=commit_transition(source,staged,new,second,"head2",reverse=case=="rollback")
+            active=new if case=="rollback" else second
+            active_doc=CANDIDATE if case=="rollback" else second_doc
+    monkeypatch.setattr(db,"migration_check",lambda release,config,*,fresh:
+        {"repo_heads":[revision],"db_revision_is_head":True} if release==active else
+        pytest.fail("incorrect active DB release"))
+    monkeypatch.setattr(db,"read_config",lambda *args:{"DATABASE_URL":"postgresql://fixture@localhost/fixture"})
+    original_host=h.receipt.read_bytes()
+    saved=(root/upgrade.RECEIPT).read_bytes()
+    if case=="config-drift": conf.write_bytes(b"foreign config")
+    if case=="unit-drift": (systemd/svc.API).write_bytes(b"foreign unit")
+    if case=="foreign-inode":
+        unit=systemd/svc.API
+        copy=systemd/"copy"
+        copy.write_bytes(unit.read_bytes())
+        copy.chmod(0o644)
+        copy.replace(unit)
+    if case=="historical-seal":
+        (new/ENV_TEMPLATE).write_text("changed historical tree")
+    if case=="missing-archive":
+        upgrade.history_path(root,upgrade.digest(first)).unlink()
+    if case=="wrong-payload":
+        (active_payload/"SHA256SUMS").write_text("changed")
+    args={"candidate_payload":active_payload,"candidate_doc":SOURCE if case=="wrong-bundle" else active_doc,
+        "candidate_workspace":tmp_path}
+    if case.startswith("stage-"):
+        source_args={"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
+        monkeypatch.setattr(db,"pre_upgrade_existing",lambda candidate,config,rev:"head3")
+        def stage(path,*args,**kw):
+            if case=="stage-failure":
+                raise RuntimeError("fixture stage failure")
+            candidate_tree(path)
+            if case=="stage-source-drift":
+                conf.write_bytes(b"changed during staging")
+            return {"canonical":{"signature_verified":True}}
+        monkeypatch.setattr(host.prepare,"prepare_candidate",stage)
+        if case=="stage-repeat":
+            assert h.prepare_upgrade(payload,CANDIDATE,{},tmp_path,**source_args)["status"]=="VERSION_REFUSED"
+            assert (root/upgrade.RECEIPT).read_bytes()==saved
+        elif case in ("stage-failure","stage-source-drift"):
+            with pytest.raises(RuntimeError):
+                h.prepare_upgrade(payload,last_doc,{},tmp_path,**source_args)
+            assert tx.read_json(root/upgrade.RECEIPT)["status"]=="RECOVERY_REQUIRED"
+        else:
+            prepared=h.prepare_upgrade(payload,last_doc,{},tmp_path,**source_args)
+            assert prepared["source"]==active_doc
+            assert prepared["source_revision"]==revision
+            assert prepared["status"]=="PREPARED"
+            assert h.verify_upgrade_prepared(payload,last_doc,tmp_path,**source_args)==prepared
+            with pytest.raises(tx.RecoveryRequired,match="not yet qualified"):
+                h.execute_prepared_upgrade(payload,last_doc,tmp_path,confirm="UPGRADE",writers_quiesced=True)
+        assert tx.current_target(root)=="releases/"+active.name
+    elif case in ("success","rollback","staged"):
+        assert h.reinstall_admission(**args)=={"status":"ALREADY_INSTALLED","changed":False}
+        def capture(release,folder,**kw):
+            assert release==active
+            assert kw["version"]==active_doc["version"] and kw["revision"]==revision
+            assert kw["config_files"][str(conf).lstrip("/")]==conf.read_bytes()
+            assert kw["revalidate"]()
+            return {"version":kw["version"]}
+        monkeypatch.setattr(host.backup,"create_backup",capture)
+        assert h.backup_installed(with_config=True,**args)=={"version":active_doc["version"]}
+        assert h.active_upgrade_record()["candidate"]==active_doc
+        assert (root/upgrade.RECEIPT).read_bytes()==saved
+    else:
+        assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+        with pytest.raises((tx.RecoveryRequired,ValueError,OSError)):
+            h.backup_installed(**args)
+    assert h.receipt.read_bytes()==original_host
+    assert (root/".install-units.json").read_bytes()==original_units

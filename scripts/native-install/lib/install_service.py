@@ -118,7 +118,8 @@ def stage_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=T
 
 
 def inspect_published_files(release, journal_root, *, dedicated, replacements=(),
-                            allow_missing=False, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+                            allow_missing=False, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,
+                            historical_release=None):
     """Inspect the original inventory plus receipt-owned replacement inodes.
 
     Missing paths are repair candidates only when every other path is
@@ -128,6 +129,9 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
     receipt = read_json(protected_dir(journal_root) / ".install-units.json")
     expected = expected_files(release, dedicated=dedicated)
+    historical = expected if historical_release is None else expected_files(historical_release,dedicated=dedicated)
+    if set(historical)!=set(expected):
+        raise RecoveryRequired("effective unit inventory differs")
     if receipt.get("schema_version") != 1 or receipt.get("dedicated") is not dedicated:
         raise RecoveryRequired("unit receipt identity mismatch")
     rows = receipt["files"]
@@ -154,7 +158,8 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
     for original in rows:
         key = original["kind"], original["name"]
         digest = hashlib.sha256(expected[key]).hexdigest()
-        if original.get("status") != "PUBLISHED" or original.get("sha256") != digest:
+        if (original.get("status") != "PUBLISHED"
+                or original.get("sha256") != hashlib.sha256(historical[key]).hexdigest()):
             raise RecoveryRequired("original published unit evidence differs")
         row = overlay.get(key, original)
         if row.get("sha256") != digest:

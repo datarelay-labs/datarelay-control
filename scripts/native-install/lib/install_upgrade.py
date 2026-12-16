@@ -234,8 +234,8 @@ def begin_successor(root, original, doc, *, expected_previous):
     Archive first, then atomically replace the current journal with a linked
     staging intent. A crash before replacement leaves the old terminal journal
     authoritative; an identical already-published archive is reusable.
-    Not called by effectful host paths until multi-version resource admission
-    is qualified.
+    Host staging callers must independently admit the effective resources;
+    linked activation remains separately gated.
     """
     root = tx.protected_dir(root)
     chain = read_chain(root,original)

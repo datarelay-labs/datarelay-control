@@ -1425,3 +1425,36 @@ or foreign evidence is refused without fresh install, repair or service
 restart. The original installation history remains unchanged. Restore,
 effectful repair, multi-version host effects, actual database rollback,
 package mutation and release cleanup remain unqualified.
+
+
+### Linked host resource admission and successor preparation (2026-12-16)
+
+The existing protected original host, package and unit receipts remain
+historical authority. For a linked transition chain, the host folds every
+committed config/unit change and verified pre-migration reversal from that
+original baseline, requiring each prior committed release seal, signed unit
+inventory, exact before/after hashes and owned file lineage. The final
+projection is verified against live current, configuration, units, TLS,
+package closure, database revision and HTTPS. Unit verification distinguishes
+original inventory digests from effective bytes and replacement inodes.
+Pending effects, foreign files (including identical bytes on a foreign
+inode), missing archives and historical seal drift refuse admission.
+
+Internal backup, no-op reinstall and active release reads consume the linked
+projection, including when the last attempted upgrade rolled back or a
+successor has only staged. The successor prepare and verify paths require
+the authenticated effective source bundle and independently validated source
+projection. They publish the linked staging receipt using the existing
+archive mechanism, validate candidate configuration and unit changes
+relative to that source, and recheck the exact predecessor and live source
+before marking the stage prepared. They do not change current, reload units,
+stop services, migrate databases or apply packages.
+
+The linked activation adapter is not qualified; execute_prepared_upgrade
+explicitly refuses linked execution. Existing first-transition execution
+is unchanged. Restore/repair, explicit database rollback, package changes
+and release cleanup are still outstanding. Earlier committed release trees
+must remain available for history validation until retention is implemented
+without weakening the evidence contract. Tests use isolated real files,
+real receipt transitions and controlled database/service adapters, not a
+running installed-host upgrade.
