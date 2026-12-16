@@ -337,6 +337,9 @@ scenarios:
       - "Exact verified local deb files are re-solved with no download or removal; temporary package guards never overwrite operator files, and ambiguous package effects require recovery."
       - "Product units, tmpfiles and current are staged before migration; activation follows exact candidate head verification. Compensation binds created file inodes and digests."
       - "Initial HTTPS uses the canonical renderer and certificate generator, rejects nginx conflict warnings, verifies TLS and health/login, and preserves unknown existing sites."
+      - "The concrete fresh-host backend binds all eleven package, directory, release, config, DB, unit, migration, activation, HTTPS, health and state callbacks to the single durable transaction; it remains internal until actual host qualification."
+      - "Fresh host admission refuses existing product identities, cluster paths and target units. New cluster configuration is written by its postgres owner, and service-writable destinations require pinned inode checks."
+      - "Rollback must retain databases and uncertain service-writable state; recovery-required is not a successful rollback. The final state receipt is verified against its original inode and the protected transaction journal remains authoritative."
       - "Fixture transaction results and dry-run plans do not qualify actual OS installation, systemd service activation, repair or rollback."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true

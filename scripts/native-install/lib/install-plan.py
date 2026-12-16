@@ -10,6 +10,8 @@ import argparse
 import ast
 import importlib.util
 import json
+import grp
+import pwd
 import os
 from pathlib import Path
 import re
@@ -96,11 +98,23 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name):
     subprocess.run(["bash", str(HERE.parent / "preflight.sh")], check=True,
                    capture_output=True, text=True, timeout=20)
     for path in (Path("/opt/datarelay-control"), Path("/etc/datarelay-control"),
-                 Path("/var/lib/datarelay-control"), Path("/etc/nginx/conf.d/datarelay-control.conf"),
+                 Path("/var/lib/datarelay-control"), Path("/run/datarelay-control"),
+                 Path("/var/log/datarelay-control"), Path("/etc/postgresql/16/drcontrol"),
+                 Path("/var/lib/postgresql/16/drcontrol"),
+                 Path("/etc/nginx/conf.d/datarelay-control.conf"),
                  Path("/etc/tmpfiles.d/datarelay-control.conf")):
         if path.exists() or path.is_symlink():
             raise ValueError("existing product state requires repair or upgrade admission")
-    if list(Path("/etc/systemd/system").glob("datarelay-control-*")):
+    for lookup in (pwd.getpwnam, grp.getgrnam):
+        try:
+            lookup("datarelay-control")
+        except KeyError:
+            pass
+        else:
+            raise ValueError("existing product service identity requires reconciliation")
+    if list(Path("/etc/systemd/system").glob("datarelay-control-*")) or (
+            Path("/etc/systemd/system/datarelay-control.target").exists()
+            or Path("/etc/systemd/system/datarelay-control.target").is_symlink()):
         raise ValueError("existing product units require reconciliation")
     for path in (Path("/opt"), Path("/var/lib")):
         if shutil.disk_usage(path).free < MIN_DISK:
@@ -114,8 +128,6 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name):
             if columns[:2] == ["16", "drcontrol"]:
                 raise ValueError("dedicated cluster already exists")
             cluster_ports.add(int(columns[2]))
-    if not shutil.which("pg_createcluster") and Path("/usr/sbin/policy-rc.d").exists():
-        raise ValueError("existing package-service policy requires operator reconciliation")
     if shutil.which("nginx"):
         read_command(["systemctl", "is-active", "nginx"])
         read_command(["nginx", "-t"])
@@ -127,6 +139,9 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name):
                          listeners=parse_listeners(read_command(["ss", "-Hltnp"])),
                          cluster_ports=cluster_ports)
     packages = apt_plan.plan(payload / "debs", workspace)
+    policy = Path("/usr/sbin/policy-rc.d")
+    if packages["install_actions"] and (policy.exists() or policy.is_symlink()):
+        raise ValueError("existing package-service policy requires operator reconciliation")
     return {"mode": "dedicated", "http_port": http, "https_port": https,
             "pg_port": pg, "api_port": API_PORT, "server_name": server_name,
             "shared_nginx_ports": shared, "packages": packages["install_actions"],

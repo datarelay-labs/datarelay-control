@@ -570,3 +570,165 @@ def test_package_guard_existing_operator_policy_preserved(tmp_path, monkeypatch)
         packages.guard_file(policy, b"installer guard", 0o755, receipt, tmp_path/"receipt")
     assert policy.read_text() == "operator policy"
     assert receipt["guards"] == []
+
+
+
+def test_host_resource_writer_pins_destination_and_never_replaces(tmp_path):
+    import install_host as host
+    import os
+    path = tmp_path / "managed"
+    info = host.create_directory(path, os.geteuid(), os.getegid(), 0o750)
+    assert host.same_identity(path, info)
+    record = host.exclusive_file(path, "state.json", b"initial", uid=os.geteuid(),
+                                gid=os.getegid(), mode=0o600, directory_identity=info)
+    assert host.same_identity(path/"state.json", record)
+    with pytest.raises(FileExistsError):
+        host.exclusive_file(path, "state.json", b"replacement", uid=os.geteuid(),
+                            gid=os.getegid(), mode=0o600, directory_identity=info)
+    assert (path/"state.json").read_bytes() == b"initial"
+    path.rename(tmp_path/"original")
+    path.mkdir(mode=0o750)
+    with pytest.raises(tx.RecoveryRequired, match="directory changed"):
+        host.exclusive_file(path, "state.json", b"unexpected", uid=os.geteuid(),
+                            gid=os.getegid(), mode=0o600, directory_identity=info)
+    assert not (path/"state.json").exists()
+
+
+def test_new_postgres_cluster_config_writer_preserves_unrelated_files(tmp_path):
+    import install_host as host
+    source = ROOT/"packaging/native/postgres"
+    (tmp_path/"conf.d").mkdir()
+    (tmp_path/"postgresql.conf").write_text("include_dir = 'conf.d'\n")
+    (tmp_path/"pg_hba.conf").write_text("original")
+    (tmp_path/"other.conf").write_text("preserve")
+    host.configure_cluster_files(tmp_path, (source/"drcontrol.conf").read_bytes(),
+                                 (source/"pg_hba.conf").read_bytes())
+    assert (tmp_path/"pg_hba.conf").read_bytes() == (source/"pg_hba.conf").read_bytes()
+    assert (tmp_path/"pg_hba.conf").stat().st_mode & 0o777 == 0o640
+    assert (tmp_path/"conf.d/datarelay-control.conf").read_bytes() == (source/"drcontrol.conf").read_bytes()
+    assert (tmp_path/"other.conf").read_text() == "preserve"
+    with pytest.raises(FileExistsError):
+        host.configure_cluster_files(tmp_path, b"replacement", b"replacement")
+    assert (tmp_path/"pg_hba.conf").read_bytes() == (source/"pg_hba.conf").read_bytes()
+
+
+def test_postgres_cluster_writer_requires_included_config_and_regular_hba(tmp_path):
+    import install_host as host
+    (tmp_path/"conf.d").mkdir()
+    (tmp_path/"postgresql.conf").write_text("#include_dir = 'conf.d'\n")
+    hba = tmp_path/"pg_hba.conf"
+    hba.write_text("original")
+    with pytest.raises(tx.RecoveryRequired, match="lacks conf.d"):
+        host.configure_cluster_files(tmp_path, b"drop", b"hba")
+    assert not list((tmp_path/"conf.d").iterdir())
+    assert hba.read_text() == "original"
+    hba.unlink()
+    outside = tmp_path/"other.conf"
+    outside.write_text("preserve")
+    hba.symlink_to(outside)
+    with pytest.raises(tx.RecoveryRequired, match="HBA"):
+        host.configure_cluster_files(tmp_path, b"drop", b"hba")
+    assert outside.read_text() == "preserve"
+
+
+def test_concrete_host_bindings_execute_and_reverse_in_dependency_order(tmp_path):
+    import install_host as host
+    from types import SimpleNamespace
+    events = []
+    h = object.__new__(host.FreshHost)
+    def event(name, action):
+        def run():
+            events.append((action, name))
+            return not (action == "apply" and name == "health")
+        return run
+    for phase, apply, undo in (
+        ("packages","apply_packages","compensate_packages"),
+        ("directories","directories","compensate_directories"),
+        ("release","prepare_release","compensate_release"),
+        ("configuration","configuration","compensate_configuration"),
+        ("database","database","compensate_database"),
+        ("migration","migrate","compensate_migration"),
+        ("nginx","initial_nginx","compensate_nginx"),
+        ("install-state","install_state","compensate_install_state"),
+    ):
+        setattr(h, apply, event(phase, "apply"))
+        setattr(h, undo, event(phase, "undo"))
+    h.health = event("health","apply")
+    h.units = SimpleNamespace(stage=event("units","apply"), unstage=event("units","undo"),
+                              activate=event("activation","apply"), deactivate=event("activation","undo"))
+    steps=h.steps()
+    assert tuple(step.name for step in steps) == tx.PHASES
+    assert tx.execute(tmp_path, **IDENTITY, steps=steps) == 5
+    begun=tx.PHASES[:-1]
+    assert events == ([("apply",n) for n in begun]
+        +[("undo",n) for n in reversed(begun) if n!="health"])
+    assert tx.read_json(tmp_path/".install-transaction.json")["status"]=="ROLLED_BACK"
+
+
+def test_concrete_host_never_drops_database_on_compensation(tmp_path, monkeypatch):
+    import install_host as host
+    data, conf = tmp_path/"data",tmp_path/"conf"
+    data.mkdir();conf.mkdir()
+    (data/"owned-data").write_text("retain")
+    monkeypatch.setattr(host,"PGDATA",data)
+    monkeypatch.setattr(host,"PGCONF",conf)
+    h=object.__new__(host.FreshHost)
+    h.dedicated=True
+    receipt={"cluster":"BOOTSTRAPPED","pgdata_identity":host.identity(data),"pgconf_identity":host.identity(conf)}
+    h.read=lambda:receipt
+    h.update=lambda **values:receipt.update(values)
+    calls=[]
+    h.checked=lambda *args,**kwargs:calls.append(args)
+    assert h.compensate_database() is False
+    assert calls==[("/usr/bin/systemctl","stop",host.PGUNIT)]
+    assert receipt["cluster"]=="STOPPED_RETAINED"
+    assert (data/"owned-data").read_text()=="retain"
+
+
+def test_external_migration_compensation_never_claims_database_restore():
+    import install_host as host
+    from types import SimpleNamespace
+    h=object.__new__(host.FreshHost)
+    h.dedicated=False
+    h.read=lambda:{"migration_started":True}
+    h.units=SimpleNamespace(stop_migration=lambda:True)
+    assert h.compensate_migration() is False
+    assert h.compensate_database() is False
+
+
+
+def test_final_install_state_writes_only_pinned_inode_and_marks_failed_commit(tmp_path, monkeypatch):
+    import install_host as host
+    import os
+    monkeypatch.setattr(host, "STATE", tmp_path)
+    h=object.__new__(host.FreshHost)
+    h.doc={"version":"1.0.0","artifact_sha256":"a"*64}
+    record=host.exclusive_file(tmp_path,"install-state.json",b'{"status":"INSTALLING"}',
+                               uid=os.geteuid(),gid=os.getegid(),mode=0o600)
+    receipt={"state_file":record}
+    h.read=lambda:receipt
+    h.update=lambda **values:receipt.update(values)
+    h.verify_directory=lambda path:host.identity(path)
+    assert h.write_install_state({"status":"INSTALL_VERIFIED"})
+    assert json.loads((tmp_path/"install-state.json").read_text())=={"status":"INSTALL_VERIFIED"}
+    assert h.compensate_install_state()
+    assert json.loads((tmp_path/"install-state.json").read_text())["status"]=="RECOVERY_REQUIRED"
+    (tmp_path/"install-state.json").rename(tmp_path/"old")
+    (tmp_path/"install-state.json").write_text("operator file")
+    with pytest.raises(tx.RecoveryRequired,match="identity changed"):
+        h.write_install_state({"status":"INSTALL_VERIFIED"})
+    assert (tmp_path/"install-state.json").read_text()=="operator file"
+
+
+
+def test_bootstrap_certificate_address_selection():
+    import install_host as host
+    observation=[{"addr_info":[
+        {"scope":"host","family":"inet","local":"127.0.0.1"},
+        {"scope":"global","family":"inet","local":"192.0.2.25"},
+        {"scope":"global","family":"inet6","local":"2001:db8::25"},
+        {"scope":"link","family":"inet6","local":"fe80::1"},
+        {"scope":"global","family":"inet6","local":"ff02::1"},
+        {"scope":"global","family":"inet","local":"192.0.2.25"},
+    ]}]
+    assert host.certificate_addresses(observation)==["192.0.2.25","2001:db8::25"]

@@ -1,0 +1,547 @@
+"""Fresh native host installation: concrete callbacks for the durable transaction.
+
+Internal backend, not a public qualified installer yet. The caller must
+verify the bundle and obtain fresh host admission/explicit confirmation.
+No arbitrary host path, service, cluster or command arguments are accepted.
+A failed install never deletes a database or service-writable data tree.
+"""
+from __future__ import annotations
+
+import grp
+import hashlib
+import importlib.util
+import ipaddress
+import json
+import os
+from pathlib import Path
+import pwd
+import shutil
+import stat
+import subprocess
+import tempfile
+
+import install_database as database
+import install_nginx as nginx
+import install_packages as packages
+import install_service as services
+import install_transaction as tx
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("install_prepare", HERE / "prepare-release.py")
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
+ACCOUNT = "datarelay-control"
+ROOT = Path("/opt/datarelay-control")
+ETC = Path("/etc/datarelay-control")
+STATE = Path("/var/lib/datarelay-control")
+RUNTIME = Path("/run/datarelay-control")
+LOG = Path("/var/log/datarelay-control")
+PGDATA = Path("/var/lib/postgresql/16/drcontrol")
+PGCONF = Path("/etc/postgresql/16/drcontrol")
+PGUNIT = "postgresql@16-drcontrol.service"
+NGINX_DEFAULT = Path("/etc/nginx/sites-enabled/default")
+NGINX_DEFAULT_TARGET = "/etc/nginx/sites-available/default"
+
+
+def exists(path):
+    return path.exists() or path.is_symlink()
+
+
+def account_absent():
+    try:
+        pwd.getpwnam(ACCOUNT)
+    except KeyError:
+        pass
+    else:
+        raise ValueError("existing product account requires reconciliation")
+    try:
+        grp.getgrnam(ACCOUNT)
+    except KeyError:
+        pass
+    else:
+        raise ValueError("existing product group requires reconciliation")
+
+
+def identity(path):
+    info = path.lstat()
+    return {"device": info.st_dev, "inode": info.st_ino, "uid": info.st_uid,
+            "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode)}
+
+
+def same_identity(path, expected):
+    return not path.is_symlink() and identity(path) == expected
+
+
+def create_directory(path, uid, gid, mode):
+    """Fresh directory only, fixed parent; never chmod/chown an existing path."""
+    if exists(path):
+        raise FileExistsError("existing install directory")
+    path.mkdir(mode=0o700)
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(fd, uid, gid)
+        os.fchmod(fd, mode)
+        os.fsync(fd)
+        info = os.fstat(fd)
+        result = {"device": info.st_dev, "inode": info.st_ino, "uid": info.st_uid,
+                  "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode)}
+    finally:
+        os.close(fd)
+    tx.sync_dir(path.parent)
+    return result
+
+
+def exclusive_file(directory, name, body, *, uid, gid, mode, directory_identity=None):
+    """Publish without replacement using a pinned directory descriptor.
+
+    No following a service-created symlink. The caller owns the expected
+    directory and checks its identity before and after the operation.
+    """
+    if Path(name).name != name or name in (".", ".."):
+        raise ValueError("invalid fixed file name")
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        actual = {"device":info.st_dev,"inode":info.st_ino,"uid":info.st_uid,
+                  "gid":info.st_gid,"mode":stat.S_IMODE(info.st_mode)}
+        if directory_identity is not None and actual != directory_identity:
+            raise tx.RecoveryRequired("destination directory changed")
+        handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         mode, dir_fd=fd)
+        with os.fdopen(handle, "wb") as stream:
+            os.fchown(stream.fileno(), uid, gid)
+            os.fchmod(stream.fileno(), mode)
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+            info = os.fstat(stream.fileno())
+        os.fsync(fd)
+        return {"device": info.st_dev, "inode": info.st_ino, "uid": uid,
+                "gid": gid, "mode": mode}
+    finally:
+        os.close(fd)
+
+
+def configure_cluster_files(directory, dropin, hba_body):
+    """Write only the newly provisioned cluster configuration as its owner."""
+    directory = tx.protected_dir(directory)
+    hba = directory / "pg_hba.conf"
+    info = hba.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1):
+        raise tx.RecoveryRequired("unexpected new cluster HBA")
+    conf = directory / "postgresql.conf"
+    if conf.is_symlink() or not conf.is_file():
+        raise tx.RecoveryRequired("unexpected new cluster configuration")
+    # Require the native include path, never append an unverified duplicate.
+    import re
+    if not re.search(r"(?m)^\s*include_dir\s*=\s*['\"]conf\.d['\"]", conf.read_text()):
+        raise tx.RecoveryRequired("cluster configuration lacks conf.d include")
+    drop = tx.protected_dir(directory / "conf.d")
+    exclusive_file(drop, "datarelay-control.conf", dropin,
+                   uid=os.geteuid(), gid=os.getegid(), mode=0o644)
+    fd, name = tempfile.mkstemp(prefix=".datarelay-hba-", dir=directory)
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o640)
+            stream.write(hba_body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if (hba.lstat().st_dev, hba.lstat().st_ino) != (info.st_dev, info.st_ino):
+            raise tx.RecoveryRequired("new cluster HBA identity changed")
+        os.replace(temp, hba)
+        tx.sync_dir(directory)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def command(*args, timeout=60):
+    return subprocess.run(args, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                          "LC_ALL": "C.UTF-8", "SYSTEMD_PAGER": "cat"},
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def certificate_addresses(observation):
+    """Use the machine's actual global unicast addresses for bootstrap SANs."""
+    addresses = set()
+    for interface in observation:
+        for item in interface.get("addr_info", []):
+            if item.get("scope") != "global" or item.get("family") not in ("inet", "inet6"):
+                continue
+            address = ipaddress.ip_address(item["local"])
+            if not (address.is_unspecified or address.is_multicast or address.is_link_local):
+                addresses.add(str(address))
+    return sorted(addresses)
+
+
+def plan_digest(plan):
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+class FreshHost:
+    def __init__(self, payload, workspace, doc, plan, trust, *, database_url=None):
+        if os.geteuid() != 0:
+            raise ValueError("host backend requires root")
+        if plan["mode"] not in ("dedicated", "external") or (database_url is None) != (plan["mode"] == "dedicated"):
+            raise ValueError("database mode mismatch")
+        tx.validate_identity(doc["version"], doc["artifact_sha256"], plan["mode"], plan_digest(plan))
+        self.payload, self.workspace, self.doc, self.plan, self.trust = payload, workspace, doc, plan, trust
+        self.database_url = database_url
+        self.release = ROOT / "releases" / doc["version"]
+        self.config = ETC / database.ENV_NAME
+        self.dedicated = plan["mode"] == "dedicated"
+        self.units = services.NativeServices(self.release, dedicated=self.dedicated)
+        self.receipt = ROOT / ".install-host.json"
+
+    def checked(self, *args, timeout=60):
+        result = command(*args, timeout=timeout)
+        if result.returncode:
+            raise RuntimeError("native host command failed: " + Path(args[0]).name)
+        return result.stdout.strip()
+
+    def read(self):
+        return tx.read_json(self.receipt)
+
+    def save(self, value):
+        tx.atomic_json(self.receipt, value)
+
+    def update(self, **values):
+        state = self.read()
+        state.update(values)
+        self.save(state)
+
+    def begin(self):
+        """Record admission and create the protected journal root, no reuse."""
+        account_absent()
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        for path in (ROOT, ETC, STATE, RUNTIME, LOG):
+            if exists(path):
+                raise ValueError("existing product path requires repair or reconciliation")
+        if self.dedicated and any(exists(p) for p in (PGDATA, PGCONF)):
+            raise ValueError("existing dedicated cluster requires reconciliation")
+        tx.protected_dir(ROOT.parent)
+        ROOT.mkdir(mode=0o755)
+        tx.sync_dir(ROOT.parent)
+        self.save({"schema_version": 1, "version": self.doc["version"],
+                   "artifact_sha256": self.doc["artifact_sha256"],
+                   "plan_sha256": plan_digest(self.plan), "directories": {},
+                   "nginx_existed": shutil.which("nginx") is not None,
+                   "account": "ABSENT", "cluster": "ABSENT"})
+
+    def apply_packages(self):
+        return packages.apply_packages(self.payload, self.workspace, ROOT, self.plan["packages"])
+
+    def compensate_packages(self):
+        return packages.compensate_packages(ROOT)
+
+    def add_directory(self, path, uid, gid, mode):
+        state = self.read()
+        key = str(path)
+        if key in state["directories"] or exists(path):
+            raise tx.RecoveryRequired("directory already present")
+        state["directories"][key] = {"status": "CREATING"}
+        self.save(state)
+        info = create_directory(path, uid, gid, mode)
+        state["directories"][key] = {"status": "CREATED", "identity": info}
+        self.save(state)
+
+    def verify_directory(self, path):
+        row = self.read()["directories"].get(str(path), {})
+        if row.get("status") != "CREATED" or not same_identity(path, row.get("identity")):
+            raise tx.RecoveryRequired("directory identity not confirmed")
+        return row["identity"]
+
+    def directories(self):
+        account_absent()
+        self.update(account="CREATING_GROUP")
+        self.checked("/usr/sbin/groupadd", "--system", ACCOUNT)
+        gid = grp.getgrnam(ACCOUNT).gr_gid
+        self.update(account="CREATING_USER", service_gid=gid)
+        self.checked("/usr/sbin/useradd", "--system", "--gid", ACCOUNT, "--no-create-home",
+                     "--home-dir", str(STATE), "--shell", "/usr/sbin/nologin", ACCOUNT)
+        user = pwd.getpwnam(ACCOUNT)
+        if (user.pw_uid == 0 or user.pw_gid != gid or user.pw_dir != str(STATE)
+                or user.pw_shell != "/usr/sbin/nologin"):
+            raise tx.RecoveryRequired("service account identity mismatch")
+        self.update(account="CREATED", service_uid=user.pw_uid, service_gid=gid)
+        for path, uid, group, mode in (
+            (ROOT / "releases", 0, 0, 0o755), (ETC, 0, gid, 0o750),
+            (ETC / "env.d", 0, 0, 0o750), (LOG, 0, 0, 0o750),
+            (STATE, user.pw_uid, gid, 0o750),
+            (STATE / "plugins", user.pw_uid, gid, 0o750),
+            (STATE / "archive", user.pw_uid, gid, 0o750),
+            (STATE / "backup-temp", user.pw_uid, gid, 0o750),
+            (STATE / "tls", user.pw_uid, gid, 0o700),
+            (STATE / "backups", 0, 0, 0o700),
+        ):
+            self.add_directory(path, uid, group, mode)
+        # InaccessiblePaths in the units must exist before migration.
+        state_identity = self.verify_directory(STATE)
+        identity_state = exclusive_file(STATE, "install-state.json",
+            b'{"status":"INSTALLING"}\n', uid=0, gid=0, mode=0o600,
+            directory_identity=state_identity)
+        self.update(state_file=identity_state)
+        return same_identity(STATE / "install-state.json", identity_state)
+
+    def compensate_directories(self):
+        # Never recursively erase service-writable data or remove an OS
+        # account whose effects are not fully understood. Keep the receipt.
+        state = self.read()
+        return state["account"] == "ABSENT" and not state["directories"]
+
+    def prepare_release(self):
+        self.verify_directory(ROOT / "releases")
+        self.update(release_status="PREPARING")
+        result = prepare.prepare_candidate(self.release, self.payload, self.doc, **self.trust)
+        self.update(release_status="PREPARED", release_identity=identity(self.release),
+                    installed_distributions=result["installed_distributions"])
+        return result["canonical"]["signature_verified"] is True
+
+    def compensate_release(self):
+        # Preserve incomplete or changed release candidates for reconciliation.
+        return not exists(self.release)
+
+    def configuration(self):
+        state = self.read()
+        self.verify_directory(ETC)
+        path = database.create_config(self.release, ETC, http=self.plan["http_port"],
+            https=self.plan["https_port"], pg_port=self.plan["pg_port"],
+            database_url=self.database_url, service_gid=state["service_gid"])
+        self.update(config_identity=identity(path))
+        return same_identity(path, self.read()["config_identity"])
+
+    def compensate_configuration(self):
+        # Secrets are not deleted implicitly; keep recovery evidence.
+        return not exists(self.config)
+
+    def cluster_state(self):
+        result = json.loads(self.checked("/usr/bin/pg_lsclusters", "--json"))
+        if not isinstance(result, list):
+            raise tx.RecoveryRequired("unrecognized cluster inventory")
+        return [row for row in result if str(row.get("version")) == "16" and row.get("cluster") == "drcontrol"]
+
+    def database(self):
+        if not self.dedicated:
+            return database.admit_database(self.release, self.config)["ok"] is True
+        if self.cluster_state() or any(exists(p) for p in (PGDATA, PGCONF)):
+            raise tx.RecoveryRequired("dedicated cluster already exists")
+        self.update(cluster="CREATING")
+        self.checked("/usr/bin/pg_createcluster", "16", "drcontrol",
+            "-p", str(self.plan["pg_port"]), "--datadir", str(PGDATA),
+            "--socketdir", "/var/run/postgresql", "--start-conf=auto", "--",
+            "--auth-local=peer", "--auth-host=scram-sha-256", timeout=180)
+        rows = self.cluster_state()
+        if (len(rows) != 1 or int(rows[0]["port"]) != self.plan["pg_port"]
+                or rows[0].get("pgdata") != str(PGDATA) or rows[0].get("running")):
+            raise tx.RecoveryRequired("new dedicated cluster not confirmed")
+        for directory in (PGDATA, PGCONF):
+            if directory.is_symlink() or not directory.is_dir():
+                raise tx.RecoveryRequired("unexpected dedicated cluster path")
+        self.update(cluster="CREATED", pgdata_identity=identity(PGDATA), pgconf_identity=identity(PGCONF))
+        source = self.release / "packaging/native/postgres"
+        # Ubuntu postgresql-common owns its new config tree as postgres.
+        # Do not execute privileged file writes through that mutable tree.
+        # The fixed-path writer runs as postgres with the verified input.
+        postgres = pwd.getpwnam("postgres")
+        for directory in (PGDATA, PGCONF):
+            if directory.stat().st_uid != postgres.pw_uid:
+                raise tx.RecoveryRequired("unexpected cluster ownership")
+        script = ("import json,sys;from pathlib import Path;"
+                  "sys.path.insert(0," + repr(str(self.release / "native-install/lib")) + ");"
+                  "from install_host import configure_cluster_files;"
+                  "v=json.load(sys.stdin);configure_cluster_files(Path(v['directory']),"
+                  "v['dropin'].encode(),v['hba'].encode())")
+        result = subprocess.run(["/usr/sbin/runuser", "-u", "postgres", "--",
+                                 "/usr/bin/python3.12", "-I", "-B", "-c", script],
+                                env=database.clean_env(), text=True, capture_output=True,
+                                timeout=30, input=json.dumps({"directory":str(PGCONF),
+                                  "dropin":(source/"drcontrol.conf").read_text(),
+                                  "hba":(source/"pg_hba.conf").read_text()}))
+        if result.returncode:
+            raise RuntimeError("dedicated cluster configuration failed")
+        self.checked("/usr/bin/systemctl", "start", PGUNIT, timeout=120)
+        check = database.bootstrap_cluster(self.release, self.config,
+            socket_dir=Path("/run/postgresql"), data_directory=PGDATA,
+            port=self.plan["pg_port"], administrator="postgres")
+        self.update(cluster="BOOTSTRAPPED")
+        return check["restricted"] is True
+
+    def compensate_database(self):
+        if not self.dedicated:
+            # Never delete or downgrade external database objects.
+            return not self.read().get("migration_started", False)
+        state = self.read()
+        if state["cluster"] == "ABSENT":
+            return not self.cluster_state() and not any(exists(p) for p in (PGDATA, PGCONF))
+        if state["cluster"] not in ("CREATED", "BOOTSTRAPPED"):
+            return False
+        if (not same_identity(PGDATA, state["pgdata_identity"]) or
+                not same_identity(PGCONF, state["pgconf_identity"])):
+            return False
+        self.checked("/usr/bin/systemctl", "stop", PGUNIT, timeout=120)
+        self.update(cluster="STOPPED_RETAINED")
+        # A stopped database is not restored to the prior absent state.
+        # Retain it for explicit recovery; do not pg_dropcluster.
+        return False
+
+    def migrate(self):
+        self.update(migration_started=True)
+        return self.units.migrate()
+
+    def compensate_migration(self):
+        # Stop in-flight migration. External schema effects cannot be undone
+        # automatically. Dedicated cluster compensation preserves its data.
+        return self.units.stop_migration() and self.dedicated
+
+    def candidate_python(self, code, *args, timeout=30):
+        # Root executes only the already verified, immutable release with
+        # isolated Python import paths. No system Python dependency on app.
+        return self.checked(str(self.release / "venv/bin/python"), "-I", "-B", "-c",
+            "import sys;sys.path[:0]=[" + repr(str(self.release)) + "," +
+            repr(str(self.release / "native-install/lib")) + "];" + code,
+            *args, timeout=timeout)
+
+    def initial_nginx(self):
+        self.verify_directory(STATE)
+        self.verify_directory(STATE / "tls")
+        state = self.read()
+        cert, key = STATE / "tls/server.crt", STATE / "tls/server.key"
+        addresses = certificate_addresses(json.loads(self.checked("/usr/sbin/ip", "-j", "address", "show")))
+        with tempfile.TemporaryDirectory(prefix=".initial-tls-", dir=ROOT) as directory:
+            self.candidate_python(
+                "import json;from pathlib import Path;from install_nginx import generate_material;"
+                "generate_material(Path(sys.argv[1]),server_name=sys.argv[2],addresses=json.loads(sys.argv[3]))",
+                directory, self.plan["server_name"], json.dumps(addresses))
+            for path, mode in ((cert, 0o644), (key, 0o600)):
+                dest_identity = self.verify_directory(path.parent)
+                exclusive_file(path.parent, path.name, (Path(directory) / path.name).read_bytes(),
+                               uid=state["service_uid"], gid=state["service_gid"], mode=mode,
+                               directory_identity=dest_identity)
+            # Trust the protected copy of the generated certificate, not a
+            # subsequently replaceable file in the service-owned TLS directory.
+            exclusive_file(ROOT, ".install-tls.crt", (Path(directory)/"server.crt").read_bytes(),
+                           uid=0, gid=0, mode=0o644)
+        body = self.candidate_python(
+            "import json;from install_nginx import render_site;"
+            "print(render_site(**json.loads(sys.argv[1])))",
+            json.dumps(dict(http=self.plan["http_port"], https=self.plan["https_port"],
+                api=self.plan["api_port"], pg=self.plan["pg_port"], server_name=self.plan["server_name"],
+                cert=str(cert), key=str(key), ipv6=bool(Path("/proc/net/if_inet6").read_text().strip()))))
+        if not state["nginx_existed"]:
+            if exists(NGINX_DEFAULT):
+                if not NGINX_DEFAULT.is_symlink() or os.readlink(NGINX_DEFAULT) != NGINX_DEFAULT_TARGET:
+                    raise tx.RecoveryRequired("unexpected nginx default site")
+                self.update(default_site="REMOVING")
+                NGINX_DEFAULT.unlink()
+                tx.sync_dir(NGINX_DEFAULT.parent)
+                self.update(default_site="REMOVED")
+        nginx.publish_site(nginx.NGINX_DIR, ROOT, body)
+        if not nginx.config_valid(command("/usr/sbin/nginx", "-t")):
+            return False
+        self.update(nginx_activation="STARTING")
+        action = "reload" if state["nginx_existed"] else "start"
+        self.checked("/usr/bin/systemctl", action, "nginx", timeout=120)
+        self.update(nginx_activation="ACTIVE")
+        return self.checked("/usr/bin/systemctl", "is-active", "nginx") == "active"
+
+    def compensate_nginx(self):
+        state = self.read()
+        site_receipt = (ROOT / ".install-nginx.json").exists()
+        if site_receipt:
+            nginx.remove_site(nginx.NGINX_DIR, ROOT)
+        elif exists(nginx.NGINX_DIR / nginx.SITE):
+            return False
+        if state["nginx_existed"]:
+            if not site_receipt:
+                return True
+            return (nginx.config_valid(command("/usr/sbin/nginx", "-t"))
+                    and command("/usr/bin/systemctl", "reload", "nginx").returncode == 0)
+        if state.get("nginx_activation"):
+            self.checked("/usr/bin/systemctl", "stop", "nginx")
+        if state.get("default_site") in ("REMOVING", "REMOVED") and not exists(NGINX_DEFAULT):
+            NGINX_DEFAULT.symlink_to(NGINX_DEFAULT_TARGET)
+            tx.sync_dir(NGINX_DEFAULT.parent)
+        elif state.get("default_site"):
+            if not NGINX_DEFAULT.is_symlink() or os.readlink(NGINX_DEFAULT) != NGINX_DEFAULT_TARGET:
+                return False
+        return nginx.config_valid(command("/usr/sbin/nginx", "-t"))
+
+    def health(self):
+        values = database.read_config(self.release, self.config)
+        return nginx.verify_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
+            cert=ROOT / ".install-tls.crt", password=values.get("GDC_SEED_ADMIN_PASSWORD", "admin"))
+
+    def install_state(self):
+        state = self.read()
+        record = {"schema_version": 1, "status": "INSTALL_VERIFIED", "version": self.doc["version"],
+                  "artifact_sha256": self.doc["artifact_sha256"], "mode": self.plan["mode"],
+                  "ports": {k: self.plan[k] for k in ("http_port", "https_port", "pg_port", "api_port")},
+                  "server_name": self.plan["server_name"], "packages": self.plan["packages"],
+                  "cluster_created": self.dedicated, "nginx_default_removed": state.get("default_site") == "REMOVED",
+                  "files": [str(self.config), str(nginx.NGINX_DIR/nginx.SITE), *self.read()["directories"]],
+                  "last_operation": "install", "result": "success"}
+        return self.write_install_state(record)
+
+    def write_install_state(self, record):
+        state_identity = self.verify_directory(STATE)
+        state = self.read()
+        path = STATE / "install-state.json"
+        if not same_identity(path, state["state_file"]):
+            raise tx.RecoveryRequired("install-state identity changed")
+        # Pin existing state inode, never follow a substituted path or truncate
+        # another resource; the durable transaction remains authoritative.
+        directory_fd = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(directory_fd)
+            if (info.st_dev, info.st_ino) != (state_identity["device"], state_identity["inode"]):
+                raise tx.RecoveryRequired("install-state directory changed")
+            fd = os.open("install-state.json", os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=directory_fd)
+        finally:
+            os.close(directory_fd)
+        with os.fdopen(fd, "r+b") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                    (info.st_dev, info.st_ino) != (state["state_file"]["device"], state["state_file"]["inode"])):
+                raise tx.RecoveryRequired("install-state inode changed")
+            stream.truncate(0)
+            body = (json.dumps(record, sort_keys=True, indent=2) + "\n").encode()
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.seek(0)
+            if stream.read(len(body) + 1) != body:
+                raise tx.RecoveryRequired("install-state write not confirmed")
+        return same_identity(path, state["state_file"])
+
+    def compensate_install_state(self):
+        self.update(final_state="RECOVERY_REQUIRED")
+        return self.write_install_state({"schema_version": 1, "status": "RECOVERY_REQUIRED",
+                                         "version": self.doc["version"],
+                                         "artifact_sha256": self.doc["artifact_sha256"]})
+
+    def steps(self):
+        return [
+            tx.Step("packages", self.apply_packages, self.compensate_packages),
+            tx.Step("directories", self.directories, self.compensate_directories),
+            tx.Step("release", self.prepare_release, self.compensate_release),
+            tx.Step("configuration", self.configuration, self.compensate_configuration),
+            tx.Step("database", self.database, self.compensate_database),
+            tx.Step("units", self.units.stage, self.units.unstage),
+            tx.Step("migration", self.migrate, self.compensate_migration),
+            tx.Step("activation", self.units.activate, self.units.deactivate),
+            tx.Step("nginx", self.initial_nginx, self.compensate_nginx),
+            tx.Step("health", self.health, lambda: True),
+            tx.Step("install-state", self.install_state, self.compensate_install_state),
+        ]
+
+    def execute(self):
+        # This internal entrypoint is not called by the public CLI until the
+        # actual disposable-host install and recovery gate has passed.
+        if not self.dedicated:
+            raise ValueError("external host installation is not yet qualified")
+        self.begin()
+        return tx.execute(ROOT, version=self.doc["version"], digest=self.doc["artifact_sha256"],
+            mode=self.plan["mode"], plan_digest=plan_digest(self.plan), steps=self.steps())

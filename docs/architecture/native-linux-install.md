@@ -1005,3 +1005,41 @@ supply the protected lifecycle root, service account, directories and
 provisional inaccessible install-state file, cluster creation/compensation,
 fixed-path TLS publication and final state, then qualify the actual
 effectful install and recovery in a disposable systemd environment.
+
+### Integrated fresh-host backend (2026-12-16 implementation checkpoint)
+
+The internal FreshHost backend in `native-install/lib/install_host.py`
+binds the eleven concrete callbacks to the existing durable transaction.
+It creates a new protected lifecycle root after verified-bundle admission,
+uses the exact admitted package plan, creates the named system identity
+and layout, builds the immutable version at its final path, prepares
+configuration, provisions only 16/drcontrol, stages units/current,
+migrates, activates the runtime, publishes initial HTTPS, verifies health
+and login, and records a final verified install-state projection. The
+protected transaction journal is the authority for COMMITTED status;
+the projection alone is not a successful install.
+
+The dedicated cluster is created with explicit data directory/socket/port,
+then its recorded identity and actual pg_lsclusters inventory are checked.
+Ubuntu's generated cluster configuration belongs to postgres; configuration
+writes run as that owner, require the existing conf.d include and replace
+only the newly created cluster HBA. The TLS generator includes observed
+global unicast host addresses and the selected server name. The initial
+certificate trust copy remains under the root-owned lifecycle directory
+so a replaceable service-owned TLS file cannot substitute the health
+probe's trust anchor. State/TLS file creation uses pinned directory
+identity and exclusive no-follow writes. The provisional install-state
+file exists before the unit's InaccessiblePaths setup.
+
+This is deliberately a fresh dedicated-mode backend; external host
+execution, repair, upgrade, full rollback and public effectful invocation
+remain unavailable. The implementation preserves cluster data, secrets,
+candidate and ambiguous service-account/directory effects rather than
+automatically deleting them; after safe runtime shutdown such retained
+effects require explicit reconciliation (exit 6), not a false exit 5.
+The pre-activation full restore path, apt live-state race/auto-manual
+mark preservation and complete install-state/host evidence still need
+closure. The public install command continues to allow dry-run only
+until real disposable-host installation and recovery qualification.
+Private fixture tests of the callback order, cluster configuration and
+identity-bound writes do not qualify root OS package or systemd effects.
