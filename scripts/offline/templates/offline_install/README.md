@@ -17,6 +17,7 @@ offline_install/
 ├ README.md
 ├ LICENSE
 ├ THIRD_PARTY_NOTICES.md
+├ THIRD_PARTY_NOTICES.zip
 ├ images/
 ├ docker-debs/
 └ checksums/
@@ -24,7 +25,7 @@ offline_install/
 
 ## Licensing
 
-The bundled `LICENSE` contains the controlling DataRelay product terms for this package. `THIRD_PARTY_NOTICES.md` preserves the recorded frontend third-party notices; other bundled components remain subject to their own applicable licenses. Neither file is a substitute for a complete third-party license inventory.
+The bundled `LICENSE` contains the controlling DataRelay product terms for this package. `THIRD_PARTY_NOTICES.md` preserves the recorded frontend third-party notices; other bundled components remain subject to their own applicable licenses. The accompanying `THIRD_PARTY_NOTICES.zip` contains original license files and the integrity inventory for public non-development frontend lock entries. Internal Foundation packages, Python dependencies, container images and OS packages require separate exact-release qualification. These files do not constitute a complete release license inventory.
 
 ## Operator Commands (only 3)
 

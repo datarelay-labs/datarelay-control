@@ -24,6 +24,7 @@ REQUIRED_FILES=(
   "README.md"
   "LICENSE"
   "THIRD_PARTY_NOTICES.md"
+  "THIRD_PARTY_NOTICES.zip"
   "checksums/SHA256SUMS"
   "checksums/IMAGES.manifest"
   "checksums/DEBS.manifest"

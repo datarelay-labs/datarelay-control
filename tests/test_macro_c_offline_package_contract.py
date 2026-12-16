@@ -49,6 +49,8 @@ def test_fake_docker_offline_package_stages_and_preflights(tmp_path: Path) -> No
     (lab / "frontend").mkdir()
     shutil.copy2(ROOT / "LICENSE", lab / "LICENSE")
     shutil.copy2(ROOT / "frontend/THIRD_PARTY_NOTICES.md", lab / "frontend/THIRD_PARTY_NOTICES.md")
+    for name in ("THIRD_PARTY_NOTICES.zip", "package-lock.json"):
+        shutil.copy2(ROOT / "frontend" / name, lab / "frontend" / name)
     collector = scripts / "offline" / "collect-docker-debs.sh"
     collector.write_text(
         """#!/usr/bin/env bash
@@ -98,6 +100,33 @@ exit 91
         "GDC_OFFLINE_SKIP_BUILD": "1",
         "GDC_OFFLINE_OUTPUT_DIR": str(lab / "offline-release"),
     }
+    # A stale lock must fail before any Docker action or package staging.
+    lock = lab / "frontend/package-lock.json"
+    original_lock = lock.read_bytes()
+    lock.write_bytes(original_lock + b"\n")
+    stale = subprocess.run(
+        ["bash", str(scripts / "build-offline-package.sh")],
+        env=env, cwd=lab, capture_output=True, text=True,
+        timeout=15, check=False,
+    )
+    assert stale.returncode != 0
+    assert "Frontend notice inventory does not match package-lock.json" in stale.stderr
+    assert not (lab / "offline-release").exists()
+    lock.write_bytes(original_lock)
+
+    # A damaged archive must also fail before staging.
+    notice = lab / "frontend/THIRD_PARTY_NOTICES.zip"
+    original_notice = notice.read_bytes()
+    notice.write_bytes(b"invalid archive")
+    broken = subprocess.run(
+        ["bash", str(scripts / "build-offline-package.sh")],
+        env=env, cwd=lab, capture_output=True, text=True,
+        timeout=15, check=False,
+    )
+    assert broken.returncode != 0
+    assert not (lab / "offline-release").exists()
+    notice.write_bytes(original_notice)
+
     run = subprocess.run(
         ["bash", str(scripts / "build-offline-package.sh")],
         env=env, cwd=lab, capture_output=True, text=True,
@@ -116,7 +145,7 @@ exit 91
     manifest_paths = [line.split("  ", 1)[-1] for line in manifest.splitlines()]
     assert "./.env" not in manifest_paths
     assert "./.env.production.template" in manifest_paths
-    for shipped, source in (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "frontend/THIRD_PARTY_NOTICES.md")):
+    for shipped, source in (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "frontend/THIRD_PARTY_NOTICES.md"), ("THIRD_PARTY_NOTICES.zip", "frontend/THIRD_PARTY_NOTICES.zip")):
         assert (bundle / shipped).read_bytes() == (ROOT / source).read_bytes()
         assert "./" + shipped in manifest_paths
     assert not (bundle / "LICENSE-2.0-DRAFT.md").exists()
@@ -129,7 +158,7 @@ exit 91
     assert check.returncode == 0, check.stdout + check.stderr
     archive = next(lab.glob("offline-release-*.tar.gz"))
     with tarfile.open(archive, "r:gz") as packed:
-        for shipped, source in (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "frontend/THIRD_PARTY_NOTICES.md")):
+        for shipped, source in (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "frontend/THIRD_PARTY_NOTICES.md"), ("THIRD_PARTY_NOTICES.zip", "frontend/THIRD_PARTY_NOTICES.zip")):
             member = packed.extractfile("offline-release/offline_install/" + shipped)
             assert member is not None
             assert member.read() == (ROOT / source).read_bytes()
@@ -146,7 +175,7 @@ exit 91
     assert dry.returncode == 0, dry.stdout + dry.stderr
     assert "Dry-run validation PASS" in dry.stdout
 
-    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zip"):
         legal_file = bundle / name
         original = legal_file.read_bytes()
         legal_file.unlink()

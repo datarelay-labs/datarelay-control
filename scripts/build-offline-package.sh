@@ -26,6 +26,43 @@ declare -a IMAGE_REFS=(
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+# Fail closed if the checked-in public frontend notice inventory is stale or corrupt.
+validate_frontend_notices() {
+  python3 - "$ROOT/frontend/package-lock.json" "$ROOT/frontend/THIRD_PARTY_NOTICES.zip" <<'PYNOTICES'
+import hashlib, json, sys, zipfile
+from pathlib import Path
+
+lock_bytes = Path(sys.argv[1]).read_bytes()
+packages = json.loads(lock_bytes)["packages"]
+expected = {path: entry for path, entry in packages.items()
+            if path and not entry.get("dev")
+            and entry.get("resolved", "").startswith("https://registry.npmjs.org/")}
+with zipfile.ZipFile(sys.argv[2]) as archive:
+    inventory = json.loads(archive.read("INVENTORY.json"))
+    if inventory["lock_sha256"] != hashlib.sha256(lock_bytes).hexdigest():
+        raise SystemExit("Frontend notice inventory does not match package-lock.json")
+    rows = inventory["results"]
+    if len(rows) != len(expected) or {row["path"] for row in rows} != set(expected):
+        raise SystemExit("Frontend notice inventory coverage mismatch")
+    files = {}
+    for row in rows:
+        entry = expected[row["path"]]
+        if not row.get("ok") or not row.get("legal_files") or (
+            row["version"], row["integrity"], row["lock_license"]
+        ) != (entry["version"], entry["integrity"], entry.get("license")):
+            raise SystemExit("Frontend notice inventory entry mismatch")
+        for legal in row["legal_files"]:
+            name = legal["path"]
+            if name in files:
+                raise SystemExit("Duplicate frontend notice file")
+            files[name] = legal["sha256"]
+    if len(archive.namelist()) != len(files) + 1 or set(archive.namelist()) != set(files) | {"INVENTORY.json"}:
+        raise SystemExit("Frontend notice archive coverage mismatch")
+    if any(hashlib.sha256(archive.read(name)).hexdigest() != digest for name, digest in files.items()):
+        raise SystemExit("Frontend notice file checksum mismatch")
+PYNOTICES
+}
+
 require_docker() {
   command -v docker >/dev/null 2>&1 || die "docker not found"
   docker compose version >/dev/null 2>&1 || die "docker compose plugin not found"
@@ -91,6 +128,7 @@ stage_package_tree() {
   # Ship the terms controlling this exact source revision, not a draft or future license.
   cp "$ROOT/LICENSE" "$INSTALL_DIR/LICENSE"
   cp "$ROOT/frontend/THIRD_PARTY_NOTICES.md" "$INSTALL_DIR/THIRD_PARTY_NOTICES.md"
+  cp "$ROOT/frontend/THIRD_PARTY_NOTICES.zip" "$INSTALL_DIR/THIRD_PARTY_NOTICES.zip"
 
   if [[ "${GDC_OFFLINE_SKIP_DOCKER_DEBS:-0}" == "1" ]]; then
     die "GDC_OFFLINE_SKIP_DOCKER_DEBS=1 is not allowed for production offline packages."
@@ -151,6 +189,7 @@ create_archive() {
 }
 
 main() {
+  validate_frontend_notices
   require_docker
 
   if [[ "${GDC_OFFLINE_SKIP_BUILD:-0}" != "1" ]]; then
