@@ -331,7 +331,10 @@ scenarios:
       - "An interrupted or completed transaction cannot be implicitly replayed. Recovery must match the original plan and use resource-specific idempotent compensation."
       - "Current switches atomically only between expected product version paths; release preparation uses the final absolute venv path."
       - "The verified candidate is normalized to immutable runtime file modes without following links; only standard Python venv symlinks are allowed, and unexpected hardlinks or owners fail closed."
-      - "Fixture transaction results and dry-run plans do not qualify actual OS installation, migration, service activation, repair or rollback."
+      - "Fresh native configuration reuses canonical secret bootstrap and refuses replacing existing files or following configuration symlinks."
+      - "Dedicated database provisioning binds the exact new local PostgreSQL 16 cluster and creates only the restricted application role and database with the required extension; external admission is read-only."
+      - "Fresh migration preflight uses the canonical --pre-upgrade contract; pg_stat_statements-owned objects do not count as partially initialized application schema, while ordinary public views still do."
+      - "Fixture transaction results and dry-run plans do not qualify actual OS installation, systemd service activation, repair or rollback."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

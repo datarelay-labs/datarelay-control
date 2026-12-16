@@ -201,3 +201,96 @@ def test_install_plan_admits_only_exact_bundle_names(tmp_path):
     (tmp_path / "datarelay-control-native-2.0.0-noble-amd64.tar.gz").touch()
     with pytest.raises(ValueError):
         module.package_files(tmp_path)
+
+
+
+def test_native_configuration_uses_canonical_secrets_and_never_replaces(tmp_path):
+    import install_database as db
+    import stat
+    from urllib.parse import urlsplit
+    directory = tmp_path / "config"
+    directory.mkdir(mode=0o700)
+    path = db.create_config(ROOT, directory, http=49177, https=49178, pg_port=49179)
+    original = path.read_bytes()
+    values = db.read_config(ROOT, path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert values["APP_ENV"] == "production"
+    assert values["REQUIRE_AUTH"] == "true"
+    assert values["GDC_DEPLOYMENT_MODE"] == "native"
+    assert values["GDC_HTTP_PORT"] == "49177"
+    assert values["GDC_HTTPS_PORT"] == "49178"
+    url = urlsplit(values["DATABASE_URL"])
+    assert (url.username, url.hostname, url.port, url.path) == (
+        "datarelay_control", "127.0.0.1", 49179, "/datarelay_control")
+    assert len(url.password) >= 32
+    secrets = [values[key] for key in (
+        "SECRET_KEY", "JWT_SECRET_KEY", "ENCRYPTION_KEY",
+        "GDC_PROXY_RELOAD_TOKEN", "GDC_PROTECTION_HASH_SALT")]
+    assert len(set(secrets)) == len(secrets) and all(len(value) >= 32 for value in secrets)
+    with pytest.raises(FileExistsError):
+        db.create_config(ROOT, directory, http=49177, https=49178, pg_port=49179)
+    assert path.read_bytes() == original
+    assert list(directory.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("url", [
+    "sqlite:///local.db", "postgresql://user@host/db",
+    "postgresql://user:pw@host/db\nAPP_ENV=development",
+    "postgresql://user:pw@host:99999/db",
+    "postgresql://user:pw@host/",
+])
+def test_config_rejects_invalid_external_url_without_files(tmp_path, url):
+    import install_database as db
+    with pytest.raises(ValueError):
+        db.create_config(ROOT, tmp_path, http=49177, https=49178, pg_port=49179,
+                         database_url=url)
+    assert not list(tmp_path.iterdir())
+
+
+def test_external_url_preserved_without_provisioning(tmp_path):
+    import install_database as db
+    url = "postgresql://app:fixture-only-strong-password-abcdef@db.example.invalid:5432/owned?sslmode=verify-full"
+    path = db.create_config(ROOT, tmp_path, http=49177, https=49178, pg_port=49179,
+                            database_url=url)
+    assert db.read_config(ROOT, path)["DATABASE_URL"] == url
+
+
+def test_migration_checks_use_exact_pre_upgrade_contract(monkeypatch, tmp_path):
+    import install_database as db
+    import subprocess
+    calls = []
+    def command(release, config, args, **kwargs):
+        calls.append(args)
+        fresh = "--pre-upgrade" in args
+        code = 2 if fresh else 0
+        return subprocess.CompletedProcess(args, code, json.dumps({
+            "exit_code": code, "repo_heads": ["revision"], "db_revision_is_head": not fresh,
+            "ok": True, "errors": [], "db_revision": None if fresh else "revision"}), "")
+    monkeypatch.setattr(db, "app_command", command)
+    monkeypatch.setattr(db, "admit_database", lambda *args: {"ok": True})
+    result = db.migrate_fresh(tmp_path, tmp_path/"env", run_migrate_unit=lambda: True)
+    assert result["db_revision_is_head"] is True
+    assert calls == [
+        ["-m", "app.db.validate_migrations", "--json", "--pre-upgrade"],
+        ["-m", "app.db.validate_migrations", "--json"],
+    ]
+    with pytest.raises(RuntimeError, match="explicit migration unit failed"):
+        db.migrate_fresh(tmp_path, tmp_path/"env", run_migrate_unit=lambda: False)
+
+
+def test_native_config_refuses_symlinks_and_unprotected_file(tmp_path):
+    import install_database as db
+    outside = tmp_path / "outside"
+    outside.write_text("preserve")
+    target = tmp_path / db.ENV_NAME
+    target.symlink_to(outside)
+    with pytest.raises(FileExistsError):
+        db.create_config(ROOT, tmp_path, http=49177, https=49178, pg_port=49179)
+    with pytest.raises(OSError):
+        db.read_config(ROOT, target)
+    assert outside.read_text() == "preserve"
+    target.unlink()
+    target.write_text("DATABASE_URL=postgresql://user:pw@host/db")
+    target.chmod(0o644)
+    with pytest.raises(ValueError, match="unprotected"):
+        db.read_config(ROOT, target)

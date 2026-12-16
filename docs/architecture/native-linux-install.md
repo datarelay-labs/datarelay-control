@@ -539,7 +539,7 @@ Main options of `install.sh`: `--bundle DIR` (required; directory holding the ar
 
 ### 10.3 Install steps
 
-1. Verify the bundle (section 12.3). 2. Preflight (sections 1, 7, 9.2; disk ≥ 5 GiB free on `/opt` and `/var/lib`). 3. Install missing OS packages from the bundle's local repository. 4. Create the user, group and directories (section 5). 5. Extract the release, create the venv from the wheelhouse with `--require-hashes`. 6. Write the env file with `bootstrap_env_secrets.py --native` (all secrets, salt, absolute paths, `GDC_DEPLOYMENT_MODE=native`, `APP_ENV=production`, `REQUIRE_AUTH=true`). 7. Provision PostgreSQL (section 7). 8. Run `python -m app.db.validate_migrations --json` (fresh bootstrap code 2 is expected), then the migrate unit. 9. Install units and tmpfiles, `systemd-tmpfiles --create`, `daemon-reload`, enable and start `datarelay-control.target`. 10. Generate the certificate and render the nginx drop-in through the helper (`native_nginx_helper render --initial`), `nginx -t`, reload. 11. Checks: `/health/live`, `/health/ready` through nginx over HTTPS, login with the seeded admin as the Docker installer does (`verify_login_endpoint`, `scripts/release/install.sh:982-1015`). 12. Write install state, print the banner (URL, the admin must change the initial password).
+1. Verify the bundle (section 12.3). 2. Preflight (sections 1, 7, 9.2; disk ≥ 5 GiB free on `/opt` and `/var/lib`). 3. Install missing OS packages from the bundle's local repository. 4. Create the user, group and directories (section 5). 5. Extract the release, create the venv from the wheelhouse with `--require-hashes`. 6. Write the env file with `bootstrap_env_secrets.py --native` (all secrets, salt, absolute paths, `GDC_DEPLOYMENT_MODE=native`, `APP_ENV=production`, `REQUIRE_AUTH=true`). 7. Provision PostgreSQL (section 7). 8. Run `python -m app.db.validate_migrations --pre-upgrade --json` (fresh bootstrap code 2 is expected), then the migrate unit. 9. Install units and tmpfiles, `systemd-tmpfiles --create`, `daemon-reload`, enable and start `datarelay-control.target`. 10. Generate the certificate and render the nginx drop-in through the helper (`native_nginx_helper render --initial`), `nginx -t`, reload. 11. Checks: `/health/live`, `/health/ready` through nginx over HTTPS, login with the seeded admin as the Docker installer does (`verify_login_endpoint`, `scripts/release/install.sh:982-1015`). 12. Write install state, print the banner (URL, the admin must change the initial password).
 
 The initial administrator follows the existing seed contract (`admin` with `must_change_password`, or `GDC_SEED_ADMIN_PASSWORD` if the operator provides it), as `tests/test_release_install_bootstrap_contract.py` asserts for Docker.
 
@@ -927,3 +927,39 @@ host installer). Hardlinks, special modes, foreign owners and unexpected
 symlinks are refused; only standard venv interpreter/lib64 links are
 allowed, and chmod never follows them. This does not modify any active
 release or the outer private verification workspace.
+
+### Configuration and PostgreSQL phase implementation (2026-12-16)
+
+`lib/install_database.py` provides the concrete fresh configuration,
+dedicated database bootstrap, external read-only admission and migration
+phase operations for the native installer. The existing native env template,
+`bootstrap_env_secrets.py`, dedicated `bootstrap.sql`, PostgreSQL preflight
+and Alembic validator are reused. Fresh configuration is published atomically
+without replacement; existing secrets are never regenerated. Credentials
+are not put in command arguments or exposed in phase results.
+
+Dedicated provisioning verifies PostgreSQL 16, the expected socket/port,
+data directory, authenticated administrator, default database inventory and
+absence of the product role before executing the committed SQL with the
+generated password via stdin. Root host execution is restricted to the
+dedicated 16/drcontrol data directory and PostgreSQL socket; host psql
+uses the postgres OS account. External mode never invokes this SQL.
+After bootstrap, the application login role, database ownership,
+UTF8 encoding, restricted role attributes and required extension are checked.
+
+Fresh migration uses the existing read-only external admission and
+`validate_migrations --pre-upgrade --json` before the explicit migrate
+operation, then independently confirms the exact single candidate head.
+The shared migration integrity query now excludes relations belonging to
+the required pg_stat_statements extension using pg_depend membership,
+not a broad name or view exemption. Ordinary application views/tables
+continue to prevent an unsafe fresh bootstrap. No shipped migration was
+edited and no application role privileges were increased.
+
+The actual private PostgreSQL fixture demonstrated role/database bootstrap,
+fresh migration, full Alembic upgrade as the restricted owner, existing
+admin seed command, exact revision and mandatory password-change flag.
+The fixture executed the canonical migrate unit commands directly, not
+via systemd; full host resource creation, compensation, real systemd,
+external DBA recovery/repair and the effectful install entrypoint still
+require integration. The fixture is not a release qualification.
