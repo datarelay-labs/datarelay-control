@@ -1744,3 +1744,137 @@ def test_maintenance_service_sequence_preserves_enabled_target(case):
             assert h.resume_after_restore()
             assert calls[-1] == ("start",svc.TARGET)
     assert rows[svc.TARGET]["UnitFileState"] == "enabled"
+
+def load_operator():
+    import importlib.util
+    path = ROOT / "scripts/native-install/lib/operator-cli.py"
+    spec = importlib.util.spec_from_file_location("native_operator_cli", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("operation,extra,expected",[
+    ("history", [], 0),
+    ("status", ["--active-bundle","active"], 0),
+    ("rollback-plan", ["--active-bundle","active","--target-bundle","target",
+                       "--receipt","receipt.json","--external-dba"], 0),
+    ("recovery-plan", ["--expected-receipt-sha256","a"*64], 0),
+    ("status", ["--target-bundle","target"], 2),
+    ("history", ["--active-bundle","active"], 2),
+    ("recovery-plan", [], 2),
+    ("recovery-plan", ["--expected-receipt-sha256","not-a-digest"], 2),
+    ("restore", [], 2),
+    ("uninstall", [], 2),
+])
+def test_operator_cli_readonly_dispatch(tmp_path,monkeypatch,capsys,operation,extra,expected):
+    module=load_operator()
+    monkeypatch.setattr(module.os,"geteuid",lambda:0)
+    calls=[]
+    def verify(path,workspace,args):
+        calls.append(("verify",path.name))
+        return workspace/"verified",{"version":path.name,"artifact_sha256":"a"*64},workspace,{}
+    monkeypatch.setattr(module,"verify_bundle",verify)
+    plan={"mode":"external"}
+    monkeypatch.setattr(module.host,"original_install_plan",lambda *a:plan)
+    monkeypatch.setattr(module,"database_url",lambda *a:"fixture-secret-never-print")
+    class Backend:
+        def __init__(self,payload,workspace,doc,actual_plan,trust,*,database_url):
+            assert actual_plan==plan and database_url=="fixture-secret-never-print"
+            calls.append(("backend",doc["version"]))
+        def read(self):
+            return {"version":"original","artifact_sha256":"a"*64,"plan_sha256":module.host.plan_digest(plan)}
+        def upgrade_version_history(self):
+            calls.append(("history",))
+            return {"versions":[]}
+        def reinstall_admission(self,**kw):
+            assert kw["candidate_doc"]["version"]=="active"
+            calls.append(("status",))
+            return {"status":"ALREADY_INSTALLED","changed":False}
+        def plan_rollback(self,**kw):
+            assert kw["active_doc"]["version"]=="active" and kw["target_doc"]["version"]=="target"
+            assert kw["receipt_name"]=="receipt.json" and kw["external_dba"]
+            calls.append(("rollback-plan",))
+            return {"status":"PLANNED"}
+        def plan_uncertain_upgrade_recovery(self,**kw):
+            assert kw=={"expected_receipt_sha256":"a"*64}
+            calls.append(("recovery-plan",))
+            return {"status":"PLANNED"}
+    monkeypatch.setattr(module.host,"FreshHost",Backend)
+    opts=[operation,"--bundle","original","--trusted-public-key","key",
+          "--expected-public-key-sha256","a"*64,"--expected-publisher","fixture",*extra]
+    if expected:
+        with pytest.raises(SystemExit) as e:
+            module.main(opts)
+        assert e.value.code==expected and not calls
+    else:
+        assert module.main(opts)==0
+        assert calls[0]==("verify","original") and calls[-1]==(operation,)
+        assert "fixture-secret-never-print" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("case,code",[
+    ("bad-bundle",4),("bad-active",4),("wrong-origin",6),("admission-error",6),
+    ("status-recovery",6),("nonroot",3),
+])
+def test_operator_cli_fail_closed(tmp_path,monkeypatch,capsys,case,code):
+    module=load_operator()
+    monkeypatch.setattr(module.os,"geteuid",lambda:1000 if case=="nonroot" else 0)
+    calls=[]
+    def verify(path,workspace,args):
+        calls.append(path.name)
+        if case=="bad-bundle" or case=="bad-active" and path.name=="active":
+            raise ValueError("secret error fixture")
+        return workspace/"verified",{"version":path.name,"artifact_sha256":"a"*64},workspace,{}
+    monkeypatch.setattr(module,"verify_bundle",verify)
+    plan={"mode":"dedicated"}
+    monkeypatch.setattr(module.host,"original_install_plan",lambda *a:plan)
+    class Backend:
+        def __init__(self,*a,**kw):
+            calls.append("backend")
+        def read(self):
+            return {"version":"foreign" if case=="wrong-origin" else "original",
+                    "artifact_sha256":"a"*64,"plan_sha256":module.host.plan_digest(plan)}
+        def reinstall_admission(self,**kw):
+            calls.append("status")
+            if case=="admission-error":
+                raise tx.RecoveryRequired("secret error fixture")
+            return {"status":"RECOVERY_REQUIRED","changed":False}
+    monkeypatch.setattr(module.host,"FreshHost",Backend)
+    opts=["status","--bundle","original","--active-bundle","active","--trusted-public-key","key",
+          "--expected-public-key-sha256","a"*64,"--expected-publisher","fixture"]
+    if case=="status-recovery":
+        assert module.main(opts)==code
+    else:
+        with pytest.raises(SystemExit) as e:
+            module.main(opts)
+        assert e.value.code==code
+    if case in ("bad-bundle","bad-active","nonroot"):
+        assert "backend" not in calls
+    if case=="wrong-origin":
+        assert "status" not in calls
+    output=capsys.readouterr()
+    assert "secret error fixture" not in output.err+output.out
+
+
+def test_operator_external_url_file_is_private_and_not_echoed(tmp_path):
+    module=load_operator()
+    secret=tmp_path/"database-url"
+    secret.write_text("postgresql://fixture:fixture@localhost/fixture\n")
+    secret.chmod(0o600)
+    assert module.database_url(secret,"external")=="postgresql://fixture:fixture@localhost/fixture"
+    assert module.database_url(None,"dedicated") is None
+    with pytest.raises(ValueError):
+        module.database_url(secret,"dedicated")
+    secret.chmod(0o644)
+    with pytest.raises(ValueError):
+        module.database_url(secret,"external")
+    secret.chmod(0o600)
+    link=tmp_path/"link"
+    link.symlink_to(secret)
+    with pytest.raises((ValueError,OSError)):
+        module.database_url(link,"external")
+    link.unlink()
+    link.hardlink_to(secret)
+    with pytest.raises(ValueError):
+        module.database_url(secret,"external")

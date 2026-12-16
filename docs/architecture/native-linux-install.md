@@ -1926,3 +1926,26 @@ fingerprint drift and incompatible closure fail before the safety backup.
 The fixture uses actual temporary file/receipt effects and controlled
 package, database and service adapters; it is not actual installed-host
 APT, PostgreSQL or systemd qualification.
+
+### WP-I-C operator CLI — authenticated observation and planning
+
+The common read-only entrypoint is `scripts/native-install/operator.sh`
+with commands `status`, `history`, `rollback-plan` and
+`recovery-plan`. It requires the original signed bundle, independent
+trusted public key and SHA-256 pin, and expected publisher, using the
+existing canonical pre-venv verifier. Where required, `--active-bundle`
+and `--target-bundle` are independently verified in private temporary
+workspaces. The installed original non-secret plan is recovered from its
+committed digest and the original identity is checked before dispatch;
+each backend operation re-admits its own receipt and lock scope.
+History alone is not proof of live readiness; status uses existing live
+reinstall admission. Rollback and recovery planning return existing
+receipt-bound plans only. Recovery planning requires an exact receipt
+SHA-256. External mode uses a protected owner-only regular single-link
+0600 `--database-url-file` rather than a secret-bearing CLI argument.
+Errors are bounded and do not include exception or command output.
+Exit 2 means invalid usage, 3 missing root admission, 4 bundle failure,
+6 lifecycle admission/recovery required, and 0 successful observation.
+No public effectful operations are exposed by this entrypoint; the
+existing install gate remains unchanged. Effect dispatch, uninstall/purge
+and disposable-host qualification remain open.
