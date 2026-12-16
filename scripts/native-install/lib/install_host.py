@@ -3091,6 +3091,31 @@ class FreshHost:
         """
         if confirm != "RECOVER" or writers_quiesced is not True:
             raise ValueError("RECOVER confirmation and exclusive writers required")
+        return self._uncertain_upgrade_recovery(candidate_payload,candidate_doc,workspace,
+            expected_receipt_sha256=expected_receipt_sha256,expected_plan_sha256=expected_plan_sha256,
+            confirm=confirm,writers_quiesced=writers_quiesced,active_payload=active_payload,
+            active_doc=active_doc,active_workspace=active_workspace,action="prepare")
+
+    def restore_uncertain_upgrade_database(self,candidate_payload,candidate_doc,workspace,*,
+            expected_receipt_sha256,confirm,writers_quiesced=False,
+            active_payload=None,active_doc=None,active_workspace=None):
+        """Internal explicit database restore only; never automatically replay.
+
+        Dedicated recreation requires separate live authorization. An external
+        DBA must first empty the exact recorded database while keeping writers
+        excluded. This path never empties an external database.
+        """
+        if confirm!="RESTORE" or writers_quiesced is not True:
+            raise ValueError("RESTORE confirmation and exclusive writers required")
+        return self._uncertain_upgrade_recovery(candidate_payload,candidate_doc,workspace,
+            expected_receipt_sha256=expected_receipt_sha256,expected_plan_sha256=None,
+            confirm=confirm,writers_quiesced=writers_quiesced,active_payload=active_payload,
+            active_doc=active_doc,active_workspace=active_workspace,action="restore")
+
+    def _uncertain_upgrade_recovery(self,candidate_payload,candidate_doc,workspace,*,
+            expected_receipt_sha256,expected_plan_sha256,confirm,writers_quiesced,
+            active_payload,active_doc,active_workspace,action):
+        """Shared recovery resource admission; callers hold explicit effect scope."""
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         tx.protected_dir(candidate_payload)
@@ -3124,7 +3149,7 @@ class FreshHost:
             directory_identity=self.verify_directory(folder)
             snapshot_binding={}
             with backup.private_directory(folder,directory_identity) as directory:
-                def admit(e):
+                def admit(e,*,empty=False,expected_identity=None,expected_revision=None):
                     for payload,work,expected in ((candidate_payload,workspace,row["candidate_payload_sha256"]),
                             (source_payload,source_workspace,active.get("candidate_payload_sha256") if active else None)):
                         observed=verified_payload_digest(payload)
@@ -3159,6 +3184,15 @@ class FreshHost:
                         observed=database.dedicated_restore_identity(**self.dedicated_restore_endpoint(url))
                     else:
                         observed=backup.external_rollback_identity(url)
+                    current={"url":url,"snapshot":snapshot}
+                    if snapshot_binding and snapshot_binding!=current:
+                        raise tx.RecoveryRequired("recovery configuration changed during backup")
+                    snapshot_binding.update(current)
+                    if expected_identity is not None and observed!=expected_identity:
+                        raise tx.RecoveryRequired("recovery database identity differs")
+                    if empty:
+                        backup.require_empty_target(backup.connection_env(url))
+                        return {"database_identity":observed,"revision":None}
                     revision=None
                     for possible in dict.fromkeys((row["source_revision"],row["candidate_head"])):
                         try:
@@ -3167,12 +3201,8 @@ class FreshHost:
                                 break
                         except RuntimeError:
                             continue
-                    if revision is None:
+                    if revision is None or (expected_revision is not None and revision!=expected_revision):
                         raise tx.RecoveryRequired("recovery live revision is not a known boundary")
-                    current={"url":url,"snapshot":snapshot}
-                    if snapshot_binding and snapshot_binding!=current:
-                        raise tx.RecoveryRequired("recovery configuration changed during backup")
-                    snapshot_binding.update(current)
                     return {"database_identity":observed,"revision":revision}
                 def capture(e,live,unchanged):
                     archived=backup.create_backup(candidate,folder,url=snapshot_binding["url"],
@@ -3187,6 +3217,37 @@ class FreshHost:
                         if verified[name]!=snapshot_binding["snapshot"][str(path).lstrip("/")]:
                             raise tx.RecoveryRequired("recovery safety archive configuration differs")
                     return archived
+                if action=="restore":
+                    entry=row["execution"].get("recovery",{})
+                    def admit_restore(e):
+                        live=admit(e,empty=not self.dedicated,
+                            expected_identity=entry["database_identity"],
+                            expected_revision=entry["revision"] if self.dedicated else None)
+                        return live["database_identity"]
+                    def restore(e,archive):
+                        before=admit_restore(e)
+                        url=snapshot_binding["url"]
+                        if self.dedicated:
+                            after=database.recreate_dedicated_database(**self.dedicated_restore_endpoint(url),
+                                expected=before,confirm="RESTORE")
+                        else:
+                            after=before
+                        admit(e,empty=True,expected_identity=after)
+                        if upgrade.verify_uncertain_recovery_archives(directory,e.row)!=archive:
+                            raise tx.RecoveryRequired("recovery restore archive changed")
+                        result=backup.restore_empty_archive(directory,archive["dump"]["name"],url=url,
+                            mode=row["mode"],expected_receipt=archive,confirm="RESTORE")
+                        if result!=archive:
+                            raise tx.RecoveryRequired("uncertain recovery restore receipt differs")
+                        return {"archive":result["dump"],"revision":row["source_revision"],"database_identity":after}
+                    def verify(e,proof):
+                        admit(e,expected_identity=proof["database_identity"],expected_revision=row["source_revision"])
+                        return True
+                    return upgrade.restore_uncertain_recovery_database(root,original,directory,
+                        expected_receipt_sha256=expected_receipt_sha256,confirm=confirm,
+                        writers_quiesced=writers_quiesced,admit=admit_restore,restore=restore,verify=verify)
+                if action!="prepare":
+                    raise ValueError("invalid uncertain recovery action")
                 return upgrade.prepare_uncertain_recovery(root,original,directory,
                     expected_receipt_sha256=expected_receipt_sha256,expected_plan_sha256=expected_plan_sha256,
                     confirm=confirm,writers_quiesced=writers_quiesced,admit=admit,capture=capture)

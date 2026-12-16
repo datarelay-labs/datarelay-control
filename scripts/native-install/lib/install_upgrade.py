@@ -859,9 +859,9 @@ def validate_uncertain_recovery(row):
     if entry is None:
         return
     if (row["operation"] != "upgrade" or row["status"] != "RECOVERY_REQUIRED"
-            or not isinstance(entry, dict) or set(entry) != {"schema_version", "status", "original_status",
+            or not isinstance(entry, dict) or set(entry)-{"restore"} != {"schema_version", "status", "original_status",
                 "receipt_sha256", "plan_sha256", "database_identity", "revision", "safety"}
-            or entry["schema_version"] != 1 or entry["status"] not in ("BACKING_UP", "BACKED_UP")
+            or entry["schema_version"] != 1 or entry["status"] not in ("BACKING_UP", "BACKED_UP", "RESTORING", "RESTORED")
             or entry["original_status"] not in ("RUNNING", "RECOVERY_REQUIRED")
             or row["phase"] not in ("MIGRATING", "MIGRATED", "ACTIVATING", "VERIFYING", "COMMITTING")
             or effects.get("migration_possible") is not True or effects.get("rollback_verified")
@@ -877,6 +877,12 @@ def validate_uncertain_recovery(row):
              "execution": {k:v for k,v in effects.items() if k != "recovery"}}
     if digest(prior) != entry["receipt_sha256"]:
         raise tx.RecoveryRequired("uncertain recovery original receipt differs")
+    restored = entry.get("restore")
+    if entry["status"] == "RESTORED":
+        if not valid_uncertain_restore_proof(row, restored):
+            raise tx.RecoveryRequired("uncertain restore proof differs")
+    elif restored is not None:
+        raise tx.RecoveryRequired("premature uncertain restore proof")
     safety = entry["safety"]
     if entry["status"] == "BACKING_UP":
         if safety is not None:
@@ -951,6 +957,81 @@ def prepare_uncertain_recovery(root, original, directory, *, expected_receipt_sh
     e.save(recovery={**entry, "status": "BACKED_UP", "safety": safety})
     return {"status": "AWAITING_EXPLICIT_RESTORE", "receipt_sha256": digest(e.row),
             "safety": safety, "automatic_replay_allowed": False}
+
+
+def valid_uncertain_restore_proof(row, proof):
+    """Record physical identity and archive/revision verification, not live authority."""
+    entry = row["execution"]["recovery"]
+    if (not isinstance(proof,dict) or set(proof)!={"archive", "revision", "database_identity"}
+            or not rollback_fingerprint(proof["archive"])
+            or proof["revision"]!=row["source_revision"]
+            or not recovery_database_identity(row["mode"],proof["database_identity"])):
+        return False
+    before, after = entry["database_identity"], proof["database_identity"]
+    if row["mode"]=="external":
+        return before==after
+    return (set(before)==set(after) and before["database_oid"]!=after["database_oid"]
+            and all(after[k]==v for k,v in before.items() if k!="database_oid"))
+
+
+def verify_uncertain_recovery_archives(directory,row):
+    """Recheck both retained recovery points against the durable handoff."""
+    entry=row["execution"]["recovery"]
+    original,files=verified_rollback_archive(directory,row)
+    safety=entry["safety"]
+    archive=safety["archive"]
+    name=archive["dump"]["name"]
+    if (name==original["backup"]["dump"]["name"]
+            or backup.verify_backup(directory,name,mode=row["mode"])!=archive
+            or backup.fingerprint(directory,name+".native.json")["sha256"]!=safety["receipt_sha256"]):
+        raise tx.RecoveryRequired("uncertain recovery safety archive changed")
+    cfg=archive["config"]
+    captured=backup.read_config_tar(directory,cfg["name"],cfg)
+    env_key="etc/datarelay-control/datarelay-control.env"
+    if (hashlib.sha256(captured[env_key]).hexdigest()!=row["configuration"]["after_sha256"]
+            or any(captured[k]!=files[k] for k in files if k!=env_key)):
+        raise tx.RecoveryRequired("uncertain recovery safety configuration changed")
+    if entry.get("restore") is not None and entry["restore"]["archive"]!=original["backup"]["dump"]:
+        raise tx.RecoveryRequired("uncertain recovery restored archive differs")
+    return original["backup"]
+
+
+def restore_uncertain_recovery_database(root, original, directory, *, expected_receipt_sha256,
+                                        confirm, writers_quiesced, admit, restore, verify):
+    """Execute a single explicitly authorized database restore after safety capture.
+
+    Concrete adapters verify stopped resources, continuous writer exclusion,
+    physical identity and exact empty target. RESTORING is irreversible intent;
+    interruption cannot be retried by this entry point. No file or runtime
+    activation and no terminal lifecycle authority are granted here.
+    """
+    if confirm!="RESTORE" or writers_quiesced is not True:
+        raise ValueError("RESTORE confirmation and exclusive writers required")
+    chain=read_chain(root,original)
+    if not chain:
+        raise tx.RecoveryRequired("uncertain recovery handoff missing")
+    row=chain[-1]
+    entry=row.get("execution",{}).get("recovery",{})
+    if (row["status"]!="RECOVERY_REQUIRED" or entry.get("status")!="BACKED_UP"
+            or digest(row)!=expected_receipt_sha256):
+        raise tx.RecoveryRequired("uncertain recovery handoff changed or already attempted")
+    archive=verify_uncertain_recovery_archives(directory,row)
+    source=original
+    for prior in chain[:-1]:
+        source=terminal_source(source,prior)
+    if len(chain)>1:
+        source={**source,"history_origin":original}
+    e=Execution(root,source,row)
+    if admit(e)!=entry["database_identity"] or read(root,source)!=row:
+        raise tx.RecoveryRequired("uncertain recovery pre-restore identity changed")
+    e.save(recovery={**entry,"status":"RESTORING"})
+    proof=restore(e,archive)
+    if (not valid_uncertain_restore_proof(e.row,proof) or proof["archive"]!=archive["dump"]
+            or verify(e,proof) is not True or verify_uncertain_recovery_archives(directory,e.row)!=archive):
+        raise tx.RecoveryRequired("uncertain recovery restore verification failed")
+    e.save(recovery={**entry,"status":"RESTORED","restore":proof})
+    return {"status":"AWAITING_RESOURCE_RECOVERY","receipt_sha256":digest(e.row),
+            "restore":proof,"automatic_replay_allowed":False}
 
 
 def prepared_view(row):

@@ -229,7 +229,11 @@ def test_retention_uses_committed_history_not_directory_names():
     "recovery-running", "recovery-prepare-success", "recovery-prepare-confirm",
     "recovery-prepare-plan", "recovery-prepare-no-identity", "recovery-prepare-drift",
     "recovery-prepare-capture-error", "recovery-prepare-archive", "recovery-prepare-config",
-    "recovery-prepare-after-drift"])
+    "recovery-prepare-after-drift", "recovery-prepare-restore-success",
+    "recovery-prepare-restore-confirm", "recovery-prepare-restore-stale",
+    "recovery-prepare-restore-safety-drift", "recovery-prepare-restore-identity",
+    "recovery-prepare-restore-error", "recovery-prepare-restore-proof",
+    "recovery-prepare-restore-verify"])
 @pytest.mark.parametrize("linked",[False,True])
 def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,case,linked):
     import install_backup as backup
@@ -344,7 +348,7 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
                     confirm="RECOVER",writers_quiesced=True,admit=admit,capture=capture)
                 if case=="recovery-prepare-confirm": kwargs["confirm"]="UPGRADE"
                 if case=="recovery-prepare-plan": kwargs["expected_plan_sha256"]="0"*64
-                if case=="recovery-prepare-success":
+                if case=="recovery-prepare-success" or case.startswith("recovery-prepare-restore-"):
                     result=upgrade.prepare_uncertain_recovery(journal,SOURCE,directory,**kwargs)
                     latest=upgrade.read_chain(journal,SOURCE)[-1]
                     assert result["status"]=="AWAITING_EXPLICIT_RESTORE"
@@ -358,6 +362,53 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
                     changed={**latest,"execution":{**latest["execution"],"failed_phase":"ACTIVATING"}}
                     with pytest.raises(tx.RecoveryRequired):
                         upgrade.validate_binding(changed,execution.record)
+                    if case.startswith("recovery-prepare-restore-"):
+                        before_restore=latest
+                        order=[]
+                        def restore_admit(e):
+                            order.append("admit")
+                            return {**identity,"database_oid":43} if case.endswith("-identity") else identity
+                        def restore(e,archive):
+                            order.append("restore")
+                            assert e.row["execution"]["recovery"]["status"]=="RESTORING"
+                            assert upgrade.read(journal,e.record)==e.row
+                            assert archive==archived
+                            if case.endswith("-error"):
+                                raise RuntimeError("fixture restore interrupted")
+                            return {"archive":archive["dump"],"revision":prepared["source_revision"],
+                                    "database_identity":{**identity,"database_oid":43} if case.endswith("-proof") else identity}
+                        def verify(e,proof):
+                            order.append("verify")
+                            return not case.endswith("-verify")
+                        opts=dict(expected_receipt_sha256=upgrade.digest(latest),confirm="RESTORE",
+                            writers_quiesced=True,admit=restore_admit,restore=restore,verify=verify)
+                        if case.endswith("-confirm"): opts["confirm"]="RECOVER"
+                        if case.endswith("-stale"): opts["expected_receipt_sha256"]="0"*64
+                        if case.endswith("-safety-drift"):
+                            (folder/result["safety"]["archive"]["dump"]["name"]).write_bytes(b"changed")
+                        if case.endswith("-success"):
+                            restored=upgrade.restore_uncertain_recovery_database(journal,SOURCE,directory,**opts)
+                            latest=upgrade.read_chain(journal,SOURCE)[-1]
+                            assert restored["status"]=="AWAITING_RESOURCE_RECOVERY"
+                            assert restored["receipt_sha256"]==upgrade.digest(latest)
+                            assert latest["execution"]["recovery"]["status"]=="RESTORED"
+                            assert latest["status"]=="RECOVERY_REQUIRED"
+                            assert latest["execution"]["migration_possible"] is True
+                            assert order==["admit","restore","verify"]
+                        else:
+                            with pytest.raises((tx.RecoveryRequired,ValueError,RuntimeError)):
+                                upgrade.restore_uncertain_recovery_database(journal,SOURCE,directory,**opts)
+                            latest=upgrade.read_chain(journal,SOURCE)[-1]
+                            if case.endswith(("-confirm","-stale","-safety-drift","-identity")):
+                                assert latest==before_restore and "restore" not in order
+                            else:
+                                assert latest["execution"]["recovery"]["status"]=="RESTORING"
+                        count=len(order)
+                        if latest!=before_restore:
+                            with pytest.raises(tx.RecoveryRequired):
+                                upgrade.restore_uncertain_recovery_database(journal,SOURCE,directory,
+                                    **{**opts,"expected_receipt_sha256":upgrade.digest(latest)})
+                            assert len(order)==count
                 else:
                     with pytest.raises((tx.RecoveryRequired,ValueError,RuntimeError)):
                         upgrade.prepare_uncertain_recovery(journal,SOURCE,directory,**kwargs)
@@ -1335,6 +1386,9 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "execute-reconcile-candidate","execute-reconcile-source","execute-reconcile-unit",
     "execute-reconcile-head","execute-reconcile-runtime","execute-reconcile-unconfirmed",
     "execute-reconcile-endpoint","reconcile-first-running","reconcile-first-verify","reconcile-first-commit",
+    "reconcile-first-recovery-success","reconcile-first-recovery-writers","reconcile-first-recovery-identity",
+    "recovery-linked-success","reconcile-first-recovery-dedicated-success",
+    "reconcile-first-recovery-external-nonempty",
     "repair-pointer","repair-pointer-reversal","repair-pointer-reconcile","repair-pointer-foreign",
     "repair-runtime","repair-runtime-reconcile","repair-runtime-foreign","repair-wrong-bundle",
     "repair-then-successor","repair-first","repair-first-reversed","repair-unit","repair-unit-reversal","repair-unit-reconcile",
@@ -1360,7 +1414,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "rollback-plan-host-dba-uncertain","rollback-plan-host-dba-reconcile"])
 def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypatch,case):
     from types import SimpleNamespace
-    dedicated=case.startswith("restore-dedicated-") or (case.startswith("rollback-plan-host-") and case!="rollback-plan-host-external" and not case.startswith("rollback-plan-host-dba-"))
+    dedicated=case.startswith(("restore-dedicated-","reconcile-first-recovery-dedicated-")) or (case.startswith("rollback-plan-host-") and case!="rollback-plan-host-external" and not case.startswith("rollback-plan-host-dba-"))
     root=tmp_path/"install"
     state_dir=tmp_path/"state"
     etc=tmp_path/"etc"
@@ -1530,7 +1584,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             return True
         ok=lambda e:True
         def capture(e):
-            if not case.startswith(("rollback-plan-","reconcile-first-")):
+            if not case.startswith(("rollback-plan-","reconcile-first-","recovery-linked-")):
                 return BACKUP_REF
             # Test-only archive and real protected receipt publication.
             folder=state_dir/"backups"
@@ -1551,22 +1605,28 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                     "config":host.backup.fingerprint(directory,config_name)}
                 host.backup.put(directory,name+".native.json",(json.dumps(archived)+"\n").encode())
                 label,_=upgrade.publish_upgrade_backup(directory,prepared,archived)
-                return {"name":label,"sha256":host.backup.fingerprint(directory,label)["sha256"],"database_before":None}
+                identity={"database":"fixture","role":"fixture","database_oid":42,"system_identifier":"12345",
+                          "server_address":"127.0.0.1","port":5432,"version":160002,"primary":True}
+                if dedicated and "recovery" in case:
+                    identity={"system_identifier":"12345","database_oid":42,"sessions":0}
+                return {"name":label,"sha256":host.backup.fingerprint(directory,label)["sha256"],
+                        "database_before":identity if "recovery" in case else None}
         def interrupt(e):
             if case=="reconcile-first-running":
                 raise KeyboardInterrupt()
             raise RuntimeError("fixture interruption")
+        recovery_interrupt=case.startswith("reconcile-first-recovery-") or (case.startswith("recovery-linked-") and source_release==new)
         callbacks=dict(quiesce=ok,capture=capture,configure=configure,update_units=update_units,
             switch=(lambda e:False) if reverse else switch,migrate=ok,
             activate=interrupt if case=="reconcile-first-running" else ok,
-            verify=interrupt if case=="reconcile-first-verify" else ok,
+            verify=interrupt if case=="reconcile-first-verify" or recovery_interrupt else ok,
             commit=interrupt if case=="reconcile-first-commit" else commit,rollback=rollback)
         if case=="reconcile-first-running":
             with pytest.raises(KeyboardInterrupt):
                 upgrade.run_transition(root,source,prepared,**callbacks)
         else:
             status=upgrade.run_transition(root,source,prepared,**callbacks)
-            assert status==(6 if case.startswith("reconcile-first-") else 5 if reverse else 0)
+            assert status==(6 if case.startswith("reconcile-first-") or recovery_interrupt else 5 if reverse else 0)
         if not reverse: revision=head
         return upgrade.read(root,source)
     with tx.exclusive(root):
@@ -1608,6 +1668,108 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         with pytest.raises(tx.RecoveryRequired,match="upgrade transition requires reconciliation"):
             host._committed_install_record_locked(root,state_dir)
     assert h.upgrade_version_history()["receipt_count"]==(1 if case in ("repair-first","repair-first-reversed") or case.startswith("reconcile-first-") else 2)
+    if case.startswith(("reconcile-first-recovery-","recovery-linked-")):
+        from install_backup import private_directory,put,config_tar,fingerprint
+        h.database_url="postgresql://fixture@localhost/fixture"
+        h.units.maintenance_stopped=lambda:True
+        h.units.maintenance_snapshot=lambda:{"fixture":"inactive"}
+        row=terminal
+        identity=row["execution"]["backup_receipt"]["database_before"]
+        live_identity=identity
+        monkeypatch.setattr(host.backup,"external_rollback_identity",lambda url:
+            {**identity,"database_oid":43} if case.endswith("-identity") else identity)
+        if dedicated:
+            h.dedicated_restore_endpoint=lambda url:{"fixture":True}
+            monkeypatch.setattr(db,"dedicated_restore_identity",lambda **kw:live_identity)
+        monkeypatch.setattr(host.backup,"require_no_other_sessions",lambda url:not case.endswith("-writers"))
+        def existing(release,config,observed):
+            assert release==active
+            if observed!=revision: raise RuntimeError("not current revision")
+            return row["candidate_head"]
+        monkeypatch.setattr(db,"pre_upgrade_existing",existing)
+        calls=[]
+        def capture(release,folder,**kw):
+            calls.append("capture")
+            assert release==active and kw["revision"]==revision
+            assert kw["revalidate"]()
+            name="gdc-postgres-20261216T000003Z.dump"
+            cfg=name.removesuffix(".dump")+".config.tar"
+            with private_directory(folder) as directory:
+                data=b"PGDMPfixture"
+                put(directory,name,data)
+                put(directory,name+".sha256",f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode())
+                config_tar(directory,cfg,{"etc/datarelay-control/datarelay-control.env":kw["config_files"][str(conf).lstrip("/")],
+                    "var/lib/datarelay-control/tls/server.crt":kw["config_files"][str(state_dir/"tls/server.crt").lstrip("/")],
+                    "var/lib/datarelay-control/tls/server.key":kw["config_files"][str(state_dir/"tls/server.key").lstrip("/")]})
+                archive={"schema_version":1,"kind":"native_postgres_backup","version":kw["version"],
+                    "artifact_sha256":kw["artifact_sha256"],"mode":kw["mode"],"revision":kw["revision"],
+                    "dump":fingerprint(directory,name),"config":fingerprint(directory,cfg)}
+                put(directory,name+".native.json",(json.dumps(archive)+"\n").encode())
+            return archive
+        monkeypatch.setattr(host.backup,"create_backup",capture)
+        expected=upgrade.digest(row)
+        plan=h.plan_uncertain_upgrade_recovery(expected_receipt_sha256=expected)
+        kwargs=dict(expected_receipt_sha256=expected,expected_plan_sha256=plan["recovery_plan_sha256"],
+            confirm="RECOVER",writers_quiesced=True)
+        if case.startswith("recovery-linked-"):
+            kwargs.update(active_payload=active_payload,active_doc=CANDIDATE,active_workspace=tmp_path)
+        if case.endswith(("-success","-nonempty")):
+            result=h.prepare_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**kwargs)
+            assert result["status"]=="AWAITING_EXPLICIT_RESTORE" and calls==["capture"]
+            assert upgrade.read_chain(root,original)[-1]["execution"]["recovery"]["status"]=="BACKED_UP"
+            with pytest.raises(tx.RecoveryRequired):
+                h.prepare_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**kwargs)
+            assert calls==["capture"]
+            empty=not dedicated and not case.endswith("-nonempty")
+            def check_empty(env):
+                if not empty: raise tx.RecoveryRequired("fixture target not empty")
+            monkeypatch.setattr(host.backup,"connection_env",lambda url:{"DATABASE_URL":url})
+            monkeypatch.setattr(host.backup,"require_empty_target",check_empty)
+            def recreate(**kw):
+                nonlocal live_identity,empty
+                assert dedicated and kw["expected"]==identity and kw["confirm"]=="RESTORE"
+                calls.append("recreate")
+                live_identity={**identity,"database_oid":43}
+                empty=True
+                return live_identity
+            monkeypatch.setattr(db,"recreate_dedicated_database",recreate)
+            def restore(directory,name,**kw):
+                nonlocal revision,empty
+                assert empty and kw["confirm"]=="RESTORE"
+                assert name==host.backup.verify_backup(directory,name,mode=kw["mode"])["dump"]["name"]
+                calls.append("restore")
+                revision=row["source_revision"]
+                empty=False
+                return kw["expected_receipt"]
+            monkeypatch.setattr(host.backup,"restore_empty_archive",restore)
+            restore_kwargs={k:v for k,v in kwargs.items() if k not in ("expected_plan_sha256","confirm","expected_receipt_sha256")}
+            if case.endswith("-nonempty"):
+                with pytest.raises(tx.RecoveryRequired):
+                    h.restore_uncertain_upgrade_database(active_payload,active_doc,tmp_path,
+                        expected_receipt_sha256=result["receipt_sha256"],confirm="RESTORE",**restore_kwargs)
+                assert calls==["capture"]
+                assert upgrade.read_chain(root,original)[-1]["execution"]["recovery"]["status"]=="BACKED_UP"
+                assert h.receipt.read_bytes()==original_host
+                return
+            restored=h.restore_uncertain_upgrade_database(active_payload,active_doc,tmp_path,
+                expected_receipt_sha256=result["receipt_sha256"],confirm="RESTORE",**restore_kwargs)
+            assert restored["status"]=="AWAITING_RESOURCE_RECOVERY"
+            expected_calls=["capture","recreate","restore"] if dedicated else ["capture","restore"]
+            assert calls==expected_calls
+            assert restored["restore"]["database_identity"]==live_identity
+            assert upgrade.read_chain(root,original)[-1]["execution"]["recovery"]["status"]=="RESTORED"
+            with pytest.raises(tx.RecoveryRequired):
+                h.restore_uncertain_upgrade_database(active_payload,active_doc,tmp_path,
+                    expected_receipt_sha256=restored["receipt_sha256"],confirm="RESTORE",**restore_kwargs)
+            assert calls==expected_calls
+        else:
+            with pytest.raises(tx.RecoveryRequired):
+                h.prepare_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**kwargs)
+            assert not calls and (root/upgrade.RECEIPT).read_bytes()==saved
+        assert h.receipt.read_bytes()==original_host
+        assert (root/".install-units.json").read_bytes()==original_units
+        assert tx.current_target(root)=="releases/"+active.name
+        return
     if case.startswith("reconcile-first-"):
         h.database_url="postgresql://fixture@localhost/fixture"
         assert h.reinstall_admission(candidate_payload=active_payload,candidate_doc=CANDIDATE,

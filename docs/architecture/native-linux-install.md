@@ -1732,8 +1732,34 @@ For external upgrades, explicit `external_recovery_identity=True` opts
 into the read-only physical identity query before and during backup and
 subsequent candidate checks. Existing external upgrades without recorded
 identity are not upgraded to proven identity by assumption. Existing
-DB privileges are required; no grants are made. The concrete host
-preparation adapter and external opt-in require further isolated host
-integration coverage. The actual restore, verified reverse file/resource
-projection and recovery completion path remain unimplemented. No public
-CLI or live-host qualification is claimed.
+DB privileges are required; no grants are made. The concrete host preparation adapter has controlled first and linked
+transition fixture coverage. The external identity opt-in still requires
+additional integration coverage. No public CLI or live-host qualification
+is claimed.
+
+
+### Explicit uncertain-recovery database restore
+
+The internal `restore_uncertain_upgrade_database` operation requires
+RESTORE confirmation, continuous exclusive-writer exclusion and the
+exact BACKED_UP recovery receipt. Both the pre-upgrade and safety backup
+archives and their configuration/TLS fingerprints are reverified. The
+stopped candidate resource lineage and payload/package closures are
+rechecked. The dedicated path checks the exact historical DB identity
+and safety-capture revision, then reuses the canonical explicitly
+admitted non-FORCE recreation adapter. The external path requires the
+DBA to have emptied the same recorded DB; it does not delete objects or
+change privileges. Both paths require an empty admitted target and reuse
+the existing single-transaction archive restore. Independent checks
+verify the source revision and physical identity (a new database OID
+for dedicated recreation, unchanged identity for external).
+
+RESTORING is durably recorded before the restore effect. Any uncertain
+outcome remains nonterminal and cannot be replayed, even with the newest
+receipt digest. Only verified results reach RESTORED and return
+AWAITING_RESOURCE_RECOVERY. The original upgrade migration/activation
+flags and interrupted receipt digest are retained. No resource reversal,
+service activation or terminal rollback authority is granted by this
+operation. Those stages remain to be implemented. Controlled first,
+linked, dedicated and external host fixtures substitute database effects;
+real PostgreSQL/DBA and installed-host validation remain outstanding.
