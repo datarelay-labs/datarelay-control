@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILDER = ROOT / "scripts/build-offline-package.sh"
@@ -45,6 +46,9 @@ def test_fake_docker_offline_package_stages_and_preflights(tmp_path: Path) -> No
         ROOT / "scripts/offline/templates/.env.production.template",
         templates / ".env.production.template",
     )
+    (lab / "frontend").mkdir()
+    shutil.copy2(ROOT / "LICENSE", lab / "LICENSE")
+    shutil.copy2(ROOT / "frontend/THIRD_PARTY_NOTICES.md", lab / "frontend/THIRD_PARTY_NOTICES.md")
     collector = scripts / "offline" / "collect-docker-debs.sh"
     collector.write_text(
         """#!/usr/bin/env bash
@@ -112,6 +116,10 @@ exit 91
     manifest_paths = [line.split("  ", 1)[-1] for line in manifest.splitlines()]
     assert "./.env" not in manifest_paths
     assert "./.env.production.template" in manifest_paths
+    for shipped, source in (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "frontend/THIRD_PARTY_NOTICES.md")):
+        assert (bundle / shipped).read_bytes() == (ROOT / source).read_bytes()
+        assert "./" + shipped in manifest_paths
+    assert not (bundle / "LICENSE-2.0-DRAFT.md").exists()
     for name in ("SHA256SUMS", "DEBS.manifest", "IMAGES.manifest"):
         assert (bundle / "checksums" / name).is_file(), name
     check = subprocess.run(
@@ -120,6 +128,11 @@ exit 91
     )
     assert check.returncode == 0, check.stdout + check.stderr
     archive = next(lab.glob("offline-release-*.tar.gz"))
+    with tarfile.open(archive, "r:gz") as packed:
+        for shipped, source in (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "frontend/THIRD_PARTY_NOTICES.md")):
+            member = packed.extractfile("offline-release/offline_install/" + shipped)
+            assert member is not None
+            assert member.read() == (ROOT / source).read_bytes()
     check_outer = subprocess.run(
         ["sha256sum", "-c", str(archive) + ".sha256"],
         cwd=lab, capture_output=True, text=True, check=False,
@@ -132,6 +145,18 @@ exit 91
     )
     assert dry.returncode == 0, dry.stdout + dry.stderr
     assert "Dry-run validation PASS" in dry.stdout
+
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        legal_file = bundle / name
+        original = legal_file.read_bytes()
+        legal_file.unlink()
+        missing_legal = subprocess.run(
+            ["bash", str(bundle / "install.sh"), "--dry-run"],
+            env=env, cwd=lab, capture_output=True, text=True, timeout=15, check=False,
+        )
+        assert missing_legal.returncode != 0, missing_legal.stdout
+        assert "MISS " + name in missing_legal.stdout
+        legal_file.write_bytes(original)
 
     # .env holds operator-owned secrets. An operator must be able to change
     # those bytes without invalidating the immutable package file manifest.

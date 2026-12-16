@@ -22,6 +22,8 @@ REQUIRED_FILES=(
   ".env"
   ".env.production.template"
   "README.md"
+  "LICENSE"
+  "THIRD_PARTY_NOTICES.md"
   "checksums/SHA256SUMS"
   "checksums/IMAGES.manifest"
   "checksums/DEBS.manifest"

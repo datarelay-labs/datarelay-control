@@ -88,6 +88,9 @@ stage_package_tree() {
   chmod 600 "$INSTALL_DIR/.env"  # User-editable secrets file; not in immutable checksum manifest.
   cp "$ROOT/scripts/offline/templates/.env.production.template" "$INSTALL_DIR/.env.production.template"
   cp "$ROOT/scripts/offline/templates/offline_install/README.md" "$INSTALL_DIR/README.md"
+  # Ship the terms controlling this exact source revision, not a draft or future license.
+  cp "$ROOT/LICENSE" "$INSTALL_DIR/LICENSE"
+  cp "$ROOT/frontend/THIRD_PARTY_NOTICES.md" "$INSTALL_DIR/THIRD_PARTY_NOTICES.md"
 
   if [[ "${GDC_OFFLINE_SKIP_DOCKER_DEBS:-0}" == "1" ]]; then
     die "GDC_OFFLINE_SKIP_DOCKER_DEBS=1 is not allowed for production offline packages."
