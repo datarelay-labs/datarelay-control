@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Data Relay Control Rust data plane (JSONPath, JSONata, regex, mapping, enrichment, detection, protection)"
 requires-python = ">=3.12"
 # Reuse the existing Control license; do not introduce new distribution terms.
-license = { file = "../../../LICENSE" }
+license = { file = "LICENSE" }
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",

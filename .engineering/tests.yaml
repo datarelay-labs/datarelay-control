@@ -330,6 +330,10 @@ scenarios:
       - "Same-version admission, HTTPS and restricted database role, online backup and unchanged alongside fixture are independently recorded; this initial batch does not qualify the complete lifecycle or open public effects."
       - "Dedicated alongside lifecycle harness independently checks probe contents at backup, staging, upgrade, rollback, restore and retained reinstall boundaries; purge checks canonical product absence, preserved shared packages, unchanged pre-existing database/proxy snapshot and protected historical evidence."
       - "First-party Rust wheel metadata points to the existing Control license; missing Foundation license metadata stays fail-closed without invented declarations or exceptions."
+      - "Fresh hosted fixture admits only the exact empty preinstalled runner cluster and an allowlisted APT removal simulation; fresh install must actually install nginx/PostgreSQL server packages, produce only 16/drcontrol and pass HTTPS and same-version admission."
+      - "External hosted scenario uses a fixture-only restricted database role, compares database/role identity and contents around keep-data uninstall and purge, and requires DBA-only handoff without executing it."
+      - "Offline hosted scope counts and drops non-loopback installer socket output with a dedicated nftables table and named counter, verifies positive control and zero post-reset packets, refuses rule drift and records PASS only after install/upgrade/uninstall readbacks."
+      - "Independent pg-nonsuperuser hosted job needs contracts but not the full signed bundle or SBOM gate; it verifies real private PostgreSQL 16 migration and extension/reuse refusal controls."
       - "Fixture and workflow contracts do not count as execution of any installed host scenario."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true

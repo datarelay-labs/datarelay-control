@@ -4,6 +4,16 @@ on:
   push:
     branches: [feat/control-native-install-20261212]
   workflow_dispatch:
+    inputs:
+      scenario:
+        type: choice
+        description: Hosted installed-host scenario (each run is a disposable VM)
+        default: alongside
+        options:
+          - alongside
+          - fresh
+          - external-db
+          - offline
 
 permissions:
   contents: read
@@ -34,6 +44,43 @@ jobs:
         run: |
           export PYTHONPATH="$PWD/vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl:$PWD"
           python -m pytest --noconftest -q tests/test_native_qualification_contract.py tests/test_native_install_preflight_contract.py tests/test_requirements_lock_drift.py tests/test_native_installer_contract.py tests/test_native_upgrade_contract.py tests/test_native_bundle_contract.py
+  pg-nonsuperuser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: contract
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pg-qualification-venv"
+          "$RUNNER_TEMP/pg-qualification-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r requirements/runtime.lock.txt
+          "$RUNNER_TEMP/pg-qualification-venv/bin/python" -m pip install --no-deps vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl
+          test -x /usr/lib/postgresql/16/bin/initdb
+      - name: Run independent PostgreSQL restricted-role migration fixture
+        run: |
+          bash e2e/native-install/run-pg-nonsuperuser.sh --venv "$RUNNER_TEMP/pg-qualification-venv" --pg-bin /usr/lib/postgresql/16/bin --evidence "$RUNNER_TEMP/pg-qualification-evidence" > "$RUNNER_TEMP/pg-qualification.log" 2>&1
+      - name: Check terminal private fixture evidence
+        run: |
+          python - "$RUNNER_TEMP/pg-qualification-evidence" <<'PY'
+          import json, sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          assert (p/"exit-status").read_text().strip()=="0"
+          r=json.loads((p/"result/report.json").read_text())
+          assert r["positive_full_migration"]==r["negative_missing_extension"]=="PASS"
+          assert r["privileged_flags"]==[False]*5 and r["pg_stat_statements_query"]=="PASS"
+          assert r["external_preflight"]["fresh"]["ok"] is True
+          assert r["external_preflight"]["missing_extension"]["ok"] is False
+          assert r["external_preflight"]["nonempty"]["ok"] is False
+          assert r["external_preflight"]["reuse"]["ok"] is True
+          assert r["external_preflight"]["wrong_revision"]["ok"] is False
+          print("PG_NONSUPERUSER=PASS (private cluster, not installed-host qualification)")
+          PY
   alongside-initial:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -77,6 +124,7 @@ jobs:
       # The repository is public. Complete bundles and private package
       # caches must never leave this disposable VM.
       - name: Prepare independent hosted VM fixtures
+        if: github.event_name == 'push' || inputs.scenario != 'fresh'
         run: |
           set -Eeuo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
@@ -90,13 +138,21 @@ jobs:
           sudo nginx -t
           sudo systemctl start nginx
           sudo systemctl reload nginx
+      - name: Prepare offline test tooling
+        if: inputs.scenario == 'offline'
+        run: sudo apt-get install -y nftables
       - name: Run actual initial installation and alongside observations
         env:
           EXPECTED_PROOF: ${{ steps.proof.outputs.proof }}
           EXPECTED_PIN: ${{ steps.proof.outputs.pin }}
+          QUALIFICATION_SCENARIO: ${{ inputs.scenario || 'alongside' }}
         run: |
           # Pass only the known run identity; no CI token or package credentials.
-          sudo env GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" python3.12 -B e2e/native-install/qualify_initial.py --bundles "$RUNNER_TEMP/native-qualification/qualified" --evidence "$RUNNER_TEMP/native-qualification-evidence" --expected-proof "$EXPECTED_PROOF" --expected-pin "$EXPECTED_PIN"
+          launch=(sudo)
+          if [[ "$QUALIFICATION_SCENARIO" == offline ]]; then
+            launch+=(systemd-run --scope --slice=system.slice --unit=drc-native-qualification-offline.scope)
+          fi
+          "${launch[@]}" env GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" python3.12 -B e2e/native-install/qualify_initial.py --bundles "$RUNNER_TEMP/native-qualification/qualified" --evidence "$RUNNER_TEMP/native-qualification-evidence" --expected-proof "$EXPECTED_PROOF" --expected-pin "$EXPECTED_PIN" --scenario "$QUALIFICATION_SCENARIO"
       - name: Record sanitized qualification evidence
         if: always()
         run: |

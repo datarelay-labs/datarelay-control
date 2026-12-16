@@ -94,7 +94,10 @@ def test_workflow_is_private_hosted_qualification_not_release():
     assert doc["permissions"]=={"contents":"read"}
     assert set(doc["on"])=={"push","workflow_dispatch"}
     assert doc["on"]["push"]["branches"]==["feat/control-native-install-20261212"]
-    assert set(doc["jobs"])=={"contract","alongside-initial"}
+    assert set(doc["jobs"])=={"contract","pg-nonsuperuser","alongside-initial"}
+    assert doc["jobs"]["pg-nonsuperuser"]["needs"]=="contract"
+    assert "build-test-bundles" not in json.dumps(doc["jobs"]["pg-nonsuperuser"])
+    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline"]
     for job in doc["jobs"].values():
         assert job["runs-on"]=="ubuntu-24.04"
         assert job["steps"][0]["with"]["persist-credentials"]=="false"
@@ -109,7 +112,8 @@ def test_workflow_is_private_hosted_qualification_not_release():
     assert len(token_steps)==1 and token_steps[0]["name"]=="Build exact-commit frontend"
     installed=next(s for s in job["steps"] if s.get("name","").startswith("Run actual initial"))
     assert installed["env"]=={"EXPECTED_PROOF":"${{ steps.proof.outputs.proof }}",
-                              "EXPECTED_PIN":"${{ steps.proof.outputs.pin }}"}
+                              "EXPECTED_PIN":"${{ steps.proof.outputs.pin }}",
+                              "QUALIFICATION_SCENARIO":"${{ inputs.scenario || 'alongside' }}"}
     assert "secrets." not in json.dumps(installed)
     script=(ROOT/"e2e/native-install/qualify_initial.py").read_text()
     assert '"complete_lifecycle_qualified": False' in script
@@ -314,8 +318,170 @@ def test_dataplane_metadata_binds_existing_control_license():
     path=ROOT/"native/crates/drc-py/pyproject.toml"
     project=tomllib.loads(path.read_text())["project"]
     license_path=(path.parent/project["license"]["file"]).resolve()
-    assert license_path==ROOT/"LICENSE"
+    assert license_path==path.parent/"LICENSE"
+    assert license_path.read_bytes()==(ROOT/"LICENSE").read_bytes()
     assert license_path.read_text().startswith("Data Relay Source Available License 1.0\n")
     builder=(ROOT/"e2e/native-install/build-test-bundles.sh").read_text()
     assert 'metadata("datarelay-dataplane").get("License")' in builder
     assert 'datarelay_dataplane._native.__file__' in builder
+
+@pytest.mark.parametrize("case",["exact","foreign","install","configure","duplicate"])
+def test_fresh_fixture_simulation_refuses_unrelated_effects(case):
+    from qualify_modes import fresh_removals
+    lines="Purg postgresql-16 [16.1]\nPurg nginx:amd64 [1.24]"
+    if case=="foreign": lines+="\nRemv unrelated [1]"
+    if case=="install": lines+="\nInst unrelated (1)"
+    if case=="configure": lines+="\nConf unrelated (1)"
+    if case=="duplicate": lines+="\nPurg nginx [1]"
+    if case=="exact":
+        assert fresh_removals(lines)=={"postgresql-16","nginx"}
+    else:
+        with pytest.raises(RuntimeError):
+            fresh_removals(lines)
+
+
+@pytest.mark.parametrize("case",["success","missing-package","extra-cluster"])
+def test_fresh_qualification_requires_actual_server_install_and_no_main(monkeypatch,case):
+    import qualify_modes as q
+    calls=[]
+    records=[]
+    monkeypatch.setattr(q,"prepare_fresh",lambda:calls.append("fixture"))
+    packages=[{"package":"postgresql-16"},{"package":"nginx"}]
+    if case=="missing-package": packages.pop()
+    monkeypatch.setattr(q,"plan_install",lambda *a:({"packages":packages},"a"*64))
+    monkeypatch.setattr(q,"install_and_admit",lambda *a:calls.append("install"))
+    rows="16 drcontrol 55433 online postgres /var/lib/postgresql/16/drcontrol /log"
+    if case=="extra-cluster": rows+="\n16 main 5432 online postgres /var/lib/postgresql/16/main /log"
+    monkeypatch.setattr(q,"checked",lambda *a,**kw:rows)
+    def execute():
+        q.qualify_fresh(None,[],lambda name,**kw:records.append(name))
+    if case=="success":
+        execute()
+        assert calls==["fixture","install"] and records==["fresh-install"]
+    else:
+        with pytest.raises(RuntimeError): execute()
+        assert not records
+
+
+@pytest.mark.parametrize("case",["success","dedicated-created","uninstall-drift","purge-drift","handoff-drift"])
+def test_external_qualification_preserves_dba_resources(monkeypatch,tmp_path,case):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    import qualify_modes as q
+    @contextmanager
+    def fixture():
+        yield tmp_path/"database-url"
+    monkeypatch.setattr(q,"external_fixture",fixture)
+    monkeypatch.setattr(q,"fixture_snapshot",lambda:{"independent":True})
+    monkeypatch.setattr(q,"package_binding",lambda:("dpkg","apt"))
+    monkeypatch.setattr(q,"plan_install",lambda *a:({"packages":[]},"a"*64))
+    monkeypatch.setattr(q,"install_and_admit",lambda *a:None)
+    monkeypatch.setattr(q,"assert_removed_runtime",lambda:None)
+    monkeypatch.setattr(q,"main_sql",lambda *a:None)
+    monkeypatch.setattr(q,"checked",lambda *a,**kw:"16 drcontrol 55433 online" if case=="dedicated-created" else "16 main 5432 online")
+    state={"restricted":True,"extension":True,"revision":"head","marker":"retained","database_oid":42}
+    monkeypatch.setattr(q,"external_identity",lambda:dict(state))
+    calls=[]
+    records=[]
+    def call(operator,base,op,*opts,effect=False,expected="SUCCESS"):
+        calls.append(op)
+        assert "--database-url-file" in base
+        if op=="uninstall-plan":
+            return {"mode":"external","keep_database":True,"uninstall_plan_sha256":"b"*64}
+        if op=="uninstall" and case=="uninstall-drift":
+            state["marker"]="lost"
+        if op=="purge-plan":
+            return {"cluster":None,"external_dba":{"database":"other" if case=="handoff-drift" else q.EXTERNAL_DB,
+                     "role":q.EXTERNAL_ROLE,"dba_only":True},"purge_plan_sha256":"c"*64}
+        if op=="purge":
+            if case=="purge-drift": state["database_oid"]=43
+            return {"external_database_retained":True,"os_packages_retained":True}
+        return {"status":expected}
+    monkeypatch.setattr(q,"operator_call",call)
+    operator=SimpleNamespace(host=SimpleNamespace(packages=SimpleNamespace(planner=SimpleNamespace(validate_mode_actions=lambda *a:None))))
+    def execute():
+        q.qualify_external(operator,[],lambda name,**kw:records.append(name))
+    expected=["external-db-install","external-db-uninstall","external-db-purge"]
+    if case=="success":
+        execute()
+        assert records==expected and calls==["uninstall-plan","uninstall","purge-plan","purge"]
+    else:
+        with pytest.raises(RuntimeError): execute()
+        assert len(records)=={"dedicated-created":0,"uninstall-drift":1,"purge-drift":2,"handoff-drift":2}[case]
+        if case=="handoff-drift": assert "purge" not in calls
+
+def _offline_table(q,packets=0,handle=1):
+    parent={"family":"inet","table":q.TABLE}
+    return {"nftables":[{"metainfo":{}},{"table":{"family":"inet","name":q.TABLE,"handle":handle}},
+        {"chain":{**parent,"name":"output","type":"filter","hook":"output","policy":"accept"}},
+        {"counter":{**parent,"name":q.COUNTER,"packets":packets,"bytes":packets*32}},
+        {"rule":{**parent,"chain":"output","expr":[{"match":{}},{"counter":q.COUNTER},{"drop":None}]}}]}
+
+
+@pytest.mark.parametrize("case",["zero","attempt","changed","extra-rule","bad-counter","wrong-policy"])
+def test_offline_counter_evidence_is_bound_to_one_owned_table(case):
+    import qualify_offline as q
+    initial,_=q.counter_evidence(_offline_table(q))
+    document=_offline_table(q,packets=1 if case=="attempt" else 0,handle=2 if case=="changed" else 1)
+    if case=="extra-rule": document["nftables"].append(document["nftables"][-1])
+    if case=="bad-counter": document["nftables"][3]["counter"]["packets"]=-1
+    if case=="wrong-policy": document["nftables"][2]["chain"]["policy"]="drop"
+    if case in ("extra-rule","bad-counter","wrong-policy"):
+        with pytest.raises(RuntimeError): q.counter_evidence(document)
+        return
+    binding,count=q.counter_evidence(document)
+    assert (binding==initial)==(case!="changed")
+    assert count==int(case=="attempt")
+
+
+@pytest.mark.parametrize("count",[0,1])
+def test_offline_exit_requires_zero_egress_even_after_success(monkeypatch,count):
+    import qualify_offline as q
+    guard=q.OfflineGuard()
+    cleaned=[]
+    monkeypatch.setattr(guard,"checked_count",lambda:count)
+    monkeypatch.setattr(guard,"cleanup",lambda:cleaned.append(True))
+    if count:
+        with pytest.raises(RuntimeError,match="non-loopback egress"):
+            guard.__exit__(None,None,None)
+    else:
+        assert guard.__exit__(None,None,None) is False
+    assert cleaned==[True] and guard.packets==count
+
+
+@pytest.mark.parametrize("case",["success","egress","wrong-active","database-drift"])
+def test_offline_harness_records_only_after_guard_and_postconditions(monkeypatch,tmp_path,case):
+    from contextlib import contextmanager
+    import qualify_offline as q
+    calls=[]
+    records=[]
+    marker={"db":42}
+    class Guard:
+        packets=1 if case=="egress" else 0
+        def __enter__(self): return self
+        def __exit__(self,*a):
+            if self.packets: raise RuntimeError("fixture egress")
+    monkeypatch.setattr(q,"OfflineGuard",Guard)
+    monkeypatch.setattr(q,"fixture_snapshot",lambda:{"unchanged":True})
+    monkeypatch.setattr(q,"cluster_binding",lambda *a:dict(marker))
+    monkeypatch.setattr(q,"plan_install",lambda *a:({},"a"*64))
+    monkeypatch.setattr(q,"install_and_admit",lambda *a:calls.append("install"))
+    monkeypatch.setattr(q,"assert_removed_runtime",lambda:None)
+    def call(operator,base,op,*opts,**kw):
+        calls.append(op)
+        if op=="upgrade-stage": return {"candidate":{"version":qa.VERSIONS[1]}}
+        if op=="upgrade" and case=="database-drift": marker["db"]=43
+        if op=="uninstall-plan": return {"active_version":qa.VERSIONS[0] if case=="wrong-active" else qa.VERSIONS[1],
+                "keep_database":True,"uninstall_plan_sha256":"b"*64}
+        return {}
+    monkeypatch.setattr(q,"operator_call",call)
+    def execute():
+        q.qualify_offline(None,[],tmp_path,lambda name,**kw:records.append((name,kw)))
+    if case=="success":
+        execute()
+        assert records[0][0]=="offline-install-upgrade-uninstall" and records[0][1]["blocked_packets"]==0
+        assert calls==["install","upgrade-stage","upgrade","status","uninstall-plan","uninstall"]
+    else:
+        with pytest.raises(RuntimeError): execute()
+        assert not records
+        if case in ("wrong-active","database-drift"): assert "uninstall" not in calls

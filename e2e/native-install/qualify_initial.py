@@ -125,7 +125,7 @@ def operator_call(operator, base, operation, *options, effect=False, expected="S
     return result
 
 
-def qualify(directory, out, expected_proof, expected_pin):
+def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
     ctx = identity()
     require(os.geteuid() == 0, "hosted qualification requires root")
     git = ["git", "-c", "safe.directory="+str(ROOT), "-C", str(ROOT)]
@@ -164,9 +164,16 @@ def qualify(directory, out, expected_proof, expected_pin):
     steps = {}
     def record(name, **evidence):
         steps[name] = {"status": "PASS", **evidence}
-        (out/"result.json").write_text(json.dumps({**ctx, "scope": "alongside-dedicated-lifecycle",
+        (out/"result.json").write_text(json.dumps({**ctx, "scope": scenario,
             "artifact_sha256": row["bundles"][VERSIONS[0]]["artifact_sha256"],
             "steps": steps, "complete_lifecycle_qualified": False}, sort_keys=True, indent=2)+"\n")
+    if scenario in ("fresh","external-db"):
+        from qualify_modes import qualify_mode
+        return qualify_mode(operator,base,scenario,record)
+    if scenario=="offline":
+        from qualify_offline import qualify_offline
+        return qualify_offline(operator,base,directory,record)
+    require(scenario=="alongside","unknown qualification scenario")
     before = fixture_snapshot()
     record("alongside-baseline", fingerprint=hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest())
     with tempfile.TemporaryDirectory(prefix="native-qualification-plan-") as tmp:
@@ -210,8 +217,9 @@ def main():
     p.add_argument("--evidence", type=Path, required=True)
     p.add_argument("--expected-proof", required=True)
     p.add_argument("--expected-pin", required=True)
+    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline"), default="alongside")
     args = p.parse_args()
-    qualify(args.bundles.absolute(), args.evidence.absolute(), args.expected_proof, args.expected_pin)
+    qualify(args.bundles.absolute(), args.evidence.absolute(), args.expected_proof, args.expected_pin,args.scenario)
 
 
 if __name__ == "__main__":

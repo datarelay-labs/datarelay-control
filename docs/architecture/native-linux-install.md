@@ -2298,3 +2298,55 @@ The current validator must keep the build blocked until the
 component inventory is complete. Actual installed-host qualification,
 fresh/external/offline, failure injection, functional/performance
 and the existing product acceptance gates remain pending.
+
+
+### WP-I-D independent PostgreSQL and additional hosted scenarios
+
+The blocked Foundation license metadata remains unchanged. Hosted run
+49925664911 on 7663db41 passed the contract job, but the Wheel build
+failed before SBOM qualification because Maturin rejects a license file
+outside the native metadata root. The crate now contains a byte-identical
+copy of the existing Control LICENSE, with a drift assertion. This is
+not a change of license terms and does not resolve the Foundation
+dependency. The new Wheel and metadata must be verified by CI.
+
+The branch-scoped workflow now exposes fixed manual scenario choices
+alongside, fresh, external-db and offline. Each invocation builds its
+own signed test-only candidate in its disposable VM; no full product
+bundle is uploaded. Default push qualification remains alongside.
+The fresh case only admits the exact empty runner 16/main cluster,
+default nginx layout and allowlisted package removal simulation before
+preparing the fresh VM. It requires actual server-package installation,
+only the new 16/drcontrol cluster, HTTPS and unchanged same-version
+receipt observations. It is never run against a shared dev host.
+
+The external case provisions a dedicated test database and restricted
+role in the runner's local 16/main as the externally managed server.
+A protected generated URL is used only by the internal qualification
+dispatcher. It verifies actual installation without creating
+16/drcontrol, then requires unchanged database system identifier, OID,
+role identity, restricted flags, extension, revision and probe after
+uninstall and purge. The generated DBA handoff is not executed. Shared
+packages and unrelated fixtures must remain unchanged.
+
+Offline uses the dedicated systemd scope, the canonical cgroup socket
+match and one privately named nftables table. The fixed TEST-NET positive
+control must increment the named counter before reset; thereafter all
+non-loopback installer socket output is dropped and counted. The rule
+binding and zero counter must survive install, upgrade and uninstall
+before recording offline PASS. Only the owned table is removed; there
+is no global firewall reset. This qualifies installer processes and
+their descendants, not network isolation of separately started product
+daemons. Actual scope/kernel compatibility remains an installed-host
+test, not an assertion from mocked counter contracts.
+
+A separate pg-nonsuperuser job is independent of the complete bundle
+build and uses the existing private PostgreSQL 16 cluster fixture.
+It validates the actual restricted-role migration, extension-negative
+control and read-only external preflight/reuse controls without
+publishing packages or modifying the shared development host. Contract
+tests validate new scenario ordering, refusals, evidence and counter
+semantics; they do not establish any actual fresh, external, offline
+or alongside installed-host PASS. The failing-migration signed
+test-only candidate, installed functional attach, Browser/FUE and
+performance gates remain pending.
