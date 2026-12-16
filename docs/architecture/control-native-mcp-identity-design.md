@@ -945,3 +945,12 @@ packaging contract in `control-native-mcp-install-packaging.md`. The
 integrated native bundle, TLS proxy, service activation and real client
 acceptance remain separate qualification gates. Applying this schema to
 a live catalog is not part of candidate development or qualification.
+
+The isolated installed-listener test also runs four sequential TCP listener
+lifecycles on the same authority: installed read host, ordinary product
+entry point (MCP disabled), fresh installed read host (existing grant
+works without new login or consent), and fresh installed read host
+after revocation (old token rejected). Product REST remains available
+while MCP is disabled; the schema is preserved. This is in-process
+Uvicorn listener lifecycle evidence, not native systemd restart,
+TLS reverse proxy, production or external-client qualification.

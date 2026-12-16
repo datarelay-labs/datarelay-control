@@ -93,12 +93,14 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
     require_grant_schema(db_engine)
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", 0))
-            issuer = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            port = sock.getsockname()[1]
+            issuer = f"http://127.0.0.1:{port}"
             resource = issuer + "/mcp"
             redirect = "http://127.0.0.1:1/callback"
             verifier = "v" * 43
-            values = install_values() | {"issuer": issuer}
+            values = install_values() | {"issuer": issuer, "access_lifetime": 300, "absolute_lifetime": 600}
             registry = ClientRegistry(db_engine, issuer=issuer, resource=resource,
                 approve_metadata=lambda _: True, admission_policy=AdmissionPolicy(**values["admission"]))
             registered = registry.register_public(json.dumps({
@@ -177,12 +179,37 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
                                 assert not result.is_error and result.structured_content["role"] == "VIEWER"
 
                 asyncio.run(exercise())
-                assert http.post("/revoke", data={"token": bearer, "client_id": registered.client_id,
-                                                  "resource": resource}).status_code == 200
-                assert http.post("/mcp", headers={"Authorization": "Bearer " + bearer,
-                    "Accept": "application/json, text/event-stream"}, json={
-                    "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {},
-                }).status_code == 401
-                assert http.get("/health").status_code == 200
+        # Disable the optional entry point, without deleting schema or grants.
+        # These are real TCP listener lifecycles on the private test catalog;
+        # no systemd service or existing deployment is changed.
+        def bound_socket():
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", port))
+            return sock
+
+        request_headers = {"Authorization": "Bearer " + bearer,
+                           "Accept": "application/json, text/event-stream"}
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+        with bound_socket() as sock, listener(product_main.app, sock), httpx.Client(
+                base_url=issuer, timeout=10, trust_env=False) as http:
+            assert http.get("/health").status_code == 200
+            assert http.get(settings.API_PREFIX + "/connectors/",
+                            headers={"Authorization": "Bearer " + jwt}).status_code == 200
+            assert http.post("/mcp", headers=request_headers, json=payload).status_code in (401, 403, 404, 405)
+        require_grant_schema(db_engine)
+        # A fresh factory reopens the same existing grants, using the same
+        # exact issuer and previously approved client. No new login or consent.
+        with bound_socket() as sock, listener(create_app(), sock), httpx.Client(
+                base_url=issuer, timeout=10, trust_env=False) as http:
+            asyncio.run(exercise())
+            assert http.post("/revoke", data={"token": bearer, "client_id": registered.client_id,
+                                              "resource": resource}).status_code == 200
+            assert http.post("/mcp", headers=request_headers, json=payload).status_code == 401
+        # Revocation remains effective after another listener restart.
+        with bound_socket() as sock, listener(create_app(), sock), httpx.Client(
+                base_url=issuer, timeout=10, trust_env=False) as http:
+            assert http.post("/mcp", headers=request_headers, json=payload).status_code == 401
+            assert http.get("/health").status_code == 200
     finally:
         grant_metadata.drop_all(db_engine)

@@ -106,6 +106,7 @@ scenarios:
       - "Requires CONTROL_MCP_E2E_FRONTEND_DIST pointing at the candidate build and an isolated gdc_pytest catalog; skipped does not qualify."
       - "Actual loopback HTTP serves the same built product and consent assets, enforces existing API RBAC, and supports official SDK read calls after consent and token exchange."
       - "Registration remains unavailable, wrong host and wrong consent origin are rejected, revoked grants cannot be used; not browser or external-client acceptance."
+      - "Reopen the same private TCP authority with ordinary product entry point and fresh MCP factories; product REST remains available, grants persist through disable/re-enable and revocations survive restart. Not systemd qualification."
     origin: "docs/architecture/control-native-mcp-identity-design.md"
     release_gate: false
   - id: NATIVE-MCP-INVENTORY-PROJECTION
