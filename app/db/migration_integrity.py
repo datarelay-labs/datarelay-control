@@ -102,11 +102,19 @@ def alembic_version_table_exists(engine: Engine) -> bool:
 
 
 def public_schema_table_names(engine: Engine) -> frozenset[str]:
+    """Visible public relations, excluding only required extension-owned objects."""
     with engine.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema = 'public'"
+                "SELECT t.table_name FROM information_schema.tables t "
+                "JOIN pg_namespace n ON n.nspname=t.table_schema "
+                "JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=t.table_name "
+                "WHERE t.table_schema='public' "
+                "AND NOT EXISTS (SELECT 1 FROM pg_depend d "
+                "JOIN pg_extension e ON e.oid=d.refobjid "
+                "WHERE d.classid='pg_class'::regclass AND d.objid=c.oid "
+                "AND d.objsubid=0 AND d.refclassid='pg_extension'::regclass "
+                "AND d.deptype='e' AND e.extname='pg_stat_statements')"
             )
         ).fetchall()
     return frozenset(str(r[0]) for r in rows)

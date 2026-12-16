@@ -205,3 +205,24 @@ def test_startup_snapshot_includes_migration_integrity(
     assert pub["migration_integrity"]["status"] in ("ok", "warn")
     assert pub["migration_integrity"]["ok"] is True
     assert "infos" in pub["migration_integrity"]
+
+
+
+def test_required_extension_objects_are_not_application_schema(db_engine):
+    """The required extension views must not prevent fresh bootstrap.
+
+    An ordinary user-created view still counts, even with a similar name.
+    """
+    from sqlalchemy import text
+    from app.db.migration_integrity import public_schema_table_names
+    with db_engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_stat_statements"))
+        conn.execute(text("CREATE VIEW public.native_extension_name_probe AS SELECT 1 AS n"))
+    try:
+        names = public_schema_table_names(db_engine)
+        assert "pg_stat_statements" not in names
+        assert "pg_stat_statements_info" not in names
+        assert "native_extension_name_probe" in names
+    finally:
+        with db_engine.begin() as conn:
+            conn.execute(text("DROP VIEW public.native_extension_name_probe"))
