@@ -37,7 +37,10 @@ def stage(repo: Path, commit: str, output: Path) -> dict:
     if spec is None or spec.loader is None:
         raise RuntimeError("missing staged identity module")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Execute the trusted committed identity module without generating bytecode
+    # in the release tree (pyc embeds the staging path and breaks reproducibility).
+    source_path = output / "app/build_identity.py"
+    exec(compile(source_path.read_bytes(), str(source_path), "exec"), module.__dict__)
     if tuple(module._BUILD_DIGEST_PATHS) != DIGEST_INPUTS:
         raise ValueError("canonical digest inputs have changed; update packaging contract")
     digest = module.compute_build_source_digest(output)

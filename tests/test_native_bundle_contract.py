@@ -52,6 +52,8 @@ def test_release_tree_digest_matches_baked(tmp_path):
     assert identity["git_dirty"] is False
     assert (output / "requirements.txt").read_text() == "fastapi"
     assert not (output / "native/generated-wheel.whl").exists()
+    assert not list(output.rglob("__pycache__"))
+    assert not list(output.rglob("*.pyc"))
     result2 = module.stage(repo, sha, tmp_path / "stage2")
     assert result2 == result
 
@@ -177,3 +179,190 @@ def test_runtime_profile_rejects_missing_first_party(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="both first-party wheels"):
         module.stage(source, [wheels], first, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+
+def _bundle_assembly_fixture(tmp_path, *, with_mcp):
+    """Synthetic component bytes exercise assembly, not OS/wheel qualification."""
+    import hashlib
+    import importlib.util
+    import json
+    import subprocess
+    import tarfile
+
+    spec = importlib.util.spec_from_file_location(
+        "native_bundle_builder", ROOT / "scripts/native-install/build/build-native-bundle.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    repo, wheels, first, debs, sbom, dist = (
+        tmp_path / part for part in ("repo", "wheels", "first", "debs", "sbom", "dist"))
+    for path in (repo, wheels, first, debs, sbom, dist):
+        path.mkdir()
+
+    def write(rel, data):
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+        return path
+
+    def wheel(directory, name):
+        path = directory / (name.replace("-", "_") + "-1.0-py3-none-any.whl")
+        path.write_bytes(name.encode())
+        return path
+
+    def receipt(path):
+        return f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+
+    def lock(name, path):
+        return f"{name}==1.0 --hash=sha256:{receipt(path).split()[0]}\n"
+
+    base, mcp = wheel(wheels, "demo"), wheel(wheels, "mcp")
+    security = wheel(first, "datarelay-onprem-security")
+    dataplane = wheel(first, "datarelay-dataplane")
+    write("vendor/onprem-security/SHA256SUMS", receipt(security))
+    dataplane_receipt = tmp_path / "dataplane.SHA256SUMS"
+    dataplane_receipt.write_text(receipt(dataplane))
+    write("requirements/runtime.lock.txt", lock("demo", base))
+    write("requirements/mcp-native.lock.txt", lock("demo", base) + lock("mcp", mcp))
+    write("requirements-mcp.txt", "mcp==1.0\n")
+    write("scripts/native-install/build/verify-mcp-lock.py",
+          "import sys\nassert '--base' in sys.argv and '--optional' in sys.argv\n")
+    write("scripts/native-install/preflight.sh", "#!/bin/sh\n")
+    write("scripts/release/bootstrap_env_secrets.py", "# fixture\n")
+    write("scripts/release/verify-signed-offline-bundle.py", "# fixture\n")
+    write("packaging/native/systemd/datarelay-control-api.service", "# fixture\n")
+    write("packaging/native/mcp/schema-v1.sql", "-- fixture\n")
+    write("packaging/native/mcp/datarelay-control-api.service.d/50-native-mcp.conf", "# fixture\n")
+    write("app/build_identity.py", (ROOT / "app/build_identity.py").read_text())
+    write("alembic/revision.py", "# fixture\n")
+    write("native/Cargo.toml", "# fixture\n")
+    write("docker/Dockerfile.api", "# fixture\n")
+    write("alembic.ini", "[alembic]\n")
+    write("requirements.txt", "demo\n")
+    write("LICENSE", "fixture only\n")
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-qm", "fixture")
+    sha = git("rev-parse", "HEAD")
+    # Untracked source must not appear in the release.
+    write("app/untracked.py", "# not committed\n")
+    (dist / "index.html").write_text("<html>fixture</html>")
+    (dist / "assets").mkdir()
+    (dist / "assets/main.js").write_text("fixture")
+    if with_mcp:
+        (dist / "mcp-consent.html").write_text("<html>consent fixture</html>")
+    frontend = tmp_path / f"datarelay-control-frontend-{sha}.tar.gz"
+    with tarfile.open(frontend, "w:gz") as archive:
+        for path in sorted(dist.iterdir()):
+            archive.add(path, arcname=path.name)
+    Path(str(frontend) + ".sha256").write_text(receipt(frontend))
+    names = ["demo", "datarelay-onprem-security", "datarelay-dataplane"]
+    if with_mcp:
+        names.append("mcp")
+    (sbom / "python.cdx.json").write_text(json.dumps(
+        {"components": [{"name": name, "version": "1.0"} for name in names]}))
+    (sbom / "python-licenses.json").write_text(json.dumps(
+        [{"name": name, "version": "1.0", "license": "fixture"} for name in names]))
+    (sbom / "npm.cdx.json").write_text(json.dumps(
+        {"components": [{"name": "fixture", "version": "1.0", "licenses": [{"license": {"id": "MIT"}}]}]}))
+    (sbom / "THIRD_PARTY_RUST_CRATES.json").write_text("{}")
+    index, rows = [], []
+    for name in sorted(builder.DEB_PACKAGES):
+        path = debs / f"{name}_1.0_amd64.deb"
+        path.write_bytes(name.encode())
+        digest = receipt(path).split()[0]
+        index.append(f"Package: {name}\nVersion: 1.0\nArchitecture: amd64\n"
+                     f"Filename: ./{path.name}\nSize: {path.stat().st_size}\nSHA256: {digest}\n")
+        rows.append("\t".join((name, "1.0", digest, name, "fixture/copyright")))
+    (debs / "Packages").write_text("\n".join(index))
+    (sbom / "debs.txt").write_text("\n".join(rows) + "\n")
+    args = (repo, sha, "1.0.0", frontend, [wheels], first, dataplane_receipt, debs, sbom)
+    return builder, args
+
+
+def test_unsigned_bundle_assembly_exact_identity_and_profiles(tmp_path):
+    import json
+    import subprocess
+    import tarfile
+    for with_mcp in (False, True):
+        root = tmp_path / str(with_mcp)
+        root.mkdir()
+        builder, args = _bundle_assembly_fixture(root, with_mcp=with_mcp)
+        a = builder.assemble(*args, root / "out1", with_mcp=with_mcp)
+        b = builder.assemble(*args, root / "out2", with_mcp=with_mcp)
+        assert builder.sha256(a) == builder.sha256(b)
+        assert not list(a.parent.glob("*.sig"))
+        extract = root / "extract"
+        extract.mkdir()
+        with tarfile.open(a, "r:gz") as archive:
+            builder.extract_regular(archive, extract)
+        subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=extract,
+                       check=True, capture_output=True)
+        subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=extract / "release",
+                       check=True, capture_output=True)
+        ident = json.loads((extract / "BUILD_IDENTITY.json").read_text())
+        assert ident["git_sha"] == args[1]
+        assert not (extract / "release/app/untracked.py").exists()
+        assert not list((extract / "release").rglob("__pycache__"))
+        assert not list((extract / "release").rglob("*.pyc"))
+        assert (extract / "release/frontend/dist/index.html").is_file()
+        assert (extract / "release/packaging/native/mcp").exists() is with_mcp
+        assert (extract / "scripts/packaging/native/mcp").exists() is with_mcp
+        assert len(list((extract / "wheelhouse").glob("*.whl"))) == (4 if with_mcp else 3)
+
+
+def test_unsigned_bundle_rejects_incomplete_or_untrusted_inputs(tmp_path):
+    import json
+    import pytest
+    builder, args = _bundle_assembly_fixture(tmp_path, with_mcp=False)
+    repo, sha, version, frontend, wheels, first, receipt, debs, sbom = args
+    wrong = frontend.with_name("datarelay-control-frontend-" + "0" * 40 + ".tar.gz")
+    with pytest.raises(ValueError, match="different commit"):
+        builder.assemble(repo, sha, version, wrong, wheels, first, receipt, debs, sbom, tmp_path / "out")
+    frontend_receipt = Path(str(frontend) + ".sha256")
+    original_receipt = frontend_receipt.read_text()
+    frontend_receipt.write_text("0" * 64 + "  " + frontend.name + "\n")
+    with pytest.raises(ValueError, match="artifact checksum mismatch"):
+        builder.assemble(*args, tmp_path / "out")
+    frontend_receipt.write_text(original_receipt)
+    security = next(first.glob("datarelay_onprem_security-*.whl"))
+    original_security = security.read_bytes()
+    security.write_bytes(b"modified")
+    with pytest.raises(ValueError, match="artifact checksum mismatch"):
+        builder.assemble(*args, tmp_path / "out")
+    security.write_bytes(original_security)
+    lock_inventory = sbom / "python-licenses.json"
+    original = lock_inventory.read_text()
+    rows = json.loads(original)
+    rows[0]["license"] = None
+    lock_inventory.write_text(json.dumps(rows))
+    with pytest.raises(ValueError, match="inventory is not qualified"):
+        builder.assemble(*args, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    lock_inventory.write_text(original)
+    next(debs.glob("*.deb")).write_bytes(b"modified")
+    with pytest.raises(ValueError, match="deb index mismatch"):
+        builder.assemble(*args, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_unsigned_bundle_rejects_links_and_path_traversal(tmp_path):
+    import io
+    import tarfile
+    import pytest
+    builder, _ = _bundle_assembly_fixture(tmp_path, with_mcp=False)
+    for name, kind in (("../outside", tarfile.REGTYPE), ("link", tarfile.SYMTYPE)):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w") as archive:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            if kind == tarfile.SYMTYPE:
+                info.linkname = "/outside"
+            archive.addfile(info)
+        stream.seek(0)
+        with tarfile.open(fileobj=stream, mode="r") as archive:
+            with pytest.raises(ValueError, match="unsafe archive member"):
+                builder.extract_regular(archive, tmp_path / "extract")

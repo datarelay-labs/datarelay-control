@@ -306,6 +306,8 @@ scenarios:
       - "The distribution includes index.html and assets with an integrity checksum; customer hosts do not need npm."
       - "Native runtime staging deduplicates identical shared pins, verifies wheel hashes, and includes MCP artifacts only when selected."
       - "Optional MCP selection is packaging only; no service activation, schema migration, or new permissions."
+      - "Unsigned native archive composition requires an exact-commit frontend receipt, both first-party wheel receipts, qualified component inventory, and complete indexed deb bytes; nested SHA256SUMS and archive bytes are reproducible."
+      - "Archive composition does not qualify package dependency closure, signing, publication or installation."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

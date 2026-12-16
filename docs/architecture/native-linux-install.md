@@ -755,3 +755,36 @@ The separate Native MCP and Native Installer development branches are not yet
 a single release candidate. The component can be qualified against exact
 artifact snapshots from both branches before their approved reconciliation;
 that qualification must not be reported as a merged build or released installer.
+
+### Unsigned bundle composition (implementation checkpoint, 2026-12-16)
+
+`scripts/native-install/build/build-native-bundle.sh` invokes the common
+Python assembler and the existing runtime profile, source identity and
+SBOM validators. It consumes a committed source SHA, version, exact-SHA
+frontend archive and checksum, the prepared wheel directories, the existing
+dataplane wheel checksum, and prepared deb and SBOM directories. The
+vendored security wheel is additionally checked against its committed
+checksum. Use a new output directory within a private build workspace.
+
+The application and native scripts are extracted from the selected Git
+commit, not the working directory. The default profile excludes optional
+MCP installation files. The MCP profile requires the canonical optional
+lock, schema, drop-in and built consent page. The complete runtime lock is
+the single inventory and offline-install input. The deb input includes
+`Packages` (and optionally its matching gzip representation), exact
+indexed .deb bytes for the required package set, and `sbom/debs.txt` with
+one tab-separated package, version, SHA-256, source package and copyright
+path per indexed package. This verifies index coverage, not apt dependency
+closure or actual package installation. Those require the separately
+qualified pinned Ubuntu snapshot collector and offline E2E.
+
+The assembler rejects mismatched frontend identity, artifact hash,
+unqualified Python/npm inventory, missing Rust inventory, missing deb
+inventory or mismatched indexed bytes, links and non-regular archive
+members. It emits only an unsigned deterministic archive and SHA-256
+receipt, with both release and archive-root checksum inventories. It does
+not sign, publish, activate a service, change permissions, or execute an
+installer. The input provenance/OS closure, actual full-bundle build,
+PF-12C signature/verification and install/upgrade lifecycle remain
+independent acceptance gates. Unknown licenses must not be replaced with
+invented values to satisfy the assembly gate.
