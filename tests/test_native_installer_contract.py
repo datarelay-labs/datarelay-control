@@ -1757,6 +1757,7 @@ def load_operator():
 @pytest.mark.parametrize("operation,extra,expected",[
     ("history", [], 0),
     ("uninstall-plan", ["--active-bundle","active"], 0),
+    ("uninstall-status", [], 0),
     ("status", ["--active-bundle","active"], 0),
     ("rollback-plan", ["--active-bundle","active","--target-bundle","target",
                        "--receipt","receipt.json","--external-dba"], 0),
@@ -1778,6 +1779,7 @@ def test_operator_cli_readonly_dispatch(tmp_path,monkeypatch,capsys,operation,ex
     monkeypatch.setattr(module,"verify_bundle",verify)
     plan={"mode":"external"}
     monkeypatch.setattr(module.host,"original_install_plan",lambda *a:plan)
+    monkeypatch.setattr(module.host,"uninstall_original_plan",lambda *a:plan)
     monkeypatch.setattr(module,"database_url",lambda *a:"fixture-secret-never-print")
     class Backend:
         def __init__(self,payload,workspace,doc,actual_plan,trust,*,database_url):
@@ -1792,6 +1794,9 @@ def test_operator_cli_readonly_dispatch(tmp_path,monkeypatch,capsys,operation,ex
             assert kw["candidate_doc"]["version"]=="active"
             calls.append(("status",))
             return {"status":"ALREADY_INSTALLED","changed":False}
+        def uninstall_status(self):
+            calls.append(("uninstall-status",))
+            return {"status":"UNINSTALLED","historical":True}
         def plan_uninstall(self,**kw):
             assert kw["active_doc"]["version"]=="active"
             calls.append(("uninstall-plan",))
@@ -1910,6 +1915,8 @@ def test_operator_external_url_file_is_private_and_not_echoed(tmp_path):
     ("retention-archive","archive_retention_evidence",None,False,("active",),("receipt_hash",),{"status":"EVIDENCE_ARCHIVED"},0),
     ("retention-prune","execute_release_retention","PRUNE",False,("active",),("receipt_hash",),{"status":"RETIRED"},0),
     ("retention-reconcile","execute_release_retention","PRUNE",False,("active",),("receipt_hash",),{"status":"RETIRED"},0),
+    ("uninstall","execute_uninstall","UNINSTALL",False,("active",),("plan",),{"status":"UNINSTALLED"},0),
+    ("uninstall-reconcile","reconcile_uninstall","UNINSTALL",False,(),("receipt_hash",),{"status":"UNINSTALLED"},0),
 ])
 def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,confirm,writers,roles,options,result,code):
     import inspect
@@ -1927,6 +1934,7 @@ def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,co
     monkeypatch.setattr(module,"verify_bundle",verify)
     monkeypatch.setattr(module.host,"original_install_plan",lambda *a:plan)
     monkeypatch.setattr(module.host,"interrupted_install_plan",lambda *a:plan)
+    monkeypatch.setattr(module.host,"uninstall_original_plan",lambda *a:plan)
     monkeypatch.setattr(module.install_plan,"fresh_host_plan",lambda *a,**kw:plan)
     actual_method=getattr(module.host.FreshHost,method)
     class Backend:
@@ -2025,3 +2033,23 @@ def test_interrupted_install_plan_exact_binding(tmp_path,case):
     else:
         with pytest.raises(tx.RecoveryRequired):
             host.interrupted_install_plan(tmp_path,doc)
+
+@pytest.mark.parametrize("case",["stopped","unloaded","active","foreign","enabled","job","dropin"])
+def test_uninstall_service_postconditions(case):
+    import subprocess
+    import install_service as svc
+    def run(*args,**kw):
+        unit=args[-1]
+        row={"LoadState":"loaded","ActiveState":"inactive","FragmentPath":str(svc.SYSTEMD/unit),
+             "DropInPaths":"","Job":"","UnitFileState":"disabled" if unit==svc.TARGET else "static"}
+        if case=="unloaded":
+            row.update(LoadState="not-found",FragmentPath="",UnitFileState="")
+        if case=="active": row["ActiveState"]="active"
+        if case=="foreign": row["FragmentPath"]="/etc/operator.service"
+        if case=="enabled": row["UnitFileState"]="enabled"
+        if case=="job": row["Job"]="42"
+        if case=="dropin": row["DropInPaths"]="/etc/operator.conf"
+        return subprocess.CompletedProcess(args,0,stdout="\n".join(k+"="+v for k,v in row.items()),stderr="")
+    backend=svc.NativeServices(Path("/opt/datarelay-control/releases/1.0.0"),dedicated=False,run=run)
+    assert backend.uninstall_stopped() is (case in ("stopped","unloaded"))
+    assert backend.uninstall_unloaded() is (case=="unloaded")

@@ -28,7 +28,7 @@ spec.loader.exec_module(install_plan)
 # Internal contract, not a public effect-enablement switch. The executable
 # entrypoint only registers READ_OPERATIONS. Qualification can exercise the
 # internal parser/dispatcher with disposable-host adapters.
-READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan", "uninstall-plan")
+READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan", "uninstall-plan", "uninstall-status")
 # Confirmation, required writer exclusion, bundle roles, additional options.
 EFFECTS = {
     "install": ("INSTALL", False, (), ("expected_plan_sha256", "database_mode", "http_port", "https_port", "pg_port", "server_name")),
@@ -55,6 +55,8 @@ EFFECTS = {
     "retention-archive": (None, False, ("active",), ("expected_receipt_sha256",)),
     "retention-prune": ("PRUNE", False, ("active",), ("expected_receipt_sha256",)),
     "retention-reconcile": ("PRUNE", False, ("active",), ("expected_receipt_sha256",)),
+    "uninstall": ("UNINSTALL", False, ("active",), ("expected_plan_sha256",)),
+    "uninstall-reconcile": ("UNINSTALL", False, (), ("expected_receipt_sha256",)),
 }
 REQUIRED_OPTIONS = {"expected_receipt_sha256", "expected_plan_sha256", "dump"}
 EFFECT_OPTIONS = set().union(*(set(entry[3]) for entry in EFFECTS.values()))
@@ -171,9 +173,12 @@ def database_url(path, mode):
 
 def dispatch(args, original, active, target):
     payload, doc, workspace, trust = original
-    plan = host.original_install_plan(host.ROOT, host.STATE)
+    plan = (host.uninstall_original_plan(host.ROOT,doc) if args.operation=="uninstall-status"
+            else host.original_install_plan(host.ROOT,host.STATE))
     backend = host.FreshHost(payload, workspace, doc, plan, trust,
                              database_url=database_url(args.database_url_file, plan["mode"]))
+    if args.operation=="uninstall-status":
+        return result_code(backend.uninstall_status())
     # Bind the original signed identity for every operation, even recovery-plan.
     # The underlying backend independently re-admits its exact receipt under lock.
     state = backend.read()
@@ -216,7 +221,7 @@ def result_code(result):
     if status in ("AWAITING_DBA","AWAITING_EXPLICIT_RESTORE","AWAITING_RESOURCE_RECOVERY"):
         return 6,result
     if status in ("ALREADY_INSTALLED","REPAIRED","PREPARED","RESTORED","ALREADY_RESTORED",
-                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP"):
+                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP","UNINSTALLED"):
         return 0,result
     raise tx.RecoveryRequired("unrecognized lifecycle result")
 
@@ -242,12 +247,16 @@ def dispatch_effect(args, original, active, target, candidate):
             raise tx.RecoveryRequired("approved install plan changed")
     elif op=="recover-install":
         plan=host.interrupted_install_plan(host.ROOT,doc)
+    elif op=="uninstall-reconcile":
+        plan=host.uninstall_original_plan(host.ROOT,doc)
     else:
         plan=host.original_install_plan(host.ROOT,host.STATE)
     backend=host.FreshHost(payload,workspace,doc,plan,trust,
         database_url=database_url(args.database_url_file,plan["mode"]))
     if op=="install":
         return result_code(backend.execute())
+    if op=="uninstall-reconcile":
+        return result_code(backend.reconcile_uninstall(expected_receipt_sha256=args.expected_receipt_sha256,confirm=args.confirm))
     state=backend.read()
     if (state.get("version")!=doc["version"] or state.get("artifact_sha256")!=doc["artifact_sha256"]
             or state.get("plan_sha256")!=host.plan_digest(plan)):
@@ -259,6 +268,8 @@ def dispatch_effect(args, original, active, target, candidate):
     approved=dict(confirm=args.confirm,writers_quiesced=args.writers_quiesced)
     receipt=dict(expected_receipt_sha256=args.expected_receipt_sha256)
     plan_binding=dict(expected_plan_sha256=args.expected_plan_sha256)
+    if op=="uninstall":
+        return result_code(backend.execute_uninstall(confirm=args.confirm,**plan_binding,**source))
     if op=="backup":
         inputs={} if active is None else dict(candidate_payload=active[0],candidate_doc=active[1],candidate_workspace=active[2])
         archive=backend.backup_installed(with_config=args.with_config,**inputs)

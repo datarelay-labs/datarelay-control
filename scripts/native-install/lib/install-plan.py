@@ -102,7 +102,8 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name, mode="d
         raise ValueError("host admission requires root for authoritative socket observations")
     subprocess.run(["bash", str(HERE.parent / "preflight.sh")], check=True,
                    capture_output=True, text=True, timeout=20)
-    for path in (Path("/opt/datarelay-control"), Path("/etc/datarelay-control"),
+    for path in (Path("/opt/datarelay-control"), Path("/opt/.datarelay-control-uninstall"),
+                 Path("/etc/datarelay-control"),
                  Path("/var/lib/datarelay-control"), Path("/run/datarelay-control"),
                  Path("/var/log/datarelay-control"),
                  Path("/etc/nginx/conf.d/datarelay-control.conf"),

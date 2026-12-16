@@ -1999,3 +1999,44 @@ The next implementation must re-admit this exact plan, preserve durable
 removal evidence outside the removed root and distinguish interrupted
 effects without deleting unowned content. Purge is separate explicit
 host-confirmed scope and remains unimplemented.
+
+### WP-I-C keep-data uninstall execution and reconciliation
+
+Internal `uninstall` requires UNINSTALL confirmation and the exact
+read-only plan digest, recomputed under the original lifecycle lock.
+It publishes a protected 0700 sibling evidence directory
+(`/opt/.datarelay-control-uninstall`) and bounded immutable plan binding
+before stopping product services. Ordinary committed lifecycle admission
+and fresh installation are refused while that evidence exists.
+Only verified product runtime is stopped and the target disabled.
+Effective unit and nginx files are removed by exact inode/hash with
+per-path durable removal intent and absence readback; foreign files
+and unknown drop-in content are refused. A pending intent explains only
+that exact absent file or directory. The manager is reloaded, product
+units must be unloaded, and the shared nginx configuration is tested
+and reloaded without stopping nginx. No package or database command is
+issued.
+
+The exact original root is atomically relocated into the protected
+evidence directory. Existing lifecycle receipts remain byte-for-byte
+preserved, outside the former installation root. All remaining release
+seals are archived before current is removed, then the existing verified
+retention removal primitive removes only the approved trees. An
+interrupted release cleanup validates the remaining subset of the
+original seal. Mounts, reappearing roots, foreign files, changed
+receipts or lock identity are refused. COMPLETE requires original root
+absence, unloaded units, absent removed resources, empty retained
+release directory and verified seal evidence.
+
+Public `uninstall-status` reports historical receipt state and exact
+receipt digest with the authenticated original bundle. Internal
+`uninstall-reconcile` requires explicit UNINSTALL and that exact
+receipt digest; it resumes only the recorded phase and verified
+postconditions. Stop and reload can be retried only through explicit
+reconciliation with the respective state checks; no automatic replay.
+The retained configuration, data, backups, database/cluster, account,
+logs, runtime directory and OS packages are untouched. The protected
+evidence directory intentionally remains after keep-data uninstall.
+Reinstall from retained data and separately host-confirmed purge remain
+to be implemented/qualified. Public effects remain gated, and real
+systemd/nginx/installed-host qualification remains pending.

@@ -604,6 +604,29 @@ class NativeServices:
                 and all(self.state(name)["ActiveState"] == "active"
                         for name in (TARGET, API, SCHEDULER)))
 
+    def uninstall_stopped(self, *, unloaded=False):
+        """Require inactive settled product units, no unexpected loaded paths."""
+        for unit in UNITS:
+            out=self.ctl("show","--all",
+                "--property=LoadState,ActiveState,FragmentPath,DropInPaths,Job,UnitFileState",unit)
+            row=dict(line.split("=",1) for line in out.splitlines() if "=" in line)
+            if row.get("ActiveState")!="inactive" or row.get("Job")!="":
+                return False
+            if row.get("LoadState")=="not-found":
+                if row.get("FragmentPath")!="" or row.get("DropInPaths")!="":
+                    return False
+                continue
+            if unloaded or row.get("LoadState")!="loaded" or row.get("FragmentPath")!=str(SYSTEMD/unit):
+                return False
+            dropins=[str(SYSTEMD/(unit+".d/50-dedicated-postgres.conf"))] if self.dedicated and unit in (API,SCHEDULER,MIGRATE) else []
+            if ("DropInPaths" not in row or row["DropInPaths"].split()!=dropins
+                    or row.get("UnitFileState")!=("disabled" if unit==TARGET else "static")):
+                return False
+        return True
+
+    def uninstall_unloaded(self):
+        return self.uninstall_stopped(unloaded=True)
+
     def deactivate(self):
         # Stop product runtime and any in-flight migration explicitly, even
         # if systemd target start failed partway. Never stop PostgreSQL here.

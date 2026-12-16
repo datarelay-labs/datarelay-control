@@ -1450,7 +1450,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
 
 
 
-@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","success","rollback","staged","config-drift","unit-drift",
+@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","uninstall-run-success","uninstall-run-stale","uninstall-run-unconfirmed","uninstall-run-file-gap","uninstall-run-detach-gap","uninstall-run-release-gap","uninstall-run-foreign","success","rollback","staged","config-drift","unit-drift",
     "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
     "stage-success","stage-source-drift","stage-failure","stage-repeat",
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
@@ -1560,7 +1560,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     def seal(path):
         return upgrade.digest([(str(p.relative_to(path)),hashlib.sha256(p.read_bytes()).hexdigest())
             for p in sorted(path.rglob("*")) if p.is_file()])
-    if case.startswith("retention-"):
+    if case.startswith(("retention-","uninstall-run-")):
         for tree in (old, new, second):
             host.prepare.seal_release(tree)
         seal=host.prepare.sealed_tree_digest
@@ -1775,6 +1775,112 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         with pytest.raises(tx.RecoveryRequired,match="upgrade transition requires reconciliation"):
             host._committed_install_record_locked(root,state_dir)
     assert h.upgrade_version_history()["receipt_count"]==(1 if case in ("repair-first","repair-first-reversed") or case.startswith("reconcile-first-") else 2)
+    if case.startswith("uninstall-run-"):
+        h.database_url="postgresql://fixture@localhost/fixture"
+        h.update(install_plan=plan)
+        original_host=h.receipt.read_bytes()
+        args=dict(active_payload=active_payload,active_doc=active_doc,active_workspace=tmp_path)
+        plan=h.plan_uninstall(**args)
+        evidence=host.uninstall_evidence_dir(root)
+        moved=evidence/"retained-root"
+        stopped=False
+        disabled=False
+        unloaded=False
+        calls=[]
+        def stop():
+            nonlocal stopped
+            calls.append("stop")
+            stopped=True
+            return True
+        def ctl(*cmd):
+            nonlocal disabled,unloaded
+            if cmd==("disable",svc.TARGET):
+                assert stopped
+                disabled=True
+            elif cmd==("daemon-reload",):
+                assert stopped and disabled
+                unloaded=True
+            else:
+                pytest.fail("unexpected systemd effect")
+            calls.append(cmd[0])
+        h.units.quiesce_for_restore=stop
+        h.units.ctl=ctl
+        h.units.uninstall_stopped=lambda:stopped and disabled
+        h.units.uninstall_unloaded=lambda:unloaded
+        h.checked=lambda *cmd,**kw: "active" if cmd[1]=="is-active" else calls.append("nginx-reload")
+        monkeypatch.setattr(host.nginx,"config_valid",lambda result:True)
+        monkeypatch.setattr(host,"command",lambda *a,**kw:None)
+        before_config=conf.read_bytes()
+        before_state=(state_dir/"install-state.json").read_bytes()
+        opts=dict(expected_plan_sha256=plan["uninstall_plan_sha256"],confirm="UNINSTALL",**args)
+        if case=="uninstall-run-stale":
+            opts["expected_plan_sha256"]="0"*64
+        if case=="uninstall-run-unconfirmed":
+            opts["confirm"]="WRONG"
+        if case in ("uninstall-run-stale","uninstall-run-unconfirmed"):
+            with pytest.raises((tx.RecoveryRequired,ValueError)):
+                h.execute_uninstall(**opts)
+            assert not calls and not evidence.exists() and root.exists()
+            return
+        original_atomic=tx.atomic_json
+        original_rename=tx.rename_noreplace
+        original_rmtree=shutil.rmtree
+        if case in ("uninstall-run-file-gap","uninstall-run-foreign"):
+            def gap(path,value,**kw):
+                if path==evidence/"receipt.json" and value["phase"]=="REMOVING" and len(value["removed"])==1 and value["intent"] is None:
+                    raise OSError("fixture gap")
+                return original_atomic(path,value,**kw)
+            monkeypatch.setattr(tx,"atomic_json",gap)
+        elif case=="uninstall-run-detach-gap":
+            def gap(source,target):
+                original_rename(source,target)
+                if source==root and target==moved:
+                    raise OSError("fixture gap")
+            monkeypatch.setattr(tx,"rename_noreplace",gap)
+        elif case=="uninstall-run-release-gap":
+            def gap(path,*,dir_fd):
+                quarantined=moved/"releases"/path
+                (quarantined/ENV_TEMPLATE).unlink()
+                raise OSError("fixture gap")
+            gap.avoids_symlink_attacks=True
+            monkeypatch.setattr(shutil,"rmtree",gap)
+        if case=="uninstall-run-success":
+            result=h.execute_uninstall(**opts)
+        else:
+            with pytest.raises(OSError,match="fixture gap"):
+                h.execute_uninstall(**opts)
+            monkeypatch.setattr(tx,"atomic_json",original_atomic)
+            monkeypatch.setattr(tx,"rename_noreplace",original_rename)
+            monkeypatch.setattr(shutil,"rmtree",original_rmtree)
+            status=h.uninstall_status()
+            assert status["status"]=="RECOVERY_REQUIRED"
+            assert host.uninstall_original_plan(root,SOURCE)==h.plan
+            if root.exists():
+                with pytest.raises(tx.RecoveryRequired,match="uninstall evidence"):
+                    host.committed_install_record(root,state_dir)
+            with pytest.raises(tx.RecoveryRequired,match="uninstall receipt changed"):
+                h.reconcile_uninstall(expected_receipt_sha256="0"*64,confirm="UNINSTALL")
+            if case=="uninstall-run-foreign":
+                target=Path(plan["unit_files"][0]["path"])
+                target.write_text("operator file")
+                with pytest.raises(tx.RecoveryRequired):
+                    h.reconcile_uninstall(expected_receipt_sha256=status["receipt_sha256"],confirm="UNINSTALL")
+                assert target.read_text()=="operator file"
+                return
+            result=h.reconcile_uninstall(expected_receipt_sha256=status["receipt_sha256"],confirm="UNINSTALL")
+        assert result["status"]=="UNINSTALLED" and not root.exists()
+        assert (moved/".install-host.json").read_bytes()==original_host
+        assert (moved/upgrade.RECEIPT).read_bytes()==saved
+        assert (moved/".install-units.json").read_bytes()==original_units
+        assert not list((moved/"releases").iterdir()) and not (moved/"current").is_symlink()
+        assert not site.exists() and not list(systemd.iterdir()) and not list(tmpfiles.iterdir())
+        assert conf.read_bytes()==before_config and (state_dir/"install-state.json").read_bytes()==before_state
+        assert (state_dir/"tls/server.key").read_bytes()==b"server.key"
+        assert calls.count("stop")==1 and calls.count("disable")==1
+        assert h.uninstall_status()["status"]=="UNINSTALLED"
+        assert host.uninstall_original_plan(root,SOURCE)==h.plan
+        assert h.reconcile_uninstall(expected_receipt_sha256=result["receipt_sha256"],confirm="UNINSTALL")==result
+        return
     if case.startswith("uninstall-plan"):
         h.database_url="postgresql://fixture@localhost/fixture"
         args=dict(active_payload=active_payload,active_doc=active_doc,active_workspace=tmp_path)
