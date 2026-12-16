@@ -2,6 +2,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -734,10 +736,12 @@ def test_native_apt_locked_hook_with_actual_apt_and_private_state(tmp_path, monk
     archive = Path(archives[package]["path"])
     assert archive.name == "drc-hook-fixture_1%3a2.0+dfsg~test-2_all.deb"
     before = packages.package_state()
+    working_marks = packages.stage_package_marks(
+        apt_root / "state", before["extended_states_sha256"])
     state = tmp_path / "receipt"
     receipt = {"schema_version": 2, "status": "APPLYING", "effect_started": True,
                "before_package_state": before, "actions": actions, "archives": archives,
-               "guards": [], "directories": []}
+               "working_marks": working_marks, "guards": [], "directories": []}
     tx.atomic_json(state, receipt)
     hook_args = packages.apt_hook_args(tmp_path, state, tmp_path)
     hook = tmp_path / "apt-effect-admission"
@@ -756,13 +760,15 @@ def test_native_apt_locked_hook_with_actual_apt_and_private_state(tmp_path, monk
         "from install_packages import restore_guard_hook",
         bindings + "from install_packages import restore_guard_hook"))
     args = packages.apt_args([deb], simulate=False)
-    args[1:1] = ["-o", "Dir::Bin::dpkg=/bin/false", *hook_args]
+    args[1:1] = ["-o", "Dir::Bin::dpkg=/bin/false",
+                 "-o", "Dir::State::extended_states=" + working_marks["path"], *hook_args]
     result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
     assert result.returncode != 0
     assert "Sub-process /bin/false returned an error code" in result.stderr, result.stderr
     verified = tx.read_json(state)
     assert verified["lock_verified"] is True
     assert verified["guards_restored"] is True
+    assert verified["host_marks_verified"] is True
     assert verified["guards"][0]["path"] == str(policy)
     assert not policy.exists()
     assert packages.package_state() == before
@@ -777,6 +783,110 @@ def test_native_apt_locked_hook_with_actual_apt_and_private_state(tmp_path, monk
     assert not tx.read_json(state).get("lock_verified")
     assert not policy.exists()
     assert packages.package_state() == changed
+
+
+@pytest.mark.parametrize("operator_drift", [False, True])
+def test_native_apt_success_preserves_existing_marks_with_private_bookkeeping(tmp_path, monkeypatch, operator_drift):
+    """Real APT success with a private fake dpkg; no host package effects."""
+    import shutil
+    import subprocess
+    import pytest
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/native-install/lib"))
+    import install_packages as packages
+    import install_transaction as tx
+    from native_apt import prepare, apt
+    for executable in ("dpkg-deb", "apt-ftparchive", "apt-get"):
+        if not shutil.which(executable):
+            pytest.skip(executable + " required")
+    repository = tmp_path / "debs"
+    repository.mkdir()
+    names = ("drc-mark-auto", "drc-mark-manual", "drc-mark-new")
+    def control(name, version):
+        return (f"Package: {name}\nVersion: {version}\nArchitecture: all\n"
+                "Maintainer: Fixture <fixture@example.invalid>\nDescription: fixture\n")
+    actions = [{"package": name, "previous": "1.0" if name != names[2] else None,
+                "candidate": "2.0"} for name in names]
+    for row in actions:
+        name = row["package"]
+        root = tmp_path / name
+        (root / "DEBIAN").mkdir(parents=True)
+        (root / "DEBIAN/control").write_text(control(name, "2.0"))
+        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(root),
+                        str(repository / (name + ".deb"))], check=True, capture_output=True)
+    with (repository / "Packages").open("wb") as stream:
+        subprocess.run(["apt-ftparchive", "packages", "."], cwd=repository,
+                       stdout=stream, check=True)
+    apt_root = tmp_path / "apt"
+    env = prepare(apt_root, local=repository)
+    status = apt_root / "state/status"
+    marks = apt_root / "state/extended_states"
+    status.write_text("".join(control(name, "1.0") + "Status: install ok installed\n\n"
+                              for name in names[:2]))
+    original_marks = "Package: drc-mark-auto\nArchitecture: amd64\nAuto-Installed: 1\n\n"
+    marks.write_text(original_marks)
+    apt(env, "update", capture=True)
+    monkeypatch.setattr(packages, "DPKG_STATUS", status)
+    monkeypatch.setattr(packages, "EXTENDED_STATES", marks)
+    policy = tmp_path / "policy-rc.d"
+    monkeypatch.setattr(packages, "POLICY", policy)
+    before = packages.package_state()
+    files = packages.selected_debs(repository, actions)
+    archives = packages.stage_cached_debs(files, actions, apt_root / "archives")
+    working = packages.stage_package_marks(apt_root / "state", before["extended_states_sha256"])
+    receipt = {"schema_version": 2, "status": "APPLYING", "effect_started": True,
+               "before_package_state": before, "actions": actions, "archives": archives,
+               "working_marks": working, "guards": [], "directories": []}
+    state = tmp_path / "receipt"
+    tx.atomic_json(state, receipt)
+    hooks = packages.apt_hook_args(tmp_path, state, tmp_path)
+    bindings = ("import install_packages as packages\n"
+                f"packages.DPKG_STATUS = Path({str(status)!r})\n"
+                f"packages.EXTENDED_STATES = Path({str(marks)!r})\n"
+                f"packages.POLICY = Path({str(policy)!r})\n")
+    for filename, entry in (("apt-effect-admission", "apply_guard_hook"),
+                            ("apt-effect-cleanup", "restore_guard_hook")):
+        hook = tmp_path / filename
+        anchor = "from install_packages import " + entry
+        hook.write_text(hook.read_text().replace(anchor, bindings + anchor))
+    # Fake dpkg records only fixture status, never invokes a host package
+    # manager. APT itself successfully performs selection bookkeeping.
+    fake = tmp_path / "fake-dpkg"
+    final_status = "".join(control(name, "2.0") + "Status: install ok installed\n\n"
+                           for name in names)
+    fake.write_text("#!/usr/bin/python3\nimport sys\nfrom pathlib import Path\n"
+                    "if '--unpack' in sys.argv or '--configure' in sys.argv:\n"
+                    f"    assert Path({str(policy)!r}).is_file()\n"
+                    f"    Path({str(status)!r}).write_text({final_status!r})\n")
+    if operator_drift:
+        with fake.open("a") as stream:
+            stream.write(f"    Path({str(marks)!r}).write_text('operator drift')\n")
+    fake.chmod(0o700)
+    args = packages.apt_args(files, simulate=False)
+    args[1:1] = ["-o", "Dir::Bin::dpkg=" + str(fake),
+                 "-o", "Dir::State::extended_states=" + working["path"], *hooks]
+    result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
+    verified = tx.read_json(state)
+    assert verified["lock_verified"] and verified["guards_restored"]
+    assert not policy.exists()
+    assert status.read_text() == final_status
+    if operator_drift:
+        assert result.returncode != 0
+        assert "NATIVE_APT_LOCKED_CLEANUP=FAIL" in result.stderr
+        assert not verified.get("host_marks_verified")
+        assert marks.read_text() == "operator drift"
+        return
+    assert result.returncode == 0, result.stderr
+    assert verified["host_marks_verified"]
+    # APT reclassified the explicit auto-installed upgrade as manual in
+    # its working state, but the existing host mark is still byte-identical.
+    assert Path(working["path"]).read_text() != original_marks
+    assert marks.read_text() == original_marks
+    auto = subprocess.run(["/usr/bin/apt-mark", "showauto"], env=env,
+                          check=True, capture_output=True, text=True)
+    manual = subprocess.run(["/usr/bin/apt-mark", "showmanual"], env=env,
+                            check=True, capture_output=True, text=True)
+    assert names[0] in auto.stdout.splitlines()
+    assert set(names[1:]) <= set(manual.stdout.splitlines())
 
 
 def _release_preparation():

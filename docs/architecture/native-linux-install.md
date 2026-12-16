@@ -998,9 +998,18 @@ only receipt-bound guards while the frontend lock is held; interrupted
 cleanup requires both frontend and dpkg locks before removing a retained
 guard. Operator files are never replaced. Private-state tests execute
 real APT hooks with dpkg replaced by a failing executable, not real host
-installation. Preservation of automatic/manual marks after a successful
-package effect and complete live-host concurrency qualification remain
-separate acceptance work. Package state changes and ambiguous maintainer-script
+installation. APT selection bookkeeping uses a verified private copy of the original
+extended-state file rather than writing the host file. The locked
+admission checks the copy, the post-invoke hook checks that the host
+marks did not change, and the parent rechecks before recording success.
+Existing automatic/manual marks (including any stale entries) remain
+byte-identical, or an originally absent file remains absent. New
+packages get no new automatic-removal mark from this installer: in
+the ordinary case they are manual, consistent with preserving shared OS
+packages on uninstall. External mark drift fails closed without rewriting
+operator state. Real APT success with a fake dpkg verifies this
+bookkeeping; actual successful maintainer scripts and complete live-host
+concurrency qualification remain separate acceptance work. Package state changes and ambiguous maintainer-script
 effects are not automatically reversed by removing or downgrading shared
 packages; recovery requires explicit reconciliation. The actual effect
 handler must run within the confirmed host installer and is not available
@@ -1048,9 +1057,9 @@ remain unavailable. The implementation preserves cluster data, secrets,
 candidate and ambiguous service-account/directory effects rather than
 automatically deleting them; after safe runtime shutdown such retained
 effects require explicit reconciliation (exit 6), not a false exit 5.
-The pre-activation full restore path, apt live-state race/auto-manual
-mark preservation and complete install-state/host evidence still need
-closure. The public install command continues to allow dry-run only
+The pre-activation full restore path, actual installed-host APT
+concurrency and mark-preservation qualification, and complete
+install-state/host evidence still need closure. The public install command continues to allow dry-run only
 until real disposable-host installation and recovery qualification.
 Private fixture tests of the callback order, cluster configuration and
 identity-bound writes do not qualify root OS package or systemd effects.

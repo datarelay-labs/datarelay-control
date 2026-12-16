@@ -164,6 +164,47 @@ def stage_cached_debs(files, actions, cache):
     return records
 
 
+def stage_package_marks(directory, expected):
+    """Private copy for APT's mutable selection bookkeeping.
+
+    Existing host auto/manual decisions are never rewritten by the
+    installer. Newly installed packages receive no new host auto mark,
+    consistent with the lifecycle rule that OS packages may be shared.
+    Pre-existing mark records, including stale records, remain untouched.
+    """
+    directory = protected_dir(directory)
+    try:
+        body = EXTENDED_STATES.read_bytes()
+        observed = hashlib.sha256(body).hexdigest()
+    except FileNotFoundError:
+        body, observed = b"", None
+    if observed != expected:
+        raise RecoveryRequired("APT marks changed before staging")
+    path = directory / "effect-extended_states"
+    with path.open("xb") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(body)
+        stream.flush()
+        os.fsync(stream.fileno())
+    sync_dir(directory)
+    return {"path": str(path), "sha256": hashlib.sha256(body).hexdigest()}
+
+
+def validate_staged_marks(receipt):
+    marks = receipt["working_marks"]
+    path = Path(marks["path"])
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
+            or digest(path) != marks["sha256"]):
+        raise RecoveryRequired("private APT marks changed before admission")
+
+
+def verify_host_marks(receipt):
+    if package_state()["extended_states_sha256"] != receipt["before_package_state"]["extended_states_sha256"]:
+        raise RecoveryRequired("host APT marks changed; preserve operator state")
+
+
 def validate_apt_protocol(protocol, actions, archives):
     """APT hook v3 describes the actual unpack/configure operations."""
     header, separator, rows = protocol.partition("\n\n")
@@ -226,6 +267,7 @@ def apply_guard_hook(state_path, payload, protocol):
     if (receipt.get("schema_version") != 2 or receipt.get("status") != "APPLYING"
             or receipt.get("lock_verified") or package_state() != receipt["before_package_state"]):
         raise RecoveryRequired("APT locked admission state differs")
+    validate_staged_marks(receipt)
     validate_apt_protocol(protocol, receipt["actions"], receipt["archives"])
     guard_file(POLICY, b"#!/bin/sh\nexit 101\n", 0o755, receipt, state_path)
     if any(row["package"].split(":")[0] == "postgresql-16" and row["previous"] is None
@@ -245,6 +287,9 @@ def restore_guard_hook(state_path):
         raise RecoveryRequired("invalid APT cleanup receipt")
     restore_guards(receipt)
     receipt["guards_restored"] = True
+    atomic_json(state_path, receipt)
+    verify_host_marks(receipt)
+    receipt["host_marks_verified"] = True
     atomic_json(state_path, receipt)
 
 
@@ -432,6 +477,8 @@ def apply_packages(payload, workspace, journal_root, approved_actions):
     # sources. Stage the exact validated files before entering live APT.
     receipt["archives"] = stage_cached_debs(files, approved_actions,
                                             workspace / "apt-local-files/archives")
+    receipt["working_marks"] = stage_package_marks(
+        workspace / "apt-local-files/state", before["extended_states_sha256"])
     hook = apt_hook_args(workspace, state_path, payload)
     if package_state() != before:
         raise RecoveryRequired("host package state changed before apply")
@@ -446,17 +493,21 @@ def apply_packages(payload, workspace, journal_root, approved_actions):
         # revalidates both state fingerprints and exact archive operations
         # before creating temporary guards and allowing dpkg to run.
         args[1:1] = ["-o", "Dir::State::status=" + str(DPKG_STATUS),
-                     "-o", "Dir::State::extended_states=" + str(EXTENDED_STATES), *hook]
+                     "-o", "Dir::State::extended_states=" + receipt["working_marks"]["path"], *hook]
         result = command(args, env=env)
         receipt = read_json(state_path)
         if (result.returncode or receipt.get("lock_verified") is not True
-                or receipt.get("guards_restored") is not True):
+                or receipt.get("guards_restored") is not True
+                or receipt.get("host_marks_verified") is not True):
             raise RuntimeError("offline APT installation, locked admission or cleanup failed")
         after = planner.plan(payload / "debs", workspace)["install_actions"]
         if after:
             raise RuntimeError("installed package closure not satisfied")
+        after_state = package_state()
+        if after_state["extended_states_sha256"] != before["extended_states_sha256"]:
+            raise RecoveryRequired("host APT marks changed after package application")
         receipt["status"] = "APPLIED"
-        receipt["after_package_state"] = package_state()
+        receipt["after_package_state"] = after_state
         atomic_json(state_path, receipt)
     finally:
         # The hook records its own durable guard ownership; never clean

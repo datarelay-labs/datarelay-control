@@ -846,3 +846,31 @@ def test_apt_fallback_cleanup_preserves_guards_while_package_manager_busy(tmp_pa
         child.communicate(timeout=5)
     packages.reconcile_guards(receipt)
     assert not policy.exists()
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_package_working_marks_snapshot_preserves_live_file(tmp_path, monkeypatch, present):
+    import install_packages as packages
+    status = tmp_path / "status"
+    status.touch()
+    marks = tmp_path / "extended_states"
+    if present:
+        marks.write_bytes(b"Package: old\nArchitecture: amd64\nAuto-Installed: 1\n\n")
+    monkeypatch.setattr(packages, "DPKG_STATUS", status)
+    monkeypatch.setattr(packages, "EXTENDED_STATES", marks)
+    before = packages.package_state()
+    working = packages.stage_package_marks(tmp_path, before["extended_states_sha256"])
+    receipt = {"before_package_state": before, "working_marks": working}
+    packages.validate_staged_marks(receipt)
+    path = Path(working["path"])
+    path.write_bytes(b"changed private bookkeeping")
+    packages.verify_host_marks(receipt)
+    assert marks.exists() == present
+    with pytest.raises(tx.RecoveryRequired, match="private APT marks changed"):
+        packages.validate_staged_marks(receipt)
+    marks.write_bytes(b"operator change")
+    with pytest.raises(tx.RecoveryRequired, match="host APT marks changed"):
+        packages.verify_host_marks(receipt)
+    with pytest.raises(tx.RecoveryRequired, match="APT marks changed before staging"):
+        packages.stage_package_marks(tmp_path, before["extended_states_sha256"])
+    assert marks.read_bytes() == b"operator change"
