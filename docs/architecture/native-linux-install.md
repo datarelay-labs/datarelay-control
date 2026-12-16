@@ -1949,3 +1949,29 @@ Exit 2 means invalid usage, 3 missing root admission, 4 bundle failure,
 No public effectful operations are exposed by this entrypoint; the
 existing install gate remains unchanged. Effect dispatch, uninstall/purge
 and disposable-host qualification remain open.
+
+### WP-I-C internal execution dispatch
+
+The common operator parser and verified-bundle workspace now cover 24
+internal effect commands: install and interrupted install recovery, backup,
+three bounded repairs, stage/execute/reconcile upgrade, package
+recover/reconcile, restore/reconcile, four rollback operations including
+external DBA handoff, four uncertain-upgrade recovery operations, and
+three retention operations. This is a qualification contract, not a
+public activation switch. The public executable still registers only
+the four observation commands; no command-line flag or environment
+variable enables the effect contract.
+
+Operation-specific confirmation and writer exclusion are checked before
+bundle verification. Original, active, candidate and rollback target
+roles are distinct and each supplied bundle is independently verified.
+Install dry-run now returns the canonical plan SHA-256; internal install
+dispatch must recompute the exact plan before invoking the existing host
+engine. Interrupted install recovery reads the immutable original plan
+from the matching protected transaction and host receipts, not a new
+preflight. Committed plan recovery admits pending retention evidence only
+for plan retrieval; each effect independently checks its own state.
+Unknown backend outcomes fail closed; explicit DBA and recovery handoff
+states use exit 6 rather than imply completed recovery. Exit 10 denotes
+missing confirmation or required writer exclusion. No actual host
+effects or public effect qualification result is implied.

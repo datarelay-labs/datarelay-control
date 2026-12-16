@@ -367,10 +367,28 @@ def original_install_plan(root, state_dir):
         # its original plan. The effect entrypoint separately binds intent.
         record = _committed_install_record_locked(root, state_dir, allow_current_repair=True,
                                                  allow_unit_repair=True, allow_runtime_repair=True,
-                                                 allow_restore=True,allow_upgrade=True)
+                                                 allow_restore=True,allow_upgrade=True,allow_retention=True)
         plan = tx.read_json(root / ".install-host.json").get("install_plan")
         if not isinstance(plan, dict) or plan_digest(plan) != record["plan_sha256"]:
             raise tx.RecoveryRequired("original install plan unavailable or changed")
+        return plan
+
+
+def interrupted_install_plan(root, doc):
+    """Read an exact interrupted fresh-install plan; never admit a committed install."""
+    with tx.exclusive(root) as root:
+        journal=tx.read_json(root/".install-transaction.json")
+        state=tx.read_json(root/".install-host.json")
+        plan=state.get("install_plan")
+        if (journal.get("schema_version")!=1 or journal.get("operation")!="install"
+                or journal.get("status") not in ("INSTALLING","ROLLING_BACK","RECOVERY_REQUIRED")
+                or state.get("schema_version")!=1 or not isinstance(plan,dict)
+                or any(journal.get(k)!=v or state.get(k)!=v for k,v in (
+                    ("version",doc["version"]),("artifact_sha256",doc["artifact_sha256"]),
+                    ("plan_sha256",plan_digest(plan))))
+                or journal.get("mode")!=plan.get("mode")):
+            raise tx.RecoveryRequired("interrupted original install plan differs")
+        tx.validate_identity(doc["version"],doc["artifact_sha256"],plan["mode"],plan_digest(plan))
         return plan
 
 

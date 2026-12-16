@@ -25,9 +25,44 @@ install_plan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(install_plan)
 
 
-def parser():
+# Internal contract, not a public effect-enablement switch. The executable
+# entrypoint only registers READ_OPERATIONS. Qualification can exercise the
+# internal parser/dispatcher with disposable-host adapters.
+READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan")
+# Confirmation, required writer exclusion, bundle roles, additional options.
+EFFECTS = {
+    "install": ("INSTALL", False, (), ("expected_plan_sha256", "database_mode", "http_port", "https_port", "pg_port", "server_name")),
+    "recover-install": ("RECOVER", False, (), ()),
+    "backup": (None, False, ("active",), ("with_config",)),
+    "repair-current": ("REPAIR", False, ("active",), ()),
+    "repair-units": ("REPAIR", False, ("active",), ()),
+    "repair-runtime": ("REPAIR", False, ("active",), ()),
+    "upgrade-stage": ("UPGRADE", False, ("active", "candidate"), ()),
+    "upgrade": ("UPGRADE", True, ("active", "candidate"), ("allow_package_changes", "external_recovery_identity")),
+    "upgrade-reconcile": ("UPGRADE", False, ("active", "candidate"), ("expected_receipt_sha256",)),
+    "package-recover": ("RECOVER", True, ("active", "candidate"), ("expected_receipt_sha256",)),
+    "package-reconcile": ("RECOVER", False, ("active", "candidate"), ("expected_receipt_sha256",)),
+    "restore": ("RESTORE", True, ("active",), ("dump",)),
+    "restore-reconcile": ("RESTORE", False, ("active",), ()),
+    "rollback": ("ROLLBACK", True, ("active", "target"), ("expected_plan_sha256", "receipt")),
+    "rollback-external-prepare": ("ROLLBACK", True, ("active", "target"), ("expected_plan_sha256", "receipt")),
+    "rollback-external-resume": ("ROLLBACK", True, ("active", "target"), ("expected_receipt_sha256",)),
+    "rollback-reconcile": ("ROLLBACK", False, ("active", "target"), ("expected_plan_sha256",)),
+    "recovery-prepare": ("RECOVER", True, ("active", "candidate"), ("expected_receipt_sha256", "expected_plan_sha256")),
+    "recovery-restore": ("RESTORE", True, ("active", "candidate"), ("expected_receipt_sha256",)),
+    "recovery-complete": ("RECOVER", True, ("active", "candidate"), ("expected_receipt_sha256",)),
+    "recovery-reconcile": ("RECOVER", False, ("active", "candidate"), ("expected_receipt_sha256",)),
+    "retention-archive": (None, False, ("active",), ("expected_receipt_sha256",)),
+    "retention-prune": ("PRUNE", False, ("active",), ("expected_receipt_sha256",)),
+    "retention-reconcile": ("PRUNE", False, ("active",), ("expected_receipt_sha256",)),
+}
+REQUIRED_OPTIONS = {"expected_receipt_sha256", "expected_plan_sha256", "dump"}
+EFFECT_OPTIONS = set().union(*(set(entry[3]) for entry in EFFECTS.values()))
+
+
+def parser(*, effect_contract=False):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("operation", choices=("status", "history", "rollback-plan", "recovery-plan"))
+    p.add_argument("operation", choices=(*READ_OPERATIONS, *EFFECTS) if effect_contract else READ_OPERATIONS)
     p.add_argument("--bundle", required=True, type=Path, help="Original installed release bundle")
     p.add_argument("--trusted-public-key", required=True, type=Path)
     p.add_argument("--expected-public-key-sha256", required=True)
@@ -38,19 +73,65 @@ def parser():
     p.add_argument("--receipt")
     p.add_argument("--expected-receipt-sha256")
     p.add_argument("--external-dba", action="store_true")
+    if effect_contract:
+        p.add_argument("--candidate-bundle", type=Path)
+        p.add_argument("--confirm")
+        p.add_argument("--writers-quiesced", action="store_true")
+        p.add_argument("--expected-plan-sha256")
+        p.add_argument("--dump")
+        p.add_argument("--with-config", action="store_true")
+        p.add_argument("--allow-package-changes", action="store_true")
+        p.add_argument("--external-recovery-identity", action="store_true")
+        p.add_argument("--database-mode", choices=("dedicated", "external"))
+        for port in ("http", "https", "pg"):
+            p.add_argument("--"+port+"-port", type=int)
+        p.add_argument("--server-name")
     return p
 
 
 def validate_options(p, args):
-    if args.operation != "rollback-plan" and (args.target_bundle or args.receipt or args.external_dba):
-        p.error("rollback options require rollback-plan")
-    if args.operation not in ("status", "rollback-plan") and args.active_bundle:
-        p.error("active bundle is not used by this operation")
-    if args.operation == "recovery-plan":
-        if not args.expected_receipt_sha256 or not tx.DIGEST.fullmatch(args.expected_receipt_sha256):
-            p.error("recovery-plan requires an exact receipt SHA-256")
-    elif args.expected_receipt_sha256:
-        p.error("receipt SHA-256 is only used by recovery-plan")
+    operation = args.operation
+    if operation in EFFECTS:
+        confirmation, writers, roles, options = EFFECTS[operation]
+        if confirmation and args.confirm != confirmation or writers and not args.writers_quiesced:
+            p.exit(10, "NATIVE_OPERATOR=REFUSED: required confirmation or writer exclusion missing\n")
+        if not confirmation and args.confirm is not None or not writers and args.writers_quiesced:
+            p.error("unexpected confirmation or writer exclusion")
+        for role in ("active", "target", "candidate"):
+            supplied = getattr(args, role+"_bundle", None)
+            if supplied is not None and role not in roles:
+                p.error("unexpected bundle role")
+            if role == "candidate" and role in roles and supplied is None:
+                p.error("candidate bundle required")
+        if args.external_dba:
+            p.error("external DBA option is only used by rollback-plan")
+        for option in EFFECT_OPTIONS:
+            value = getattr(args, option, None)
+            if value is not None and value is not False and option not in options:
+                p.error("option not applicable to this operation")
+            if option in options and option in REQUIRED_OPTIONS and not value:
+                p.error("required operation input missing")
+    else:
+        if operation != "rollback-plan" and (args.target_bundle or args.receipt or args.external_dba):
+            p.error("rollback options require rollback-plan")
+        if operation not in ("status", "rollback-plan") and args.active_bundle:
+            p.error("active bundle is not used by this operation")
+        if operation == "recovery-plan":
+            if not args.expected_receipt_sha256:
+                p.error("recovery-plan requires an exact receipt SHA-256")
+        elif args.expected_receipt_sha256:
+            p.error("receipt SHA-256 is only used by recovery-plan")
+        if any(getattr(args,name,None) not in (None,False) for name in
+               (*(EFFECT_OPTIONS-{"receipt","expected_receipt_sha256"}), "candidate_bundle","confirm","writers_quiesced")):
+            p.error("effect options not applicable to read-only commands")
+    for name in ("expected_receipt_sha256", "expected_plan_sha256"):
+        value = getattr(args,name,None)
+        if value is not None and not tx.DIGEST.fullmatch(value):
+            p.error("invalid SHA-256 input")
+    for name in ("dump", "receipt"):
+        value = getattr(args,name,None)
+        if value is not None and (Path(value).name != value or value in ("", ".", "..")):
+            p.error("archive or receipt basename required")
 
 
 def verify_bundle(path, workspace, args):
@@ -115,8 +196,121 @@ def dispatch(args, original, active, target):
     return 0, backend.plan_uncertain_upgrade_recovery(expected_receipt_sha256=args.expected_receipt_sha256)
 
 
-def main(argv=None):
-    p = parser()
+def result_code(result):
+    """Only known backend terminal or explicit handoff states are accepted."""
+    if type(result) is int:
+        if result not in (0, 5, 6):
+            raise tx.RecoveryRequired("unexpected lifecycle exit")
+        return result, {"status": {0:"SUCCESS",5:"ROLLED_BACK",6:"RECOVERY_REQUIRED"}[result]}
+    if not isinstance(result,dict):
+        raise tx.RecoveryRequired("unexpected lifecycle result")
+    status=result.get("status")
+    if status in ("VERSION_REFUSED","UPGRADE_REQUIRED"):
+        return 2,result
+    if status=="RECOVERY_REQUIRED":
+        return 6,result
+    if status in ("AWAITING_DBA","AWAITING_EXPLICIT_RESTORE","AWAITING_RESOURCE_RECOVERY"):
+        return 6,result
+    if status in ("ALREADY_INSTALLED","REPAIRED","PREPARED","RESTORED","ALREADY_RESTORED",
+                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP"):
+        return 0,result
+    raise tx.RecoveryRequired("unrecognized lifecycle result")
+
+
+def dispatch_effect(args, original, active, target, candidate):
+    """Internal qualification contract; never invoked by the public executable."""
+    payload,doc,workspace,trust=original
+    op=args.operation
+    if op not in EFFECTS:
+        raise ValueError("not an effect operation")
+    # Direct callers cannot skip the same exact option and confirmation checks.
+    validate_options(parser(effect_contract=True),args)
+    for role,verified in (("active",active),("target",target),("candidate",candidate)):
+        if (getattr(args,role+"_bundle",None) is None)!=(verified is None):
+            raise ValueError("verified bundle role differs")
+    if op=="install":
+        mode=args.database_mode or "dedicated"
+        plan=install_plan.fresh_host_plan(payload,workspace,http=args.http_port if args.http_port is not None else 18080,
+            https=args.https_port if args.https_port is not None else 18443,
+            pg=args.pg_port if args.pg_port is not None else 55433,
+            server_name=args.server_name if args.server_name is not None else "_",mode=mode)
+        if host.plan_digest(plan)!=args.expected_plan_sha256:
+            raise tx.RecoveryRequired("approved install plan changed")
+    elif op=="recover-install":
+        plan=host.interrupted_install_plan(host.ROOT,doc)
+    else:
+        plan=host.original_install_plan(host.ROOT,host.STATE)
+    backend=host.FreshHost(payload,workspace,doc,plan,trust,
+        database_url=database_url(args.database_url_file,plan["mode"]))
+    if op=="install":
+        return result_code(backend.execute())
+    state=backend.read()
+    if (state.get("version")!=doc["version"] or state.get("artifact_sha256")!=doc["artifact_sha256"]
+            or state.get("plan_sha256")!=host.plan_digest(plan)):
+        raise tx.RecoveryRequired("original bundle identity differs")
+    if op=="recover-install":
+        return result_code(backend.recover())
+    source={} if active is None else dict(active_payload=active[0],active_doc=active[1],active_workspace=active[2])
+    target_options={} if target is None else dict(target_payload=target[0],target_doc=target[1],target_workspace=target[2])
+    approved=dict(confirm=args.confirm,writers_quiesced=args.writers_quiesced)
+    receipt=dict(expected_receipt_sha256=args.expected_receipt_sha256)
+    plan_binding=dict(expected_plan_sha256=args.expected_plan_sha256)
+    if op=="backup":
+        inputs={} if active is None else dict(candidate_payload=active[0],candidate_doc=active[1],candidate_workspace=active[2])
+        archive=backend.backup_installed(with_config=args.with_config,**inputs)
+        return result_code({"status":"BACKED_UP","archive":archive})
+    repairs={"repair-current":"repair_current","repair-units":"repair_unit_files",
+             "repair-runtime":"repair_runtime"}
+    if op in repairs:
+        return result_code(getattr(backend,repairs[op])(**source))
+    if op=="restore":
+        return result_code(backend.restore_installed(args.dump,**approved,**source))
+    if op=="restore-reconcile":
+        return result_code(backend.reconcile_restore(confirm=args.confirm,**source))
+    if op.startswith("rollback"):
+        if op=="rollback":
+            result=backend.execute_rollback(receipt_name=args.receipt,**plan_binding,**approved,**source,**target_options)
+        elif op=="rollback-external-prepare":
+            result=backend.prepare_external_rollback(receipt_name=args.receipt,**plan_binding,**approved,**source,**target_options)
+        elif op=="rollback-external-resume":
+            result=backend.resume_external_rollback(**receipt,**approved,**source,**target_options)
+        else:
+            result=backend.reconcile_rollback(confirm=args.confirm,**plan_binding,**source,**target_options)
+        return result_code(result)
+    if op.startswith("retention"):
+        inputs=dict(active_payload=source.get("active_payload"),active_doc=source.get("active_doc"),
+                    active_workspace=source.get("active_workspace"),expected_history_sha256=args.expected_receipt_sha256)
+        if op=="retention-archive":
+            return result_code(backend.archive_retention_evidence(**inputs))
+        return result_code(backend.execute_release_retention(confirm=args.confirm,reconcile=op=="retention-reconcile",**inputs))
+    if candidate is None:
+        raise ValueError("verified candidate required")
+    cp,cd,cw,ct=candidate
+    if op=="upgrade-stage":
+        result=backend.prepare_upgrade(cp,cd,ct,cw,**source)
+    elif op=="upgrade":
+        result=backend.execute_prepared_upgrade(cp,cd,cw,**approved,allow_package_changes=args.allow_package_changes,
+            external_recovery_identity=args.external_recovery_identity,**source)
+    elif op=="upgrade-reconcile":
+        result=backend.reconcile_upgrade(cp,cd,cw,confirm=args.confirm,**receipt,**source)
+    elif op in ("package-recover","package-reconcile"):
+        result=backend.recover_upgrade_packages(cp,cd,cw,**approved,**receipt,reconcile=op=="package-reconcile",**source)
+    elif op=="recovery-prepare":
+        result=backend.prepare_uncertain_upgrade_recovery(cp,cd,cw,**approved,**receipt,**plan_binding,**source)
+    elif op=="recovery-restore":
+        result=backend.restore_uncertain_upgrade_database(cp,cd,cw,**approved,**receipt,**source)
+    elif op=="recovery-complete":
+        result=backend.complete_uncertain_upgrade_recovery(cp,cd,cw,**approved,**receipt,**source)
+    elif op=="recovery-reconcile":
+        result=backend.reconcile_uncertain_upgrade_recovery(cp,cd,cw,confirm=args.confirm,**receipt,**source)
+    else:
+        raise ValueError("unknown effect operation")
+    return result_code(result)
+
+
+def _run(argv=None, *, effect_contract=False):
+    """Shared parser/verification pipeline; effects are internal test contract only."""
+    p = parser(effect_contract=effect_contract)
     args = p.parse_args(argv)
     validate_options(p, args)
     if os.geteuid() != 0:
@@ -127,14 +321,26 @@ def main(argv=None):
             original = verify_bundle(args.bundle, workspace / "original", args)
             active = verify_bundle(args.active_bundle, workspace / "active", args) if args.active_bundle else None
             target = verify_bundle(args.target_bundle, workspace / "target", args) if args.target_bundle else None
+            candidate_path = getattr(args,"candidate_bundle",None)
+            candidate = verify_bundle(candidate_path, workspace / "candidate", args) if candidate_path else None
         except (OSError, ValueError, TypeError, subprocess.SubprocessError):
             p.exit(4, "NATIVE_OPERATOR=FAIL: bundle verification failed\n")
         try:
-            code, result = dispatch(args, original, active, target)
+            if args.operation in EFFECTS:
+                if not effect_contract:
+                    raise tx.RecoveryRequired("effect contract is not qualified")
+                code,result=dispatch_effect(args,original,active,target,candidate)
+            else:
+                code,result=dispatch(args,original,active,target)
         except (tx.RecoveryRequired, OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
             p.exit(6, "NATIVE_OPERATOR=RECOVERY_REQUIRED: lifecycle admission failed\n")
         print(json.dumps(result, sort_keys=True))
         return code
+
+
+def main(argv=None):
+    # No public flag, environment override or host heuristic enables effects.
+    return _run(argv, effect_contract=False)
 
 
 if __name__ == "__main__":

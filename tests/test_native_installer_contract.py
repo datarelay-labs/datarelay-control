@@ -1878,3 +1878,145 @@ def test_operator_external_url_file_is_private_and_not_echoed(tmp_path):
     link.hardlink_to(secret)
     with pytest.raises(ValueError):
         module.database_url(secret,"external")
+
+# Private dispatcher qualification: no actual OS, service, or DB effects.
+@pytest.mark.parametrize("op,method,confirm,writers,roles,options,result,code",[
+    ("install","execute","INSTALL",False,(),("plan",),0,0),
+    ("recover-install","recover","RECOVER",False,(),(),5,5),
+    ("backup","backup_installed",None,False,("active",),("config",),{"kind":"native_postgres_backup"},0),
+    ("repair-current","repair_current","REPAIR",False,("active",),(),{"status":"REPAIRED"},0),
+    ("repair-units","repair_unit_files","REPAIR",False,("active",),(),{"status":"RECOVERY_REQUIRED"},6),
+    ("repair-runtime","repair_runtime","REPAIR",False,("active",),(),{"status":"ALREADY_INSTALLED"},0),
+    ("upgrade-stage","prepare_upgrade","UPGRADE",False,("active","candidate"),(),{"status":"PREPARED"},0),
+    ("upgrade","execute_prepared_upgrade","UPGRADE",True,("active","candidate"),("packages","external"),0,0),
+    ("upgrade-reconcile","reconcile_upgrade","UPGRADE",False,("active","candidate"),("receipt_hash",),0,0),
+    ("package-recover","recover_upgrade_packages","RECOVER",True,("active","candidate"),("receipt_hash",),{"status":"RECOVERED"},0),
+    ("package-reconcile","recover_upgrade_packages","RECOVER",False,("active","candidate"),("receipt_hash",),{"status":"RECOVERED"},0),
+    ("restore","restore_installed","RESTORE",True,("active",),("dump",),{"status":"RESTORED"},0),
+    ("restore-reconcile","reconcile_restore","RESTORE",False,("active",),(),{"status":"ALREADY_RESTORED"},0),
+    ("rollback","execute_rollback","ROLLBACK",True,("active","target"),("plan","receipt"),0,0),
+    ("rollback-external-prepare","prepare_external_rollback","ROLLBACK",True,("active","target"),("plan","receipt"),{"status":"AWAITING_DBA"},6),
+    ("rollback-external-resume","resume_external_rollback","ROLLBACK",True,("active","target"),("receipt_hash",),0,0),
+    ("rollback-reconcile","reconcile_rollback","ROLLBACK",False,("active","target"),("plan",),0,0),
+    ("recovery-prepare","prepare_uncertain_upgrade_recovery","RECOVER",True,("active","candidate"),("receipt_hash","plan"),{"status":"AWAITING_EXPLICIT_RESTORE"},6),
+    ("recovery-restore","restore_uncertain_upgrade_database","RESTORE",True,("active","candidate"),("receipt_hash",),{"status":"AWAITING_RESOURCE_RECOVERY"},6),
+    ("recovery-complete","complete_uncertain_upgrade_recovery","RECOVER",True,("active","candidate"),("receipt_hash",),{"status":"RECOVERED"},0),
+    ("recovery-reconcile","reconcile_uncertain_upgrade_recovery","RECOVER",False,("active","candidate"),("receipt_hash",),{"status":"RECOVERED"},0),
+    ("retention-archive","archive_retention_evidence",None,False,("active",),("receipt_hash",),{"status":"EVIDENCE_ARCHIVED"},0),
+    ("retention-prune","execute_release_retention","PRUNE",False,("active",),("receipt_hash",),{"status":"RETIRED"},0),
+    ("retention-reconcile","execute_release_retention","PRUNE",False,("active",),("receipt_hash",),{"status":"RETIRED"},0),
+])
+def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,confirm,writers,roles,options,result,code):
+    import inspect
+    module=load_operator()
+    monkeypatch.setattr(module.os,"geteuid",lambda:0)
+    plan={"mode":"dedicated"}
+    digest=module.host.plan_digest(plan)
+    calls=[]
+    verified={}
+    def verify(path,workspace,args):
+        calls.append(("verify",path.name))
+        value=(workspace/"verified",{"version":path.name,"artifact_sha256":"a"*64},workspace,{"trust":path.name})
+        verified[path.name]=value
+        return value
+    monkeypatch.setattr(module,"verify_bundle",verify)
+    monkeypatch.setattr(module.host,"original_install_plan",lambda *a:plan)
+    monkeypatch.setattr(module.host,"interrupted_install_plan",lambda *a:plan)
+    monkeypatch.setattr(module.install_plan,"fresh_host_plan",lambda *a,**kw:plan)
+    actual_method=getattr(module.host.FreshHost,method)
+    class Backend:
+        def __init__(self,payload,workspace,doc,actual_plan,trust,*,database_url):
+            assert (payload,doc,workspace,trust)==verified["original"]
+            assert actual_plan==plan and database_url is None
+        def read(self):
+            return {"version":"original","artifact_sha256":"a"*64,"plan_sha256":digest}
+    def call(self,*args,**kw):
+        binding=inspect.signature(actual_method).bind(self,*args,**kw)
+        fields=binding.arguments
+        calls.append(("effect",method))
+        if "active" in roles:
+            prefix="candidate" if op=="backup" else "active"
+            assert fields[prefix+"_doc"]==verified["active"][1]
+            assert fields[prefix+"_payload"]==verified["active"][0]
+        if "target" in roles:
+            assert fields["target_doc"]==verified["target"][1]
+        if "candidate" in roles:
+            assert fields["candidate_doc"]==verified["candidate"][1]
+            assert fields["candidate_payload"]==verified["candidate"][0]
+            if op=="upgrade-stage":
+                assert fields["candidate_trust"]==verified["candidate"][3]
+        if "confirm" in fields:
+            assert fields["confirm"]==confirm
+        if "writers_quiesced" in fields:
+            assert fields["writers_quiesced"] is writers
+        if "expected_receipt_sha256" in fields:
+            assert fields["expected_receipt_sha256"]=="b"*64
+        if "expected_history_sha256" in fields:
+            assert fields["expected_history_sha256"]=="b"*64
+        if "expected_plan_sha256" in fields:
+            assert fields["expected_plan_sha256"]==digest
+        if "reconcile" in fields:
+            assert fields["reconcile"] == op.endswith("-reconcile")
+        if op=="upgrade":
+            assert fields["allow_package_changes"] and fields["external_recovery_identity"]
+        return result
+    setattr(Backend,method,call)
+    monkeypatch.setattr(module.host,"FreshHost",Backend)
+    opts=[op,"--bundle","original","--trusted-public-key","key",
+          "--expected-public-key-sha256","a"*64,"--expected-publisher","fixture"]
+    if confirm:
+        opts+=["--confirm",confirm]
+    if writers:
+        opts+=["--writers-quiesced"]
+    for role in roles:
+        opts+=["--"+role+"-bundle",role]
+    extras={"plan":["--expected-plan-sha256",digest],"receipt_hash":["--expected-receipt-sha256","b"*64],
+            "dump":["--dump","fixture.dump"],"receipt":["--receipt","fixture.json"],
+            "config":["--with-config"],"packages":["--allow-package-changes"],"external":["--external-recovery-identity"]}
+    for opt in options:
+        opts+=extras[opt]
+    assert module._run(opts,effect_contract=True)==code
+    assert calls==[("verify","original"),*[("verify",role) for role in ("active","target","candidate") if role in roles],("effect",method)]
+    calls.clear()
+    with pytest.raises(SystemExit) as error:
+        module.main(opts)
+    assert error.value.code==2 and not calls
+
+
+@pytest.mark.parametrize("extra,code",[
+    (["--candidate-bundle","candidate"],10),
+    (["--confirm","UPGRADE","--candidate-bundle","candidate"],10),
+    (["--confirm","UPGRADE","--writers-quiesced"],2),
+    (["--confirm","UPGRADE","--writers-quiesced","--candidate-bundle","candidate","--dump","bad"],2),
+    (["--confirm","UPGRADE","--writers-quiesced","--candidate-bundle","candidate","--target-bundle","target"],2),
+])
+def test_operator_effect_options_refuse_before_verification(monkeypatch,extra,code):
+    module=load_operator()
+    monkeypatch.setattr(module.os,"geteuid",lambda:0)
+    monkeypatch.setattr(module,"verify_bundle",lambda *a:pytest.fail("unexpected verification"))
+    opts=["upgrade","--bundle","original","--trusted-public-key","key",
+          "--expected-public-key-sha256","a"*64,"--expected-publisher","fixture",*extra]
+    with pytest.raises(SystemExit) as error:
+        module._run(opts,effect_contract=True)
+    assert error.value.code==code
+
+
+@pytest.mark.parametrize("case",["success","committed","foreign","plan-drift","mode-drift"])
+def test_interrupted_install_plan_exact_binding(tmp_path,case):
+    import install_host as host
+    doc={"version":"1.0.0","artifact_sha256":"a"*64}
+    plan={"mode":"dedicated","packages":[]}
+    state={"schema_version":1,**doc,"plan_sha256":host.plan_digest(plan),"install_plan":plan}
+    journal={"schema_version":1,"operation":"install","status":"RECOVERY_REQUIRED",**doc,
+             "plan_sha256":host.plan_digest(plan),"mode":"dedicated"}
+    if case=="committed": journal["status"]="COMMITTED"
+    if case=="foreign": journal["version"]="1.0.1"
+    if case=="plan-drift": state["install_plan"]={**plan,"packages":[{}]}
+    if case=="mode-drift": journal["mode"]="external"
+    tx.atomic_json(tmp_path/".install-host.json",state)
+    tx.atomic_json(tmp_path/".install-transaction.json",journal)
+    if case=="success":
+        assert host.interrupted_install_plan(tmp_path,doc)==plan
+    else:
+        with pytest.raises(tx.RecoveryRequired):
+            host.interrupted_install_plan(tmp_path,doc)

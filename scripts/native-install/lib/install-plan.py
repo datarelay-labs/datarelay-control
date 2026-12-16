@@ -202,8 +202,10 @@ def main():
             # Never print command output or a potentially sensitive host path.
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             parser.exit(3, "NATIVE_INSTALL=FAIL: preflight: " + reason + "; no host changes\n")
+        from install_host import plan_digest
         print(json.dumps({"status": "DRY_RUN", "version": doc["version"],
-                          "artifact_sha256": doc["artifact_sha256"], **plan}, sort_keys=True))
+                          "artifact_sha256": doc["artifact_sha256"],
+                          "plan_sha256": plan_digest(plan), **plan}, sort_keys=True))
 
 
 if __name__ == "__main__":
