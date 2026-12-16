@@ -29,3 +29,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+## Public npm dependency notices
+
+The accompanying `THIRD_PARTY_NOTICES.zip` contains original legal files and
+`INVENTORY.json`, bound to the exact frontend package lock. It covers 95
+public non-development lock entries and 109 original legal files. The offline
+builder checks lock identity, coverage and original-file SHA-256 hashes before
+building. This is not a final shipped-dependency inventory; internal Foundation
+packages, Python dependencies, container images and OS packages require separate
+exact-release qualification.
