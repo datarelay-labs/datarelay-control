@@ -19,6 +19,7 @@ import install_transaction as tx
 import install_database as database
 import install_backup as backup
 import install_service as services
+import install_packages as packages
 
 RECEIPT = ".install-upgrade.json"
 MAX_HISTORY = 1024
@@ -111,6 +112,75 @@ def maintenance_records(row, *, allow_pending=()):
     return entries
 
 
+def package_transition_directory(root,row):
+    ref=row.get("preparation_sha256")
+    if not isinstance(ref,str) or not tx.DIGEST.fullmatch(ref):
+        raise tx.RecoveryRequired("package transition preparation missing")
+    return Path(root)/(".upgrade-packages-"+ref)
+
+
+def valid_package_state(value):
+    return (isinstance(value,dict) and set(value)=={"status_sha256","extended_states_sha256"}
+            and isinstance(value["status_sha256"],str) and tx.DIGEST.fullmatch(value["status_sha256"])
+            and (value["extended_states_sha256"] is None or isinstance(value["extended_states_sha256"],str)
+                 and tx.DIGEST.fullmatch(value["extended_states_sha256"])))
+
+
+def validate_package_transition(row):
+    effects=row.get("execution",{})
+    entry=effects.get("package_transition")
+    actions=row.get("package_actions",[])
+    if entry is None:
+        if actions and row["phase"] not in ("STAGING","STAGED","QUIESCING","BACKING_UP","BACKED_UP","ROLLING_BACK"):
+            raise tx.RecoveryRequired("upgrade package evidence missing")
+        if actions and row["status"]=="COMMITTED":
+            raise tx.RecoveryRequired("committed package evidence missing")
+        return
+    if (not actions or row["operation"]!="upgrade" or not isinstance(entry,dict)
+            or set(entry)!={"status","preparation_sha256","actions_sha256","proof"}
+            or entry["preparation_sha256"]!=row["preparation_sha256"] or entry["actions_sha256"]!=digest(actions)
+            or entry["status"] not in ("APPLYING","APPLIED")
+            or row["phase"] in ("STAGING","STAGED","QUIESCING","BACKING_UP")
+            or row["phase"]=="ROLLING_BACK" and not effects.get("recovery")
+            or row["status"]=="ROLLED_BACK" and effects.get("recovery",{}).get("status")!="COMPLETE"):
+        raise tx.RecoveryRequired("upgrade package transition identity differs")
+    proof=entry["proof"]
+    if entry["status"]=="APPLYING":
+        if proof is not None or row["phase"]!="BACKED_UP" or row["status"] not in ("RUNNING","RECOVERY_REQUIRED"):
+            raise tx.RecoveryRequired("upgrade package intent differs")
+    elif (not isinstance(proof,dict) or set(proof)!={"receipt_sha256","before","after"}
+            or not isinstance(proof["receipt_sha256"],str) or not tx.DIGEST.fullmatch(proof["receipt_sha256"])
+            or not valid_package_state(proof["before"]) or not valid_package_state(proof["after"])
+            or proof["before"]["extended_states_sha256"]!=proof["after"]["extended_states_sha256"]):
+        raise tx.RecoveryRequired("upgrade package proof differs")
+
+
+def package_application_proof(root,row):
+    """Read canonical APT receipt, preserving the original install receipt."""
+    path=tx.protected_dir(package_transition_directory(root,row))/".install-packages.json"
+    receipt=tx.read_json(path)
+    if (receipt.get("schema_version")!=2 or receipt.get("status")!="APPLIED"
+            or receipt.get("effect_started") is not True
+            or not packages.same_actions(receipt.get("actions",[]),row["package_actions"])
+            or not all(receipt.get(k) is True for k in ("lock_verified","guards_restored","host_marks_verified"))
+            or not valid_package_state(receipt.get("before_package_state"))
+            or not valid_package_state(receipt.get("after_package_state"))
+            or receipt["before_package_state"]["extended_states_sha256"]!=receipt["after_package_state"]["extended_states_sha256"]):
+        raise tx.RecoveryRequired("canonical upgrade package receipt not verified")
+    return {"receipt_sha256":digest(receipt),"before":receipt["before_package_state"],"after":receipt["after_package_state"]}
+
+
+def verify_transition_packages(root,row,*,live=False):
+    validate_package_transition(row)
+    if not row.get("package_actions"):
+        return True
+    entry=row.get("execution",{}).get("package_transition",{})
+    if (entry.get("status")!="APPLIED" or package_application_proof(root,row)!=entry["proof"]
+            or live and packages.package_state()!=entry["proof"]["after"]):
+        raise tx.RecoveryRequired("upgrade package evidence or live state changed")
+    return True
+
+
 def validate_binding(receipt, record):
     if (not isinstance(receipt,dict) or receipt.get("schema_version") != 1
             or receipt.get("operation") not in ("upgrade","rollback")
@@ -174,6 +244,7 @@ def validate_binding(receipt, record):
         if (not upgrade_reconciliation_eligible(prior)
                 or digest(prior)!=reconciliation["receipt_sha256"]):
             raise tx.RecoveryRequired("upgrade reconciled receipt digest differs")
+    validate_package_transition(receipt)
     validate_uncertain_recovery(receipt)
     maintenance_records(receipt,allow_pending=tuple(MAINTENANCE_STATES))
     return receipt
@@ -223,6 +294,7 @@ def verified_upgrade_reversal(row):
     if row.get("status")!="ROLLED_BACK" or effects.get("rollback_verified") is not True or not isinstance(effects.get("rollback_resources"),dict):
         return False
     if effects.get("recovery") is not None:
+        validate_package_transition(row)
         validate_uncertain_recovery(row)
         return effects["recovery"]["status"]=="COMPLETE"
     return effects.get("migration_possible") is False and effects.get("activation_possible") is False
@@ -1558,7 +1630,7 @@ def reconcile_transition(root,original,*,confirm,expected_receipt_sha256,verify)
 
 
 def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units,
-                   switch,migrate,activate,verify,commit,rollback):
+                   switch,migrate,activate,verify,commit,rollback,apply_package_changes=None):
     """Run an already-admitted transition using concrete effect adapters.
 
     All callbacks must return confirmed evidence/True, not success based
@@ -1566,6 +1638,8 @@ def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units
     admitted the authenticated candidate and the operator's effect scope.
     Rollback is independently verified, never inferred from a failure.
     """
+    if prepared["package_actions"] and apply_package_changes is None:
+        raise tx.RecoveryRequired("explicit package transition adapter required")
     execution = Execution.start(root,record,prepared)
     def checked(fn,*args):
         if fn(*args) is not True:
@@ -1579,6 +1653,15 @@ def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units
                 or not isinstance(receipt.get("sha256"),str) or not tx.DIGEST.fullmatch(receipt["sha256"])):
             raise tx.RecoveryRequired("pre-upgrade backup not confirmed")
         execution.advance("BACKED_UP",backup_receipt=receipt)
+        if prepared["package_actions"]:
+            entry={"status":"APPLYING","preparation_sha256":prepared["preparation_sha256"],
+                   "actions_sha256":digest(prepared["package_actions"]),"proof":None}
+            execution.save(package_transition=entry)
+            checked(apply_package_changes,execution)
+            proof=package_application_proof(root,execution.row)
+            if packages.package_state()!=proof["after"]:
+                raise tx.RecoveryRequired("upgrade package state not confirmed")
+            execution.save(package_transition={**entry,"status":"APPLIED","proof":proof})
         execution.advance("CONFIGURING")
         checked(configure,execution)
         execution.advance("CONFIGURED")
@@ -1606,7 +1689,8 @@ def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units
         # writes or commit might have changed active authority. The
         # concrete rollback adapter must also decline unknown DB effects.
         if (execution.row["execution"].get("migration_possible")
-                or execution.row["execution"].get("activation_possible")):
+                or execution.row["execution"].get("activation_possible")
+                or execution.row["execution"].get("package_transition")):
             execution.fail()
             return 6
         try:

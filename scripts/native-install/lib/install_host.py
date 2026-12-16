@@ -689,6 +689,7 @@ class FreshHost:
                    "config_sha256":rollback_evidence["configuration"]["sha256"],
                    "unit_repair":{"files":rollback_evidence["units"]}}
         if transition is not None:
+            upgrade.verify_transition_packages(ROOT,transition)
             active_release = ROOT/"releases"/transition["candidate"]["version"]
             if (not same_identity(active_release,transition["candidate_identity"])
                     or prepare.sealed_tree_digest(active_release)!=transition["candidate_tree_sha256"]):
@@ -771,6 +772,8 @@ class FreshHost:
                 evidence=effects.get("rollback_resources")
                 if not isinstance(evidence,dict):
                     raise tx.RecoveryRequired("rollback resource evidence missing")
+                if row["execution"].get("package_transition"):
+                    upgrade.verify_transition_packages(ROOT,row)
                 self._verify_rollback_projection(row,evidence,state=state)
                 state={**state,"config_identity":evidence["configuration"]["identity"],
                     "config_sha256":evidence["configuration"]["sha256"],"unit_repair":{"files":evidence["units"]}}
@@ -785,8 +788,9 @@ class FreshHost:
             if row["configuration"]["before_sha256"]!=state["config_sha256"]:
                 raise tx.RecoveryRequired("historical configuration source differs")
             plan=upgrade.unit_transition(release,candidate,dedicated=self.dedicated)
-            if plan!=row["units"] or row["package_actions"]:
-                raise tx.RecoveryRequired("historical unit or package plan differs")
+            if plan!=row["units"]:
+                raise tx.RecoveryRequired("historical unit plan differs")
+            upgrade.verify_transition_packages(ROOT,row)
             baseline={(r["kind"],r["name"]):r for r in tx.read_json(ROOT/".install-units.json")["files"]}
             replacements={(r["kind"],r["name"]):r for r in state.get("unit_repair",{}).get("files",[])}
             baseline.update(replacements)
@@ -2697,8 +2701,8 @@ class FreshHost:
 
     def execute_prepared_upgrade(self,candidate_payload,candidate_doc,workspace,*,confirm,writers_quiesced=False,
                                  active_payload=None,active_doc=None,active_workspace=None,
-                                 external_recovery_identity=False):
-        """Internal ordered upgrade execution; no host package changes.
+                                 external_recovery_identity=False,allow_package_changes=False):
+        """Internal ordered upgrade execution; explicit local package scope only.
 
         Explicit authorization is required. The public CLI is not enabled.
         If rollback needs uncertain database effects, retain evidence and
@@ -2706,6 +2710,8 @@ class FreshHost:
         """
         if confirm!="UPGRADE" or writers_quiesced is not True:
             raise ValueError("UPGRADE confirmation and exclusive writers required")
+        if type(allow_package_changes) is not bool:
+            raise ValueError("explicit package change scope must be boolean")
         if type(external_recovery_identity) is not bool or (external_recovery_identity and self.plan["mode"]!="external"):
             raise ValueError("external recovery identity opt-in requires external mode")
         tx.protected_dir(self.payload)
@@ -2736,35 +2742,68 @@ class FreshHost:
                 raise tx.RecoveryRequired("upgrade candidate identity differs")
             inputs=self._upgrade_candidate_inputs(candidate,candidate_doc,candidate_payload,workspace,**context)
             prepared=upgrade.verify_prepared(root,record,candidate=candidate_ref,**inputs)
-            if prepared["package_actions"]:
-                raise tx.RecoveryRequired("upgrade package changes not qualified")
+            if prepared["package_actions"] and allow_package_changes is not True:
+                raise tx.RecoveryRequired("upgrade package changes require explicit scope")
+            changing=bool(prepared["package_actions"])
+            if changing and self.plan["mode"]=="external" and not external_recovery_identity:
+                raise tx.RecoveryRequired("package changes require recorded external database identity")
             def source_closure():
-                if linked:
-                    source_payload,source_workspace,_=source_inputs
-                    if active is not None:
+                if linked or changing:
+                    source_payload,source_workspace,_=source_inputs if linked else (self.payload,self.workspace,None)
+                    if linked and active is not None:
                         if verified_payload_digest(source_payload)!=active.get("candidate_payload_sha256"):
                             raise tx.RecoveryRequired("active source payload changed")
                     else:
                         prepare.verifier.verify_inventory(source_payload)
                     if packages.planner.plan(source_payload/"debs",source_workspace,mode=record["mode"])["install_actions"]:
                         raise tx.RecoveryRequired("active source package closure changed")
-            def closure():
+            def closure(execution=None):
                 source_closure()
                 if verified_payload_digest(candidate_payload)!=prepared.get("candidate_payload_sha256"):
                     raise tx.RecoveryRequired("candidate payload inventory differs or unbound")
-                if packages.planner.plan(candidate_payload/"debs",workspace,mode=self.plan["mode"])["install_actions"]:
+                observed=packages.planner.plan(candidate_payload/"debs",workspace,mode=self.plan["mode"])["install_actions"]
+                applied=execution is not None and execution.row["execution"].get("package_transition",{}).get("status")=="APPLIED"
+                expected=[] if applied else prepared["package_actions"]
+                if not packages.same_actions(observed,expected):
                     raise tx.RecoveryRequired("candidate package closure changed")
-            # Before starting any linked transition, verify both package
-            # closures. Later phases repeat admission without applying packages.
-            if linked:
+                if applied:
+                    upgrade.verify_transition_packages(root,execution.row,live=True)
+            if linked or changing:
                 closure()
             def guarded(callback,*,always=False):
-                if not linked and not always:
+                if not linked and not always and not changing:
                     return callback
                 def run(execution):
-                    closure()
+                    closure(execution)
                     return callback(execution)
                 return run
+            def apply_changes(execution):
+                self._require_upgrade_phase(execution,"BACKED_UP")
+                closure(execution)
+                self.upgrade_verified_backup(execution)
+                source_release,_,_=self._execution_source(execution)
+                def stopped_source():
+                    self._collect_execution_resources(execution,maintenance=True)
+                    url=database.read_config(source_release,self.config)["DATABASE_URL"]
+                    if (not self.units.maintenance_stopped() or backup.require_no_other_sessions(url) is not True
+                            or database.migration_check(source_release,self.config,fresh=False)["repo_heads"]!=[execution.row["source_revision"]]):
+                        raise tx.RecoveryRequired("package transition source not quiescent")
+                    before=execution.row["execution"]["backup_receipt"].get("database_before")
+                    observed=(database.dedicated_restore_identity(**self.dedicated_restore_endpoint(url)) if self.dedicated
+                              else backup.external_rollback_identity(url))
+                    if before!=observed or (not self.dedicated and url!=self.database_url):
+                        raise tx.RecoveryRequired("package transition database identity changed")
+                stopped_source()
+                directory=upgrade.package_transition_directory(root,execution.row)
+                directory.mkdir(mode=0o700)
+                tx.sync_dir(root)
+                if packages.apply_packages(candidate_payload,workspace,directory,prepared["package_actions"],mode=record["mode"]) is not True:
+                    return False
+                source_closure()
+                if verified_payload_digest(candidate_payload)!=prepared["candidate_payload_sha256"] or packages.planner.plan(candidate_payload/"debs",workspace,mode=record["mode"])["install_actions"]:
+                    raise tx.RecoveryRequired("post-package candidate closure differs")
+                stopped_source()
+                return True
             def rollback(execution):
                 source_closure()
                 return self.upgrade_rollback_before_migration(execution)
@@ -2774,7 +2813,7 @@ class FreshHost:
                 update_units=guarded(self.upgrade_update_units),switch=guarded(self.upgrade_switch,always=True),
                 migrate=guarded(self.upgrade_migrate),activate=guarded(self.upgrade_activate),
                 verify=guarded(self.upgrade_verify,always=True),commit=guarded(self.upgrade_commit,always=True),
-                rollback=rollback)
+                rollback=rollback,**({"apply_package_changes":apply_changes} if changing else {}))
 
     def reconcile_upgrade(self,candidate_payload,candidate_doc,workspace,*,confirm,expected_receipt_sha256,
                           active_payload=None,active_doc=None,active_workspace=None):
@@ -2810,8 +2849,9 @@ class FreshHost:
                 source_payload,source_workspace=self.payload,self.workspace
             candidate=root/"releases"/row["candidate"]["version"]
             def verify(e):
-                if e.row!=row or row["package_actions"]:
+                if e.row!=row:
                     raise tx.RecoveryRequired("upgrade reconciliation plan differs")
+                upgrade.verify_transition_packages(root,row,live=True)
                 for payload,work,digest in ((candidate_payload,workspace,row.get("candidate_payload_sha256")),
                         (source_payload,source_workspace,active.get("candidate_payload_sha256") if active else None)):
                     observed=verified_payload_digest(payload)
@@ -3023,6 +3063,8 @@ class FreshHost:
             resources = effects.get("rollback_resources")
             if not isinstance(resources, dict):
                 raise tx.RecoveryRequired("verified rollback resource evidence missing")
+            if effects.get("package_transition"):
+                upgrade.verify_transition_packages(root,row)
             self._verify_rollback_projection(row, resources)
             return record, None, resources, ()
         raise tx.RecoveryRequired("upgrade transition requires reconciliation")
@@ -3168,7 +3210,7 @@ class FreshHost:
                 raise tx.RecoveryRequired("recovery receipt changed")
             row=chain[-1]
             if (row["candidate"]!=upgrade.release_identity(candidate_doc["version"],candidate_doc["artifact_sha256"])
-                    or row["package_actions"] or not row.get("candidate_payload_sha256")):
+                    or not row.get("candidate_payload_sha256")):
                 raise tx.RecoveryRequired("recovery candidate or package plan differs")
             history=tuple(chain[:-1])
             source,_=self.history_resource_projection(self.read(),history)
@@ -3187,6 +3229,7 @@ class FreshHost:
             snapshot_binding={}
             with backup.private_directory(folder,directory_identity) as directory:
                 def closure():
+                    upgrade.verify_transition_packages(root,row,live=True)
                     for payload,work,expected in ((candidate_payload,workspace,row["candidate_payload_sha256"]),
                             (source_payload,source_workspace,active.get("candidate_payload_sha256") if active else None)):
                         observed=verified_payload_digest(payload)

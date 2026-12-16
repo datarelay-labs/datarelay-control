@@ -551,6 +551,80 @@ def staged(root):
     return row
 
 
+@pytest.mark.parametrize("case",["success","missing-adapter","apply-error","interrupted","receipt-drift",
+    "state-drift","configure-error","tampered-history","unverified-lock"])
+def test_package_transition_journal_and_no_automatic_replay(tmp_path,monkeypatch,case):
+    import install_packages as packages
+    before={"status_sha256":"1"*64,"extended_states_sha256":"2"*64}
+    after={**before,"status_sha256":"3"*64}
+    state=before
+    calls=[]
+    actions=[{"package":"nginx","previous":"1.0","candidate":"1.1"}]
+    monkeypatch.setattr(packages,"package_state",lambda:state)
+    with tx.exclusive(tmp_path) as root:
+        original={"schema_version":2,"fixture":"original"}
+        tx.atomic_json(root/".install-packages.json",original)
+        row=upgrade.candidate_evidence(SOURCE,upgrade.begin(root,SOURCE,CANDIDATE),
+            **{**evidence(),"package_actions":actions})
+        upgrade.write(root,SOURCE,row)
+        def apply(e):
+            nonlocal state
+            calls.append("apt")
+            assert e.row["phase"]=="BACKED_UP"
+            assert e.row["execution"]["package_transition"]["status"]=="APPLYING"
+            assert upgrade.read(root,SOURCE)==e.row
+            folder=upgrade.package_transition_directory(root,e.row)
+            folder.mkdir(mode=0o700)
+            receipt={"schema_version":2,"status":"APPLIED","actions":actions,"effect_started":True,
+                "before_package_state":before,"after_package_state":after,"lock_verified":True,
+                "guards_restored":True,"host_marks_verified":True}
+            if case=="unverified-lock": receipt["lock_verified"]=False
+            if case=="receipt-drift": receipt["actions"]=[]
+            tx.atomic_json(folder/".install-packages.json",receipt)
+            state=after if case!="state-drift" else before
+            if case=="interrupted": raise KeyboardInterrupt()
+            return case!="apply-error"
+        def configure(e):
+            calls.append("configure")
+            assert upgrade.verify_transition_packages(root,e.row,live=True)
+            return case!="configure-error"
+        def commit(e):
+            return {"candidate":CANDIDATE,"source":row["source"],"head":row["candidate_head"],
+                "tree_sha256":row["candidate_tree_sha256"],"configuration_sha256":row["configuration"]["after_sha256"],
+                "plan_sha256":row["plan_sha256"],"backup_receipt":BACKUP_REF,"verified":True}
+        args=dict(quiesce=lambda e:True,capture=lambda e:BACKUP_REF,configure=configure,update_units=lambda e:True,
+            switch=lambda e:True,migrate=lambda e:True,activate=lambda e:True,verify=lambda e:True,commit=commit,
+            rollback=lambda e:pytest.fail("package effects cannot be automatically rolled back"))
+        if case=="missing-adapter":
+            with pytest.raises(tx.RecoveryRequired): upgrade.run_transition(root,SOURCE,row,**args)
+            assert upgrade.read(root,SOURCE)==row and not calls
+            return
+        args["apply_package_changes"]=apply
+        if case=="interrupted":
+            with pytest.raises(KeyboardInterrupt): upgrade.run_transition(root,SOURCE,row,**args)
+            assert upgrade.read(root,SOURCE)["status"]=="RUNNING"
+        else:
+            code=upgrade.run_transition(root,SOURCE,row,**args)
+            assert code==(0 if case in ("success","tampered-history") else 6)
+        latest=upgrade.read(root,SOURCE)
+        entry=latest["execution"]["package_transition"]
+        assert entry["status"]==("APPLIED" if case in ("success","tampered-history","configure-error") else "APPLYING")
+        assert tx.read_json(root/".install-packages.json")==original
+        assert calls.count("apt")==1
+        with pytest.raises(tx.RecoveryRequired): upgrade.run_transition(root,SOURCE,row,**args)
+        assert calls.count("apt")==1
+        if case in ("success","tampered-history"):
+            assert upgrade.verify_transition_packages(root,latest,live=True)
+            state=before
+            assert upgrade.verify_transition_packages(root,latest)
+            with pytest.raises(tx.RecoveryRequired): upgrade.verify_transition_packages(root,latest,live=True)
+            if case=="tampered-history":
+                path=upgrade.package_transition_directory(root,latest)/".install-packages.json"
+                receipt=tx.read_json(path)
+                tx.atomic_json(path,{**receipt,"fixture":"changed"})
+                with pytest.raises(tx.RecoveryRequired): upgrade.verify_transition_packages(root,latest)
+
+
 def owned(path):
     return {"identity":upgrade.file_identity(path.lstat()),
             "sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
@@ -1382,6 +1456,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
     "execute-backup-error","execute-source-drift","execute-package-drift","execute-unconfirmed",
     "execute-active-payload-drift","execute-after-reversal","execute-candidate-drift",
+    "execute-packages-success","execute-packages-unconfirmed","execute-packages-error","execute-packages-source-incompatible",
     "execute-reconcile-success","execute-reconcile-stale","execute-reconcile-archive",
     "execute-reconcile-candidate","execute-reconcile-source","execute-reconcile-unit",
     "execute-reconcile-head","execute-reconcile-runtime","execute-reconcile-unconfirmed",
@@ -2610,6 +2685,20 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 h.prepare_upgrade(payload,last_doc,{},tmp_path,**source_args)
             assert tx.read_json(root/upgrade.RECEIPT)["status"]=="RECOVERY_REQUIRED"
         else:
+            package_case=case.startswith("execute-packages-")
+            package_actions=[{"package":"nginx","previous":"1.0","candidate":"1.1"}]
+            package_before={"status_sha256":"1"*64,"extended_states_sha256":"2"*64}
+            package_after={**package_before,"status_sha256":"3"*64}
+            package_state=package_before
+            if package_case:
+                def plan_packages(repository,*a,**kw):
+                    if repository==payload/"debs":
+                        return {"install_actions":package_actions if package_state==package_before else []}
+                    if package_state==package_after and case=="execute-packages-source-incompatible":
+                        return {"install_actions":package_actions}
+                    return {"install_actions":[]}
+                monkeypatch.setattr(host.packages.planner,"plan",plan_packages)
+                monkeypatch.setattr(host.packages,"package_state",lambda:package_state)
             prepared=h.prepare_upgrade(payload,last_doc,{},tmp_path,**source_args)
             assert prepared["source"]==active_doc
             assert prepared["source_revision"]==revision
@@ -2713,6 +2802,43 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                     assert h.receipt.read_bytes()==original_host
                     assert (root/".install-units.json").read_bytes()==original_units
                     assert tx.current_target(root)=="releases/"+active.name
+                    return
+                if package_case:
+                    identity={"database":"fixture","role":"fixture","database_oid":42,"system_identifier":"12345",
+                        "server_address":"127.0.0.1","port":5432,"version":160002,"primary":True}
+                    monkeypatch.setattr(host.backup,"external_rollback_identity",lambda url:identity)
+                    def apply_packages(candidate_payload,workspace,directory,actions,*,mode):
+                        nonlocal package_state
+                        assert not running and calls==["stop","backup"]
+                        assert actions==package_actions and mode=="external"
+                        calls.append("apt")
+                        package_state=package_after
+                        tx.atomic_json(directory/".install-packages.json",{"schema_version":2,"status":"APPLIED",
+                            "actions":actions,"effect_started":True,"before_package_state":package_before,
+                            "after_package_state":package_after,"lock_verified":True,"guards_restored":True,"host_marks_verified":True})
+                        return case!="execute-packages-error"
+                    monkeypatch.setattr(host.packages,"apply_packages",apply_packages)
+                    options={**source_args,"allow_package_changes":case!="execute-packages-unconfirmed","external_recovery_identity":True}
+                    if case=="execute-packages-unconfirmed":
+                        with pytest.raises(tx.RecoveryRequired):
+                            h.execute_prepared_upgrade(payload,last_doc,tmp_path,confirm="UPGRADE",writers_quiesced=True,**options)
+                        assert not calls and tx.read_json(root/upgrade.RECEIPT)==prepared
+                        return
+                    result=h.execute_prepared_upgrade(payload,last_doc,tmp_path,confirm="UPGRADE",writers_quiesced=True,**options)
+                    latest=upgrade.read_chain(root,original)[-1]
+                    if case=="execute-packages-success":
+                        assert result==0 and running and latest["status"]=="COMMITTED"
+                        assert calls==["stop","backup","apt","reload","migrate","start"]
+                        assert upgrade.verify_transition_packages(root,latest,live=True)
+                        assert h.reinstall_admission(candidate_payload=payload,candidate_doc=last_doc,candidate_workspace=tmp_path)["status"]=="ALREADY_INSTALLED"
+                    else:
+                        assert result==6 and not running and latest["status"]=="RECOVERY_REQUIRED"
+                        assert latest["execution"]["package_transition"]["status"]=="APPLYING"
+                        assert calls==["stop","backup","apt"]
+                        assert tx.current_target(root)=="releases/"+source_release.name
+                        assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                    assert h.receipt.read_bytes()==original_host
+                    assert (root/".install-units.json").read_bytes()==original_units
                     return
                 result=h.execute_prepared_upgrade(payload,last_doc,tmp_path,
                     confirm="UPGRADE",writers_quiesced=True,**source_args)

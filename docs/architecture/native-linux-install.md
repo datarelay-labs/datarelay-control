@@ -1279,8 +1279,9 @@ transitions, checked daemon reload for changed units, current switch,
 existing-revision migration, activation, HTTPS/head verification and
 active-release receipt commit. It revalidates the candidate package
 closure before switching and at verification/commit. A candidate
-requiring package changes is refused before service effects; package
-mutation/compensation is not yet qualified. The original installation
+requiring package changes is refused unless explicitly admitted by the
+package-transition scope described below. Live package mutation and
+compensation are not yet qualified. The original installation
 projection remains historical. The active upgrade reader checks the
 committed candidate seal, actual files and prior receipt lineage,
 migration head and HTTPS; ordinary lifecycle entrypoints other than backup still refuse
@@ -1464,8 +1465,10 @@ activation still requires explicit reconciliation; no data-destructive
 automatic recovery is enabled.
 
 Existing first-transition execution remains supported. Effective-release
-maintenance is implemented below; explicit database rollback execution,
-package changes and release cleanup are still outstanding. Earlier committed release trees must remain available for
+maintenance and explicit database recovery are implemented below.
+Package transitions have a guarded internal execution path; interrupted
+package-effect reconciliation and release cleanup remain outstanding.
+Earlier committed release trees must remain available for
 history validation until retention is implemented without weakening the
 evidence contract. Tests exercise actual internal dispatch, isolated real
 config/unit/backup files and protected receipt transitions with controlled
@@ -1794,3 +1797,37 @@ private file/pointer effects with simulated DB/service adapters,
 failed reversal, activation health failure/reconciliation, tampered
 proof rejection and successor continuity. Live qualification and CLI
 remain separate gates.
+
+
+### Explicit local package upgrade transitions
+
+The internal upgrade entry point admits nonempty package actions only
+with explicit `allow_package_changes=True` in addition to UPGRADE and
+exclusive writer confirmation. External mode additionally requires the
+recorded read-only DB identity opt-in. The authenticated source and
+candidate payloads and exact local APT plan are verified before effects.
+After quiescence and verified pre-upgrade capture, a durable APPLYING
+intent is bound to the preparation and action digests. The canonical
+local APT engine runs in a distinct preparation-addressed journal
+subdirectory; the original install package receipt is not rewritten.
+
+APPLIED requires the exact canonical receipt, locked admission, guard
+cleanup, preserved APT marks, and matching live dpkg/mark evidence.
+Both source and candidate package closures, stopped application,
+source DB revision and physical identity are rechecked before subsequent
+configuration/migration. The full package state is checked throughout
+this transition; historical resource projection checks the immutable
+receipt digest rather than requiring old global package snapshots to
+match current system state. Prior release rollback must independently
+admit its package closure. Recovery after verified package effects
+retains those packages only when both closures and exact current
+package evidence are verified. This is not an OS package downgrade.
+
+Any failure after APPLYING is recovery-required; no automatic APT
+replay, downgrade, removal or implicit application rollback is allowed.
+Unknown package outcomes, and package-effect failures before migration
+intent, still need a separate operator reconciliation path. Controlled
+journal and linked-host fixtures substitute package-manager effects,
+covering explicit scope, exact actions, failed admission, interruption,
+receipt and state drift, incompatible source closure, and successful
+activation. Live APT/systemd qualification and public CLI remain gates.
