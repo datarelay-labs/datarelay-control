@@ -1107,3 +1107,121 @@ def test_external_unit_plan_has_no_dedicated_postgres_dependency():
     files = services.expected_files(ROOT, dedicated=False)
     assert set(files) == {("unit", unit) for unit in services.UNITS} | {("tmpfiles", services.TMPFILES)}
     assert all(b"postgresql@16-drcontrol.service" not in data for data in files.values())
+
+
+@pytest.mark.parametrize("change", ["partial-journal", "projection", "receipt", "inode", "mode"])
+def test_committed_install_record_requires_all_bound_evidence(tmp_path, change):
+    import install_host as host
+    import os
+    root, state = tmp_path/"journal", tmp_path/"state"
+    root.mkdir(); state.mkdir()
+    steps, _ = fixture_steps(root)
+    assert tx.execute(root, **IDENTITY, steps=steps) == 0
+    record = {"schema_version":2, "status":"INSTALL_VERIFIED", "result":"success",
+              "version":IDENTITY["version"], "artifact_sha256":IDENTITY["digest"],
+              "plan_sha256":IDENTITY["plan_digest"], "mode":IDENTITY["mode"]}
+    body = (json.dumps(record, sort_keys=True, indent=2)+"\n").encode()
+    owned = host.exclusive_file(state, "install-state.json", body,
+                               uid=os.geteuid(), gid=os.getegid(), mode=0o600)
+    for name in (".install-packages.json", ".install-units.json", ".install-nginx.json"):
+        tx.atomic_json(root/name, {"fixture":name})
+    tx.atomic_json(root/".install-host.json", {"schema_version":1, "final_state":"VERIFIED",
+        "version":record["version"], "artifact_sha256":record["artifact_sha256"],
+        "plan_sha256":record["plan_sha256"], "state_file":owned,
+        "directories":{str(state):{"status":"CREATED", "identity":host.identity(state)}},
+        "projection_sha256":host.projection_digest(record),
+        "resource_receipts":host.resource_receipt_digests(root)})
+    assert host.committed_install_record(root, state) == record
+    path = state/"install-state.json"
+    if change == "partial-journal":
+        journal = tx.read_json(root/".install-transaction.json")
+        journal["phases"].pop()
+        tx.atomic_json(root/".install-transaction.json", journal)
+    elif change == "projection":
+        path.write_text("modified")
+    elif change == "receipt":
+        tx.atomic_json(root/".install-units.json", {"fixture":"changed"})
+    elif change == "inode":
+        path.rename(state/"old")
+        path.write_bytes(body); path.chmod(0o600)
+    else:
+        path.chmod(0o644)
+    with pytest.raises(tx.RecoveryRequired):
+        host.committed_install_record(root, state)
+
+
+def test_complete_unit_evidence_is_read_only_and_rejects_drift(tmp_path):
+    import install_service as svc
+    systemd, tmpfiles, journal = (tmp_path/name for name in ("systemd", "tmpfiles", "journal"))
+    for path in (systemd, tmpfiles, journal):
+        path.mkdir()
+    assert svc.stage_files(ROOT, journal, dedicated=False, systemd=systemd, tmpfiles=tmpfiles)
+    files = svc.verify_published_files(ROOT, journal, dedicated=False, systemd=systemd, tmpfiles=tmpfiles)
+    assert len(files) == 5
+    path = systemd/svc.API
+    path.write_text("operator replacement")
+    with pytest.raises(tx.RecoveryRequired, match="published unit evidence"):
+        svc.verify_published_files(ROOT, journal, dedicated=False, systemd=systemd, tmpfiles=tmpfiles)
+    assert path.read_text() == "operator replacement"
+
+
+def test_install_state_commit_binds_projection_and_receipts(tmp_path, monkeypatch):
+    import install_host as host
+    import os
+    root, state = tmp_path/"journal", tmp_path/"state"
+    root.mkdir(); state.mkdir()
+    monkeypatch.setattr(host, "ROOT", root)
+    monkeypatch.setattr(host, "STATE", state)
+    h = object.__new__(host.FreshHost)
+    h.doc = {"version":"1.0.0", "artifact_sha256":"a"*64}
+    h.plan = {"mode":"external", "packages":[], "http_port":18080,
+              "https_port":18443, "pg_port":55433, "api_port":18000,
+              "server_name":"control.example.invalid"}
+    h.dedicated = False
+    h.receipt = root/".install-host.json"
+    h.collect_install_evidence = lambda: ["/fixture/config", "/fixture/unit"]
+    h.verify_directory = lambda path:host.identity(path)
+    owned = host.exclusive_file(state, "install-state.json", b'{"status":"INSTALLING"}',
+                               uid=os.geteuid(), gid=os.getegid(), mode=0o600)
+    for name in (".install-packages.json", ".install-units.json", ".install-nginx.json"):
+        tx.atomic_json(root/name, {"fixture":name})
+    h.save({"schema_version":1, **h.doc, "plan_sha256":host.plan_digest(h.plan),
+            "state_file":owned, "directories":{str(state):{"status":"CREATED", "identity":host.identity(state)}}})
+    steps, _ = fixture_steps(root)
+    def final():
+        assert h.install_state()
+        assert h.read()["final_state"] == "VERIFIED"
+        return True
+    steps[-1] = tx.Step("install-state", final, h.compensate_install_state)
+    assert tx.execute(root, version=h.doc["version"], digest=h.doc["artifact_sha256"],
+                      mode="external", plan_digest=host.plan_digest(h.plan), steps=steps) == 0
+    result = host.committed_install_record(root, state)
+    assert result["files"] == ["/fixture/config", "/fixture/unit"]
+    assert result["cluster_created"] is False
+    assert "DATABASE_URL" not in json.dumps(result)
+
+
+def test_verified_projection_before_commit_is_not_completed_install(tmp_path, monkeypatch):
+    import install_host as host
+    import os
+    root, state = tmp_path/"journal", tmp_path/"state"
+    root.mkdir(); state.mkdir()
+    monkeypatch.setattr(host, "STATE", state)
+    h = object.__new__(host.FreshHost)
+    h.doc = {"version":"1.0.0", "artifact_sha256":"a"*64}
+    h.receipt = root/".install-host.json"
+    h.verify_directory = lambda path:host.identity(path)
+    owned = host.exclusive_file(state, "install-state.json", b'{"status":"INSTALLING"}',
+                               uid=os.geteuid(), gid=os.getegid(), mode=0o600)
+    h.save({"schema_version":1, **h.doc, "plan_sha256":"b"*64, "state_file":owned})
+    steps, _ = fixture_steps(root)
+    def interrupted():
+        assert h.write_install_state({"status":"INSTALL_VERIFIED", "result":"success"})
+        raise KeyboardInterrupt()
+    steps[-1] = tx.Step("install-state", interrupted, h.compensate_install_state)
+    with pytest.raises(KeyboardInterrupt):
+        tx.execute(root, **IDENTITY, steps=steps)
+    with pytest.raises(tx.RecoveryRequired, match="committed installation evidence"):
+        host.committed_install_record(root, state)
+    assert tx.recover(root, **IDENTITY, steps=steps) == 5
+    assert json.loads((state/"install-state.json").read_text())["status"] == "RECOVERY_REQUIRED"

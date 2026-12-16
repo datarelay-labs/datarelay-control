@@ -179,6 +179,62 @@ def plan_digest(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def projection_digest(record):
+    return hashlib.sha256((json.dumps(record, sort_keys=True, indent=2) + "\n").encode()).hexdigest()
+
+
+def resource_receipt_digests(root):
+    return {name: projection_digest(tx.read_json(root / name)) for name in
+            (".install-packages.json", ".install-units.json", ".install-nginx.json")}
+
+
+def committed_install_record(root, state_dir):
+    """Historical committed evidence for lifecycle admission, not live health.
+
+    No repair, restore or write is authorized by this reader. Callers must
+    separately reconcile live state and the authenticated candidate.
+    """
+    with tx.exclusive(root) as root:
+        journal = tx.read_json(root / ".install-transaction.json")
+        host = tx.read_json(root / ".install-host.json")
+        if (journal.get("schema_version") != 1 or journal.get("operation") != "install"
+                or journal.get("status") != "COMMITTED"
+                or journal.get("phases") != [{"name": name, "status": "APPLIED"} for name in tx.PHASES]
+                or host.get("schema_version") != 1 or host.get("final_state") != "VERIFIED"
+                or any(journal.get(k) != host.get(k) for k in ("version", "artifact_sha256", "plan_sha256"))):
+            raise tx.RecoveryRequired("committed installation evidence missing")
+        tx.validate_identity(journal["version"], journal["artifact_sha256"], journal["mode"], journal["plan_sha256"])
+        if host.get("resource_receipts") != resource_receipt_digests(root):
+            raise tx.RecoveryRequired("committed resource receipt changed")
+        directory = os.open(state_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(directory)
+            expected = host["directories"][str(state_dir)]
+            if (expected.get("status") != "CREATED" or
+                    (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) !=
+                    tuple(expected["identity"][k] for k in ("device", "inode", "uid", "gid", "mode"))):
+                raise tx.RecoveryRequired("install-state directory identity changed")
+            fd = os.open("install-state.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                expected = host["state_file"]
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                        (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) !=
+                        tuple(expected[k] for k in ("device", "inode", "uid", "gid", "mode"))):
+                    raise tx.RecoveryRequired("install-state file identity changed")
+                body = stream.read(65537)
+            if len(body) > 65536 or hashlib.sha256(body).hexdigest() != host.get("projection_sha256"):
+                raise tx.RecoveryRequired("install-state content changed")
+            record = json.loads(body)
+            if (record.get("schema_version") != 2 or record.get("status") != "INSTALL_VERIFIED"
+                    or record.get("result") != "success"
+                    or any(record.get(k) != journal.get(k) for k in ("version", "artifact_sha256", "plan_sha256", "mode"))):
+                raise tx.RecoveryRequired("install-state transaction binding mismatch")
+            return record
+        finally:
+            os.close(directory)
+
+
 class FreshHost:
     def __init__(self, payload, workspace, doc, plan, trust, *, database_url=None):
         if os.geteuid() != 0:
@@ -287,12 +343,7 @@ class FreshHost:
         self.update(state_file=identity_state)
         return same_identity(STATE / "install-state.json", identity_state)
 
-    def compensate_directories(self):
-        # Never recursively erase service-writable data or remove an OS
-        # account whose effects are not fully understood. Keep the receipt.
-        state = self.read()
-        if state["account"] == "ABSENT" and not state["directories"]:
-            return True
+    def owned_directories_confirmed(self, state):
         if state["account"] != "CREATED":
             return False
         user, group = pwd.getpwnam(ACCOUNT), grp.getgrnam(ACCOUNT)
@@ -303,7 +354,20 @@ class FreshHost:
         for path, row in state["directories"].items():
             if row.get("status") != "CREATED" or not same_identity(Path(path), row.get("identity")):
                 return False
+        return True
+
+    def compensate_directories(self):
+        # Never recursively erase service-writable data or remove an OS
+        # account whose effects are not fully understood. Keep the receipt.
+        state = self.read()
+        if state["account"] == "ABSENT" and not state["directories"]:
+            return True
+        if not self.owned_directories_confirmed(state):
+            return False
         # Do not delete the account or any directory, even if empty.
+        if state.get("state_file"):
+            if not self.compensate_install_state():
+                return False
         return tx.Compensation.RETAINED
 
     def prepare_release(self):
@@ -444,7 +508,10 @@ class FreshHost:
                 raise tx.RecoveryRequired("external database admission missing")
             self.verify_external_config()
         self.update(migration_started=True)
-        return self.units.migrate()
+        if self.units.migrate() is not True:
+            return False
+        self.update(migration_verified=True)
+        return True
 
     def compensate_migration(self):
         # Stop in-flight migration. External schema effects cannot be undone
@@ -474,13 +541,18 @@ class FreshHost:
                 directory, self.plan["server_name"], json.dumps(addresses))
             for path, mode in ((cert, 0o644), (key, 0o600)):
                 dest_identity = self.verify_directory(path.parent)
-                exclusive_file(path.parent, path.name, (Path(directory) / path.name).read_bytes(),
+                body = (Path(directory) / path.name).read_bytes()
+                published = exclusive_file(path.parent, path.name, body,
                                uid=state["service_uid"], gid=state["service_gid"], mode=mode,
                                directory_identity=dest_identity)
+                self.update(**{"tls_" + path.name.replace(".", "_"):
+                    {"identity": published, "sha256": hashlib.sha256(body).hexdigest()}})
             # Trust the protected copy of the generated certificate, not a
             # subsequently replaceable file in the service-owned TLS directory.
-            exclusive_file(ROOT, ".install-tls.crt", (Path(directory)/"server.crt").read_bytes(),
+            body = (Path(directory)/"server.crt").read_bytes()
+            trust_identity = exclusive_file(ROOT, ".install-tls.crt", body,
                            uid=0, gid=0, mode=0o644)
+            self.update(tls_trust={"identity": trust_identity, "sha256": hashlib.sha256(body).hexdigest()})
         body = self.candidate_python(
             "import json;from install_nginx import render_site;"
             "print(render_site(**json.loads(sys.argv[1])))",
@@ -528,19 +600,86 @@ class FreshHost:
 
     def health(self):
         values = database.read_config(self.release, self.config)
-        return nginx.verify_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
-            cert=ROOT / ".install-tls.crt", password=values.get("GDC_SEED_ADMIN_PASSWORD", "admin"))
+        if not nginx.verify_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
+            cert=ROOT / ".install-tls.crt", password=values.get("GDC_SEED_ADMIN_PASSWORD", "admin")):
+            return False
+        self.update(health_verified=True)
+        return True
+
+    def collect_install_evidence(self):
+        """Check concrete receipts at the commit boundary; no new effects."""
+        state = self.read()
+        if (state.get("migration_verified") is not True or state.get("health_verified") is not True
+                or state.get("nginx_activation") != "ACTIVE"):
+            raise tx.RecoveryRequired("migration, HTTPS or health evidence missing")
+        if not self.owned_directories_confirmed(state):
+            raise tx.RecoveryRequired("installed directory/account evidence missing")
+        if state.get("release_status") != "PREPARED" or not same_identity(self.release, state["release_identity"]):
+            raise tx.RecoveryRequired("candidate release identity changed")
+        if tx.current_target(ROOT) != self.units.target:
+            raise tx.RecoveryRequired("active release changed")
+        if (not same_identity(self.config, state["config_identity"])
+                or packages.digest(self.config) != state["config_sha256"]):
+            raise tx.RecoveryRequired("installed configuration changed")
+        if self.dedicated:
+            if (state.get("cluster") != "BOOTSTRAPPED"
+                    or not same_identity(PGDATA, state["pgdata_identity"])
+                    or not same_identity(PGCONF, state["pgconf_identity"])):
+                raise tx.RecoveryRequired("dedicated cluster identity changed")
+            rows = self.cluster_state()
+            if (len(rows) != 1 or int(rows[0]["port"]) != self.plan["pg_port"]
+                    or rows[0].get("pgdata") != str(PGDATA) or rows[0].get("running") is not True):
+                raise tx.RecoveryRequired("dedicated cluster not active")
+        elif state.get("external_admitted") is not True:
+            raise tx.RecoveryRequired("external admission evidence missing")
+        unit_files = services.verify_published_files(self.release, ROOT, dedicated=self.dedicated)
+        unit_states = {name: self.units.state(name) for name in services.UNITS}
+        if (unit_states[services.TARGET].get("UnitFileState") != "enabled"
+                or any(unit_states[name].get("ActiveState") != "active"
+                       for name in (services.TARGET, services.API, services.SCHEDULER))
+                or unit_states[services.MIGRATE].get("ActiveState") != "inactive"):
+            raise tx.RecoveryRequired("runtime activation evidence changed")
+        package_receipt = tx.read_json(ROOT / ".install-packages.json")
+        if (package_receipt.get("schema_version") != 2 or package_receipt.get("status") != "APPLIED"
+                or not packages.same_actions(package_receipt["actions"], self.plan["packages"])
+                or (package_receipt["effect_started"] and
+                    not all(package_receipt.get(k) is True for k in
+                            ("lock_verified", "guards_restored", "host_marks_verified")))):
+            raise tx.RecoveryRequired("package application evidence missing")
+        site = nginx.NGINX_DIR / nginx.SITE
+        site_receipt = tx.read_json(ROOT / ".install-nginx.json")
+        info, digest = services.checked_file(site)
+        if (site_receipt.get("schema_version") != 1
+                or (info.st_dev, info.st_ino) != (site_receipt.get("device"), site_receipt.get("inode"))
+                or digest != site_receipt.get("sha256")):
+            raise tx.RecoveryRequired("nginx site evidence changed")
+        tls = {STATE / "tls/server.crt": "tls_server_crt", STATE / "tls/server.key": "tls_server_key",
+               ROOT / ".install-tls.crt": "tls_trust"}
+        for path, name in tls.items():
+            row = state.get(name, {})
+            if not same_identity(path, row.get("identity")) or packages.digest(path) != row.get("sha256"):
+                raise tx.RecoveryRequired("TLS evidence changed")
+        return sorted({str(self.config), str(site), str(ROOT / "current"), str(self.release),
+                       str(STATE / "install-state.json"), *map(str, tls), *unit_files})
 
     def install_state(self):
+        files = self.collect_install_evidence()
         state = self.read()
-        record = {"schema_version": 1, "status": "INSTALL_VERIFIED", "version": self.doc["version"],
+        record = {"schema_version": 2, "status": "INSTALL_VERIFIED", "version": self.doc["version"],
                   "artifact_sha256": self.doc["artifact_sha256"], "mode": self.plan["mode"],
+                  "plan_sha256": plan_digest(self.plan),
                   "ports": {k: self.plan[k] for k in ("http_port", "https_port", "pg_port", "api_port")},
                   "server_name": self.plan["server_name"], "packages": self.plan["packages"],
                   "cluster_created": self.dedicated, "nginx_default_removed": state.get("default_site") == "REMOVED",
-                  "files": [str(self.config), str(nginx.NGINX_DIR/nginx.SITE), *self.read()["directories"]],
+                  "files": files, "directories": sorted(state["directories"]),
                   "last_operation": "install", "result": "success"}
-        return self.write_install_state(record)
+        if not self.write_install_state(record):
+            return False
+        # Bind the exact projection to the protected host receipt before
+        # the transaction can become COMMITTED.
+        self.update(final_state="VERIFIED", projection_sha256=projection_digest(record),
+                    resource_receipts=resource_receipt_digests(ROOT))
+        return True
 
     def write_install_state(self, record):
         state_identity = self.verify_directory(STATE)
@@ -553,7 +692,8 @@ class FreshHost:
         directory_fd = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             info = os.fstat(directory_fd)
-            if (info.st_dev, info.st_ino) != (state_identity["device"], state_identity["inode"]):
+            if (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != tuple(
+                    state_identity[k] for k in ("device", "inode", "uid", "gid", "mode")):
                 raise tx.RecoveryRequired("install-state directory changed")
             fd = os.open("install-state.json", os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
                          dir_fd=directory_fd)
@@ -562,7 +702,8 @@ class FreshHost:
         with os.fdopen(fd, "r+b") as stream:
             info = os.fstat(stream.fileno())
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
-                    (info.st_dev, info.st_ino) != (state["state_file"]["device"], state["state_file"]["inode"])):
+                    (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != tuple(
+                    state["state_file"][k] for k in ("device", "inode", "uid", "gid", "mode"))):
                 raise tx.RecoveryRequired("install-state inode changed")
             stream.truncate(0)
             body = (json.dumps(record, sort_keys=True, indent=2) + "\n").encode()

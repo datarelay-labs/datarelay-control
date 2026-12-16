@@ -1042,6 +1042,21 @@ migrates, activates the runtime, publishes initial HTTPS, verifies health
 and login, and records a final verified install-state projection. The
 protected transaction journal is the authority for COMMITTED status;
 the projection alone is not a successful install.
+Before the final projection, the backend checks the recorded account and
+directory identities, prepared release/current, exact configuration
+digest, migration and HTTPS health evidence, dedicated running cluster
+or external admission, active product units and their complete published
+file inventory, package application receipt, nginx site and TLS file
+identities/digests. The schema-2 projection enumerates installed files
+and directories and binds the plan digest; its exact bytes and protected
+package/unit/nginx receipts are digest-bound in the host receipt before
+COMMITTED. The internal committed-install reader requires all eleven
+APPLIED phases, matching transaction identity, unchanged receipt digests
+and the original projection inode, owner, mode and bytes. It supplies
+historical committed evidence for future lifecycle admission, not a live
+health check or repair authorization. Failed installs mark an existing
+owned projection RECOVERY_REQUIRED when directory compensation reaches
+it; the protected journal remains authoritative if recovery stops earlier.
 
 The dedicated cluster is created with explicit data directory/socket/port,
 then its recorded identity and actual pg_lsclusters inventory are checked.
@@ -1088,8 +1103,8 @@ receipt to the transaction under its lifecycle lock and never replays
 fresh admission or apply. Its caller must supply the original authenticated
 bundle and plan. No public recovery command is enabled.
 The pre-activation full restore path, actual installed-host APT
-concurrency and mark-preservation qualification, and complete
-install-state/host evidence still need closure. The public install command continues to allow dry-run only
+concurrency and mark-preservation qualification, and live repair/reinstall
+admission and installed-host evidence still need closure. The public install command continues to allow dry-run only
 until real disposable-host installation and recovery qualification.
 Private fixture tests of the callback order, cluster configuration and
 identity-bound writes do not qualify root OS package or systemd effects.

@@ -117,6 +117,30 @@ def stage_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=T
     return True
 
 
+def verify_published_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+    """Read-only verification of the complete, receipt-owned unit inventory."""
+    bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
+    receipt = read_json(protected_dir(journal_root) / ".install-units.json")
+    expected = expected_files(release, dedicated=dedicated)
+    if receipt.get("schema_version") != 1 or receipt.get("dedicated") is not dedicated:
+        raise RecoveryRequired("unit receipt identity mismatch")
+    rows = receipt["files"]
+    if [(r["kind"], r["name"]) for r in rows] != list(expected):
+        raise RecoveryRequired("unit receipt inventory incomplete")
+    paths = []
+    for row in rows:
+        key = row["kind"], row["name"]
+        path = bases[key[0]] / key[1]
+        protected_dir(path.parent)
+        info, digest = checked_file(path)
+        if (row.get("status") != "PUBLISHED"
+                or (info.st_dev, info.st_ino) != (row.get("device"), row.get("inode"))
+                or digest != row.get("sha256") or digest != hashlib.sha256(expected[key]).hexdigest()):
+            raise RecoveryRequired("published unit evidence differs")
+        paths.append(str(path))
+    return paths
+
+
 def remove_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
     """Compensate exactly recorded inodes; preserve changed/operator files."""
     journal_root = protected_dir(journal_root)

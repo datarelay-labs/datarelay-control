@@ -344,6 +344,7 @@ scenarios:
       - "The concrete fresh-host backend binds all eleven package, directory, release, config, DB, unit, migration, activation, HTTPS, health and state callbacks to the single durable transaction; it remains internal until actual host qualification."
       - "Fresh host admission refuses existing product identities, cluster paths and target units. New cluster configuration is written by its postgres owner, and service-writable destinations require pinned inode checks."
       - "Rollback must retain databases and uncertain service-writable state; recovery-required is not a successful rollback. The final state receipt is verified against its original inode and the protected transaction journal remains authoritative."
+      - "Final install evidence verifies owned resources and binds the exact schema-2 projection and protected resource receipts before commit. The committed-install reader rejects partial journal, modified projection, receipt, inode or mode; historical evidence never substitutes for live repair admission."
       - "Fixture transaction results and dry-run plans do not qualify actual OS installation, systemd service activation, repair or rollback."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
