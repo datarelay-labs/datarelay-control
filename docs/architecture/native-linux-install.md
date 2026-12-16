@@ -1471,3 +1471,20 @@ evidence contract. Tests exercise actual internal dispatch, isolated real
 config/unit/backup files and protected receipt transitions with controlled
 database/service adapters. A running installed-host upgrade and public
 CLI are not qualified by these tests.
+
+
+### Committed install reader and predecessor binding
+
+Original installation admission now validates the complete linked transition
+chain through the canonical protected reader. Original-only lifecycle
+operations still refuse linked history; explicit upgrade-aware readers
+can recover the original install-state evidence without treating it as
+live admission. A transition's predecessor digest must equal the
+caller's exact source binding, even when a reversal leaves the active
+version and artifact unchanged. Stale callers cannot read or publish a
+later successor under an earlier predecessor identity.
+
+Linked host integration fixtures exercise actual committed transaction,
+resource receipt hashes and install-state inode/content binding rather
+than substituting the committed install reader. Service and database
+effects remain controlled test adapters.

@@ -1129,6 +1129,25 @@ def test_upgrade_history_refuses_uncertain_or_foreign_lineage(tmp_path,monkeypat
 
 
 
+def test_stale_source_cannot_read_or_write_successor_after_reversal(tmp_path):
+    with tx.exclusive(tmp_path) as root:
+        first=terminal_fixture(root,SOURCE,upgrade.begin(root,SOURCE,CANDIDATE))
+        stale,staged=upgrade.begin_successor(root,SOURCE,
+            {"version":"1.11.0","artifact_sha256":"1"*64},expected_previous=first)
+        reversed_row=terminal_fixture(root,stale,staged,revision="new_revision",head="candidate2",
+            before="f"*64,after="1"*64,rollback=True)
+        current,row=upgrade.begin_successor(root,SOURCE,
+            {"version":"1.12.0","artifact_sha256":"2"*64},expected_previous=reversed_row)
+        assert stale["version"]==current["version"] and stale["artifact_sha256"]==current["artifact_sha256"]
+        assert stale["previous_sha256"]!=current["previous_sha256"]
+        with pytest.raises(tx.RecoveryRequired,match="identity differs"):
+            upgrade.read(root,stale)
+        with pytest.raises(tx.RecoveryRequired,match="identity differs"):
+            upgrade.write(root,stale,row)
+        assert upgrade.read(root,current)==row
+        assert upgrade.read_chain(root,SOURCE)==[first,reversed_row,row]
+
+
 def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,monkeypatch):
     with tx.exclusive(tmp_path) as root:
         first=terminal_fixture(root,SOURCE,upgrade.begin(root,SOURCE,CANDIDATE))
@@ -1214,7 +1233,6 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     verify_units=svc.verify_published_files
     monkeypatch.setattr(svc,"verify_published_files",lambda *a,**kw:verify_units(*a,**{
         **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
-    monkeypatch.setattr(host,"_committed_install_record_locked",lambda *a,**kw:original)
     monkeypatch.setattr(host.prepare.verifier,"verify_inventory",lambda path:None)
     monkeypatch.setattr(host.packages.planner,"plan",lambda *a,**kw:{"install_actions":[]})
     def seal(path):
@@ -1238,7 +1256,23 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         "nginx_activation":"ACTIVE","external_admitted":True,
         "tls_server_crt":owned(state_dir/"tls/server.crt"),
         "tls_server_key":owned(state_dir/"tls/server.key"),"tls_trust":owned(root/".install-tls.crt")}
+    # Real original installation evidence, including state inode and receipt digests.
+    original={**original,"schema_version":2,"status":"INSTALL_VERIFIED","result":"success"}
+    state_bytes=(json.dumps(original,sort_keys=True,indent=2)+"\n").encode()
+    state_file=state_dir/"install-state.json"
+    state_file.write_bytes(state_bytes)
+    state_file.chmod(0o600)
+    tx.atomic_json(root/".install-transaction.json",{"schema_version":1,"operation":"install",
+        "status":"COMMITTED","version":original["version"],"artifact_sha256":original["artifact_sha256"],
+        "plan_sha256":original["plan_sha256"],"mode":original["mode"],
+        "phases":[{"name":name,"status":"APPLIED"} for name in tx.PHASES]})
+    initial.update(schema_version=1,final_state="VERIFIED",version=original["version"],
+        artifact_sha256=original["artifact_sha256"],plan_sha256=original["plan_sha256"],
+        state_file=host.identity(state_file),projection_sha256=hashlib.sha256(state_bytes).hexdigest(),
+        directories={str(state_dir):{"status":"CREATED","identity":host.identity(state_dir)}},
+        resource_receipts=host.resource_receipt_digests(root))
     h.save(initial)
+    assert host.committed_install_record(root,state_dir)==original
     (active_payload/"SHA256SUMS").write_text("fixture inventory")
     (payload/"SHA256SUMS").write_text("original fixture inventory")
     payload_digest=host.packages.digest(active_payload/"SHA256SUMS")
@@ -1328,6 +1362,11 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     monkeypatch.setattr(db,"read_config",lambda *args:{"DATABASE_URL":"postgresql://fixture@localhost/fixture"})
     original_host=h.receipt.read_bytes()
     saved=(root/upgrade.RECEIPT).read_bytes()
+    with tx.exclusive(root):
+        assert host._committed_install_record_locked(root,state_dir,allow_upgrade=True)==original
+        with pytest.raises(tx.RecoveryRequired,match="upgrade transition requires reconciliation"):
+            host._committed_install_record_locked(root,state_dir)
+    assert h.upgrade_version_history()["receipt_count"]==2
     if case=="config-drift": conf.write_bytes(b"foreign config")
     if case=="unit-drift": (systemd/svc.API).write_bytes(b"foreign unit")
     if case=="foreign-inode":

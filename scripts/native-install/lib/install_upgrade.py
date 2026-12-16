@@ -53,7 +53,8 @@ def validate_binding(receipt, record):
             or receipt.get("operation") != "upgrade"
             or receipt.get("status") not in STATUSES or receipt.get("phase") not in PHASES
             or receipt.get("source") != release_identity(record["version"],record["artifact_sha256"])
-            or receipt.get("mode") != record["mode"] or receipt.get("plan_sha256") != record["plan_sha256"]):
+            or receipt.get("mode") != record["mode"] or receipt.get("plan_sha256") != record["plan_sha256"]
+            or receipt.get("previous_sha256") != record.get("previous_sha256")):
         raise tx.RecoveryRequired("upgrade receipt identity differs")
     tx.validate_identity(record["version"],record["artifact_sha256"],record["mode"],record["plan_sha256"])
     candidate = receipt.get("candidate",{})

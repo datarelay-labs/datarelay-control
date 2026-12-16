@@ -250,8 +250,8 @@ def _committed_install_record_locked(root, state_dir, *, allow_current_repair=Fa
         raise tx.RecoveryRequired("restore requires reconciliation")
     upgrade_path = root / upgrade.RECEIPT
     if exists(upgrade_path):
-        transition = upgrade.read(root, journal)
-        if transition["phase"] not in ("STAGING","STAGED") and not allow_upgrade:
+        chain = upgrade.read_chain(root, journal)
+        if (len(chain)>1 or chain[-1]["phase"] not in ("STAGING", "STAGED")) and not allow_upgrade:
             raise tx.RecoveryRequired("upgrade transition requires reconciliation")
     if host.get("resource_receipts") != resource_receipt_digests(root):
         raise tx.RecoveryRequired("committed resource receipt changed")
