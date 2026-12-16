@@ -211,3 +211,41 @@ def test_runtime_checkpoint_template_defaults_missing_timestamp_to_zero() -> Non
     )
     body = json.loads(plan.normalized_json_body)
     assert body["from"] == "0"
+
+
+def test_saved_source_preview_runtime_header_and_timeout_parity() -> None:
+    from types import SimpleNamespace
+
+    from app.connectors.auth.normalize import normalize_connector_auth
+    from app.http.shared_request_builder import resolve_http_request_timeout
+    from app.runners.stream_loader import _extract_source_config
+    from app.runtime.preview_service import _flatten_source_row
+
+    profiles = (
+        ({"common_headers": {"X": "common"}}, {"X": "common"}, 30),
+        ({"common_headers": {"X": "common"}, "headers": {"X": "explicit"},
+          "timeout_seconds": 7, "timeout": 11}, {"X": "explicit"}, 7),
+        ({"headers": {}, "common_headers": {"X": "common"},
+          "timeout": 12}, {}, 12),
+        ({"headers": None, "common_headers": {"X": "common"},
+          "timeout_seconds": None, "timeout": 5}, {"X": "common"}, 5),
+    )
+    for settings, expected_headers, expected_timeout in profiles:
+        source = SimpleNamespace(
+            source_type="HTTP_API_POLLING",
+            config_json={"base_url": "https://fixture.invalid", **settings},
+            auth_json={"auth_type": "no_auth"},
+        )
+        preview = _flatten_source_row(source)
+        runtime = _extract_source_config(source)
+        stream = {"method": "GET", "endpoint": "/events"}
+        assert build_shared_http_request(source_config=preview, stream_config=stream,
+                                         mode="api_test") == build_shared_http_request(
+            source_config=runtime, stream_config=stream, mode="runtime")
+        assert preview["headers"] == expected_headers
+        assert normalize_connector_auth(preview) == normalize_connector_auth(runtime)
+        for cfg in (preview, runtime):
+            assert resolve_http_request_timeout(cfg, stream) == expected_timeout
+            assert resolve_http_request_timeout(cfg, {**stream, "timeout": 3}) == 3
+            assert resolve_http_request_timeout(cfg, {**stream, "timeout": 3, "timeout_seconds": 2}) == 2
+        assert source.config_json == {"base_url": "https://fixture.invalid", **settings}

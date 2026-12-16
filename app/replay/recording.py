@@ -180,6 +180,7 @@ def record_stream_replay_event(
             delivery_kind=delivery_kind,
             event_count=len(payload),
             route_id=route_id,
+            run_id=run_id,
         )
         return row
     except Exception as exc:
@@ -196,6 +197,7 @@ def record_stream_replay_event(
                 route_id=route_id,
                 delivery_kind=delivery_kind,
                 error_message=str(exc),
+                run_id=run_id,
             )
         except Exception:
             logger.exception("replay_event_record_failed_log_failed stream_id=%s", stream_id)

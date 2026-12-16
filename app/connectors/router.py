@@ -6,10 +6,11 @@ from urllib.parse import urlparse
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+from app.catalog_pagination import CatalogPage, catalog_page
 from app.config_concurrency import as_utc, pop_expected_updated_at, require_fresh_updated_at
 from app.connectors.models import Connector
 from app.connectors.product_group import infer_product_group_from_connector_name
@@ -29,7 +30,7 @@ from app.connectors.operations_service import (
     read_operational_config,
     run_connector_auth_check_and_persist,
 )
-from app.connectors.catalog_read import load_connectors_catalog_list
+from app.connectors.catalog_read import load_connectors_catalog_list, load_connectors_catalog_page
 from app.connectors.read_cache import (
     clear_connectors_read_cache,
     get_connectors_operations_summary_cached,
@@ -1202,8 +1203,11 @@ def _bulk_load_sources(db: Session, connector_ids: list[int]) -> dict[int, Sourc
     return by_connector
 
 
-def _list_connectors_rows(db: Session) -> list[ConnectorRead]:
-    rows = db.query(Connector).order_by(Connector.id.asc()).all()
+def _list_connectors_rows(
+    db: Session, *, page: CatalogPage | None = None, response: Response | None = None,
+) -> list[ConnectorRead]:
+    query = db.query(Connector).order_by(Connector.id.asc())
+    rows = query.all() if page is None else page.load(query, response)
     if not rows:
         return []
 
@@ -1226,8 +1230,18 @@ def _list_connectors_rows(db: Session) -> list[ConnectorRead]:
 
 
 @router.get("/", response_model=list[ConnectorRead])
-def list_connectors() -> list[ConnectorRead]:
-    return load_connectors_catalog_list(_list_connectors_rows)
+def list_connectors(
+    response: Response, page: CatalogPage = Depends(catalog_page),
+) -> list[ConnectorRead]:
+    return read_connectors_catalog(response, page)
+
+
+def read_connectors_catalog(response: Response, page: CatalogPage) -> list[ConnectorRead]:
+    if page.limit is None:
+        return load_connectors_catalog_list(_list_connectors_rows)
+    return load_connectors_catalog_page(
+        lambda db: _list_connectors_rows(db, page=page, response=response)
+    )
 
 
 @router.get("/operations-summary", response_model=ConnectorOperationsSummaryResponse)
@@ -1279,6 +1293,61 @@ async def post_connector_auth_check(
     return result
 
 
+def build_connector_source_for_create(payload: ConnectorCreate, connector_id: int) -> Source:
+    """Shared transient primary-source construction; no DB or network effects."""
+    st = _normalize_source_type(payload.source_type)
+    if st == "S3_OBJECT_POLLING":
+        if _normalize_auth_type(payload.auth_type) != "no_auth":
+            raise _bad_request("S3_OBJECT_POLLING requires auth_type=no_auth")
+        source = Source(
+            connector_id=connector_id,
+            source_type=st,
+            config_json=_build_s3_config_json(payload, partial=False),
+            auth_json={"auth_type": "no_auth"},
+            enabled=True,
+        )
+    elif st == "DATABASE_QUERY":
+        if _normalize_auth_type(payload.auth_type) != "no_auth":
+            raise _bad_request("DATABASE_QUERY requires auth_type=no_auth")
+        source = Source(
+            connector_id=connector_id,
+            source_type=st,
+            config_json=_build_database_query_config_json(payload, partial=False),
+            auth_json={"auth_type": "no_auth"},
+            enabled=True,
+        )
+    elif st == "REMOTE_FILE_POLLING":
+        if _normalize_auth_type(payload.auth_type) != "no_auth":
+            raise _bad_request("REMOTE_FILE_POLLING requires auth_type=no_auth")
+        source = Source(
+            connector_id=connector_id,
+            source_type=st,
+            config_json=_build_remote_file_config_json(payload, partial=False),
+            auth_json={"auth_type": "no_auth"},
+            enabled=True,
+        )
+    elif st == "WEBHOOK_RECEIVER":
+        if _normalize_auth_type(payload.auth_type) != "no_auth":
+            raise _bad_request("WEBHOOK_RECEIVER requires auth_type=no_auth")
+        source = Source(
+            connector_id=connector_id,
+            source_type=st,
+            config_json=_build_webhook_receiver_config_json(payload, partial=False),
+            auth_json=_build_webhook_receiver_auth_json(payload, partial=False),
+            enabled=True,
+        )
+    else:
+        source = Source(
+            connector_id=connector_id,
+            source_type="HTTP_API_POLLING",
+            config_json=_build_config_json(payload, partial=False),
+            auth_json=_build_auth_json(payload, partial=False),
+            enabled=True,
+        )
+    source.config_json = _apply_operational_from_payload(source.config_json, payload, partial=False)
+    return source
+
+
 @router.post("/", response_model=ConnectorRead, status_code=status.HTTP_201_CREATED)
 async def create_connector(payload: ConnectorCreate, request: Request, db: Session = Depends(get_db)) -> ConnectorRead:
     product_group = (payload.product_group or "").strip() if payload.product_group is not None else None
@@ -1293,56 +1362,7 @@ async def create_connector(payload: ConnectorCreate, request: Request, db: Sessi
     db.add(connector)
     db.flush()
 
-    st = _normalize_source_type(payload.source_type)
-    if st == "S3_OBJECT_POLLING":
-        if _normalize_auth_type(payload.auth_type) != "no_auth":
-            raise _bad_request("S3_OBJECT_POLLING requires auth_type=no_auth")
-        source = Source(
-            connector_id=connector.id,
-            source_type=st,
-            config_json=_build_s3_config_json(payload, partial=False),
-            auth_json={"auth_type": "no_auth"},
-            enabled=True,
-        )
-    elif st == "DATABASE_QUERY":
-        if _normalize_auth_type(payload.auth_type) != "no_auth":
-            raise _bad_request("DATABASE_QUERY requires auth_type=no_auth")
-        source = Source(
-            connector_id=connector.id,
-            source_type=st,
-            config_json=_build_database_query_config_json(payload, partial=False),
-            auth_json={"auth_type": "no_auth"},
-            enabled=True,
-        )
-    elif st == "REMOTE_FILE_POLLING":
-        if _normalize_auth_type(payload.auth_type) != "no_auth":
-            raise _bad_request("REMOTE_FILE_POLLING requires auth_type=no_auth")
-        source = Source(
-            connector_id=connector.id,
-            source_type=st,
-            config_json=_build_remote_file_config_json(payload, partial=False),
-            auth_json={"auth_type": "no_auth"},
-            enabled=True,
-        )
-    elif st == "WEBHOOK_RECEIVER":
-        if _normalize_auth_type(payload.auth_type) != "no_auth":
-            raise _bad_request("WEBHOOK_RECEIVER requires auth_type=no_auth")
-        source = Source(
-            connector_id=connector.id,
-            source_type=st,
-            config_json=_build_webhook_receiver_config_json(payload, partial=False),
-            auth_json=_build_webhook_receiver_auth_json(payload, partial=False),
-            enabled=True,
-        )
-    else:
-        source = Source(
-            connector_id=connector.id,
-            source_type="HTTP_API_POLLING",
-            config_json=_build_config_json(payload, partial=False),
-            auth_json=_build_auth_json(payload, partial=False),
-            enabled=True,
-        )
-    source.config_json = _apply_operational_from_payload(source.config_json, payload, partial=False)
+    source = build_connector_source_for_create(payload, connector.id)
     db.add(source)
     db.flush()
     journal.record_audit_event(

@@ -155,3 +155,12 @@ Marketplace reading order:
 Marketplace implementation must preserve Runtime Is Truth, One Stream → Many Routes → Many Destinations, current Connected Credential handling, reliability/checkpoint semantics, and the no-parallel-runtime rule.
 
 Historical Marketplace migrations are not migration authority. Any new Marketplace persistence must start from the current Alembic head.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Owner-approved Native MCP workstream (2026-12-12)
+
+Native MCP is a required subsequent Control management surface, governed by the Product Charter addendum and [Native MCP Charter](DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md). The charter owns the bounded architecture/acceptance contract; Master WBS and canonical #354 own MCP-01 through MCP-10. QUEUED_REQUIRED / NOT_STARTED. Existing exclusive UX/BFS/FUE priority and v1 release gates/accounting unchanged. Phase E/F not restored; Marketplace M29 deferred. No grant of new permissions, runtime fork or implementation claim.

@@ -230,3 +230,12 @@ StreamRunner centralizes all commit operations via a helper method.
 - prevents commit omission bugs
 - ensures consistent transaction boundary
 - improves maintainability and readability of StreamRunner
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned Native MCP runtime boundary
+
+MCP sessions are not part of the data path. Existing StreamRunner, Route runtime, checkpoint commit and delivery semantics remain authoritative. Preview does not send or advance checkpoint; explicit test send/deploy follows existing contracts. Verify runtime continues after client disconnect. [Native MCP Charter](../../docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

@@ -66,3 +66,12 @@ Scripts **do not** run `docker compose down -v` or remove named volumes.
 - **LOG_AND_CONTINUE** with syslog-only failure is not duplicated beyond existing webhook matrix cases.
 - Multi-event batches and destination rate-limit throttling are not specifically asserted in the syslog file (covered elsewhere or unit-level).
 - The **TCP retry success** case uses a **scoped pytest monkeypatch** on `socket.create_connection` for the syslog destination endpoint only (first attempt fails, second uses the real stack); it does not replace `SyslogSender` or destination adapters.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned Native MCP qualification
+
+MCP-10 must use actual external MCP clients and isolated receiver-backed workflows, include negative RBAC/secret/revision/preview tests and demonstrate UI/API readback and runtime independence after disconnect. Preserve existing browser/user gates; fixture/protocol tests alone are not client E2E. [Exact scenarios](../architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

@@ -1295,10 +1295,36 @@ def run_stream_api_authenticated_request(
     target_headers: dict[str, Any],
     target_params: dict[str, Any],
     target_body: Any,
+    approved_probe_route: Any = None,
 ) -> ConnectorAuthLabResponse:
     """Stream API Test: authenticated probe request against the connector base URL."""
 
     path_origin = connector_base_url.rstrip("/")
+    if approved_probe_route is not None:
+        from app.http.bounded_probe import ApprovedProbeRoute, BoundedProbeClient, ProbeRejected
+
+        normalized = normalize_auth_type(auth_type)
+        if (type(approved_probe_route) is not ApprovedProbeRoute
+                or target_url != approved_probe_route.url
+                or verify_ssl is not True or proxy is not None
+                or target_method != "GET" or target_params or target_body is not None
+                or normalized not in {"no_auth", "basic", "bearer", "api_key"}
+                or (normalized == "api_key" and str(auth_config.get("api_key_location") or "headers").lower()
+                    not in {"header", "headers"})):
+            raise ProbeRejected()
+        from app.http.saved_credential import resource_auth_for_executor, SavedCredentialRejected
+        try:
+            bounded_auth=resource_auth_for_executor({**dict(auth_config or {}),"auth_type":normalized})
+        except SavedCredentialRejected:
+            raise ProbeRejected() from None
+        return execute_authenticated_http(
+            BoundedProbeClient(approved_probe_route, reject_credential_echo=normalized!="no_auth"),
+            auth_type=normalized, auth_cfg=bounded_auth,
+            target_method=target_method, target_url=target_url,
+            target_headers=target_headers, target_params=target_params,
+            target_body=target_body, path_origin=path_origin,
+            mode="stream_api_test",
+        )
     with lab_client(
         api_origin,
         verify_ssl=verify_ssl,

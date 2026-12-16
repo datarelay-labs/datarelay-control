@@ -84,3 +84,9 @@ def load_connectors_catalog_list(loader: Callable[[Session], list[ConnectorRead]
         logger.info("%s", log_payload)
 
     return rows
+
+
+def load_connectors_catalog_page(loader: Callable[[Session], list[ConnectorRead]]) -> list[ConnectorRead]:
+    """Use the bounded catalog pool, never the unpaged whole-catalog cache."""
+    rows, _, _ = _load_connectors_from_catalog_db(loader)
+    return rows

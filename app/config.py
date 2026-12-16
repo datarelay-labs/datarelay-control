@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 60 * 24
     REQUIRE_AUTH: bool = False
     AUTH_DEV_HEADER_TRUST: bool = False
+    # Server-owner configured exact restricted scheduler profiles. No MCP
+    # configuration endpoint. Empty by default; initial profile is dev/test only.
+    GDC_MCP_SCHEDULED_NETWORK: dict[str, Any] = Field(default_factory=dict)
     # When APP_ENV is production, OpenAPI/docs are off unless this is true.
     EXPOSE_OPENAPI: bool = False
     ENCRYPTION_KEY: str = "replace-with-fernet-or-aes-key-placeholder"

@@ -148,3 +148,12 @@ Example JSON configurations: [`../samples/`](../samples/)
 ---
 
 *Data Relay documentation index. Authority structure reviewed: 2026-09-20.*
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned product workstream
+
+[Native MCP Product & Architecture Charter](architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md) — AI-assisted configuration and operations, MCP-01–10, competitor evidence and client acceptance. Owner-approved direction, not implemented or released.
