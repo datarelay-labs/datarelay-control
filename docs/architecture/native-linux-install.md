@@ -1598,8 +1598,8 @@ target payload inventories, protected backup directory identity and stable
 dedicated database identity in addition to the original plan and exact
 archived receipt. Missing explicit confirmation, stale plans or unsupported
 external database execution are rejected before any service effect.
-External rollback planning remains read-only; external database execution
-requires a separately designed DBA handoff and is not implemented here.
+The dedicated entrypoint does not execute external rollback; the separate
+DBA-coordinated entrypoints below govern external mode.
 
 The dedicated adapter checks the original resource history, both package
 closures, configuration and TLS archives, and database identity at each
@@ -1653,3 +1653,30 @@ Isolated host fixtures cover first and linked upgrade reconciliation,
 interruption at activation, verification and commit, and fail-closed
 postcondition checks. Actual installed-host E2E and explicit recovery
 for genuinely ambiguous migration effects remain outstanding.
+
+
+### DBA-coordinated external rollback
+
+External rollback uses the same ordered rollback engine with an explicit
+DBA handoff. Preparation binds the selected archive, source and target
+release payloads, backup directory and exact read-only database identity
+(database, role, database OID, system identifier, server address, port,
+PostgreSQL 16 version and primary status). The application role must
+already be able to read the identity, including pg_control_system();
+the installer does not change database permissions. Missing or invalid
+identity is a refusal, not a reason to weaken the check.
+
+Preparation quiesces product services, verifies the current safety backup
+and records AWAITING_DBA at the durable BACKED_UP boundary. It does not
+delete or recreate the external database or publish changed configuration,
+units or current pointer. The DBA must arrange an empty restore target
+while preserving the recorded identity and excluding other writers.
+Resume requires explicit confirmation, the exact handoff receipt digest,
+matching database identity, verified emptiness and unchanged backup and
+release evidence. The shared restoration and activation sequence verifies
+the restored revision and final health. Uncertain restore is never
+replayed; read-only reconciliation is limited to proven postconditions.
+
+Controlled host-dispatch and identity-query unit tests do not qualify a
+live external PostgreSQL/DBA or installed-host lifecycle. Those gates
+remain outstanding.

@@ -453,3 +453,41 @@ def test_existing_revision_migration_preserves_canonical_contract(monkeypatch,tm
     assert calls[1] == ["-m","app.db.validate_migrations","--json","--pre-upgrade"]
     with pytest.raises(RuntimeError,match="migration unit failed"):
         db.migrate_restored(tmp_path,tmp_path/"env","old",run_migrate_unit=lambda:False)
+
+
+@pytest.mark.parametrize("case", ["success", "database", "role", "oid", "cluster",
+                                  "address", "port", "version", "replica", "permission"])
+def test_external_rollback_identity_query(monkeypatch, case):
+    observed = {"database": "fixture", "role": "fixture", "database_oid": 100,
+                "system_identifier": "12345", "server_address": "127.0.0.1",
+                "port": 55439, "version": 160016, "primary": True}
+    invalid = {"database": ("database", "other"), "role": ("role", "other"),
+               "oid": ("database_oid", 0), "cluster": ("system_identifier", "unknown"),
+               "address": ("server_address", None), "port": ("port", 0),
+               "version": ("version", 150000), "replica": ("primary", False)}
+    if case in invalid:
+        key, value = invalid[case]
+        observed[key] = value
+    calls = []
+    def command(args, *, env, timeout, data):
+        calls.append(args)
+        assert args[0].endswith("/psql")
+        assert "--dbname=" + env["DATABASE_URL"] in args
+        assert env["PGOPTIONS"] == "-c default_transaction_read_only=on -c statement_timeout=10000"
+        assert env["DATABASE_URL"] == "postgresql://fixture@127.0.0.1:55439/fixture?sslmode=require"
+        assert timeout == 30
+        assert data.lstrip().startswith(b"SELECT json_build_object(")
+        for term in (b"current_database()", b"current_user", b"pg_database",
+                     b"pg_control_system()", b"inet_server_addr()", b"inet_server_port()",
+                     b"server_version_num", b"pg_is_in_recovery()"):
+            assert term in data
+        if case == "permission":
+            raise tx.RecoveryRequired("fixture identity unavailable")
+        return json.dumps(observed).encode()
+    monkeypatch.setattr(backup, "command", command)
+    if case == "success":
+        assert backup.external_rollback_identity(URL) == observed
+    else:
+        with pytest.raises(tx.RecoveryRequired):
+            backup.external_rollback_identity(URL)
+    assert len(calls) == 1
