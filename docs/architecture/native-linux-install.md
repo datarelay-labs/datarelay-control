@@ -1273,6 +1273,36 @@ Actual filesystem tests cover publication, interrupted intents,
 same-content foreign inode, symlink, prior unit repair provenance,
 and reversal without rewriting historical receipts.
 
+The concrete first-upgrade execution entrypoint now connects the
+admitted candidate, quiesced capture, backup-first config and unit
+transitions, checked daemon reload for changed units, current switch,
+existing-revision migration, activation, HTTPS/head verification and
+active-release receipt commit. It revalidates the candidate package
+closure before switching and at verification/commit. A candidate
+requiring package changes is refused before service effects; package
+mutation/compensation is not yet qualified. The original installation
+projection remains historical. The active upgrade reader checks the
+committed candidate seal, actual files and prior receipt lineage,
+migration head and HTTPS; ordinary lifecycle entrypoints still refuse
+post-stage upgrade records until the active-version authority is
+integrated throughout backup, repair, reinstall and subsequent upgrades.
+
+Before migration intent, rollback can reverse exact owned configuration
+and unit files from the verified archive or sealed source, restore
+the original current pointer, reload changed units and resume the
+original runtime. All reverse file effects record fresh inode lineage.
+Foreign files and changed pointers are refused. A rollback is only
+reported verified after original resource, revision and health checks.
+The original receipt is preserved; rollback resource evidence is stored
+in the transition receipt. Unknown migration effects and candidate
+activation effects require explicit reconciliation. Actual database
+rollback after migration, operator-selected rollback after a successful
+upgrade, subsequent-version history/retention cleanup, and actual
+N-1/N systemd and delivery qualification remain outstanding. Public
+effectful commands remain disabled. The current tests exercise the
+orchestrator through controlled adapters and actual isolated file
+transitions, not a production upgrade.
+
 The ordered engine is not yet connected to a complete host execution
 entrypoint. Remaining WP-I-B integration: active-release authority and
 historical projection/receipt lineage, final current switch,

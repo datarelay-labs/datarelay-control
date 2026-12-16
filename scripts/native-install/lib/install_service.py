@@ -427,7 +427,7 @@ class NativeServices:
             raise RuntimeError("incomplete systemd state")
         return result
 
-    def maintenance_snapshot(self):
+    def maintenance_snapshot(self, *, allow_reload=False):
         """Exact loaded definitions and settled runtime, no effect."""
         rows = {}
         for unit in UNITS:
@@ -439,7 +439,8 @@ class NativeServices:
                 self.dedicated and unit in (API, SCHEDULER, MIGRATE)) else []
             if (row.get("LoadState") != "loaded" or row.get("FragmentPath") != str(SYSTEMD / unit)
                     or row.get("DropInPaths", "").split() != dropins or "DropInPaths" not in row
-                    or row.get("NeedDaemonReload") != "no" or row.get("Job") != ""):
+                    or row.get("NeedDaemonReload") not in (("no","yes") if allow_reload else ("no",))
+                    or row.get("Job") != ""):
                 raise RecoveryRequired("loaded product unit definition differs or has pending job")
             active = row.get("ActiveState")
             if unit == TARGET:
@@ -463,6 +464,13 @@ class NativeServices:
 
     def maintenance_stopped(self):
         return all(state == "inactive" for state in self.maintenance_snapshot().values())
+
+    def reload_upgrade_units(self):
+        """Only reload after the caller verified every installed unit file."""
+        if any(value != "inactive" for value in self.maintenance_snapshot(allow_reload=True).values()):
+            raise RecoveryRequired("runtime active before daemon reload")
+        self.ctl("daemon-reload")
+        return self.maintenance_stopped()
 
     def quiesce_for_restore(self):
         # Stop scheduler first, then API, then target. Do not disable the
