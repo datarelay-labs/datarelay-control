@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 
 import install_database as database
+import install_backup as backup
 import install_nginx as nginx
 import install_packages as packages
 import install_service as services
@@ -1040,3 +1041,57 @@ class FreshHost:
                 return {"status": "RECOVERY_REQUIRED", "reason": "runtime repair postcondition",
                         "changed": True if started else None, "effect_possible": True}
             return {"status": "REPAIRED", "changed": bool(started), "units_started": started}
+
+
+    def backup_config_snapshot(self):
+        """Capture only exact admitted configuration/TLS bytes."""
+        state = self.read()
+        paths = ((self.config, state["config_identity"], state["config_sha256"]),
+                 (STATE / "tls/server.crt", state["tls_server_crt"]["identity"], state["tls_server_crt"]["sha256"]),
+                 (STATE / "tls/server.key", state["tls_server_key"]["identity"], state["tls_server_key"]["sha256"]))
+        result = {}
+        for path, expected, digest in paths:
+            self.verify_directory(path.parent)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                actual = dict(device=info.st_dev, inode=info.st_ino, uid=info.st_uid,
+                              gid=info.st_gid, mode=stat.S_IMODE(info.st_mode))
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or actual != expected:
+                    raise tx.RecoveryRequired("backup configuration identity changed")
+                body = stream.read(1048577)
+            if not 0 < len(body) <= 1048576 or hashlib.sha256(body).hexdigest() != digest:
+                raise tx.RecoveryRequired("backup configuration digest changed")
+            result[str(path).lstrip("/")] = body
+        return result
+
+    def backup_installed(self, *, with_config=False):
+        """Internal online backup of a verified committed installation.
+
+        Holds lifecycle lock across source admission and receipt publication.
+        Upgrade/restore orchestration will use the same backup primitive
+        after explicit service quiescence; no service changes here.
+        """
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            record = _committed_install_record_locked(root, STATE)
+            if any(record[k] != v for k, v in (
+                    ("version", self.doc["version"]), ("artifact_sha256", self.doc["artifact_sha256"]),
+                    ("plan_sha256", plan_digest(self.plan)), ("mode", self.plan["mode"]))):
+                raise tx.RecoveryRequired("backup source identity differs")
+            if self.live_install_failure() is not None:
+                raise tx.RecoveryRequired("backup source admission failed")
+            directory = self.verify_directory(STATE / "backups")
+            values = database.read_config(self.release, self.config)
+            revision = database.migration_check(self.release, self.config, fresh=False)["repo_heads"][0]
+            config = self.backup_config_snapshot() if with_config else None
+            def revalidate():
+                return (self.live_install_failure() is None
+                        and database.read_config(self.release, self.config)["DATABASE_URL"] == values["DATABASE_URL"]
+                        and database.migration_check(self.release, self.config, fresh=False)["repo_heads"] == [revision]
+                        and (not with_config or self.backup_config_snapshot() == config))
+            return backup.create_backup(self.release, STATE / "backups", url=values["DATABASE_URL"],
+                version=record["version"], artifact_sha256=record["artifact_sha256"],
+                mode=record["mode"], revision=revision, expected_directory=directory,
+                config_files=config, revalidate=revalidate)

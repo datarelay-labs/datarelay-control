@@ -1119,6 +1119,55 @@ executed for qualification. The public CLI remains dry-run-only. Failed installs
 owned projection RECOVERY_REQUIRED when directory compensation reaches
 it; the protected journal remains authoritative if recovery stops earlier.
 
+
+### Native lifecycle completion batches (2026-12-16)
+
+The remaining WP-I work is grouped into end-to-end operational batches,
+not individual callback milestones. Complete implementation within a
+batch before its combined affected regression and integration evidence.
+
+| Batch | Scope | Completion condition |
+| --- | --- | --- |
+| WP-I-A | Backup, restore, data integrity and recovery | Verified native archive/config capture, receipt, dedicated/external restore orchestration, pre-restore backup, quiescence, migration/health, actual isolated DB data/rollback evidence |
+| WP-I-B | Upgrade, rollback, version and configuration lifecycle | Exact verified candidate, compatible env preservation, mandatory backup, migration and switch, rollback and retention, N-1 to N data and delivery verification |
+| WP-I-C | Operator CLI, repair and uninstall integration | Public lifecycle commands with canonical confirmation/exit semantics, repair/reconciliation, default keep-data uninstall, explicit purge handling and owned-resource verification |
+| WP-I-D | Disposable Ubuntu Noble qualification | Actual fresh/alongside/external installation, reinstall/repair, backup/restore, upgrade/rollback/uninstall, failure injection and complete lifecycle E2E |
+
+WP-I-A implementation checkpoint: the internal backup adapter reuses the
+canonical PostgreSQL backup shell helper with a password-free libpq URI
+and separate password environment. It pins the private backup directory,
+stages a custom archive and SHA256 sidecar, verifies the archive TOC,
+optionally packages the exact committed env and TLS files into a fixed
+regular-member 0600 tar, checks source evidence again and publishes
+without replacement. The native receipt is fsynced and published last;
+incomplete, corrupt, foreign or legacy receipt-less sets are not accepted
+for native restore. This is integrity evidence, not encryption, signed
+backup provenance or proof of a clean restore. Configuration bytes are
+read from verified fixed members, never extracted by archive path.
+
+The installed-host online backup admission holds the lifecycle lock,
+binds the original verified release/plan and live resources, and checks
+the database revision and configuration again before publication.
+The internal empty-target restore primitive verifies the native receipt,
+hash, custom archive and exact confirmation before any restore effect.
+Read-only admission queries the same libpq endpoint as pg_restore,
+requires PostgreSQL 16 UTF8 primary and schema privileges, checks user
+schemas and catalog objects including routines and types, excludes only
+required extension members and their internal dependencies, and refuses
+nonempty targets. The restore list omits the pg_stat_statements extension
+and its extension comment; pg_restore uses no-owner, no-privileges,
+exit-on-error and a single transaction. The restored Alembic revision
+is independently checked. This primitive does not drop/create databases,
+stop services or implement the public restore command. The operator-side
+restore transaction still needs mandatory pre-restore backup, exclusive
+quiescence (including external DBA writers), dedicated exact-cluster
+recreation, migration/activation and durable recovery admission. The
+separate admission connection alone is not a distributed exclusion
+mechanism; conflicting DDL fails atomically, but unrelated concurrent
+writers must be excluded by the lifecycle caller. The public CLI remains
+dry-run-only. No actual production or shared-host backup/restore has been
+performed.
+
 The dedicated cluster is created with explicit data directory/socket/port,
 then its recorded identity and actual pg_lsclusters inventory are checked.
 Ubuntu's generated cluster configuration belongs to postgres; configuration

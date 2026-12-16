@@ -353,6 +353,22 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-BACKUP-RESTORE
+    name: Native backup receipt and empty database restore contract
+    level: unit
+    cost: cheap
+    domains: [release, persistence, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_backup_contract.py -k 'not real_postgres'"
+    invariants:
+      - "Native backup reuses the canonical helper with a sanitized connection URI and separate password environment, private directory descriptor, no-replace publication, digest sidecar and receipt last."
+      - "Optional configuration archive contains only exact env and TLS bytes, restrictive modes and fixed regular members; no path extraction."
+      - "Native restore requires complete receipt, matching digest, valid custom archive, explicit confirmation, same-connection PostgreSQL 16 empty-target admission, single transaction, and exact restored revision. The pre-created pg_stat_statements entries are filtered."
+      - "The opt-in isolated PostgreSQL test uses a nonroot private SCRAM loopback cluster, verifies actual pg_dump/pg_restore, schema/data/owner readback, nonempty denial and rollback of conflicting writes; no live host database or systemd effects. Supply NATIVE_TEST_PG16_ROOT with an extracted PostgreSQL 16 distribution."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
   - id: NATIVE-INSTALL-LAYOUT
     name: Native filesystem and shared runtime path contract
     level: unit
