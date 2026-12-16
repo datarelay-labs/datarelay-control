@@ -178,9 +178,10 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
 
 
 def verify_published_files(release, journal_root, *, dedicated, replacements=(),
-                           systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+                           systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,historical_release=None):
     paths, _ = inspect_published_files(release, journal_root, dedicated=dedicated,
-                                      replacements=replacements, systemd=systemd, tmpfiles=tmpfiles)
+                                      replacements=replacements, systemd=systemd, tmpfiles=tmpfiles,
+                                      historical_release=historical_release)
     return paths
 
 
@@ -300,7 +301,7 @@ def verify_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=
 
 
 def apply_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(),
-                        expected_changes,record,systemd=SYSTEMD,tmpfiles=TMPFILES_DIR):
+                        expected_changes,record,systemd=SYSTEMD,tmpfiles=TMPFILES_DIR,historical_release=None):
     """Replace only verified original unit/drop-in/tmpfiles bytes.
 
     Retain original receipt unchanged. Each new inode/digest is recorded
@@ -311,7 +312,7 @@ def apply_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(
     import install_upgrade as upgrade
     root = protected_dir(journal_root)
     verify_published_files(source,root,dedicated=dedicated,replacements=replacements,
-                           systemd=systemd,tmpfiles=tmpfiles)
+                           systemd=systemd,tmpfiles=tmpfiles,historical_release=historical_release)
     if upgrade.unit_transition(source,candidate,dedicated=dedicated)!=expected_changes:
         raise RecoveryRequired("upgrade unit plan differs")
     old,new = expected_files(source,dedicated=dedicated),expected_files(candidate,dedicated=dedicated)

@@ -405,7 +405,8 @@ def upgrade_backup_receipt(directory, prepared, archived):
     if prepared.get("status") != "PREPARED" or prepared.get("phase") != "STAGED":
         raise tx.RecoveryRequired("upgrade preparation not confirmed")
     source = prepared["source"]
-    validate_binding(prepared,{**source,"mode":prepared["mode"],"plan_sha256":prepared["plan_sha256"]})
+    validate_binding(prepared,{**source,"mode":prepared["mode"],"plan_sha256":prepared["plan_sha256"],
+        "previous_sha256":prepared.get("previous_sha256")})
     name = archived["dump"]["name"]
     actual = backup.verify_backup(directory,name,mode=prepared["mode"])
     if (actual != archived or any(actual.get(k)!=v for k,v in source.items())

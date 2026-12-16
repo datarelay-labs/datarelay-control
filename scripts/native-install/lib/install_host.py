@@ -701,7 +701,7 @@ class FreshHost:
                 raise tx.RecoveryRequired("upgrade configuration digest differs")
         return active_release, state
 
-    def history_resource_projection(self,state,history):
+    def history_resource_projection(self,state,history,*,pending_transition=None):
         """Fold terminal receipts from original ownership to effective resources.
 
         Historical seals remain required until retention is independently
@@ -711,6 +711,11 @@ class FreshHost:
         if (not same_identity(release,state["release_identity"])
                 or prepare.sealed_tree_digest(release)!=state["release_tree_sha256"]):
             raise tx.RecoveryRequired("original history release seal differs")
+        if pending_transition is not None:
+            if (pending_transition["status"]!="RUNNING" or pending_transition["phase"] not in
+                    ("UPDATING_UNITS","SWITCHING","MIGRATING","ACTIVATING","VERIFYING","COMMITTING")):
+                raise tx.RecoveryRequired("unexpected pending candidate projection")
+            history=(*history,pending_transition)
         for i,row in enumerate(history):
             if row["phase"] in ("STAGING","STAGED"):
                 if i!=len(history)-1:
@@ -729,7 +734,7 @@ class FreshHost:
                 state={**state,"config_identity":evidence["configuration"]["identity"],
                     "config_sha256":evidence["configuration"]["sha256"],"unit_repair":{"files":evidence["units"]}}
                 continue
-            if row["status"]!="COMMITTED":
+            if row["status"]!="COMMITTED" and row is not pending_transition:
                 raise tx.RecoveryRequired("nonterminal resource history")
             candidate=ROOT/"releases"/row["candidate"]["version"]
             if (not same_identity(candidate,row["candidate_identity"])
@@ -796,7 +801,12 @@ class FreshHost:
         if prepare.sealed_tree_digest(self.release) != state.get("release_tree_sha256"):
             raise tx.RecoveryRequired("sealed release contents changed")
         if history:
-            active_release,state=self.history_resource_projection(state,history)
+            pending=transition if transition is not None and transition["status"]=="RUNNING" else None
+            active_release,state=self.history_resource_projection(state,history,pending_transition=pending)
+            if rollback_evidence is not None:
+                state={**state,"config_identity":rollback_evidence["configuration"]["identity"],
+                    "config_sha256":rollback_evidence["configuration"]["sha256"],
+                    "unit_repair":{"files":rollback_evidence["units"]}}
         else:
             active_release, state = self.lifecycle_resource_projection(
                 state, transition=transition, rollback_evidence=rollback_evidence)
@@ -1693,15 +1703,54 @@ class FreshHost:
             return upgrade.verify_prepared(root,record,candidate=candidate_ref,**inputs)
 
 
+    def _execution_source(self,execution):
+        """Derive the running transition's source from the protected history."""
+        record=execution.record
+        if record.get("previous_sha256") is None:
+            return self.release,self.read(),()
+        original=_committed_install_record_locked(ROOT,STATE,allow_upgrade=True)
+        if (record.get("history_origin")!=original or original["version"]!=self.doc["version"]
+                or original["artifact_sha256"]!=self.doc["artifact_sha256"]
+                or original["plan_sha256"]!=plan_digest(self.plan) or original["mode"]!=self.plan["mode"]):
+            raise tx.RecoveryRequired("linked execution original identity differs")
+        chain=upgrade.read_chain(ROOT,original)
+        if len(chain)<2 or chain[-1]!=execution.row:
+            raise tx.RecoveryRequired("linked execution receipt differs")
+        source=original
+        for row in chain[:-1]:
+            source=upgrade.terminal_source(source,row)
+        if {**source,"history_origin":original}!=record:
+            raise tx.RecoveryRequired("linked execution predecessor differs")
+        release,state=self.history_resource_projection(self.read(),chain[:-1])
+        if release.name!=record["version"]:
+            raise tx.RecoveryRequired("linked execution release differs")
+        return release,state,tuple(chain[:-1])
+
+    def _collect_execution_resources(self,execution,*,candidate=False,maintenance=False,rollback_evidence=None):
+        options={}
+        if execution.record.get("previous_sha256") is not None:
+            _,_,history=self._execution_source(execution)
+            options["history"]=history
+        if candidate:
+            options["transition"]=execution.row
+        if rollback_evidence is not None:
+            options["rollback_evidence"]=rollback_evidence
+        if maintenance:
+            options["maintenance"]=True
+        return self.collect_install_evidence(**options)
+
     def _require_upgrade_phase(self,execution,phase):
         if (execution.root != ROOT or execution.row["phase"] != phase
                 or execution.row["status"] != "RUNNING"
-                or execution.record["version"] != self.doc["version"]
-                or execution.record["artifact_sha256"] != self.doc["artifact_sha256"]
+                or (execution.record.get("previous_sha256") is None and
+                    (execution.record["version"] != self.doc["version"] or
+                     execution.record["artifact_sha256"] != self.doc["artifact_sha256"]))
                 or execution.record["plan_sha256"] != plan_digest(self.plan)
                 or execution.record["mode"] != self.plan["mode"]
                 or upgrade.read(ROOT,execution.record) != execution.row):
             raise tx.RecoveryRequired("upgrade effect phase or source differs")
+        if execution.record.get("previous_sha256") is not None:
+            self._execution_source(execution)
         candidate = ROOT/"releases"/execution.row["candidate"]["version"]
         if (not same_identity(candidate,execution.row["candidate_identity"])
                 or prepare.sealed_tree_digest(candidate) != execution.row["candidate_tree_sha256"]):
@@ -1710,7 +1759,13 @@ class FreshHost:
 
     def upgrade_quiesce(self,execution):
         self._require_upgrade_phase(execution,"QUIESCING")
-        if self.live_install_failure() is not None:
+        if execution.record.get("previous_sha256") is not None:
+            release,_,_=self._execution_source(execution)
+            self._collect_execution_resources(execution)
+            if (database.migration_check(release,self.config,fresh=False)["repo_heads"]!=[execution.row["source_revision"]]
+                    or self.reinstall_health() is not True):
+                raise tx.RecoveryRequired("linked upgrade source no longer healthy")
+        elif self.live_install_failure() is not None:
             raise tx.RecoveryRequired("upgrade source no longer healthy")
         return self.units.quiesce_for_restore()
 
@@ -1724,23 +1779,34 @@ class FreshHost:
         self._require_upgrade_phase(execution,"BACKING_UP")
         prepared = upgrade.prepared_view(execution.row)
         record = execution.record
-        self.restore_static_admission()
+        linked=record.get("previous_sha256") is not None
+        release,state,_=self._execution_source(execution) if linked else (self.release,None,())
+        def static_admission():
+            if linked:
+                self._collect_execution_resources(execution,maintenance=True)
+                if not self.dedicated and database.read_config(release,self.config)["DATABASE_URL"]!=self.database_url:
+                    raise tx.RecoveryRequired("linked external target differs")
+            else:
+                self.restore_static_admission()
+        def snapshot_config():
+            return self.backup_config_snapshot(evidence=state) if linked else self.backup_config_snapshot()
+        static_admission()
         if not self.units.maintenance_stopped():
             raise tx.RecoveryRequired("upgrade runtime not stopped")
-        url = database.read_config(self.release,self.config)["DATABASE_URL"]
-        snapshot = self.backup_config_snapshot()
+        url = database.read_config(release,self.config)["DATABASE_URL"]
+        snapshot = snapshot_config()
         if hashlib.sha256(snapshot[str(self.config).lstrip("/")]).hexdigest() != prepared["configuration"]["before_sha256"]:
             raise tx.RecoveryRequired("upgrade source environment differs")
         revision = prepared["source_revision"]
         endpoint = self.dedicated_restore_endpoint(url) if self.dedicated else None
         def quiescent():
             self._require_upgrade_phase(execution,"BACKING_UP")
-            self.restore_static_admission()
+            static_admission()
             if (not self.units.maintenance_stopped()
                     or backup.require_no_other_sessions(url) is not True
-                    or self.backup_config_snapshot() != snapshot
-                    or database.read_config(self.release,self.config)["DATABASE_URL"] != url
-                    or database.migration_check(self.release,self.config,fresh=False)["repo_heads"] != [revision]):
+                    or snapshot_config() != snapshot
+                    or database.read_config(release,self.config)["DATABASE_URL"] != url
+                    or database.migration_check(release,self.config,fresh=False)["repo_heads"] != [revision]):
                 raise tx.RecoveryRequired("pre-upgrade source changed")
             return True
         quiescent()
@@ -1754,7 +1820,7 @@ class FreshHost:
             return True
         folder = STATE/"backups"
         directory_identity = self.verify_directory(folder)
-        archived = backup.create_backup(self.release,folder,url=url,
+        archived = backup.create_backup(release,folder,url=url,
             version=record["version"],artifact_sha256=record["artifact_sha256"],
             mode=record["mode"],revision=revision,expected_directory=directory_identity,
             config_files=snapshot,revalidate=revalidate)
@@ -1785,12 +1851,13 @@ class FreshHost:
             raise tx.RecoveryRequired("runtime active before config transition")
         row,files = self.upgrade_verified_backup(execution)
         original = files[str(self.config).lstrip("/")]
-        if self.backup_config_snapshot() != files:
+        release,state,history=self._execution_source(execution)
+        snapshot=self.backup_config_snapshot(evidence=state) if history else self.backup_config_snapshot()
+        if snapshot != files:
             raise tx.RecoveryRequired("pre-upgrade configuration backup differs")
-        body,plan = upgrade.config_transition(self.release,candidate,original)
+        body,plan = upgrade.config_transition(release,candidate,original)
         if plan != execution.row["configuration"]:
             raise tx.RecoveryRequired("planned configuration changed")
-        state = self.read()
         # Retain the canonical standalone env copy too, in the originally
         # owned env.d directory; no overwrite and no secret journal bytes.
         env_dir = ETC/"env.d"
@@ -1816,16 +1883,25 @@ class FreshHost:
                 limit=65536)
         return True
 
+    def _verify_linked_candidate_units(self,execution,history):
+        release,state=self.history_resource_projection(self.read(),history,pending_transition=execution.row)
+        paths,_=services.inspect_published_files(release,ROOT,dedicated=self.dedicated,
+            replacements=state["unit_repair"]["files"],historical_release=self.release)
+        return paths
+
     def upgrade_update_units(self,execution):
         candidate = self._require_upgrade_phase(execution,"UPDATING_UNITS")
         if not self.units.maintenance_stopped():
             raise tx.RecoveryRequired("runtime active before unit transition")
         self.upgrade_verified_backup(execution)
-        state = self.read()
+        release,state,history=self._execution_source(execution)
         replacements = state.get("unit_repair",{}).get("files",[])
-        if not services.apply_upgrade_files(self.release,candidate,ROOT,dedicated=self.dedicated,
-            replacements=replacements,expected_changes=execution.row["units"],record=execution.record_file):
+        options={"historical_release":self.release} if history else {}
+        if not services.apply_upgrade_files(release,candidate,ROOT,dedicated=self.dedicated,
+            replacements=replacements,expected_changes=execution.row["units"],record=execution.record_file,**options):
             return False
+        if history:
+            return bool(self._verify_linked_candidate_units(execution,history))
         return bool(services.verify_upgrade_files(self.release,candidate,ROOT,dedicated=self.dedicated,
             replacements=replacements,transitions=execution.row["execution"]["files"]))
 
@@ -1833,23 +1909,26 @@ class FreshHost:
     def upgrade_switch(self,execution):
         candidate=self._require_upgrade_phase(execution,"SWITCHING")
         self.upgrade_verified_backup(execution)
-        state=self.read()
-        services.verify_upgrade_files(self.release,candidate,ROOT,dedicated=self.dedicated,
-            replacements=state.get("unit_repair",{}).get("files",[]),
-            transitions=execution.row["execution"]["files"])
+        release,state,history=self._execution_source(execution)
+        if history:
+            self._verify_linked_candidate_units(execution,history)
+        else:
+            services.verify_upgrade_files(self.release,candidate,ROOT,dedicated=self.dedicated,
+                replacements=state.get("unit_repair",{}).get("files",[]),
+                transitions=execution.row["execution"]["files"])
         if execution.row["units"]:
             if not self.units.reload_upgrade_units():
                 raise tx.RecoveryRequired("changed unit reload not confirmed")
         elif not self.units.maintenance_stopped():
             raise tx.RecoveryRequired("runtime not stopped before current switch")
-        if tx.switch_current(ROOT,expected=self.units.target,target="releases/"+candidate.name) is not True:
+        if tx.switch_current(ROOT,expected="releases/"+release.name,target="releases/"+candidate.name) is not True:
             return False
-        return bool(self.collect_install_evidence(maintenance=True,transition=execution.row))
+        return bool(self._collect_execution_resources(execution,candidate=True,maintenance=True))
 
     def _upgrade_candidate_check(self,execution,phase,*,stopped):
         candidate=self._require_upgrade_phase(execution,phase)
         self.upgrade_verified_backup(execution)
-        self.collect_install_evidence(maintenance=stopped,transition=execution.row)
+        self._collect_execution_resources(execution,candidate=True,maintenance=stopped)
         if stopped and not self.units.maintenance_stopped():
             raise tx.RecoveryRequired("candidate runtime not quiescent")
         values=database.read_config(candidate,self.config)
@@ -1892,8 +1971,9 @@ class FreshHost:
                 "plan_sha256":row["plan_sha256"],"backup_receipt":row["execution"]["backup_receipt"],
                 "verified":True}
 
-    def execute_prepared_upgrade(self,candidate_payload,candidate_doc,workspace,*,confirm,writers_quiesced=False):
-        """Internal first-upgrade execution; no host package changes.
+    def execute_prepared_upgrade(self,candidate_payload,candidate_doc,workspace,*,confirm,writers_quiesced=False,
+                                 active_payload=None,active_doc=None,active_workspace=None):
+        """Internal ordered upgrade execution; no host package changes.
 
         Explicit authorization is required. The public CLI is not enabled.
         If rollback needs uncertain database effects, retain evidence and
@@ -1906,9 +1986,20 @@ class FreshHost:
         tx.protected_dir(candidate_payload)
         prepare.verifier.verify_inventory(candidate_payload)
         with tx.exclusive(ROOT) as root:
-            if exists(root/upgrade.RECEIPT) and tx.read_json(root/upgrade.RECEIPT).get("previous_sha256") is not None:
-                raise tx.RecoveryRequired("linked upgrade execution not yet qualified")
-            record=self._upgrade_source_record(root)
+            linked=exists(root/upgrade.RECEIPT) and tx.read_json(root/upgrade.RECEIPT).get("previous_sha256") is not None
+            if linked:
+                record,release,state,_=self._successor_source(root,active_payload=active_payload,
+                    active_doc=active_doc,active_workspace=active_workspace,staged=True)
+                context={"source_release":release,"source_state":state}
+                chain=upgrade.read_chain(root,record["history_origin"])
+                active=next((r for r in reversed(chain[:-1]) if r["status"]=="COMMITTED"),None)
+                source_inputs=self._active_bundle_inputs(root,record,active,None,history=tuple(chain[:-1]),
+                    candidate_payload=active_payload,candidate_doc=active_doc,candidate_workspace=active_workspace)
+            else:
+                if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                    raise tx.RecoveryRequired("unexpected active successor inputs")
+                record=self._upgrade_source_record(root)
+                context={}
             row=upgrade.read(root,record)
             candidate_ref=upgrade.release_identity(candidate_doc["version"],candidate_doc["artifact_sha256"])
             candidate=root/"releases"/candidate_ref["version"]
@@ -1916,28 +2007,46 @@ class FreshHost:
                     or not same_identity(candidate,row["candidate_identity"])
                     or prepare.sealed_tree_digest(candidate)!=row["candidate_tree_sha256"]):
                 raise tx.RecoveryRequired("upgrade candidate identity differs")
-            inputs=self._upgrade_candidate_inputs(candidate,candidate_doc,candidate_payload,workspace)
+            inputs=self._upgrade_candidate_inputs(candidate,candidate_doc,candidate_payload,workspace,**context)
             prepared=upgrade.verify_prepared(root,record,candidate=candidate_ref,**inputs)
             if prepared["package_actions"]:
                 raise tx.RecoveryRequired("upgrade package changes not qualified")
+            def source_closure():
+                if linked:
+                    source_payload,source_workspace,_=source_inputs
+                    if active is not None:
+                        if verified_payload_digest(source_payload)!=active.get("candidate_payload_sha256"):
+                            raise tx.RecoveryRequired("active source payload changed")
+                    else:
+                        prepare.verifier.verify_inventory(source_payload)
+                    if packages.planner.plan(source_payload/"debs",source_workspace,mode=record["mode"])["install_actions"]:
+                        raise tx.RecoveryRequired("active source package closure changed")
             def closure():
+                source_closure()
                 if verified_payload_digest(candidate_payload)!=prepared.get("candidate_payload_sha256"):
                     raise tx.RecoveryRequired("candidate payload inventory differs or unbound")
                 if packages.planner.plan(candidate_payload/"debs",workspace,mode=self.plan["mode"])["install_actions"]:
                     raise tx.RecoveryRequired("candidate package closure changed")
-            def switch(execution):
+            # Before starting any linked transition, verify both package
+            # closures. Later phases repeat admission without applying packages.
+            if linked:
                 closure()
-                return self.upgrade_switch(execution)
-            def verify(execution):
-                closure()
-                return self.upgrade_verify(execution)
-            def commit(execution):
-                closure()
-                return self.upgrade_commit(execution)
-            return upgrade.run_transition(root,record,prepared,quiesce=self.upgrade_quiesce,
-                capture=self.upgrade_capture,configure=self.upgrade_configure,update_units=self.upgrade_update_units,
-                switch=switch,migrate=self.upgrade_migrate,activate=self.upgrade_activate,
-                verify=verify,commit=commit,rollback=self.upgrade_rollback_before_migration)
+            def guarded(callback,*,always=False):
+                if not linked and not always:
+                    return callback
+                def run(execution):
+                    closure()
+                    return callback(execution)
+                return run
+            def rollback(execution):
+                source_closure()
+                return self.upgrade_rollback_before_migration(execution)
+            return upgrade.run_transition(root,record,prepared,quiesce=guarded(self.upgrade_quiesce),
+                capture=guarded(self.upgrade_capture),configure=guarded(self.upgrade_configure),
+                update_units=guarded(self.upgrade_update_units),switch=guarded(self.upgrade_switch,always=True),
+                migrate=guarded(self.upgrade_migrate),activate=guarded(self.upgrade_activate),
+                verify=guarded(self.upgrade_verify,always=True),commit=guarded(self.upgrade_commit,always=True),
+                rollback=rollback)
 
     def upgrade_rollback_before_migration(self,execution):
         """Reverse known files and pointer before any migration or activation.
@@ -1952,28 +2061,32 @@ class FreshHost:
                 or upgrade.read(ROOT,execution.record)!=row
                 or effects["migration_possible"] or effects["activation_possible"]):
             return False
-        state=self.read()
-        if (not same_identity(self.release,state["release_identity"])
-                or prepare.sealed_tree_digest(self.release)!=state["release_tree_sha256"]):
+        release,state,history=self._execution_source(execution)
+        if not history and (not same_identity(release,state["release_identity"])
+                or prepare.sealed_tree_digest(release)!=state["release_tree_sha256"]):
             raise tx.RecoveryRequired("rollback source seal differs")
+        source_target="releases/"+release.name
         candidate=ROOT/"releases"/row["candidate"]["version"]
         current=tx.current_target(ROOT)
-        if current not in (self.units.target,"releases/"+candidate.name):
+        if current not in (source_target,"releases/"+candidate.name):
             raise tx.RecoveryRequired("rollback current differs")
         transitions=effects["files"]
-        if transitions or current!=self.units.target:
+        if transitions or current!=source_target:
             _,archive=self.upgrade_verified_backup(execution)
             snapshot=self.units.maintenance_snapshot(allow_reload=True)
             if any(value!="inactive" for value in snapshot.values()):
                 raise tx.RecoveryRequired("runtime active during file rollback")
         else:
             archive=None
-            self.restore_static_admission()
+            if history:
+                self._collect_execution_resources(execution,maintenance=True)
+            else:
+                self.restore_static_admission()
             if not self.units.quiesce_for_restore():
                 return False
         config={"identity":state["config_identity"],"sha256":state["config_sha256"]}
         overlays={(r["kind"],r["name"]):dict(r) for r in state.get("unit_repair",{}).get("files",[])}
-        inventory=services.expected_files(self.release,dedicated=self.dedicated)
+        inventory=services.expected_files(release,dedicated=self.dedicated)
         original=tx.read_json(ROOT/".install-units.json")
         baseline={(r["kind"],r["name"]):r for r in original["files"]}
         baseline.update(overlays)
@@ -2020,27 +2133,29 @@ class FreshHost:
                 overlays[unit_key]={"kind":unit_key[0],"name":unit_key[1],"status":"PUBLISHED",
                     "device":restored["identity"]["device"],"inode":restored["identity"]["inode"],
                     "sha256":restored["sha256"]}
-        if current!=self.units.target and not tx.switch_current(ROOT,expected=current,target=self.units.target):
+        if current!=source_target and not tx.switch_current(ROOT,expected=current,target=source_target):
             return False
         evidence={"configuration":config,"units":list(overlays.values())}
-        services.verify_published_files(self.release,ROOT,dedicated=self.dedicated,
-                                        replacements=evidence["units"])
+        if history:
+            self._verify_rollback_projection(execution.row,evidence,state=state)
+        services.verify_published_files(release,ROOT,dedicated=self.dedicated,
+            replacements=evidence["units"],**({"historical_release":self.release} if history else {}))
         if any(item[4] is not None for item in planned):
             if not self.units.reload_upgrade_units():
                 return False
-        self.collect_install_evidence(maintenance=True,rollback_evidence=evidence)
+        self._collect_execution_resources(execution,maintenance=True,rollback_evidence=evidence)
         if not self.units.maintenance_stopped():
             return False
-        url=database.read_config(self.release,self.config)["DATABASE_URL"]
+        url=database.read_config(release,self.config)["DATABASE_URL"]
         if (not self.dedicated and url!=self.database_url) or backup.require_no_other_sessions(url) is not True:
             return False
-        if database.migration_check(self.release,self.config,fresh=False)["repo_heads"]!=[row["source_revision"]]:
+        if database.migration_check(release,self.config,fresh=False)["repo_heads"]!=[row["source_revision"]]:
             return False
         execution.save(rollback_resources=evidence)
         if self.units.resume_after_restore() is not True:
             return False
-        self.collect_install_evidence(rollback_evidence=evidence)
-        return (database.migration_check(self.release,self.config,fresh=False)["repo_heads"]==[row["source_revision"]]
+        self._collect_execution_resources(execution,rollback_evidence=evidence)
+        return (database.migration_check(release,self.config,fresh=False)["repo_heads"]==[row["source_revision"]]
                 and self.reinstall_health() is True)
 
     def _active_lifecycle_locked(self, root):

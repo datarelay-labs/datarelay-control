@@ -225,7 +225,8 @@ def test_retention_uses_committed_history_not_directory_names():
 
 
 @pytest.mark.parametrize("case",["ok","wrong-version","wrong-revision","wrong-config","no-config","tampered","collision"])
-def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,case):
+@pytest.mark.parametrize("linked",[False,True])
+def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,case,linked):
     import install_backup as backup
     # Use the actual native receipt verification/publication, with only
     # PostgreSQL TOC inspection substituted for this small byte fixture.
@@ -235,7 +236,17 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
     journal.mkdir()
     inputs=evidence()
     inputs["configuration"]["before_sha256"]=hashlib.sha256(ORIGINAL).hexdigest()
-    prepared=upgrade.candidate_evidence(SOURCE,upgrade.begin(journal,SOURCE,CANDIDATE),**inputs)
+    source=SOURCE
+    if linked:
+        first=terminal_fixture(journal,SOURCE,upgrade.begin(journal,SOURCE,CANDIDATE),
+            after=inputs["configuration"]["before_sha256"])
+        source,staged=upgrade.begin_successor(journal,SOURCE,
+            {"version":"1.11.0","artifact_sha256":"1"*64},expected_previous=first)
+        inputs["revision"]=first["candidate_head"]
+    else:
+        staged=upgrade.begin(journal,source,CANDIDATE)
+    prepared=upgrade.candidate_evidence(source,staged,**inputs)
+    upgrade.write(journal,source,prepared)
     name="gdc-postgres-20261216T000000Z.dump"
     config_name=name.removesuffix(".dump")+".config.tar"
     monkeypatch.setattr(backup,"archive_list",lambda stream:b"1; 1259 100 TABLE public fixture fixture\n")
@@ -247,9 +258,9 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
            "etc/datarelay-control/datarelay-control.env":ORIGINAL if case!="wrong-config" else b"DIFFERENT=1\n",
            "var/lib/datarelay-control/tls/server.crt":b"fixture-cert",
            "var/lib/datarelay-control/tls/server.key":b"fixture-key"})
-        archived={"schema_version":1,"kind":"native_postgres_backup","version":SOURCE["version"],
-                  "artifact_sha256":SOURCE["artifact_sha256"],"mode":SOURCE["mode"],
-                  "revision":"old_revision","dump":backup.fingerprint(directory,name),
+        archived={"schema_version":1,"kind":"native_postgres_backup","version":source["version"],
+                  "artifact_sha256":source["artifact_sha256"],"mode":source["mode"],
+                  "revision":inputs["revision"],"dump":backup.fingerprint(directory,name),
                   "config":None if case=="no-config" else backup.fingerprint(directory,config_name)}
         if case=="wrong-version": archived["version"]="1.8.0"
         if case=="wrong-revision": archived["revision"]="wrong"
@@ -261,6 +272,12 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
             return
         label,row=upgrade.publish_upgrade_backup(directory,prepared,archived)
         assert upgrade.verify_upgrade_backup(directory,label,prepared)==row
+        if linked:
+            assert row["preparation_sha256"]==prepared["preparation_sha256"]
+            changed={**staged,"previous_sha256":"8"*64}
+            other=upgrade.candidate_evidence({**source,"previous_sha256":"8"*64},changed,**inputs)
+            with pytest.raises(tx.RecoveryRequired):
+                upgrade.verify_upgrade_backup(directory,label,other)
         if case=="tampered":
             (folder/label).write_text(json.dumps({**row,"candidate":SOURCE}))
             with pytest.raises(tx.RecoveryRequired):
@@ -1133,7 +1150,10 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
 
 @pytest.mark.parametrize("case",["success","rollback","staged","config-drift","unit-drift",
     "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
-    "stage-success","stage-source-drift","stage-failure","stage-repeat"])
+    "stage-success","stage-source-drift","stage-failure","stage-repeat",
+    "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
+    "execute-backup-error","execute-source-drift","execute-package-drift","execute-unconfirmed",
+    "execute-active-payload-drift","execute-after-reversal","execute-candidate-drift"])
 def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypatch,case):
     from types import SimpleNamespace
     root=tmp_path/"install"
@@ -1147,7 +1167,8 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     for directory in (state_dir, etc, systemd, tmpfiles, nginx_dir, payload, active_payload):
         directory.mkdir()
     (state_dir/"tls").mkdir()
-    (state_dir/"backups").mkdir()
+    (state_dir/"backups").mkdir(mode=0o700)
+    (etc/"env.d").mkdir(mode=0o750)
     old=candidate_tree(root/"releases"/SOURCE["version"])
     new=candidate_tree(root/"releases"/CANDIDATE["version"])
     second_doc={"version":"1.11.0","artifact_sha256":"1"*64}
@@ -1177,6 +1198,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     h.reinstall_health=lambda:True
     monkeypatch.setattr(host,"ROOT",root)
     monkeypatch.setattr(host,"STATE",state_dir)
+    monkeypatch.setattr(host,"ETC",etc)
     monkeypatch.setattr(host.nginx,"NGINX_DIR",nginx_dir)
     monkeypatch.setattr(svc,"SYSTEMD",systemd)
     monkeypatch.setattr(svc,"TMPFILES_DIR",tmpfiles)
@@ -1185,6 +1207,12 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
     verify_upgrade=svc.verify_upgrade_files
     monkeypatch.setattr(svc,"verify_upgrade_files",lambda *a,**kw:verify_upgrade(*a,**{
+        **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
+    apply_units=svc.apply_upgrade_files
+    monkeypatch.setattr(svc,"apply_upgrade_files",lambda *a,**kw:apply_units(*a,**{
+        **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
+    verify_units=svc.verify_published_files
+    monkeypatch.setattr(svc,"verify_published_files",lambda *a,**kw:verify_units(*a,**{
         **kw,"systemd":systemd,"tmpfiles":tmpfiles}))
     monkeypatch.setattr(host,"_committed_install_record_locked",lambda *a,**kw:original)
     monkeypatch.setattr(host.prepare.verifier,"verify_inventory",lambda path:None)
@@ -1290,9 +1318,10 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             active_doc=CANDIDATE
             terminal=None
         else:
-            terminal=commit_transition(source,staged,new,second,"head2",reverse=case=="rollback")
-            active=new if case=="rollback" else second
-            active_doc=CANDIDATE if case=="rollback" else second_doc
+            reversed_source=case in ("rollback","execute-after-reversal")
+            terminal=commit_transition(source,staged,new,second,"head2",reverse=reversed_source)
+            active=new if reversed_source else second
+            active_doc=CANDIDATE if reversed_source else second_doc
     monkeypatch.setattr(db,"migration_check",lambda release,config,*,fresh:
         {"repo_heads":[revision],"db_revision_is_head":True} if release==active else
         pytest.fail("incorrect active DB release"))
@@ -1315,13 +1344,14 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         (active_payload/"SHA256SUMS").write_text("changed")
     args={"candidate_payload":active_payload,"candidate_doc":SOURCE if case=="wrong-bundle" else active_doc,
         "candidate_workspace":tmp_path}
-    if case.startswith("stage-"):
+    if case.startswith(("stage-","execute-")):
         source_args={"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
         monkeypatch.setattr(db,"pre_upgrade_existing",lambda candidate,config,rev:"head3")
         def stage(path,*args,**kw):
             if case=="stage-failure":
                 raise RuntimeError("fixture stage failure")
             candidate_tree(path)
+            (path/ENV_TEMPLATE).write_text((path/ENV_TEMPLATE).read_text()+"THIRD_SETTING=true\n")
             if case=="stage-source-drift":
                 conf.write_bytes(b"changed during staging")
             return {"canonical":{"signature_verified":True}}
@@ -1339,8 +1369,126 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             assert prepared["source_revision"]==revision
             assert prepared["status"]=="PREPARED"
             assert h.verify_upgrade_prepared(payload,last_doc,tmp_path,**source_args)==prepared
-            with pytest.raises(tx.RecoveryRequired,match="not yet qualified"):
-                h.execute_prepared_upgrade(payload,last_doc,tmp_path,confirm="UPGRADE",writers_quiesced=True)
+            if case=="stage-success":
+                with pytest.raises(tx.RecoveryRequired,match="authenticated active candidate"):
+                    h.execute_prepared_upgrade(payload,last_doc,tmp_path,confirm="UPGRADE",writers_quiesced=True)
+            else:
+                # Exercise only isolated temporary release/config/unit files.
+                # No real systemd, database, credentials or external endpoint.
+                from install_backup import private_directory, put, config_tar, fingerprint
+                source_release=active
+                source_revision=revision
+                source_body=conf.read_bytes()
+                target=root/"releases"/last_doc["version"]
+                h.database_url="postgresql://fixture@localhost/fixture"
+                running=True
+                calls=[]
+                def unit_state(name):
+                    return {"UnitFileState":"enabled","ActiveState":"active" if running and name!=svc.MIGRATE else "inactive"}
+                def snapshot(**kw):
+                    return {name:unit_state(name)["ActiveState"] for name in svc.UNITS}
+                def stop():
+                    nonlocal running
+                    calls.append("stop")
+                    running=False
+                    return True
+                def reload():
+                    calls.append("reload")
+                    return case!="execute-reversal" or calls.count("reload")>1
+                def resume():
+                    nonlocal running
+                    calls.append("start")
+                    if case=="execute-activation-error":
+                        return False
+                    running=True
+                    return True
+                h.units=SimpleNamespace(state=unit_state,maintenance_snapshot=snapshot,
+                    maintenance_stopped=lambda:not running,quiesce_for_restore=stop,
+                    reload_upgrade_units=reload,resume_after_restore=resume,start_migrate_unit=lambda:True)
+                def migration(release,config,*,fresh):
+                    assert release in (source_release,target)
+                    return {"repo_heads":[revision],"db_revision_is_head":True}
+                monkeypatch.setattr(db,"migration_check",migration)
+                def migrate(release,config,rev,**kw):
+                    nonlocal revision
+                    calls.append("migrate")
+                    assert release==target and rev==source_revision and not running
+                    if case=="execute-migration-error":
+                        return {"repo_heads":["wrong"]}
+                    revision="head3"
+                    return {"repo_heads":[revision]}
+                monkeypatch.setattr(db,"migrate_restored",migrate)
+                monkeypatch.setattr(host.backup,"require_no_other_sessions",lambda url:True)
+                monkeypatch.setattr(host.backup,"archive_list",lambda stream:b"1; 1259 100 TABLE public fixture fixture\n")
+                dump_name="gdc-postgres-20261216T000000Z.dump"
+                config_name=dump_name.removesuffix(".dump")+".config.tar"
+                canonical={
+                    "etc/datarelay-control/datarelay-control.env":str(conf).lstrip("/"),
+                    "var/lib/datarelay-control/tls/server.crt":str(state_dir/"tls/server.crt").lstrip("/"),
+                    "var/lib/datarelay-control/tls/server.key":str(state_dir/"tls/server.key").lstrip("/")}
+                def capture(release,folder,**kw):
+                    calls.append("backup")
+                    assert release==source_release and kw["revision"]==source_revision
+                    assert kw["version"]==source_release.name and not running
+                    assert kw["revalidate"]()
+                    files={name:kw["config_files"][path] for name,path in canonical.items()}
+                    if case=="execute-backup-error":
+                        files["etc/datarelay-control/datarelay-control.env"]=b"wrong fixture config"
+                    with private_directory(folder) as directory:
+                        data=b"PGDMPfixture"
+                        put(directory,dump_name,data)
+                        put(directory,dump_name+".sha256",f"{hashlib.sha256(data).hexdigest()}  {dump_name}\n".encode())
+                        config_tar(directory,config_name,files)
+                        archive={"schema_version":1,"kind":"native_postgres_backup","version":kw["version"],
+                            "artifact_sha256":kw["artifact_sha256"],"mode":kw["mode"],"revision":kw["revision"],
+                            "dump":fingerprint(directory,dump_name),"config":fingerprint(directory,config_name)}
+                        put(directory,dump_name+".native.json",(json.dumps(archive)+"\n").encode())
+                    if case=="execute-candidate-drift":
+                        (payload/"SHA256SUMS").write_text("changed candidate fixture inventory")
+                    return archive
+                monkeypatch.setattr(host.backup,"create_backup",capture)
+                verified=h.upgrade_verified_backup
+                def translated(execution):
+                    row,files=verified(execution)
+                    return row,{path:files[name] for name,path in canonical.items()}
+                h.upgrade_verified_backup=translated
+                if case=="execute-source-drift":
+                    conf.write_bytes(b"changed fixture config")
+                if case=="execute-active-payload-drift":
+                    (active_payload/"SHA256SUMS").write_text("changed inventory")
+                if case=="execute-package-drift":
+                    monkeypatch.setattr(host.packages.planner,"plan",lambda *a,**kw:{"install_actions":[{"package":"fixture"}]})
+                if case in ("execute-source-drift","execute-active-payload-drift","execute-package-drift","execute-unconfirmed"):
+                    with pytest.raises((tx.RecoveryRequired,ValueError)):
+                        h.execute_prepared_upgrade(payload,last_doc,tmp_path,
+                            confirm="" if case=="execute-unconfirmed" else "UPGRADE",
+                            writers_quiesced=True,**source_args)
+                    assert not calls and tx.read_json(root/upgrade.RECEIPT)==prepared
+                    assert h.receipt.read_bytes()==original_host
+                    assert (root/".install-units.json").read_bytes()==original_units
+                    assert tx.current_target(root)=="releases/"+active.name
+                    return
+                result=h.execute_prepared_upgrade(payload,last_doc,tmp_path,
+                    confirm="UPGRADE",writers_quiesced=True,**source_args)
+                latest=tx.read_json(root/upgrade.RECEIPT)
+                if case in ("execute-success","execute-after-reversal"):
+                    assert result==0 and latest["status"]=="COMMITTED" and running
+                    assert calls==["stop","backup","reload","migrate","start"]
+                    assert b"THIRD_SETTING=true" in conf.read_bytes()
+                    active=target
+                    assert h.reinstall_admission(candidate_payload=payload,candidate_doc=last_doc,candidate_workspace=tmp_path)["status"]=="ALREADY_INSTALLED"
+                    assert h.active_upgrade_record()["candidate"]==last_doc
+                elif case in ("execute-reversal","execute-backup-error","execute-candidate-drift"):
+                    assert result==5 and latest["status"]=="ROLLED_BACK" and running
+                    assert conf.read_bytes()==source_body and "migrate" not in calls
+                    assert h.reinstall_admission(**args)["status"]=="ALREADY_INSTALLED"
+                else:
+                    assert result==6 and latest["status"]=="RECOVERY_REQUIRED"
+                    assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                    assert not running and latest["execution"]["migration_possible"] is True
+                    assert not latest["execution"].get("rollback_verified")
+                    active=target
+                assert upgrade.read_chain(root,original)[-1]==latest
         assert tx.current_target(root)=="releases/"+active.name
     elif case in ("success","rollback","staged"):
         assert h.reinstall_admission(**args)=={"status":"ALREADY_INSTALLED","changed":False}

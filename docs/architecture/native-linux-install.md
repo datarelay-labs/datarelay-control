@@ -1450,11 +1450,24 @@ relative to that source, and recheck the exact predecessor and live source
 before marking the stage prepared. They do not change current, reload units,
 stop services, migrate databases or apply packages.
 
-The linked activation adapter is not qualified; execute_prepared_upgrade
-explicitly refuses linked execution. Existing first-transition execution
-is unchanged. Restore/repair, explicit database rollback, package changes
-and release cleanup are still outstanding. Earlier committed release trees
-must remain available for history validation until retention is implemented
-without weakening the evidence contract. Tests use isolated real files,
-real receipt transitions and controlled database/service adapters, not a
-running installed-host upgrade.
+The internal linked activation adapter now derives the exact predecessor
+source from protected history at each effect boundary. It reuses the
+original ordered engine for quiesce, verified backup, configuration and
+unit publication, pointer switch, migration, activation and commit. The
+source and candidate payload/package closure checks remain read-only;
+both are verified before linked execution and at each phase, and the
+source alone must still be admitted for a pre-migration reversal. Backup
+metadata is bound to the predecessor through the preparation digest.
+A failed pre-migration transition restores the last committed source
+rather than the original installed version. Uncertain migration or
+activation still requires explicit reconciliation; no data-destructive
+automatic recovery is enabled.
+
+Existing first-transition execution remains supported. Restore/repair,
+explicit database rollback, package changes and release cleanup are still
+outstanding. Earlier committed release trees must remain available for
+history validation until retention is implemented without weakening the
+evidence contract. Tests exercise actual internal dispatch, isolated real
+config/unit/backup files and protected receipt transitions with controlled
+database/service adapters. A running installed-host upgrade and public
+CLI are not qualified by these tests.
