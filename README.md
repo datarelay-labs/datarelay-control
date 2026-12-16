@@ -218,9 +218,7 @@ Use the repository's Engineering System metadata and native CI mapping for affec
 
 **Data Relay Control is source-available, not open source.**
 
-The **Data Relay Source Available License 1.0** permits personal use, education/research, evaluation, internal commercial use, internal modification, and customer-owned deployment under its terms.
-
-Resale, OEM/embedding, white-labeling, commercial redistribution, derivative or competing commercial products, and SaaS/MSP offerings of the software's functionality require a separate written commercial license.
+Data Relay Control is source available, not open source. Personal, non-commercial use is free under the license. Business, organizational and commercial use (including internal operations and customer-owned deployments) requires a separate written commercial license from Data Relay Labs. Third-party licenses and rights already granted under earlier versions remain unaffected.
 
 See [`LICENSE`](LICENSE) for the complete terms.
 
