@@ -1227,10 +1227,13 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "rollback-plan-host-recreate-error","rollback-plan-host-db-drift","rollback-plan-host-archive-drift",
     "rollback-plan-host-stale","rollback-plan-host-unconfirmed","rollback-plan-host-external",
     "rollback-plan-host-safety-drift","rollback-plan-host-reconcile-drift","rollback-plan-host-next",
-    "rollback-plan-host-directory-drift","rollback-plan-host-source-drift"])
+    "rollback-plan-host-directory-drift","rollback-plan-host-source-drift",
+    "rollback-plan-host-dba-success","rollback-plan-host-dba-nonempty","rollback-plan-host-dba-identity",
+    "rollback-plan-host-dba-writers","rollback-plan-host-dba-stale","rollback-plan-host-dba-archive",
+    "rollback-plan-host-dba-uncertain","rollback-plan-host-dba-reconcile"])
 def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypatch,case):
     from types import SimpleNamespace
-    dedicated=case.startswith("restore-dedicated-") or (case.startswith("rollback-plan-host-") and case!="rollback-plan-host-external")
+    dedicated=case.startswith("restore-dedicated-") or (case.startswith("rollback-plan-host-") and case!="rollback-plan-host-external" and not case.startswith("rollback-plan-host-dba-"))
     root=tmp_path/"install"
     state_dir=tmp_path/"state"
     etc=tmp_path/"etc"
@@ -1521,7 +1524,13 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     if case.startswith("rollback-plan-"):
         h.database_url=("postgresql://datarelay_control:fixture@127.0.0.1:55433/datarelay_control"
                         if dedicated else "postgresql://fixture@localhost/fixture")
+        dba=case.startswith("rollback-plan-host-dba-")
         db_identity={"system_identifier":"12345","database_oid":100,"sessions":0}
+        if dba:
+            h.database_url="postgresql://fixture:fixture@127.0.0.1:55439/fixture"
+            db_identity={"system_identifier":"12345","database_oid":100,"database":"fixture","role":"fixture",
+                "server_address":"127.0.0.1","port":55439,"version":160005,"primary":True}
+            monkeypatch.setattr(host.backup,"external_rollback_identity",lambda url:dict(db_identity))
         if dedicated:
             monkeypatch.setattr(db,"dedicated_restore_identity",lambda **kw:dict(db_identity))
         values={"DATABASE_URL":h.database_url,"ENCRYPTION_KEY":"fixture-key","GDC_PROTECTION_HASH_SALT":"fixture-salt"}
@@ -1560,8 +1569,8 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             with pytest.raises((tx.RecoveryRequired,ValueError)):
                 h.plan_rollback(**opts)
         else:
-            result=h.plan_rollback(**opts)
-            assert result==h.plan_rollback(**opts)
+            result=h.plan_rollback(external_dba=dba,**opts)
+            assert result==h.plan_rollback(external_dba=dba,**opts)
             assert result["source"]==active_doc and result["target"]==selected["source"]
             assert result["target_revision"]==selected["source_revision"]
             assert result["current_history_sha256"]==upgrade.digest(upgrade.read_chain(root,original)[-1])
@@ -1575,6 +1584,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 target_revision=selected["source_revision"]
                 calls=[]
                 running=True
+                empty=False
                 def unit_state(name):
                     return {"UnitFileState":"enabled",
                         "ActiveState":"active" if running and name!=svc.MIGRATE else "inactive"}
@@ -1595,8 +1605,14 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                     maintenance_stopped=lambda:not running,quiesce_for_restore=stop,
                     resume_after_restore=resume,reload_upgrade_units=reload)
                 h.reinstall_health=lambda:running and not (case in ("rollback-plan-host-reconcile","rollback-plan-host-reconcile-drift",
-                        "rollback-plan-host-directory-drift","rollback-plan-host-source-drift") and "activate" in calls)
+                        "rollback-plan-host-directory-drift","rollback-plan-host-source-drift","rollback-plan-host-dba-reconcile") and "activate" in calls)
                 monkeypatch.setattr(host.backup,"require_no_other_sessions",lambda url:not running)
+                def empty_check(env):
+                    if not empty:
+                        raise tx.RecoveryRequired("fixture target not empty")
+                    return {"database":"fixture","role":"fixture"}
+                if dba:
+                    monkeypatch.setattr(host.backup,"require_empty_target",empty_check)
                 monkeypatch.setattr(db,"migrate_restored",lambda *a,**kw:pytest.fail("downgrade migration forbidden"))
                 def current_event():
                     return tx.read_json(root/upgrade.RECEIPT)
@@ -1624,6 +1640,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                     return row
                 monkeypatch.setattr(host.backup,"create_backup",capture)
                 def recreate(**kw):
+                    assert not dba, "external DB recreation forbidden"
                     assert not running and kw["expected"]==db_identity and kw["confirm"]=="RESTORE"
                     event=current_event()
                     assert event["phase"]=="RESTORING" and event["execution"]["restore_possible"] is True
@@ -1636,10 +1653,17 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 monkeypatch.setattr(db,"recreate_dedicated_database",recreate)
                 def restore(directory,name,**kw):
                     nonlocal revision,active
-                    assert not running and current_event()["execution"]["database_after"]==db_identity
+                    assert not running
+                    if dba:
+                        assert empty and current_event()["execution"]["external_empty_verified"]["database_identity"]==db_identity
+                        assert "database_after" not in current_event()["execution"]
+                    else:
+                        assert current_event()["execution"]["database_after"]==db_identity
                     assert kw["expected_receipt"]==result["archive"] and kw["confirm"]=="RESTORE"
                     assert host.backup.verify_backup(directory,name,mode=plan["mode"])==result["archive"]
                     calls.append("restore")
+                    if case=="rollback-plan-host-dba-uncertain":
+                        raise RuntimeError("fixture uncertain restore")
                     revision=target_revision
                     active=target
                     if case=="rollback-plan-host-db-drift":
@@ -1653,6 +1677,60 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                         h.execute_rollback(expected_plan_sha256="0"*64 if case=="rollback-plan-host-stale" else result["rollback_plan_sha256"],
                             confirm="" if case=="rollback-plan-host-unconfirmed" else "ROLLBACK",writers_quiesced=True,**opts)
                     assert not calls and (root/upgrade.RECEIPT).read_bytes()==saved
+                    return
+                if dba:
+                    handoff=h.prepare_external_rollback(expected_plan_sha256=result["rollback_plan_sha256"],
+                        confirm="ROLLBACK",writers_quiesced=True,**opts)
+                    row=current_event()
+                    assert handoff["status"]=="AWAITING_DBA" and handoff["receipt_sha256"]==upgrade.digest(row)
+                    assert row["phase"]=="BACKED_UP" and calls==["stop","backup"] and not running
+                    assert tx.current_target(root)=="releases/"+active.name
+                    assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                    resume_opts={k:v for k,v in opts.items() if k!="receipt_name"}
+                    with pytest.raises(tx.RecoveryRequired):
+                        h.prepare_external_rollback(expected_plan_sha256=result["rollback_plan_sha256"],
+                            confirm="ROLLBACK",writers_quiesced=True,**opts)
+                    if case!="rollback-plan-host-dba-nonempty":
+                        empty=True
+                    expected=handoff["receipt_sha256"]
+                    if case=="rollback-plan-host-dba-stale":
+                        expected="0"*64
+                    if case=="rollback-plan-host-dba-identity":
+                        db_identity["database_oid"]=101
+                    if case=="rollback-plan-host-dba-writers":
+                        monkeypatch.setattr(host.backup,"require_no_other_sessions",lambda url:False)
+                    if case=="rollback-plan-host-dba-archive":
+                        (state_dir/"backups/gdc-postgres-20261216T000003Z.dump").write_bytes(b"changed")
+                    resume_args=dict(expected_receipt_sha256=expected,confirm="ROLLBACK",writers_quiesced=True,**resume_opts)
+                    if case in ("rollback-plan-host-dba-nonempty","rollback-plan-host-dba-stale",
+                                "rollback-plan-host-dba-identity","rollback-plan-host-dba-writers","rollback-plan-host-dba-archive"):
+                        with pytest.raises(tx.RecoveryRequired):
+                            h.resume_external_rollback(**resume_args)
+                        assert current_event()==row and calls==["stop","backup"]
+                    else:
+                        status=h.resume_external_rollback(**resume_args)
+                        if case=="rollback-plan-host-dba-uncertain":
+                            assert status==6 and current_event()["phase"]=="RESTORING"
+                            assert calls==["stop","backup","reload","restore"]
+                        else:
+                            assert calls==["stop","backup","reload","restore","activate"]
+                            if case=="rollback-plan-host-dba-reconcile":
+                                assert status==6 and current_event()["phase"]=="VERIFYING"
+                                h.reinstall_health=lambda:True
+                                assert h.reconcile_rollback(confirm="ROLLBACK",
+                                    expected_plan_sha256=result["rollback_plan_sha256"],**resume_opts)==0
+                            else:
+                                assert status==0
+                            assert current_event()["status"]=="COMMITTED"
+                            assert h.reconcile_rollback(confirm="ROLLBACK",
+                                expected_plan_sha256=result["rollback_plan_sha256"],**resume_opts)==0
+                            assert h.active_upgrade_record()["candidate"]==target_doc
+                        before_calls=list(calls)
+                        with pytest.raises(tx.RecoveryRequired):
+                            h.resume_external_rollback(**resume_args)
+                        assert calls==before_calls
+                    assert h.receipt.read_bytes()==original_host
+                    assert (root/".install-units.json").read_bytes()==original_units
                     return
                 status=h.execute_rollback(expected_plan_sha256=result["rollback_plan_sha256"],confirm="ROLLBACK",writers_quiesced=True,**opts)
                 row=current_event()

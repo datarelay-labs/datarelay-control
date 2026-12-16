@@ -669,6 +669,28 @@ def validate_rollback_event(row):
                 raise tx.RecoveryRequired("rollback recreated database identity differs")
         if phase>=ROLLBACK_PHASES.index("RESTORED") and after is None:
             raise tx.RecoveryRequired("rollback recreated database identity missing")
+    external=plan.get("external_dba_handoff",False)
+    if type(external) is not bool or external and (row["mode"]!="external"
+            or not backup.valid_external_rollback_identity(plan.get("database_identity"))):
+        raise tx.RecoveryRequired("external rollback handoff identity differs")
+    handoff=effects.get("external_handoff")
+    if external:
+        if phase>=ROLLBACK_PHASES.index("BACKED_UP"):
+            expected={"plan_sha256":plan["rollback_plan_sha256"],
+                "database_identity":plan["database_identity"],
+                "backup_receipt":effects.get("backup_receipt"),"status":"AWAITING_DBA"}
+            if handoff!=expected:
+                raise tx.RecoveryRequired("external rollback handoff evidence differs")
+        elif handoff is not None:
+            raise tx.RecoveryRequired("external rollback handoff premature")
+        if phase>=ROLLBACK_PHASES.index("CONFIGURING"):
+            if effects.get("external_empty_verified")!={"handoff_sha256":digest(handoff),
+                    "database_identity":plan["database_identity"]}:
+                raise tx.RecoveryRequired("external empty-target admission missing")
+        elif effects.get("external_empty_verified") is not None:
+            raise tx.RecoveryRequired("external empty-target admission premature")
+    elif handoff is not None or effects.get("external_empty_verified") is not None:
+        raise tx.RecoveryRequired("unexpected external handoff evidence")
     if (effects.get("migration_possible") is not False
             or effects.get("restore_possible") is not (phase>=ROLLBACK_PHASES.index("RESTORING"))
             or effects.get("activation_possible") is not (phase>=ROLLBACK_PHASES.index("ACTIVATING"))):
@@ -679,12 +701,14 @@ def validate_rollback_event(row):
                 or safety["archive"]["dump"]["name"]==archive["dump"]["name"]
                 or any(safety["archive"].get(k)!=v for k,v in row["source"].items())
                 or safety["archive"].get("mode")!=row["mode"]
-                or safety["archive"].get("revision")!=(row["source_revision"] if row["mode"]=="dedicated" else None)
+                or safety["archive"].get("revision")!=(row["source_revision"] if row["mode"]=="dedicated" or external else None)
                 or not isinstance(safety["archive"].get("config"),dict)
                 or not isinstance(safety.get("receipt_sha256"),str) or not tx.DIGEST.fullmatch(safety["receipt_sha256"])):
             raise tx.RecoveryRequired("rollback safety backup evidence missing")
         if row["mode"]=="dedicated" and safety.get("database_before")!={**plan["database_identity"],"sessions":0}:
             raise tx.RecoveryRequired("rollback safety database identity differs")
+        if external and safety.get("database_before")!=plan["database_identity"]:
+            raise tx.RecoveryRequired("external safety database identity differs")
     configuration=row["configuration"]
     units=row["units"]
     if not isinstance(configuration,dict) or not isinstance(units,list):
@@ -919,17 +943,47 @@ class RollbackExecution(Execution):
 
 def run_rollback(root,original,plan,*,expected_plan,confirm,writers_quiesced,
                  quiesce,capture,configure,update_units,switch,restore,activate,verify,commit_verify=None):
-    """Internal effect adapter sequence. No automatic replay or compensation."""
+    """Run ordered effects or stop at the durable external DBA handoff."""
     e=RollbackExecution.begin(root,original,plan,expected_plan=expected_plan,
                               confirm=confirm,writers_quiesced=writers_quiesced)
+    try:
+        if quiesce(e) is not True:
+            raise tx.RecoveryRequired("rollback quiescence not confirmed")
+        e.advance("BACKING_UP")
+        safety=capture(e)
+        if plan.get("external_dba_handoff"):
+            handoff={"plan_sha256":plan["rollback_plan_sha256"],
+                "database_identity":plan["database_identity"],"backup_receipt":safety,"status":"AWAITING_DBA"}
+            e.advance("BACKED_UP",backup_receipt=safety,external_handoff=handoff)
+            return {"status":"AWAITING_DBA","receipt_sha256":digest(e.row),
+                    "handoff":handoff}
+        e.advance("BACKED_UP",backup_receipt=safety)
+    except Exception:
+        e.fail()
+        return 6
+    return continue_rollback(e,configure=configure,update_units=update_units,switch=switch,
+        restore=restore,activate=activate,verify=verify,commit_verify=commit_verify)
+
+
+def continue_rollback(e,*,configure,update_units,switch,restore,activate,verify,commit_verify=None,
+                      external_empty_verified=None):
+    """Continue only from the backup boundary; never resume uncertain effects."""
+    if e.row["status"]!="RUNNING" or e.row["phase"]!="BACKED_UP":
+        raise tx.RecoveryRequired("rollback continuation requires exact backup boundary")
+    plan=e.row["rollback_plan"]
+    if plan.get("external_dba_handoff"):
+        expected={"handoff_sha256":digest(e.row["execution"]["external_handoff"]),
+                  "database_identity":plan["database_identity"]}
+        if external_empty_verified!=expected:
+            raise tx.RecoveryRequired("external empty-target admission required")
+    elif external_empty_verified is not None:
+        raise tx.RecoveryRequired("unexpected external admission")
     def checked(fn):
         if fn(e) is not True:
             raise tx.RecoveryRequired("rollback phase not confirmed")
     try:
-        checked(quiesce)
-        e.advance("BACKING_UP")
-        e.advance("BACKED_UP",backup_receipt=capture(e))
-        e.advance("CONFIGURING")
+        e.advance("CONFIGURING",**({"external_empty_verified":external_empty_verified}
+            if external_empty_verified is not None else {}))
         checked(configure)
         e.advance("CONFIGURED")
         e.advance("UPDATING_UNITS")

@@ -316,6 +316,33 @@ def target_identity(env):
             "role": unquote(parsed.username, errors="strict")}
 
 
+def external_rollback_identity(url):
+    """Read-only DBA handoff identity; never grant privileges or alter objects."""
+    env=connection_env(url)
+    observed=readonly_query(env, """SELECT json_build_object(
+        'database', current_database(), 'role', current_user,
+        'database_oid', (SELECT oid::int8 FROM pg_database WHERE datname=current_database()),
+        'system_identifier', (SELECT system_identifier::text FROM pg_control_system()),
+        'server_address', inet_server_addr()::text, 'port', inet_server_port(),
+        'version', current_setting('server_version_num')::int,
+        'primary', NOT pg_is_in_recovery());""")
+    if (not isinstance(observed,dict) or any(observed.get(k)!=v for k,v in target_identity(env).items())
+            or not valid_external_rollback_identity(observed)):
+        raise tx.RecoveryRequired("external rollback database identity unavailable or differs")
+    return observed
+
+
+def valid_external_rollback_identity(value):
+    return (isinstance(value,dict) and set(value)=={"database","role","database_oid","system_identifier",
+        "server_address","port","version","primary"}
+        and all(isinstance(value[k],str) and value[k] for k in ("database","role","server_address"))
+        and type(value["database_oid"]) is int and value["database_oid"]>0
+        and isinstance(value["system_identifier"],str) and re.fullmatch(r"[0-9]+",value["system_identifier"]) is not None
+        and type(value["port"]) is int and 1<=value["port"]<=65535
+        and type(value["version"]) is int and 160000<=value["version"]<170000
+        and value["primary"] is True)
+
+
 def require_empty_target(env):
     # Check user schemas and objects, excluding only members of the
     # required extension. No DROP or cleanup is ever attempted here.
