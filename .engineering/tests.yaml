@@ -316,6 +316,24 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-INSTALL-TRANSACTION
+    name: Native installer admission and durable transaction contract
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_installer_contract.py"
+    invariants:
+      - "The signed-bundle dry run checks platform, disk, product state, port and local APT admission without applying host effects."
+      - "A protected lifecycle journal binds release, artifact and immutable install plan digests; durable intent precedes each ordered effect."
+      - "All begun phases, including a partially failed phase, require verified reverse compensation; unknown or failed restoration stops with recovery required."
+      - "An interrupted or completed transaction cannot be implicitly replayed. Recovery must match the original plan and use resource-specific idempotent compensation."
+      - "Current switches atomically only between expected product version paths; release preparation uses the final absolute venv path."
+      - "Fixture transaction results and dry-run plans do not qualify actual OS installation, migration, service activation, repair or rollback."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
   - id: NATIVE-INSTALL-LAYOUT
     name: Native filesystem and shared runtime path contract
     level: unit

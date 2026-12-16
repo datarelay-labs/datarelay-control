@@ -131,6 +131,30 @@ def write_receipt(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def prepare_candidate(release, payload, doc, *, archive, manifest, signature,
+                      key, pin, publisher, phase_changed=lambda phase: None):
+    """Prepare at the final absolute version path, never move a built venv.
+
+    Caller owns the parent and the surrounding transaction, including cleanup
+    if this function fails. No existing candidate may be replaced.
+    """
+    release = release.absolute()
+    private_parent(release.parent)
+    verifier.reject_links(release)
+    if release.name != doc["version"] or release.exists():
+        raise ValueError("invalid or existing release candidate")
+    verifier.verify_inventory(payload / "release")
+    phase_changed("runtime")
+    shutil.copytree(payload / "release", release)
+    verifier.verify_inventory(release)
+    count = install_runtime(release, payload)
+    phase_changed("canonical-verification")
+    canonical = verify_canonical(release, doc, archive=archive, manifest=manifest,
+                                 signature=signature, key=key, pin=pin, publisher=publisher)
+    return {"installed_distributions": count, "release_path": str(release),
+            "canonical": canonical}
+
+
 def prepare(*, archive, manifest, signature, key, pin, publisher, out):
     """Build an inactive release in a new private workspace. Never overwrite."""
     out = out.absolute()
@@ -157,15 +181,13 @@ def prepare(*, archive, manifest, signature, key, pin, publisher, out):
             releases = out / "releases"
             releases.mkdir(mode=0o700)
             release = releases / doc["version"]
-            shutil.copytree(payload / "release", release)
-            verifier.verify_inventory(release)
-            count = install_runtime(release, payload)
-            receipt.update(phase="canonical-verification")
-            write_receipt(state, receipt)
-            canonical = verify_canonical(release, doc, archive=archive, manifest=manifest,
-                                         signature=signature, key=key, pin=pin, publisher=publisher)
-            receipt.update(status="PREPARED", phase="complete", installed_distributions=count,
-                           release_path=str(release), canonical=canonical)
+            def phase_changed(phase):
+                receipt.update(phase=phase)
+                write_receipt(state, receipt)
+            result = prepare_candidate(release, payload, doc, archive=archive, manifest=manifest,
+                                       signature=signature, key=key, pin=pin, publisher=publisher,
+                                       phase_changed=phase_changed)
+            receipt.update(status="PREPARED", phase="complete", **result)
         write_receipt(state, receipt)
         return receipt
     except BaseException:

@@ -878,3 +878,42 @@ install-state/rollback contract. This component neither switches
 current nor modifies host packages, databases, permissions, configuration
 or systemd. The actual signed complete release, install orchestration,
 activation and recovery of host effects remain separate acceptance gates.
+
+### Installer admission and durable transaction (implementation checkpoint, 2026-12-16)
+
+`install.sh --dry-run` accepts the bundle directory, outside trust key,
+independent key pin and publisher reference, HTTP/HTTPS/PG ports and server
+name. It verifies the canonical named signed artifact in a private temporary
+workspace, checks the existing platform preflight, 5 GiB disk admission,
+absence of existing product state, dedicated PostgreSQL cluster/port
+collision, NGINX active/configuration admission, listening socket owners
+and local-only APT simulation. The reserved-port set is read as a literal
+from the signed release's existing network contract without importing
+application code. NGINX sharing is only conditionally planned and still
+requires the actual conflict check before activation. No package or
+service effects are permitted by the dry run. At this checkpoint the CLI
+supports fresh dedicated-mode admission only; an effectful invocation
+fails closed. External database admission, same-version repair and
+upgrade behavior remain to be connected.
+
+The common transaction module follows the eleven effect phases of section
+10.3 after verification and admission. Its operator-owned lifecycle lock
+and journal `.install-transaction.json` live alongside the releases, not
+in a service-writable directory. The journal is distinct from the final
+`install-state.json` and records version, artifact digest, immutable
+install-plan digest, mode and each phase intent/result, without secrets.
+Atomic fsync-backed writes precede each effect. A failed effect, including
+a partially completed phase, is compensated in reverse order. Compensation
+must independently confirm restoration; an unknown or failed restoration
+stops with exit 6 and retains dependency evidence. Exit 5 is reserved for
+all begun effects confirmed restored. Interrupted work cannot be silently
+replayed; explicit reconciliation binds the same artifact and install
+plan and requires resource-specific compensation handlers. Actual host
+handlers and completed-install repair are not yet implemented. Fixture
+tests alone cannot qualify host compensation.
+
+The release preparer now exposes the same candidate-building function
+for the final absolute version path, without relocating a venv. The
+atomic current-pointer helper verifies expected old and exact product
+version targets under the lifecycle lock. No live pointer has been
+switched in qualification; only private filesystem tests were used.
