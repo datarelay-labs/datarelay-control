@@ -845,3 +845,36 @@ replaced with the older bundle version. The diagnostic returns a plan
 and explicitly does not grant installation authority. Recheck host state
 before a future effectful transaction, and do not treat this simulation as
 permission to upgrade shared services or as an actual install result.
+
+### Inactive release preparation (implementation checkpoint, 2026-12-16)
+
+The bundle includes the committed `connectors/` and `templates/` trees
+used by the existing runtime registries, and the canonical
+`scripts/ops/backup-postgres.sh` helper. The backend build digest remains
+the established canonical digest; the added assets are covered by the
+signed archive and release checksum inventories.
+
+`lib/prepare-release.py` implements the inactive candidate portion of the
+install transaction in a new private caller-owned workspace. It verifies
+the signed bundle with the pre-venv verifier, copies the checked release
+to a versioned directory, creates its venv at that stable absolute path,
+and installs only named hash-pinned binary wheels with no index, no
+dependency fetch and no inherited package configuration. It runs pip
+check and compares the complete installed distribution/version set to
+the runtime lock (excluding venv bootstrap tools). It then runs the
+existing canonical PF-12C verifier from the candidate venv and compares
+the product, publisher, version, release and exact manifest/archive
+digests to pre-venv verification. A successful preparation receipt is
+not an install-state file or installation authorization.
+
+The private, atomically written preparation receipt records
+PREPARING, PREPARED, FAILED or RECOVERY_REQUIRED and the current phase.
+Ordinary failures clean up only the newly created inactive release;
+interruption leaves PREPARING evidence and the same workspace cannot
+be silently reused. A built venv must not be relocated, because its
+entrypoint shebangs refer to the original absolute path. The later
+effectful lifecycle must use the final version path and its durable
+install-state/rollback contract. This component neither switches
+current nor modifies host packages, databases, permissions, configuration
+or systemd. The actual signed complete release, install orchestration,
+activation and recovery of host effects remain separate acceptance gates.

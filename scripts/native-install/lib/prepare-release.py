@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Prepare a verified, inactive release at its final private staging path.
+
+The caller must separately qualify host admission, authorization, durable
+installation state and activation. No current symlink, host package,
+database, user, service, or configuration is changed here.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("native_verify_bundle", HERE / "verify-bundle.py")
+verifier = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(verifier)
+PIN = re.compile(r"([a-zA-Z0-9][a-zA-Z0-9_.-]*)==([a-zA-Z0-9][a-zA-Z0-9_.+!-]*)(?: --hash=sha256:[0-9a-f]{64})+")
+BOOTSTRAP = {"pip", "setuptools", "wheel"}
+
+
+def normalized(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def lock_versions(path):
+    result = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = PIN.fullmatch(line)
+        if match is None:
+            raise ValueError("runtime lock must contain only exact named, hashed wheel pins")
+        name = normalized(match[1])
+        if name in result or name in BOOTSTRAP:
+            raise ValueError("unexpected duplicate or bootstrap package")
+        result[name] = match[2]
+    if not result:
+        raise ValueError("empty runtime lock")
+    return result
+
+
+def private_parent(path):
+    verifier.reject_links(path)
+    info = path.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022:
+        raise ValueError("caller must own a protected preparation parent")
+
+
+def run(args, *, cwd, capture=False, timeout=180):
+    # No inherited PYTHONPATH, PIP_* overrides, or configured package index.
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8",
+           "HOME": str(cwd), "PIP_CONFIG_FILE": os.devnull,
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    return subprocess.run(args, cwd=cwd, env=env, check=True, capture_output=True,
+                          text=True, timeout=timeout).stdout
+
+
+def install_runtime(release, payload):
+    pins = lock_versions(payload / "runtime.lock.txt")
+    if (release / "venv").exists():
+        raise ValueError("release contains unexpected venv")
+    wheelhouse = payload / "wheelhouse"
+    if not list(wheelhouse.glob("*.whl")) or any(not p.is_file() or p.is_symlink()
+                                               or p.suffix != ".whl" for p in wheelhouse.iterdir()):
+        raise ValueError("invalid wheelhouse")
+    run(["/usr/bin/python3.12", "-I", "-m", "venv", str(release / "venv")], cwd=release)
+    python = str(release / "venv/bin/python")
+    run([python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
+         "install", "--no-index", "--no-deps", "--only-binary=:all:", "--require-hashes",
+         "--no-cache-dir", "--find-links", str(wheelhouse), "-r", str(payload / "runtime.lock.txt")],
+        cwd=release, timeout=300)
+    run([python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "check"], cwd=release)
+    code = ("import importlib.metadata as m,json,re;"
+            "print(json.dumps([(re.sub(r'[-_.]+','-',d.metadata['Name']).lower(),d.version)"
+            " for d in m.distributions()]))")
+    installed = json.loads(run([python, "-I", "-B", "-c", code], cwd=release, capture=True))
+    actual = {name: version for name, version in installed if name not in BOOTSTRAP}
+    if actual != pins or len(actual) != sum(name not in BOOTSTRAP for name, _ in installed):
+        raise ValueError("installed distributions do not match runtime lock")
+    return len(actual)
+
+
+def verify_canonical(release, doc, *, archive, manifest, signature, key, pin, publisher):
+    script = release / "scripts/release/verify-signed-offline-bundle.py"
+    if not script.is_file():
+        raise ValueError("canonical PF-12C verifier absent")
+    python = str(release / "venv/bin/python")
+    runner = ("import sys,runpy;"
+              "root=sys.argv.pop(1);script=sys.argv.pop(1);sys.path.insert(0,root);"
+              "sys.argv[0]=script;runpy.run_path(script,run_name='__main__')")
+    result = json.loads(run([python, "-I", "-B", "-c", runner, str(release), str(script),
+                             "--archive", str(archive.absolute()), "--manifest", str(manifest.absolute()),
+                             "--signature", str(signature.absolute()), "--trusted-public-key", str(key.absolute()),
+                             "--expected-public-key-sha256", pin, "--expected-product", "datarelay.control",
+                             "--expected-publisher", publisher], cwd=release, capture=True))
+    fields = ("product_ref", "release_ref", "version", "publisher_key_ref",
+              "manifest_sha256", "artifact_sha256")
+    if any(result.get(field) != doc[field] for field in fields):
+        raise ValueError("canonical verifier receipt differs from pre-venv verification")
+    if not all(result.get(field) is True for field in
+               ("signature_verified", "artifact_integrity_verified", "publisher_trust_pin_verified")):
+        raise ValueError("canonical verifier did not establish artifact trust")
+    if result.get("installation_authorized") is not False:
+        raise ValueError("unexpected installation authority")
+    return result
+
+
+def write_receipt(path, data):
+    # The receipt belongs to preparation only, not the live install-state.
+    fd, name = tempfile.mkstemp(prefix=".prepare-", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(data, stream, sort_keys=True, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def prepare(*, archive, manifest, signature, key, pin, publisher, out):
+    """Build an inactive release in a new private workspace. Never overwrite."""
+    out = out.absolute()
+    private_parent(out.parent)
+    verifier.reject_links(out)
+    if out.exists():
+        raise FileExistsError("preparation workspace already exists")
+    # A retained receipt makes interrupted preparations visible. A caller
+    # must not treat a directory or interrupted venv as a prepared release.
+    out.mkdir(mode=0o700)
+    state = out / "release-preparation.json"
+    receipt = {"status": "PREPARING", "phase": "verify", "installation_authorized": False}
+    write_receipt(state, receipt)
+    release = None
+    try:
+        with tempfile.TemporaryDirectory(prefix=".verified-", dir=out) as temporary:
+            payload = Path(temporary) / "payload"
+            doc = verifier.verify(archive, manifest, signature, key, pin, publisher, payload)
+            receipt.update(version=doc["version"], artifact_sha256=doc["artifact_sha256"],
+                           manifest_sha256=doc["manifest_sha256"], phase="runtime")
+            write_receipt(state, receipt)
+            # venv shebangs bind the absolute release path. Never move an
+            # already-built venv to another release directory.
+            releases = out / "releases"
+            releases.mkdir(mode=0o700)
+            release = releases / doc["version"]
+            shutil.copytree(payload / "release", release)
+            verifier.verify_inventory(release)
+            count = install_runtime(release, payload)
+            receipt.update(phase="canonical-verification")
+            write_receipt(state, receipt)
+            canonical = verify_canonical(release, doc, archive=archive, manifest=manifest,
+                                         signature=signature, key=key, pin=pin, publisher=publisher)
+            receipt.update(status="PREPARED", phase="complete", installed_distributions=count,
+                           release_path=str(release), canonical=canonical)
+        write_receipt(state, receipt)
+        return receipt
+    except BaseException:
+        # Remove only the newly created inactive candidate, never any
+        # preexisting release or active pointer. Retain a diagnostic receipt.
+        receipt.update(status="FAILED")
+        if release is not None and release.exists():
+            try:
+                shutil.rmtree(release)
+            except OSError:
+                receipt.update(status="RECOVERY_REQUIRED")
+        write_receipt(state, receipt)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("archive", "manifest", "signature", "trusted-public-key", "out"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--expected-public-key-sha256", required=True)
+    parser.add_argument("--expected-publisher", required=True)
+    args = parser.parse_args()
+    try:
+        receipt = prepare(archive=args.archive, manifest=args.manifest, signature=args.signature,
+                          key=args.trusted_public_key, pin=args.expected_public_key_sha256,
+                          publisher=args.expected_publisher, out=args.out)
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        parser.exit(1, "NATIVE_RELEASE_PREPARATION=FAIL (inspect private preparation receipt)\n")
+    print(json.dumps(receipt, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

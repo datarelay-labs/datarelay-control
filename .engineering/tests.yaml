@@ -311,6 +311,8 @@ scenarios:
       - "Noble OS packages come from one authenticated immutable Ubuntu snapshot, with isolated APT state, indexed package hashes, copyright paths and an independent exact-version local solver receipt."
       - "Pre-venv verification uses independently pinned Ed25519 SPKI and existing PF-12C manifest fields, rejects unsafe archives and verifies complete root/release checksum inventories before private staging; never authorizes installation."
       - "Host APT planning copies installed status into the same isolated local-only solver, rejects removals/downgrades, preserves newer packages, and exposes no package application interface."
+      - "The native release includes committed builtin connector and template assets and the existing PostgreSQL backup helper; it preserves the canonical backend identity digest."
+      - "Release preparation verifies signed inputs, creates a venv at its stable private path, installs only hashed named wheels, checks exact installed distributions and reuses the canonical PF-12C verifier. Failed preparation cleans only the new inactive candidate; no activation authority."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

@@ -230,6 +230,9 @@ def _bundle_assembly_fixture(tmp_path, *, with_mcp):
     write("scripts/native-install/preflight.sh", "#!/bin/sh\n")
     write("scripts/release/bootstrap_env_secrets.py", "# fixture\n")
     write("scripts/release/verify-signed-offline-bundle.py", "# fixture\n")
+    write("connectors/fixture/manifest.yaml", "id: fixture\n")
+    write("templates/fixture.json", "{}\n")
+    write("scripts/ops/backup-postgres.sh", "# fixture\n")
     write("packaging/native/systemd/datarelay-control-api.service", "# fixture\n")
     write("packaging/native/mcp/schema-v1.sql", "-- fixture\n")
     write("packaging/native/mcp/datarelay-control-api.service.d/50-native-mcp.conf", "# fixture\n")
@@ -312,6 +315,9 @@ def test_unsigned_bundle_assembly_exact_identity_and_profiles(tmp_path):
         assert not list((extract / "release").rglob("__pycache__"))
         assert not list((extract / "release").rglob("*.pyc"))
         assert (extract / "release/frontend/dist/index.html").is_file()
+        assert (extract / "release/connectors/fixture/manifest.yaml").is_file()
+        assert (extract / "release/templates/fixture.json").is_file()
+        assert (extract / "release/scripts/ops/backup-postgres.sh").is_file()
         assert (extract / "release/packaging/native/mcp").exists() is with_mcp
         assert (extract / "scripts/packaging/native/mcp").exists() is with_mcp
         assert len(list((extract / "wheelhouse").glob("*.whl"))) == (4 if with_mcp else 3)
@@ -636,3 +642,99 @@ def test_native_apt_host_plan_refuses_remove_downgrade_and_unrecognized_actions(
         module.apt({}, "install", "nginx")
     with pytest.raises(ValueError, match="only metadata"):
         module.apt({}, "-s", "--no-install-recommends", "install", "--allow-downgrades")
+
+
+
+def _release_preparation():
+    import importlib.util
+    path = ROOT / "scripts/native-install/lib/prepare-release.py"
+    spec = importlib.util.spec_from_file_location("native_release_preparation", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _prepare_inputs(fixture, out):
+    _, archive, manifest, signature, key, pin, *_ = fixture
+    return dict(archive=archive, manifest=manifest, signature=signature, key=key,
+                pin=pin, publisher="datarelay.fixture", out=out)
+
+
+def test_prepare_release_refuses_untrusted_and_existing_workspace(tmp_path):
+    import json
+    import pytest
+    fixture = _signed_native_fixture(tmp_path)
+    module = _release_preparation()
+    out = tmp_path / "prepare"
+    inputs = _prepare_inputs(fixture, out)
+    inputs["pin"] = "0" * 64
+    with pytest.raises(ValueError):
+        module.prepare(**inputs)
+    receipt = json.loads((out / "release-preparation.json").read_text())
+    assert receipt["status"] == "FAILED" and receipt["phase"] == "verify"
+    assert not (out / "releases").exists()
+    with pytest.raises(FileExistsError):
+        module.prepare(**_prepare_inputs(fixture, out))
+    assert receipt == json.loads((out / "release-preparation.json").read_text())
+
+
+def test_prepare_release_failure_cleans_only_new_inactive_candidate(tmp_path, monkeypatch):
+    import json
+    import pytest
+    fixture = _signed_native_fixture(tmp_path)
+    module = _release_preparation()
+    prior = tmp_path / "prior"
+    prior.mkdir()
+    (prior / "retained").write_text("operator data")
+    out = tmp_path / "prepare"
+    def fail(release, payload):
+        (release / "venv").mkdir()
+        raise RuntimeError("injected install failure")
+    monkeypatch.setattr(module, "install_runtime", fail)
+    with pytest.raises(RuntimeError, match="injected"):
+        module.prepare(**_prepare_inputs(fixture, out))
+    receipt = json.loads((out / "release-preparation.json").read_text())
+    assert receipt["status"] == "FAILED" and receipt["phase"] == "runtime"
+    assert not (out / "releases/1.0.0").exists()
+    assert (prior / "retained").read_text() == "operator data"
+    assert not (out / "current").exists()
+
+
+def test_prepare_release_rejects_nonliteral_or_duplicate_lock(tmp_path):
+    import pytest
+    module = _release_preparation()
+    lock = tmp_path / "runtime.lock.txt"
+    good = "package==1.0 --hash=sha256:" + "a" * 64 + "\n"
+    lock.write_text(good)
+    assert module.lock_versions(lock) == {"package": "1.0"}
+    for bad in (good + good, "--index-url https://example.invalid\n",
+                "name @ https://example.invalid/file.whl\n",
+                good.replace("package", "pip"), "package>=1.0\n"):
+        lock.write_text(bad)
+        with pytest.raises(ValueError):
+            module.lock_versions(lock)
+
+
+def test_prepare_release_canonical_failure_and_success_receipt(tmp_path, monkeypatch):
+    import json
+    import pytest
+    fixture = _signed_native_fixture(tmp_path)
+    module = _release_preparation()
+    monkeypatch.setattr(module, "install_runtime", lambda release, payload: 3)
+    def fail(*args, **kwargs):
+        raise ValueError("canonical mismatch")
+    monkeypatch.setattr(module, "verify_canonical", fail)
+    out = tmp_path / "failed"
+    with pytest.raises(ValueError, match="canonical mismatch"):
+        module.prepare(**_prepare_inputs(fixture, out))
+    receipt = json.loads((out / "release-preparation.json").read_text())
+    assert receipt["phase"] == "canonical-verification" and receipt["status"] == "FAILED"
+    assert not (out / "releases/1.0.0").exists()
+    monkeypatch.setattr(module, "verify_canonical", lambda *a, **k: {"installation_authorized": False})
+    out = tmp_path / "success"
+    result = module.prepare(**_prepare_inputs(fixture, out))
+    assert result["status"] == "PREPARED" and result["installed_distributions"] == 3
+    assert result["installation_authorized"] is False
+    assert (out / "releases/1.0.0/connectors/fixture/manifest.yaml").is_file()
+    assert not (out / "current").exists()
+    assert result == json.loads((out / "release-preparation.json").read_text())

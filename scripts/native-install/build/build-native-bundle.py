@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 SOURCE_PATHS = (
     "requirements", "packaging/native", "scripts/native-install",
+    "connectors", "templates", "scripts/ops/backup-postgres.sh",
     "scripts/release/bootstrap_env_secrets.py",
     "scripts/release/verify-signed-offline-bundle.py",
     "vendor/onprem-security/SHA256SUMS", "LICENSE",
@@ -207,6 +208,8 @@ def assemble(repo, commit, version, frontend, wheel_dirs, first_party, dataplane
         if with_mcp:
             copy_tree(staged / "release/packaging/native/mcp", release / "packaging/native/mcp")
         copy_tree(source / "scripts/release", release / "scripts/release")
+        for name in ("connectors", "templates", "scripts/ops"):
+            copy_tree(source / name, release / name)
         shutil.copyfile(source / "LICENSE", release / "LICENSE")
         dist = payload / "frontend-dist"
         dist.mkdir()

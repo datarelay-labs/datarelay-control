@@ -220,7 +220,7 @@ def verify(archive, manifest, signature, key, pin, publisher, out):
         # Caller owns a private staging parent. No system path is selected by
         # the archive; a successful extraction is not installation authority.
         payload.rename(out)
-    return doc
+    return {**doc, "manifest_sha256": hashlib.sha256(signed).hexdigest()}
 
 
 def main():
