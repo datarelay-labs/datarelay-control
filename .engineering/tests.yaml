@@ -328,6 +328,8 @@ scenarios:
       - "CI test-only signing uses an ephemeral Ed25519 key, two versioned exact-commit artifacts, separate build-step output key pin and proof digest, exact run/attempt identity, and no production signer or release upload."
       - "Actual initial qualification builds and installs in one dedicated GitHub-hosted Ubuntu 24.04 VM without uploaded bundles or private package caches, verifies both signed payloads and embedded commit, exercises internal installer only, and compares independent cluster, configuration and unrelated nginx site evidence."
       - "Same-version admission, HTTPS and restricted database role, online backup and unchanged alongside fixture are independently recorded; this initial batch does not qualify the complete lifecycle or open public effects."
+      - "Dedicated alongside lifecycle harness independently checks probe contents at backup, staging, upgrade, rollback, restore and retained reinstall boundaries; purge checks canonical product absence, preserved shared packages, unchanged pre-existing database/proxy snapshot and protected historical evidence."
+      - "First-party Rust wheel metadata points to the existing Control license; missing Foundation license metadata stays fail-closed without invented declarations or exceptions."
       - "Fixture and workflow contracts do not count as execution of any installed host scenario."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true

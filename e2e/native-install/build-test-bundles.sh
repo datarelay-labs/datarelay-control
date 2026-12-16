@@ -23,6 +23,9 @@ python3.12 -m venv "$WORK/runtime"
 "$WORK/runtime/bin/python" -m pip --isolated install --no-index --no-deps --only-binary=:all: \
     --require-hashes --find-links "$WORK/profile/wheelhouse" -r "$WORK/profile/runtime.lock.txt"
 "$WORK/runtime/bin/python" -m pip check
+# Verify the actual rebuilt wheel, not an older installed extension.
+"$WORK/runtime/bin/python" -c 'import datarelay_dataplane; from pathlib import Path; assert Path(datarelay_dataplane._native.__file__).suffix == ".so" and datarelay_dataplane.__version__'
+"$WORK/runtime/bin/python" -c 'from importlib.metadata import metadata; assert "Data Relay Source Available License 1.0" in (metadata("datarelay-dataplane").get("License") or ""), "Control wheel license metadata missing"'
 DRC_SBOM_TOOLS="$DRC_SBOM_TOOLS" bash scripts/native-install/build/build-sbom.sh \
     "$WORK/profile/runtime.lock.txt" "$WORK/runtime/bin/python" "$WORK/sbom"
 bash scripts/native-install/build/collect-noble-debs.sh --snapshot "$SNAPSHOT" --out "$WORK/os"

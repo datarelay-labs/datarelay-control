@@ -129,3 +129,193 @@ def test_alongside_cluster_snapshot_ignores_only_product_and_column_padding():
     assert preexisting_clusters(before)==preexisting_clusters(after)
     assert preexisting_clusters(before)!=preexisting_clusters(after.replace("5432 online","5432 down",1))
     assert preexisting_clusters(before)!=preexisting_clusters(after+"\n15 other 5433 online postgres /data/other /logs/other")
+
+@pytest.mark.parametrize("case",["success","wrong-status","nonzero","invalid-json","refused"])
+def test_operator_evidence_gate(capsys,case):
+    from qualify_initial import operator_call
+    class Operator:
+        def _run(self,argv,*,effect_contract):
+            assert effect_contract and argv[0]=="fixture"
+            if case=="refused":
+                print("private diagnostic",file=sys.stderr)
+                raise SystemExit(6)
+            print("private diagnostic",file=sys.stderr)
+            print("not json" if case=="invalid-json" else json.dumps({"status":"WRONG" if case=="wrong-status" else "SUCCESS"}))
+            return 6 if case=="nonzero" else 0
+    if case=="success":
+        assert operator_call(Operator(),["--bundle","fixture"],"fixture",effect=True)=={"status":"SUCCESS"}
+    else:
+        with pytest.raises(RuntimeError):
+            operator_call(Operator(),["--bundle","fixture"],"fixture",effect=True)
+    assert capsys.readouterr()==("","")
+
+
+@pytest.mark.parametrize("failure",[None,"upgrade-stage","upgrade-n-1","rollback","backup-restore"])
+def test_transition_harness_requires_data_and_alongside_readback(tmp_path,monkeypatch,failure):
+    from types import SimpleNamespace
+    import re
+    import qualify_transitions as qt
+    root=tmp_path/"product"
+    root.mkdir()
+    monkeypatch.setattr(qt,"ROOT",root)
+    current=root/"current"
+    current.symlink_to("releases/"+qa.VERSIONS[0])
+    state={"marker":None}
+    calls=[]
+    recorded=[]
+    def switch(version):
+        current.unlink()
+        current.symlink_to("releases/"+version)
+    def probe(operator,op):
+        if op=="create":
+            state["marker"]="initial"
+        elif op=="read":
+            return state["marker"]
+        else:
+            state["marker"]=op
+    def call(operator,base,op,*options,effect=False,expected="SUCCESS"):
+        calls.append(op)
+        if op=="backup":
+            assert "--with-config" in options
+            return {"archive":{"dump":{"name":"gdc-postgres-20261217T000000Z.dump","sha256":"a"*64},"version":qa.VERSIONS[0],"config":{},"revision":"head"}}
+        if op=="upgrade-stage":
+            if failure=="upgrade-stage":
+                state["marker"]="unexpected"
+            return {"candidate":{"version":qa.VERSIONS[1]},"package_actions":[]}
+        if op=="upgrade":
+            switch(qa.VERSIONS[1])
+            if failure=="upgrade-n-1":
+                state["marker"]="lost"
+        if op=="rollback-plan":
+            return {"source":{"version":qa.VERSIONS[1]},"target":{"version":qa.VERSIONS[0]},"rollback_plan_sha256":"b"*64}
+        if op=="rollback":
+            assert "--writers-quiesced" in options and "b"*64 in options
+            switch(qa.VERSIONS[0])
+            if failure!="rollback":
+                state["marker"]="pre-upgrade"
+        if op=="restore":
+            assert "gdc-postgres-20261217T000000Z.dump" in options
+            if failure!="backup-restore":
+                state["marker"]="initial"
+            return {"revision":"head","pre_restore":"another.dump"}
+        return {"status":expected}
+    monkeypatch.setattr(qt,"operator_call",call)
+    monkeypatch.setattr(qt,"product_probe",probe)
+    monkeypatch.setattr(qt,"fixture_snapshot",lambda:{"fixture":"unchanged"})
+    monkeypatch.setattr(qt,"secret_fingerprints",lambda:["config","cert","key"])
+    operator=SimpleNamespace(host=SimpleNamespace(backup=SimpleNamespace(DUMP=re.compile(r"gdc-postgres-.*\.dump"))))
+    def execute():
+        qt.qualify_transitions(operator,[],tmp_path,{"fixture":"unchanged"},lambda name,**evidence:recorded.append(name))
+    expected=["online-backup","upgrade-stage","upgrade-n-1","rollback","backup-restore"]
+    if failure:
+        with pytest.raises(RuntimeError,match="data marker differs"):
+            execute()
+        assert recorded==expected[:expected.index(failure)]
+    else:
+        execute()
+        assert recorded==expected
+        assert calls==["backup","upgrade-stage","status","upgrade","status","rollback-plan","rollback","status","restore","status"]
+
+@pytest.mark.parametrize("failure",[None,"keep-data-uninstall","retained-reinstall","uninstall-purge"])
+def test_removal_harness_requires_independent_postconditions(tmp_path,monkeypatch,failure):
+    import qualify_removal as qr
+    root=tmp_path/"product"
+    root.mkdir()
+    evidence=tmp_path/".product-uninstall"
+    monkeypatch.setattr(qr,"ROOT",root)
+    monkeypatch.setattr(qr,"EVIDENCE",evidence)
+    for name in ("ETC","STATE","LOG","RUNTIME","PGDATA","PGCONF"):
+        path=tmp_path/name.lower()
+        path.mkdir()
+        monkeypatch.setattr(qr,name,path)
+    marker={"value":"initial"}
+    db={"system_identifier":"1234","database_oid":42,"data_directory":str(qr.PGDATA),"port":55433}
+    account={"present":True}
+    recorded=[]
+    calls=[]
+    def lookup(name):
+        if not account["present"]:
+            raise KeyError(name)
+        return name
+    monkeypatch.setattr(qr.pwd,"getpwnam",lookup)
+    monkeypatch.setattr(qr.grp,"getgrnam",lookup)
+    monkeypatch.setattr(qr,"assert_removed_runtime",lambda:None)
+    monkeypatch.setattr(qr,"marker_without_runtime",lambda *a:marker["value"])
+    monkeypatch.setattr(qr,"product_probe",lambda *a:marker["value"])
+    monkeypatch.setattr(qr,"cluster_binding",lambda *a:dict(db))
+    monkeypatch.setattr(qr,"account_binding",lambda:(123,123,123))
+    monkeypatch.setattr(qr,"backup_binding",lambda:{"fixture":"archive"})
+    monkeypatch.setattr(qr,"package_binding",lambda:("dpkg","apt"))
+    monkeypatch.setattr(qr,"secret_fingerprints",lambda:["config","cert","key"])
+    independent={"value":"unchanged"}
+    monkeypatch.setattr(qr,"fixture_snapshot",lambda:dict(independent))
+    stage_hash="a"*64
+    purge_hash="b"*64
+    uninstall_hash="c"*64
+    old_archive=tmp_path/(evidence.name+"-reinstalled-"+stage_hash)
+    purge_archive=tmp_path/(evidence.name+"-purged-"+purge_hash)
+    def call(operator,base,op,*options,effect=False,expected="SUCCESS"):
+        calls.append(op)
+        if op=="uninstall-plan":
+            return {"mode":"dedicated","active_version":qa.VERSIONS[0],"keep_database":True,
+                "keep_os_packages":True,"keep_service_account":True,"purge":False,"uninstall_plan_sha256":"d"*64}
+        if op=="uninstall":
+            assert "--confirm" in options and "UNINSTALL" in options
+            evidence.mkdir()
+            root.rmdir()
+            if failure=="keep-data-uninstall":
+                marker["value"]="lost"
+            return {"receipt_sha256":uninstall_hash}
+        if op=="uninstall-status":
+            return {"receipt_sha256":uninstall_hash,"phase":"COMPLETE"}
+        if op=="retained-reinstall-plan":
+            return {"database_identity":{"mode":"dedicated",**db},"uninstall_receipt_sha256":uninstall_hash,
+                "no_fresh_database":True,"no_seed":True,"no_secret_rotation":True,"execution_authorized":False,
+                "reinstall_plan_sha256":"e"*64}
+        if op=="retained-reinstall-stage":
+            root.mkdir()
+            return {"receipt_sha256":stage_hash,"activation_authorized":False}
+        if op=="retained-reinstall-activate":
+            assert stage_hash in options
+            evidence.rename(old_archive)
+            if failure=="retained-reinstall":
+                db["database_oid"]=43
+            return {"database_reused":True,"archive":str(old_archive)}
+        if op=="purge-plan":
+            return {"mode":"dedicated","hostname":qr.socket.gethostname(),"purge_plan_sha256":"f"*64}
+        if op=="purge":
+            assert qr.socket.gethostname() in options and "f"*64 in options
+            for path in (qr.ETC,qr.STATE,qr.LOG,qr.RUNTIME,qr.PGDATA,qr.PGCONF):
+                path.rmdir()
+            account["present"]=False
+            if failure=="uninstall-purge":
+                independent["value"]="changed"
+            return {"receipt_sha256":purge_hash,"os_packages_retained":True,"external_database_retained":False}
+        if op=="archive-purge":
+            assert purge_hash in options
+            evidence.rename(purge_archive)
+            return {"archive":str(purge_archive)}
+        return {"status":expected}
+    monkeypatch.setattr(qr,"operator_call",call)
+    expected=["keep-data-uninstall","retained-reinstall","uninstall-purge"]
+    def execute():
+        qr.qualify_removal(None,[],{"value":"unchanged"},lambda name,**kw:recorded.append(name))
+    if failure:
+        with pytest.raises(RuntimeError):
+            execute()
+        assert recorded==expected[:expected.index(failure)]
+    else:
+        execute()
+        assert recorded==expected and old_archive.is_dir() and purge_archive.is_dir()
+        assert calls.count("uninstall")==2 and calls.count("purge")==1
+
+def test_dataplane_metadata_binds_existing_control_license():
+    import tomllib
+    path=ROOT/"native/crates/drc-py/pyproject.toml"
+    project=tomllib.loads(path.read_text())["project"]
+    license_path=(path.parent/project["license"]["file"]).resolve()
+    assert license_path==ROOT/"LICENSE"
+    assert license_path.read_text().startswith("Data Relay Source Available License 1.0\n")
+    builder=(ROOT/"e2e/native-install/build-test-bundles.sh").read_text()
+    assert 'metadata("datarelay-dataplane").get("License")' in builder
+    assert 'datarelay_dataplane._native.__file__' in builder

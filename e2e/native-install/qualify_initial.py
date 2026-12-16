@@ -5,6 +5,8 @@ The workflow allocates a new hosted VM for each scenario. No production
 credentials, customer inputs, arbitrary endpoints or signing keys enter it.
 """
 import argparse
+from contextlib import redirect_stdout, redirect_stderr
+import io
 import hashlib
 import importlib.util
 import json
@@ -104,6 +106,25 @@ def root_binding():
     return result
 
 
+def operator_call(operator, base, operation, *options, effect=False, expected="SUCCESS"):
+    """Only known statuses and phase names may reach the public CI log."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    try:
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = (operator._run([operation, *base, *options], effect_contract=True)
+                    if effect else operator.main([operation, *base, *options]))
+    except SystemExit as exc:
+        raise RuntimeError(f"{operation} refused (exit {exc.code})") from None
+    if code != 0:
+        raise RuntimeError(f"{operation} failed (exit {code})")
+    try:
+        result = json.loads(stdout.getvalue())
+    except ValueError:
+        raise RuntimeError(f"{operation} returned invalid evidence") from None
+    require(result.get("status") == expected, f"{operation} terminal status differs")
+    return result
+
+
 def qualify(directory, out, expected_proof, expected_pin):
     ctx = identity()
     require(os.geteuid() == 0, "hosted qualification requires root")
@@ -143,7 +164,7 @@ def qualify(directory, out, expected_proof, expected_pin):
     steps = {}
     def record(name, **evidence):
         steps[name] = {"status": "PASS", **evidence}
-        (out/"result.json").write_text(json.dumps({**ctx, "scope": "alongside-initial-only",
+        (out/"result.json").write_text(json.dumps({**ctx, "scope": "alongside-dedicated-lifecycle",
             "artifact_sha256": row["bundles"][VERSIONS[0]]["artifact_sha256"],
             "steps": steps, "complete_lifecycle_qualified": False}, sort_keys=True, indent=2)+"\n")
     before = fixture_snapshot()
@@ -175,11 +196,12 @@ def qualify(directory, out, expected_proof, expected_pin):
          data_directory=Path("/var/lib/postgresql/16/drcontrol"), port=55433, administrator="postgres")
     require(db["restricted"] and db["login"], "dedicated application role not restricted")
     record("https-and-restricted-role")
-    require(operator._run(["backup", *base], effect_contract=True) == 0, "real backup failed")
-    require(fixture_snapshot() == before, "backup changed independent fixture")
-    record("online-backup", unchanged_independent_fixture=True)
-    # This initial batch intentionally does not mark upgrade, restore,
-    # rollback, offline, purge, functional or performance scenarios PASS.
+    from qualify_transitions import qualify_transitions
+    qualify_transitions(operator, base, directory, before, record)
+    from qualify_removal import qualify_removal
+    qualify_removal(operator, base, before, record)
+    # Offline, fresh, external, failure injection, functional and
+    # performance remain separate gates.
 
 
 def main():

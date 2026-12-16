@@ -2248,3 +2248,53 @@ installed functional/Browser/FUE or performance gates. These remain
 in the prescribed §13/WP-I-D queue. Do not count the new workflow
 or private contract results as actual installed-host PASS before
 its exact-head hosted job evidence has been obtained.
+
+
+### WP-I-D alongside lifecycle continuation and first hosted finding
+
+The dedicated alongside harness now sequences initial admission, online
+backup with configuration, N-1 staging/upgrade, explicit rollback,
+backup restore, keep-data uninstall, retained reinstall, second
+keep-data uninstall, purge and purge-evidence archive. A fixed probe
+table belongs only to the disposable dedicated product DB. It records
+an initial marker in the actual backup, changes the marker before
+upgrade, changes it again after upgrade, then requires rollback to
+recover the pre-upgrade value and restore to recover the original
+backup value. Each milestone verifies active release admission and the
+independent existing cluster/site snapshot before recording PASS.
+Retained reinstall must preserve the DB system identifier and database
+OID, account, TLS/configuration and backup bytes; purge must remove
+only the canonical product resources and preserve packages and
+independent fixtures. Test adapters check evidence sequencing and
+failure refusal, not actual service or database effects. No output
+contains raw configuration or backup contents.
+
+Hosted run 49924108194 (a983c7cceeb6c882f3124b4d8f154a3d547f9a7a):
+contract job 153870239478 passed; alongside job 153871274019 stopped
+at build-test-bundles, exit 1 from component inventory qualification.
+Exact frontend build, Rust wheel and hash-matched Python profile
+(56 components) succeeded. Python coverage was true, but license
+metadata was absent for datarelay-dataplane and
+datarelay-onprem-security; ten @datarelay-labs Foundation npm
+components also lacked license metadata. The host installation step
+was skipped. No actual installed-host scenario passed.
+
+The Control-owned Rust wheel now points to the existing repository
+LICENSE in its project metadata; this preserves rather than changes
+the existing terms. Actual wheel build/metadata verification is
+required on the new hosted candidate. The Foundation RC50 wheel and
+ten npm packs are exact immutable inputs from source HEAD
+746e0a78f8dba782c00eba675099f24f647f1f09. Their archive metadata lacks
+license declarations; the source root inventory has no LICENSE and
+the exact LICENSE lookup returned 404, and recursive source tree
+inventory contained no license/notice file. Foundation Work Packet
+#22 separately requires owner approval for license/distribution
+metadata. The consumer's private
+handoff permission does not itself establish license metadata.
+Resolve this with authoritative Foundation package license evidence
+and updated pinned input artifacts, not fabricated SPDX entries,
+repacked unapproved dependencies or relaxed SBOM validation.
+The current validator must keep the build blocked until the
+component inventory is complete. Actual installed-host qualification,
+fresh/external/offline, failure injection, functional/performance
+and the existing product acceptance gates remain pending.
