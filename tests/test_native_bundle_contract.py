@@ -81,3 +81,99 @@ def test_sbom_missing_metadata_and_version_mismatch_fail_closed(tmp_path):
     assert module.validate(lock, tmp_path)["component_inventory_qualified"] is True
     write("python.cdx.json", {"components": [{"name": "demo", "version": "2.0.0"}]})
     assert module.validate(lock, tmp_path)["python_lock_coverage"] is False
+
+
+def _runtime_profile_fixture(tmp_path, monkeypatch):
+    import hashlib
+    import importlib.util
+
+    builder = ROOT / "scripts/native-install/build/stage-runtime-profile.py"
+    spec = importlib.util.spec_from_file_location("stage_runtime_profile", builder)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    source, wheels, first = (tmp_path / part for part in ("source", "wheels", "first"))
+    for directory in (source / "requirements", wheels, first):
+        directory.mkdir(parents=True)
+    def wheel(directory, name, version="1.0"):
+        path = directory / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+        path.write_bytes(name.encode())
+        return f"{name}=={version} --hash=sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() + "\n"
+    base = wheel(wheels, "base-dependency")
+    optional = wheel(wheels, "mcp", "2.3.0")
+    (source / "requirements/runtime.lock.txt").write_text(base)
+    (source / "requirements/mcp-native.lock.txt").write_text(base + optional)
+    (source / "requirements-mcp.txt").write_text("mcp==2.3.0\n")
+    for name in sorted(module.FIRST_PARTY):
+        wheel(first, name)
+    for rel in module.MCP_FILES:
+        path = source / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture")
+    # Native Installer and MCP remain separate branches until integration.
+    # Stub the invocation here; actual canonical verifier and offline wheels
+    # are exercised in the isolated cross-branch artifact qualification.
+    calls = []
+    monkeypatch.setattr(module.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
+    return module, source, wheels, first, calls
+
+
+def test_runtime_profile_default_and_optional(tmp_path, monkeypatch):
+    module, source, wheels, first, calls = _runtime_profile_fixture(tmp_path, monkeypatch)
+    base, mcp = tmp_path / "base", tmp_path / "mcp"
+    assert module.stage(source, [wheels], first, base) == {
+        "base": 1, "additional": 0, "first_party": 2, "total": 3}
+    assert not calls and not (base / "release").exists()
+    assert "mcp" not in module.pins(base / "runtime.lock.txt")
+    assert len(list((base / "wheelhouse").glob("*.whl"))) == 3
+    assert module.stage(source, [wheels], first, mcp, with_mcp=True) == {
+        "base": 1, "additional": 1, "first_party": 2, "total": 4}
+    assert len(calls) == 1 and calls[0][1] == {"check": True}
+    assert set(module.pins(mcp / "runtime.lock.txt")) == {
+        "base-dependency", "mcp", *module.FIRST_PARTY}
+    assert len(list((mcp / "wheelhouse").glob("*.whl"))) == 4
+    for rel in module.MCP_FILES:
+        assert (mcp / "release" / rel).read_bytes() == (source / rel).read_bytes()
+
+
+def test_runtime_profile_rejects_mismatched_shared_pin(tmp_path, monkeypatch):
+    import pytest
+    module, source, wheels, first, _ = _runtime_profile_fixture(tmp_path, monkeypatch)
+    lock = source / "requirements/mcp-native.lock.txt"
+    lock.write_text(lock.read_text().replace("base-dependency==1.0", "base-dependency==2.0"))
+    with pytest.raises(ValueError, match="changes native base"):
+        module.stage(source, [wheels], first, tmp_path / "out", with_mcp=True)
+    assert not (tmp_path / "out").exists()
+
+
+def test_runtime_profile_rejects_modified_wheel_and_missing_artifact(tmp_path, monkeypatch):
+    import pytest
+    module, source, wheels, first, _ = _runtime_profile_fixture(tmp_path, monkeypatch)
+    (wheels / "base_dependency-1.0-py3-none-any.whl").write_bytes(b"modified")
+    with pytest.raises(ValueError, match="missing hash-matched"):
+        module.stage(source, [wheels], first, tmp_path / "base")
+    assert not (tmp_path / "base").exists()
+    (source / module.MCP_FILES[0]).unlink()
+    with pytest.raises(ValueError, match="missing optional MCP artifact"):
+        module.stage(source, [wheels], first, tmp_path / "mcp", with_mcp=True)
+    assert not (tmp_path / "mcp").exists()
+
+
+def test_runtime_profile_rejects_failed_optional_verifier(tmp_path, monkeypatch):
+    import pytest
+    import subprocess
+    module, source, wheels, first, _ = _runtime_profile_fixture(tmp_path, monkeypatch)
+    def reject(*args, **kwargs):
+        raise subprocess.CalledProcessError(2, "verifier")
+    monkeypatch.setattr(module.subprocess, "run", reject)
+    with pytest.raises(subprocess.CalledProcessError):
+        module.stage(source, [wheels], first, tmp_path / "out", with_mcp=True)
+    assert not (tmp_path / "out").exists()
+
+
+def test_runtime_profile_rejects_missing_first_party(tmp_path, monkeypatch):
+    import pytest
+    module, source, wheels, first, _ = _runtime_profile_fixture(tmp_path, monkeypatch)
+    next(first.glob("*.whl")).unlink()
+    with pytest.raises(ValueError, match="both first-party wheels"):
+        module.stage(source, [wheels], first, tmp_path / "out")
+    assert not (tmp_path / "out").exists()

@@ -304,6 +304,8 @@ scenarios:
     invariants:
       - "The native build uses the existing production feature flags and a locked Node dependency install without Docker."
       - "The distribution includes index.html and assets with an integrity checksum; customer hosts do not need npm."
+      - "Native runtime staging deduplicates identical shared pins, verifies wheel hashes, and includes MCP artifacts only when selected."
+      - "Optional MCP selection is packaging only; no service activation, schema migration, or new permissions."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

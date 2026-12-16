@@ -723,3 +723,35 @@ Items are started in numeric order (D1); 3, 4, 5 and 8 may overlap. A phase is c
 - Protection salt rotation.
 - Next platforms (RHEL family, Debian, ARM64, other PostgreSQL majors) after the first native release is stable (D11).
 - Deleting frozen Docker production paths (not planned; D3).
+
+
+### Runtime profile staging (implementation checkpoint, 2026-12-16)
+
+The common native bundle build component is
+`scripts/native-install/build/stage-runtime-profile.py`. On the supported
+build host, supply a committed source snapshot, existing hash-locked
+third-party wheel directories, and the two provenance-verified first-party
+wheel artifacts from the existing native build. The component emits the
+bundle's single complete `runtime.lock.txt` and exact `wheelhouse/` in a
+new staging directory. With `--with-mcp`, the same component invokes the
+canonical MCP lock verifier, deduplicates shared identical pins and stages
+the existing optional schema and API systemd drop-in under
+`release/packaging/native/mcp/`. Without that option, no MCP dependency
+or optional file is staged. Selection does not enable the service or apply
+the schema.
+
+The complete lock is the input to the existing SBOM inventory/verification
+and offline pip installation. First-party wheel provenance must be established
+by the existing build/signature gates, not inferred from a newly computed
+hash. The caller must use a source snapshot and private staging directory,
+and must not publish failed or partial output. Full bundle composition,
+signing, OS dependency staging, consent frontend build verification and
+installed service lifecycle qualification remain separate acceptance gates.
+The installer must continue using explicit operator-approved MCP configuration,
+the existing schema CLI and existing product service, with no implicit client
+enrollment or new grants.
+
+The separate Native MCP and Native Installer development branches are not yet
+a single release candidate. The component can be qualified against exact
+artifact snapshots from both branches before their approved reconciliation;
+that qualification must not be reported as a merged build or released installer.
