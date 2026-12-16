@@ -4,12 +4,15 @@ This verifies HTTP and the official SDK, not browser acceptance. The frontend
 distribution is an explicitly supplied build artifact, never a live deployment.
 """
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
 import socket
+import shutil
+import ssl
+import subprocess
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -54,7 +57,65 @@ def listener(app, sock):
         assert not thread.is_alive()
 
 
-def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path, monkeypatch):
+@contextmanager
+def native_tls_proxy(tmp_path, api_port):
+    """Actual native renderer, isolated loopback nginx, verified TLS."""
+    from app.platform_admin import nginx_runtime
+    from app.platform_admin.cert_service import generate_self_signed_certificate
+
+    render = getattr(nginx_runtime, "render_native_nginx_site_conf", None)
+    if render is None:
+        pytest.skip("native installer renderer must be reconciled into candidate")
+    executable = shutil.which("nginx")
+    if executable is None:
+        pytest.skip("native nginx executable required")
+    tmp_path.mkdir()
+    cert, key = tmp_path / "server.crt", tmp_path / "server.key"
+    generate_self_signed_certificate(ip_sans=["127.0.0.1"], dns_sans=["localhost"],
+                                     valid_days=1, cert_path=cert, key_path=key)
+    # Reserve distinct ephemeral ports until the configuration is written.
+    with ExitStack() as reservations:
+        ports = []
+        for _ in range(3):
+            sock = reservations.enter_context(socket.socket())
+            sock.bind(("127.0.0.1", 0))
+            ports.append(sock.getsockname()[1])
+        http_port, https_port, postgres_port = ports
+        body = render(tls_enabled=True, redirect_http_to_https=True,
+                      http_port=http_port, https_port=https_port, api_port=api_port,
+                      postgres_port=postgres_port, server_name="localhost",
+                      cert_path=str(cert), key_path=str(key), ipv6_enabled=False)
+        body = body.replace(f"listen {http_port};", f"listen 127.0.0.1:{http_port};")
+        body = body.replace(f"listen {https_port} ssl;", f"listen 127.0.0.1:{https_port} ssl;")
+        config = tmp_path / "nginx.conf"
+        config.write_text(f"pid {tmp_path}/nginx.pid; error_log {tmp_path}/error.log; "
+                          "events {} http { access_log off; " + "".join(
+                              f"{name}_temp_path {tmp_path}/{name}; " for name in
+                              ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
+                          + body + "}")
+    command = [executable, "-p", str(tmp_path) + "/", "-c", str(config)]
+    subprocess.run(command + ["-t"], check=True, timeout=10)
+    process = subprocess.Popen(command + ["-g", "daemon off;"])
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            assert process.poll() is None
+            try:
+                with socket.create_connection(("127.0.0.1", https_port), timeout=0.1):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("isolated nginx did not listen")
+        yield f"https://localhost:{https_port}", ssl.create_default_context(cafile=str(cert))
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+@pytest.mark.parametrize("tls", [False, True], ids=["http", "native-tls"])
+def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path, monkeypatch, tls):
     from app import main as product_main
     from app.auth.security import get_password_hash
     from app.config import settings
@@ -92,11 +153,14 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
     assert provision_v1(db_engine) is False
     require_grant_schema(db_engine)
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        with ExitStack() as stack, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-            issuer = f"http://127.0.0.1:{port}"
+            if tls:
+                issuer, verify = stack.enter_context(native_tls_proxy(tmp_path / "proxy", port))
+            else:
+                issuer, verify = f"http://127.0.0.1:{port}", True
             resource = issuer + "/mcp"
             redirect = "http://127.0.0.1:1/callback"
             verifier = "v" * 43
@@ -112,7 +176,7 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
             config.write_text(json.dumps(values))
             monkeypatch.setenv("CONTROL_MCP_INSTALL_CONFIG", str(config))
             app = create_app()
-            with listener(app, sock), httpx.Client(base_url=issuer, timeout=10, trust_env=False) as http:
+            with listener(app, sock), httpx.Client(base_url=issuer, timeout=10, trust_env=False, verify=verify) as http:
                 assert http.get("/health").status_code == 200
                 assert http.get("/").content == (dist / "index.html").read_bytes()
                 assert http.get("/favicon.svg").content == (dist / "favicon.svg").read_bytes()
@@ -168,7 +232,7 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
 
                 async def exercise():
                     async with httpx.AsyncClient(headers={"Authorization": "Bearer " + bearer},
-                                                 timeout=10, trust_env=False) as transport:
+                                                 timeout=10, trust_env=False, verify=verify) as transport:
                         async with streamable_http_client(resource, http_client=transport) as (read, write):
                             async with ClientSession(read, write) as session:
                                 await session.initialize()
@@ -179,37 +243,38 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
                                 assert not result.is_error and result.structured_content["role"] == "VIEWER"
 
                 asyncio.run(exercise())
-        # Disable the optional entry point, without deleting schema or grants.
-        # These are real TCP listener lifecycles on the private test catalog;
-        # no systemd service or existing deployment is changed.
-        def bound_socket():
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            return sock
+            sock.close()
+            # Disable the optional entry point, without deleting schema or grants.
+            # These are real TCP listener lifecycles on the private test catalog;
+            # no systemd service or existing deployment is changed.
+            def bound_socket():
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(("127.0.0.1", port))
+                return sock
 
-        request_headers = {"Authorization": "Bearer " + bearer,
-                           "Accept": "application/json, text/event-stream"}
-        payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
-        with bound_socket() as sock, listener(product_main.app, sock), httpx.Client(
-                base_url=issuer, timeout=10, trust_env=False) as http:
-            assert http.get("/health").status_code == 200
-            assert http.get(settings.API_PREFIX + "/connectors/",
-                            headers={"Authorization": "Bearer " + jwt}).status_code == 200
-            assert http.post("/mcp", headers=request_headers, json=payload).status_code in (401, 403, 404, 405)
-        require_grant_schema(db_engine)
-        # A fresh factory reopens the same existing grants, using the same
-        # exact issuer and previously approved client. No new login or consent.
-        with bound_socket() as sock, listener(create_app(), sock), httpx.Client(
-                base_url=issuer, timeout=10, trust_env=False) as http:
-            asyncio.run(exercise())
-            assert http.post("/revoke", data={"token": bearer, "client_id": registered.client_id,
-                                              "resource": resource}).status_code == 200
-            assert http.post("/mcp", headers=request_headers, json=payload).status_code == 401
-        # Revocation remains effective after another listener restart.
-        with bound_socket() as sock, listener(create_app(), sock), httpx.Client(
-                base_url=issuer, timeout=10, trust_env=False) as http:
-            assert http.post("/mcp", headers=request_headers, json=payload).status_code == 401
-            assert http.get("/health").status_code == 200
+            request_headers = {"Authorization": "Bearer " + bearer,
+                               "Accept": "application/json, text/event-stream"}
+            payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+            with bound_socket() as sock, listener(product_main.app, sock), httpx.Client(
+                    base_url=issuer, timeout=10, trust_env=False, verify=verify) as http:
+                assert http.get("/health").status_code == 200
+                assert http.get(settings.API_PREFIX + "/connectors/",
+                                headers={"Authorization": "Bearer " + jwt}).status_code == 200
+                assert http.post("/mcp", headers=request_headers, json=payload).status_code in (401, 403, 404, 405)
+            require_grant_schema(db_engine)
+            # A fresh factory reopens the same existing grants, using the same
+            # exact issuer and previously approved client. No new login or consent.
+            with bound_socket() as sock, listener(create_app(), sock), httpx.Client(
+                    base_url=issuer, timeout=10, trust_env=False, verify=verify) as http:
+                asyncio.run(exercise())
+                assert http.post("/revoke", data={"token": bearer, "client_id": registered.client_id,
+                                                  "resource": resource}).status_code == 200
+                assert http.post("/mcp", headers=request_headers, json=payload).status_code == 401
+            # Revocation remains effective after another listener restart.
+            with bound_socket() as sock, listener(create_app(), sock), httpx.Client(
+                    base_url=issuer, timeout=10, trust_env=False, verify=verify) as http:
+                assert http.post("/mcp", headers=request_headers, json=payload).status_code == 401
+                assert http.get("/health").status_code == 200
     finally:
         grant_metadata.drop_all(db_engine)
