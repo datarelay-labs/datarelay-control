@@ -1129,6 +1129,36 @@ def test_upgrade_history_refuses_uncertain_or_foreign_lineage(tmp_path,monkeypat
 
 
 
+@pytest.mark.parametrize("case",["wrong-version","wrong-preparation","unknown-kind","two-pending",
+    "runtime-verified-unit","restore-verified-incomplete","restore-wrong-head","unit-invalid-inventory"])
+def test_maintenance_record_rejects_invalid_identity_and_phase(tmp_path,case):
+    with tx.exclusive(tmp_path) as root:
+        first=terminal_fixture(root,SOURCE,upgrade.begin(root,SOURCE,CANDIDATE))
+        binding=upgrade.maintenance_binding(first)
+        pointer={**binding,"status":"PUBLISHING","target":"releases/"+binding["version"]}
+        runtime={**binding,"status":"STARTING","unit":svc.API}
+        entries={"current_repair":pointer}
+        if case=="wrong-version":
+            pointer["version"]=SOURCE["version"]
+        elif case=="wrong-preparation":
+            pointer["preparation_sha256"]="0"*64
+        elif case=="unknown-kind":
+            entries={"foreign":pointer}
+        elif case=="two-pending":
+            entries["runtime_repair"]=runtime
+        elif case=="runtime-verified-unit":
+            entries={"runtime_repair":{**runtime,"status":"VERIFIED"}}
+        elif case.startswith("restore-"):
+            entries={"restore":{**binding,"status":"VERIFIED","phase":"VERIFYING" if case=="restore-verified-incomplete" else "COMPLETE",
+                "head":"wrong" if case=="restore-wrong-head" else first["candidate_head"],"source":{},"pre_restore":{}}}
+        else:
+            entries={"unit_repair":{**binding,"status":"VERIFIED","files":[{"foreign":True}]}}
+        invalid={**first,"execution":{**first["execution"],"maintenance":entries}}
+        with pytest.raises(tx.RecoveryRequired):
+            upgrade.write(root,SOURCE,invalid)
+        assert upgrade.read(root,SOURCE)==first
+
+
 def test_stale_source_cannot_read_or_write_successor_after_reversal(tmp_path):
     with tx.exclusive(tmp_path) as root:
         first=terminal_fixture(root,SOURCE,upgrade.begin(root,SOURCE,CANDIDATE))
@@ -1175,13 +1205,16 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "execute-active-payload-drift","execute-after-reversal","execute-candidate-drift",
     "repair-pointer","repair-pointer-reversal","repair-pointer-reconcile","repair-pointer-foreign",
     "repair-runtime","repair-runtime-reconcile","repair-runtime-foreign","repair-wrong-bundle",
-    "repair-then-successor","repair-unit","repair-unit-reversal","repair-unit-reconcile",
+    "repair-then-successor","repair-first","repair-first-reversed","repair-unit","repair-unit-reversal","repair-unit-reconcile",
     "repair-unit-foreign","repair-unit-repeat","execute-after-unit-repair",
     "restore-success","restore-after-reversal","restore-older","restore-migration-error",
     "restore-reconcile","restore-tampered","restore-foreign","restore-unconfirmed",
     "restore-nonempty","restore-after-repair","restore-head-drift","restore-dedicated-success",
     "restore-dedicated-reconcile","restore-dedicated-identity-drift","restore-dedicated-recreate-error",
-    "restore-dedicated-reconcile-drift"])
+    "restore-dedicated-reconcile-drift","rollback-plan-latest","rollback-plan-older",
+    "rollback-plan-after-reversal","rollback-plan-after-repair","rollback-plan-foreign",
+    "rollback-plan-archive-drift","rollback-plan-receipt-drift","rollback-plan-target-drift",
+    "rollback-plan-graph-drift","rollback-plan-config-drift","rollback-plan-pending"])
 def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypatch,case):
     from types import SimpleNamespace
     dedicated=case.startswith("restore-dedicated-")
@@ -1330,11 +1363,11 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         def commit(e):
             return {"candidate":e.row["candidate"],"source":e.row["source"],"head":head,
                 "tree_sha256":seal(target),"configuration_sha256":configuration["after_sha256"],
-                "plan_sha256":e.row["plan_sha256"],"backup_receipt":BACKUP_REF,"verified":True}
+                "plan_sha256":e.row["plan_sha256"],"backup_receipt":e.row["execution"]["backup_receipt"],"verified":True}
         def rollback(e):
             _,baseline=h.history_resource_projection(h.read(),upgrade.read_chain(root,original)[:-1])
             config=owned(conf)
-            overlays={(r["kind"],r["name"]):r for r in baseline["unit_repair"]["files"]}
+            overlays={(r["kind"],r["name"]):r for r in baseline.get("unit_repair",{}).get("files",[])}
             for item in list(e.row["execution"]["files"]):
                 key=item["key"]
                 if key=="configuration":
@@ -1353,20 +1386,50 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             e.save(rollback_resources={"configuration":config,"units":list(overlays.values())})
             return True
         ok=lambda e:True
-        status=upgrade.run_transition(root,source,prepared,quiesce=ok,capture=lambda e:BACKUP_REF,
+        def capture(e):
+            if not case.startswith("rollback-plan-"):
+                return BACKUP_REF
+            # Test-only archive and real protected receipt publication.
+            folder=state_dir/"backups"
+            monkeypatch.setattr(host.backup,"archive_list",lambda stream:b"1; 1259 100 TABLE public fixture fixture\n")
+            name="gdc-postgres-20261216T00000"+("1" if source_release==old else "2")+"Z.dump"
+            config_name=name.removesuffix(".dump")+".config.tar"
+            with host.backup.private_directory(folder) as directory:
+                data=b"PGDMPfixture"
+                host.backup.put(directory,name,data)
+                host.backup.put(directory,name+".sha256",f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode())
+                host.backup.config_tar(directory,config_name,{
+                    "etc/datarelay-control/datarelay-control.env":old_body,
+                    "var/lib/datarelay-control/tls/server.crt":(state_dir/"tls/server.crt").read_bytes(),
+                    "var/lib/datarelay-control/tls/server.key":(state_dir/"tls/server.key").read_bytes()})
+                archived={"schema_version":1,"kind":"native_postgres_backup",
+                    "version":source["version"],"artifact_sha256":source["artifact_sha256"],
+                    "mode":source["mode"],"revision":revision,"dump":host.backup.fingerprint(directory,name),
+                    "config":host.backup.fingerprint(directory,config_name)}
+                host.backup.put(directory,name+".native.json",(json.dumps(archived)+"\n").encode())
+                label,_=upgrade.publish_upgrade_backup(directory,prepared,archived)
+                return {"name":label,"sha256":host.backup.fingerprint(directory,label)["sha256"],"database_before":None}
+        status=upgrade.run_transition(root,source,prepared,quiesce=ok,capture=capture,
             configure=configure,update_units=update_units,switch=(lambda e:False) if reverse else switch,
             migrate=ok,activate=ok,verify=ok,commit=commit,rollback=rollback)
         assert status==(5 if reverse else 0)
         if not reverse: revision=head
         return upgrade.read(root,source)
     with tx.exclusive(root):
-        first=commit_transition(original,upgrade.begin(root,original,CANDIDATE),old,new,"head1")
-        source,staged=upgrade.begin_successor(root,original,second_doc,expected_previous=first)
-        if case=="staged":
+        first=commit_transition(original,upgrade.begin(root,original,CANDIDATE),old,new,"head1",reverse=case=="repair-first-reversed")
+        if case in ("repair-first","repair-first-reversed"):
+            terminal=first
+            active=old if case=="repair-first-reversed" else new
+            active_doc=SOURCE if case=="repair-first-reversed" else CANDIDATE
+        else:
+            source,staged=upgrade.begin_successor(root,original,second_doc,expected_previous=first)
+        if case in ("repair-first","repair-first-reversed"):
+            pass
+        elif case=="staged":
             terminal=None
             active=new
             active_doc=CANDIDATE
-        elif case=="pending":
+        elif case in ("pending","rollback-plan-pending"):
             inputs={**evidence(),"identity":host.identity(second),"tree_sha256":seal(second),
                 "revision":"head1","configuration":upgrade.config_transition(new,second,conf.read_bytes())[1]}
             prepared=upgrade.candidate_evidence(source,staged,**inputs)
@@ -1376,7 +1439,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             active_doc=CANDIDATE
             terminal=None
         else:
-            reversed_source=case in ("rollback","execute-after-reversal","repair-pointer-reversal","repair-unit-reversal","restore-after-reversal")
+            reversed_source=case in ("rollback","execute-after-reversal","repair-pointer-reversal","repair-unit-reversal","restore-after-reversal","rollback-plan-after-reversal")
             terminal=commit_transition(source,staged,new,second,"head2",reverse=reversed_source)
             active=new if reversed_source else second
             active_doc=CANDIDATE if reversed_source else second_doc
@@ -1390,7 +1453,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         assert host._committed_install_record_locked(root,state_dir,allow_upgrade=True)==original
         with pytest.raises(tx.RecoveryRequired,match="upgrade transition requires reconciliation"):
             host._committed_install_record_locked(root,state_dir)
-    assert h.upgrade_version_history()["receipt_count"]==2
+    assert h.upgrade_version_history()["receipt_count"]==(1 if case in ("repair-first","repair-first-reversed") else 2)
     if case=="config-drift": conf.write_bytes(b"foreign config")
     if case=="unit-drift": (systemd/svc.API).write_bytes(b"foreign unit")
     if case=="foreign-inode":
@@ -1407,6 +1470,59 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         (active_payload/"SHA256SUMS").write_text("changed")
     args={"candidate_payload":active_payload,"candidate_doc":SOURCE if case=="wrong-bundle" else active_doc,
         "candidate_workspace":tmp_path}
+    if case=="repair-first-reversed":
+        args={}
+    if case.startswith("rollback-plan-"):
+        h.database_url="postgresql://fixture@localhost/fixture"
+        values={"DATABASE_URL":h.database_url,"ENCRYPTION_KEY":"fixture-key","GDC_PROTECTION_HASH_SALT":"fixture-salt"}
+        monkeypatch.setattr(db,"read_config",lambda *a:values)
+        monkeypatch.setattr(db,"bootstrap_module",lambda *a:SimpleNamespace(parse_native_env=lambda text:
+            {**values,"ENCRYPTION_KEY":"changed"} if case=="rollback-plan-config-drift" else values))
+        opts={"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
+        if case=="rollback-plan-after-repair":
+            (systemd/svc.API).unlink()
+            assert h.repair_unit_files(**opts)["files_restored"]==1
+            saved=(root/upgrade.RECEIPT).read_bytes()
+        choose_original=case in ("rollback-plan-older","rollback-plan-after-reversal")
+        selected=first if choose_original else upgrade.read_chain(root,original)[-1]
+        if case=="rollback-plan-older":
+            opts["receipt_name"]=first["execution"]["backup_receipt"]["name"]
+        elif case=="rollback-plan-foreign":
+            opts["receipt_name"]="foreign.json"
+        if not choose_original:
+            opts.update(target_payload=active_payload,target_doc=CANDIDATE,target_workspace=tmp_path)
+        if case=="rollback-plan-target-drift":
+            opts["target_doc"]=SOURCE
+        if case=="rollback-plan-archive-drift":
+            (state_dir/"backups/gdc-postgres-20261216T000002Z.dump").write_bytes(b"changed")
+        if case=="rollback-plan-receipt-drift":
+            # Valid JSON with unchanged semantic fields but changed bytes.
+            path=state_dir/"backups"/selected["execution"]["backup_receipt"]["name"]
+            path.write_bytes(path.read_bytes()+b" ")
+        def compatible(release,config,rev):
+            assert release==(old if choose_original else new)
+            assert rev==selected["source_revision"]
+            return "wrong" if case=="rollback-plan-graph-drift" else rev
+        monkeypatch.setattr(db,"compatible_revision",compatible)
+        if case in ("rollback-plan-foreign","rollback-plan-archive-drift","rollback-plan-receipt-drift",
+                    "rollback-plan-target-drift","rollback-plan-graph-drift","rollback-plan-config-drift","rollback-plan-pending"):
+            with pytest.raises((tx.RecoveryRequired,ValueError)):
+                h.plan_rollback(**opts)
+        else:
+            result=h.plan_rollback(**opts)
+            assert result==h.plan_rollback(**opts)
+            assert result["source"]==active_doc and result["target"]==selected["source"]
+            assert result["target_revision"]==selected["source_revision"]
+            assert result["current_history_sha256"]==upgrade.digest(upgrade.read_chain(root,original)[-1])
+            assert result["selected_transition_sha256"]==upgrade.digest(selected)
+            assert result["rollback_plan_sha256"]==upgrade.digest({k:v for k,v in result.items() if k!="rollback_plan_sha256"})
+            assert result["requires_confirmation"]=="ROLLBACK" and result["external_empty_target_required"] is True
+            assert "fixture-key" not in json.dumps(result) and h.database_url not in json.dumps(result)
+        assert (root/upgrade.RECEIPT).read_bytes()==saved
+        assert h.receipt.read_bytes()==original_host
+        assert (root/".install-units.json").read_bytes()==original_units
+        assert tx.current_target(root)=="releases/"+active.name
+        return
     if case.startswith("restore-"):
         # Controlled DB/service adapters only; actual receipt/archive files
         # remain in pytest's isolated temporary directory.
@@ -1582,7 +1698,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         return
     if case.startswith("repair-"):
         h.database_url="postgresql://fixture@localhost/fixture"
-        source_args={"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
+        source_args={} if case=="repair-first-reversed" else {"active_payload":active_payload,"active_doc":active_doc,"active_workspace":tmp_path}
         if case=="repair-wrong-bundle":
             with pytest.raises(tx.RecoveryRequired):
                 h.repair_current(**{**source_args,"active_doc":SOURCE})

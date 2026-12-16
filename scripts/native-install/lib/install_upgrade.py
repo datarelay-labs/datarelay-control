@@ -66,23 +66,45 @@ def maintenance_binding(row):
 
 def maintenance_records(row, *, allow_pending=()):
     """Maintenance evidence belongs to this terminal transition, not install history."""
-    entries=row.get("execution",{}).get("maintenance",{})
+    execution=row.get("execution",{})
+    if not isinstance(execution,dict):
+        raise tx.RecoveryRequired("invalid upgrade execution evidence")
+    entries=execution.get("maintenance",{})
     if not isinstance(entries,dict) or set(entries)-MAINTENANCE_STATES.keys():
         raise tx.RecoveryRequired("invalid upgrade maintenance inventory")
     if entries:
         binding=maintenance_binding(row)
+        pending_count=0
         for kind,item in entries.items():
             if (not isinstance(item,dict) or any(item.get(k)!=v for k,v in binding.items())
                     or item.get("status") not in MAINTENANCE_STATES[kind]):
                 raise tx.RecoveryRequired("upgrade maintenance identity differs")
-            if item["status"]!="VERIFIED" and kind not in allow_pending:
-                raise tx.RecoveryRequired("upgrade maintenance requires reconciliation")
+            if item["status"]!="VERIFIED":
+                pending_count+=1
+                if kind not in allow_pending or pending_count>1:
+                    raise tx.RecoveryRequired("upgrade maintenance requires reconciliation")
             if kind=="current_repair" and item.get("target")!="releases/"+binding["version"]:
                 raise tx.RecoveryRequired("maintenance current target differs")
-            if kind=="runtime_repair" and item.get("unit") not in (None,services.API,services.SCHEDULER):
+            if kind=="runtime_repair" and (item.get("unit") not in (None,services.API,services.SCHEDULER)
+                    or item["status"]=="VERIFIED" and item.get("unit") is not None):
                 raise tx.RecoveryRequired("maintenance runtime unit differs")
-            if kind=="unit_repair" and not isinstance(item.get("files"),list):
-                raise tx.RecoveryRequired("maintenance unit inventory missing")
+            if kind=="unit_repair":
+                files=item.get("files")
+                if not isinstance(files,list) or any(
+                        not isinstance(f,dict) or set(f)!={"before","after"}
+                        or not isinstance(f["before"],dict) or not isinstance(f["after"],dict)
+                        for f in files):
+                    raise tx.RecoveryRequired("maintenance unit inventory missing")
+            if kind=="restore":
+                phases=("QUIESCING","BACKING_UP","BACKED_UP","RECREATING","RECREATED",
+                    "RESTORING","RESTORED","MIGRATING","MIGRATED","ACTIVATING","VERIFYING","COMPLETE")
+                phase=item.get("phase")
+                head=row["candidate_head"] if row["status"]=="COMMITTED" else row["source_revision"]
+                if (phase not in phases or item.get("head")!=head
+                        or (phase=="COMPLETE")!=(item["status"]=="VERIFIED")
+                        or not isinstance(item.get("source"),dict)
+                        or (phase not in ("QUIESCING","BACKING_UP") and not isinstance(item.get("pre_restore"),dict))):
+                    raise tx.RecoveryRequired("maintenance restore phase or evidence differs")
     return entries
 
 
@@ -276,8 +298,8 @@ def begin_successor(root, original, doc, *, expected_previous):
     Archive first, then atomically replace the current journal with a linked
     staging intent. A crash before replacement leaves the old terminal journal
     authoritative; an identical already-published archive is reusable.
-    Host staging callers must independently admit the effective resources;
-    linked activation remains separately gated.
+    Host callers must independently admit the effective resources before
+    staging or execution.
     """
     root = tx.protected_dir(root)
     chain = read_chain(root,original)
@@ -503,6 +525,49 @@ def verify_upgrade_backup(directory,name,prepared):
     if expected_name != name or expected != stored:
         raise tx.RecoveryRequired("upgrade backup receipt differs")
     return stored
+
+
+def rollback_selection(chain,receipt_name=None):
+    """Select a committed transition from already validated history.
+
+    A selection is not approval or authority to restore data. Staged or
+    unresolved history is refused; a recovery of uncertain effects needs
+    its own admission path. A named archive is never an arbitrary path.
+    """
+    if not chain or chain[-1]["status"] not in ("COMMITTED","ROLLED_BACK"):
+        raise tx.RecoveryRequired("rollback requires settled active history")
+    for row in chain:
+        maintenance_records(row)
+    candidates=[(index,row) for index,row in enumerate(chain) if row["status"]=="COMMITTED"]
+    if not candidates:
+        raise tx.RecoveryRequired("no committed upgrade rollback target")
+    if receipt_name is None:
+        selected=candidates[-1]
+    else:
+        matches=[(index,row) for index,row in candidates
+            if isinstance(row["execution"].get("backup_receipt"),dict)
+            and row["execution"]["backup_receipt"].get("name")==receipt_name]
+        if len(matches)!=1:
+            raise tx.RecoveryRequired("rollback receipt not uniquely bound to committed history")
+        selected=matches[0]
+    index,row=selected
+    ref=row["execution"].get("backup_receipt")
+    if (not isinstance(ref,dict) or not isinstance(ref.get("name"),str)
+            or not re.fullmatch(r"upgrade-[0-9]+\.[0-9]+\.[0-9]+-to-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}T[0-9]{6}Z\.json",ref["name"])
+            or not isinstance(ref.get("sha256"),str) or not tx.DIGEST.fullmatch(ref["sha256"])):
+        raise tx.RecoveryRequired("rollback receipt binding missing")
+    return index,row
+
+
+def verified_rollback_archive(directory,row):
+    """Authenticate exactly the pre-upgrade archive named by the execution."""
+    ref=row["execution"]["backup_receipt"]
+    receipt=verify_upgrade_backup(directory,ref["name"],prepared_view(row))
+    if backup.fingerprint(directory,ref["name"])["sha256"]!=ref["sha256"]:
+        raise tx.RecoveryRequired("rollback receipt fingerprint differs")
+    config=receipt["backup"]["config"]
+    files=backup.read_config_tar(directory,config["name"],config)
+    return receipt,files
 
 
 def prepared_view(row):

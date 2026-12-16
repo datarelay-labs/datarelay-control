@@ -1463,9 +1463,9 @@ rather than the original installed version. Uncertain migration or
 activation still requires explicit reconciliation; no data-destructive
 automatic recovery is enabled.
 
-Existing first-transition execution remains supported. Restore/repair,
-explicit database rollback, package changes and release cleanup are still
-outstanding. Earlier committed release trees must remain available for
+Existing first-transition execution remains supported. Effective-release
+maintenance is implemented below; explicit database rollback execution,
+package changes and release cleanup are still outstanding. Earlier committed release trees must remain available for
 history validation until retention is implemented without weakening the
 evidence contract. Tests exercise actual internal dispatch, isolated real
 config/unit/backup files and protected receipt transitions with controlled
@@ -1523,6 +1523,35 @@ No live destructive operation has been authorized or performed.
 Isolated real-file fixtures and controlled service/DB adapters qualify
 linked pointer/runtime/unit repair, repeated unit repair, interrupted
 publication, repair followed by upgrade, external and dedicated restore,
-including DB identity drift and archive tamper. Additional maintenance
-record schema hardening and first-terminal-transition coverage remain
-outstanding. Actual installed-host E2E and public CLI remain unqualified.
+including DB identity drift and archive tamper. Maintenance evidence checks
+reject conflicting pending operations, invalid phase/head combinations,
+incorrect preparation identity and malformed unit inventories. First
+committed and first reversed transition pointer repair are covered.
+Actual installed-host E2E and public CLI remain unqualified.
+
+
+### Receipt-bound rollback planning
+
+The internal read-only planner selects the most recent committed Upgrade,
+or an exact named receipt in verified history. It refuses unsettled history
+and unresolved maintenance. The target is the selected transition's
+pre-upgrade release, not an arbitrary older directory or dump. Both active
+and target bundle identities, package closures, historical resource seals,
+archive checksum and preparation binding are admitted. Archived configuration
+and TLS evidence, database endpoint, encryption identity and the target's
+offline migration head are checked. Plan output contains identities and
+digests, not configuration secrets. It binds the current history digest,
+selected transition, archive, source/target revisions and file changes.
+
+Planning does not perform any database, pointer, unit, package or durable
+journal effects. A private temporary environment is used only for offline
+graph validation. The plan identifies explicit ROLLBACK confirmation and
+exclusive writer requirements; external targets still require an empty
+database for actual restoration. A future execution entrypoint must
+re-admit the exact plan under the lifecycle lock. Recovery of unresolved
+migration or activation and explicit destructive rollback execution are
+not yet implemented; the planner does not authorize either.
+
+Tests cover current and named older receipt selection, selection after
+a reversal or repair, archive/receipt tamper, incorrect bundle/graph/
+configuration identity and unsettled transition rejection.

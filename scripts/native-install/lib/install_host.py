@@ -722,7 +722,8 @@ class FreshHost:
                     or after["status"] not in ("PUBLISHING","PUBLISHED")
                     or (repair["status"]=="VERIFIED" and after["status"]!="PUBLISHED")
                     or (after["status"]=="PUBLISHED" and
-                        any(type(after.get(k)) is not int or after[k]<=0 for k in ("device","inode")))):
+                        (type(after.get("device")) is not int or after["device"]<0
+                         or type(after.get("inode")) is not int or after["inode"]<=0))):
                 raise tx.RecoveryRequired("maintenance unit lineage differs")
             seen.add(key)
             replacements[key]=after
@@ -1117,7 +1118,9 @@ class FreshHost:
         root=context["root"]
         if upgrade.read(root,context["source"])!=latest:
             raise tx.RecoveryRequired("maintenance lifecycle receipt changed")
-        entries={**context["entries"],kind:{**context["binding"],**item}}
+        if any(k in item and item[k]!=v for k,v in context["binding"].items()):
+            raise tx.RecoveryRequired("maintenance effect binding changed")
+        entries={**context["entries"],kind:{**item,**context["binding"]}}
         row={**latest,"execution":{**latest["execution"],"maintenance":entries}}
         upgrade.write(root,context["source"],row)
         context.update(latest=row,entries=entries,history=(*context["history"][:-1],row))
@@ -1569,6 +1572,93 @@ class FreshHost:
             version=record["version"],artifact_sha256=record["artifact_sha256"],
             mode=record["mode"],revision=revision,expected_directory=directory,
             config_files=config,revalidate=revalidate)
+
+    def plan_rollback(self,*,receipt_name=None,active_payload=None,active_doc=None,active_workspace=None,
+                      target_payload=None,target_doc=None,target_workspace=None):
+        """Read-only, receipt-bound rollback plan for a settled active release.
+
+        Both bundles, retained source history and exact archive are admitted.
+        No database, unit, pointer or journal effects are performed. The
+        plan is a preview; execution must re-admit it under the lifecycle
+        lock and require explicit operator authorization.
+        """
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        with tx.exclusive(ROOT) as root:
+            ctx=self._maintenance_context(root,"restore",active_payload=active_payload,
+                active_doc=active_doc,active_workspace=active_workspace,allow_pending=False)
+            release,state=self._maintenance_resources(ctx)
+            chain=ctx["history"]
+            index,selected=upgrade.rollback_selection(chain,receipt_name)
+            prior=chain[:index]
+            target,target_state=self.history_resource_projection(self.read(),prior)
+            if target.name!=selected["source"]["version"] or target_state["config_sha256"]!=selected["configuration"]["before_sha256"]:
+                raise tx.RecoveryRequired("rollback target resource lineage differs")
+            target_active=next((r for r in reversed(prior) if r["status"]=="COMMITTED"),None)
+            if target_active is not None:
+                if (target_payload is None or target_doc is None or target_workspace is None
+                        or upgrade.release_identity(target_doc["version"],target_doc["artifact_sha256"])!=selected["source"]
+                        or target_active["candidate"]!=selected["source"]):
+                    raise tx.RecoveryRequired("authenticated rollback target bundle required")
+                target_digest=verified_payload_digest(target_payload)
+                if target_digest!=target_active.get("candidate_payload_sha256"):
+                    raise tx.RecoveryRequired("rollback target inventory differs")
+                package_payload,package_workspace=target_payload,target_workspace
+            else:
+                if any(v is not None for v in (target_payload,target_doc,target_workspace)):
+                    raise tx.RecoveryRequired("unexpected original rollback target bundle")
+                if selected["source"]!=upgrade.release_identity(self.doc["version"],self.doc["artifact_sha256"]):
+                    raise tx.RecoveryRequired("rollback original target differs")
+                package_payload,package_workspace=self.payload,self.workspace
+                target_digest=verified_payload_digest(package_payload)
+            if packages.planner.plan(package_payload/"debs",package_workspace,mode=ctx["record"]["mode"])["install_actions"]:
+                raise tx.RecoveryRequired("rollback target package closure differs")
+            folder=STATE/"backups"
+            directory_identity=self.verify_directory(folder)
+            with backup.private_directory(folder,directory_identity) as directory:
+                receipt,files=upgrade.verified_rollback_archive(directory,selected)
+            before=files["etc/datarelay-control/datarelay-control.env"]
+            active_snapshot=self.backup_config_snapshot(evidence=state)
+            for name,path in (("var/lib/datarelay-control/tls/server.crt",STATE/"tls/server.crt"),
+                              ("var/lib/datarelay-control/tls/server.key",STATE/"tls/server.key")):
+                if files[name]!=active_snapshot[str(path).lstrip("/")]:
+                    raise tx.RecoveryRequired("rollback TLS evidence differs")
+            old=database.bootstrap_module(target).parse_native_env(before.decode())
+            current=database.read_config(release,self.config)
+            for key in ("DATABASE_URL","ENCRYPTION_KEY","GDC_PROTECTION_HASH_SALT"):
+                if not current.get(key) or old.get(key)!=current[key]:
+                    raise tx.RecoveryRequired("rollback database or encryption identity differs")
+            tx.protected_dir(package_workspace)
+            with tempfile.TemporaryDirectory(prefix=".rollback-env-",dir=package_workspace) as scratch:
+                config=Path(scratch)/database.ENV_NAME
+                fd=os.open(config,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+                with os.fdopen(fd,"wb") as stream:
+                    stream.write(before)
+                if database.compatible_revision(target,config,receipt["revision"])!=selected["source_revision"]:
+                    raise tx.RecoveryRequired("rollback target graph head differs")
+            self._maintenance_resources(ctx)
+            if self.backup_config_snapshot(evidence=state)!=active_snapshot or verified_payload_digest(package_payload)!=target_digest:
+                raise tx.RecoveryRequired("rollback inputs changed during admission")
+            with backup.private_directory(folder,directory_identity) as directory:
+                if upgrade.verified_rollback_archive(directory,selected)!=(receipt,files):
+                    raise tx.RecoveryRequired("rollback archive changed during admission")
+            result={"schema_version":1,"operation":"rollback_plan","status":"PLANNED",
+                "current_history_sha256":upgrade.digest(chain[-1]),
+                "selected_transition_sha256":upgrade.digest(selected),
+                "preparation_sha256":selected["preparation_sha256"],
+                "source":upgrade.release_identity(ctx["record"]["version"],ctx["record"]["artifact_sha256"]),
+                "target":selected["source"],"mode":ctx["record"]["mode"],
+                "plan_sha256":ctx["record"]["plan_sha256"],
+                "source_revision":ctx["inputs"][2],"target_revision":receipt["revision"],
+                "target_payload_sha256":target_digest,
+                "target_tree_sha256":prepare.sealed_tree_digest(target),
+                "backup_receipt":selected["execution"]["backup_receipt"],
+                "archive":receipt["backup"],
+                "configuration":{"before_sha256":state["config_sha256"],"after_sha256":target_state["config_sha256"]},
+                "units":upgrade.unit_transition(release,target,dedicated=self.dedicated),
+                "requires_confirmation":"ROLLBACK","requires_exclusive_writers":True,
+                "external_empty_target_required":not self.dedicated}
+            return {**result,"rollback_plan_sha256":upgrade.digest(result)}
 
     def restore_static_admission(self):
         """Verify immutable installed resources without assuming DB head/health."""
@@ -2542,7 +2632,7 @@ class FreshHost:
                     "receipt_count":len(chain)}
 
     def active_upgrade_record(self):
-        """Read back the first committed active release, without rewriting install history."""
+        """Read back the committed active release, without rewriting install history."""
         with tx.exclusive(ROOT) as root:
             _, row, _, history = self._active_lifecycle_locked(root)
             if row is None:
