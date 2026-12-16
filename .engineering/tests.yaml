@@ -11,6 +11,10 @@ paths:
     domains: [backend, release]
   "requirements-mcp.txt":
     domains: [backend, release, e2e]
+  "requirements/mcp-native.lock.txt":
+    domains: [backend, release]
+  "scripts/native-install/build/*mcp-lock*":
+    domains: [backend, release]
   "packaging/native/mcp/**":
     domains: [backend, release, e2e]
   "docker/Dockerfile.api":
@@ -47,6 +51,20 @@ paths:
     domains: [documentation]
 
 scenarios:
+  - id: NATIVE-MCP-PACKAGING-LOCK
+    name: Optional native MCP dependency pin and base-lock parity
+    level: unit
+    cost: cheap
+    domains: [backend, release]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_packaging_lock.py"
+    invariants:
+      - "Optional lock is pinned and hashed; shared native runtime versions and hash sets cannot drift."
+      - "Actual base-lock SHA-256 and shared pins are verified by the native build verifier before bundle assembly."
+      - "No SDK installation, service activation or production mutation is implied by static tests."
+    origin: "docs/architecture/control-native-mcp-install-packaging.md"
+    release_gate: false
   - id: NATIVE-MCP-INSTALLED-ROUTING
     name: Native MCP optional same-origin installed routing
     level: integration
