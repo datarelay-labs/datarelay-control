@@ -921,3 +921,27 @@ The listener scenario requires a candidate frontend build and disposable
 test database. It exercises real Uvicorn TCP, existing product login,
 consent code exchange, the official MCP SDK client, and revocation. It
 does not execute Chromium or substitute for Browser/Full User E2E.
+
+## Optional PostgreSQL schema v1 installation candidate
+
+The installed read host uses the six existing grant, proof, client,
+client-revocation, admission and browser-authorization tables. Their
+initial DDL is frozen in `packaging/native/mcp/schema-v1.sql`; ordinary
+product Alembic and product startup do not provision these tables.
+The explicit schema module accepts a read-only `--check` or an operator
+`--apply` with an expected `--catalog`. It verifies the actual catalog
+and current single product Alembic head before proceeding. Installation
+is transactional, serialized by a bounded PostgreSQL advisory lock, and
+never repairs a partial schema. A matching existing schema preserves
+all data, including revocations. No downgrade, client enrollment or
+permission operation is included. Startup checks the six required tables,
+column types/nullability, primary keys, indexes, check constraints and
+proof-to-grant foreign key. The validated target is PostgreSQL 16.
+Future structural evolution requires an explicit reviewed migration.
+
+The optional native dependency overlay is maintained in
+`requirements/mcp-native.lock.txt` under the separate existing native
+packaging contract in `control-native-mcp-install-packaging.md`. The
+integrated native bundle, TLS proxy, service activation and real client
+acceptance remain separate qualification gates. Applying this schema to
+a live catalog is not part of candidate development or qualification.
