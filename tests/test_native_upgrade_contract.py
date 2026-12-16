@@ -1450,7 +1450,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
 
 
 
-@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","uninstall-run-success","uninstall-run-stale","uninstall-run-unconfirmed","uninstall-run-file-gap","uninstall-run-detach-gap","uninstall-run-release-gap","uninstall-run-foreign","uninstall-run-retained-plan","uninstall-run-retained-config","uninstall-run-retained-bundle","uninstall-run-retained-db","uninstall-run-retained-purge","uninstall-run-retained-identity","uninstall-run-retained-stage","uninstall-run-retained-stage-gap","uninstall-run-retained-stage-graph","uninstall-run-retained-stage-drift","success","rollback","staged","config-drift","unit-drift",
+@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","uninstall-run-success","uninstall-run-stale","uninstall-run-unconfirmed","uninstall-run-file-gap","uninstall-run-detach-gap","uninstall-run-release-gap","uninstall-run-foreign","uninstall-run-retained-plan","uninstall-run-retained-config","uninstall-run-retained-bundle","uninstall-run-retained-db","uninstall-run-retained-purge","uninstall-run-retained-identity","uninstall-run-retained-stage","uninstall-run-retained-stage-gap","uninstall-run-retained-stage-graph","uninstall-run-retained-stage-drift","uninstall-run-retained-stage-activate-success","uninstall-run-retained-stage-activate-gap","uninstall-run-retained-stage-activate-unknown","uninstall-run-retained-stage-activate-projection","uninstall-run-retained-stage-activate-archive","uninstall-run-retained-stage-activate-stale","uninstall-run-retained-stage-activate-drift","uninstall-run-retained-stage-activate-nginx","uninstall-run-retained-stage-activate-dedicated","success","rollback","staged","config-drift","unit-drift",
     "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
     "stage-success","stage-source-drift","stage-failure","stage-repeat",
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
@@ -1491,7 +1491,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "rollback-plan-host-dba-uncertain","rollback-plan-host-dba-reconcile"])
 def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypatch,case):
     from types import SimpleNamespace
-    dedicated=case.startswith(("restore-dedicated-","reconcile-first-recovery-dedicated-")) or (case.startswith("rollback-plan-host-") and case!="rollback-plan-host-external" and not case.startswith("rollback-plan-host-dba-"))
+    dedicated=case=="uninstall-run-retained-stage-activate-dedicated" or case.startswith(("restore-dedicated-","reconcile-first-recovery-dedicated-")) or (case.startswith("rollback-plan-host-") and case!="rollback-plan-host-external" and not case.startswith("rollback-plan-host-dba-"))
     root=tmp_path/"install"
     state_dir=tmp_path/"state"
     etc=tmp_path/"etc"
@@ -1521,6 +1521,9 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     svc.stage_files(old,root,dedicated=dedicated,systemd=systemd,tmpfiles=tmpfiles)
     original_units=(root/".install-units.json").read_bytes()
     plan={"mode":"dedicated" if dedicated else "external","packages":[]}
+    if "-activate-" in case:
+        plan.update(http_port=18080,https_port=18443,pg_port=55433,api_port=18000,server_name="_",
+                    shared_nginx_ports=[],installation_authorized=False,requires_activation_checks=[])
     if dedicated:
         plan["pg_port"]=55433
     original={**SOURCE,"mode":plan["mode"],"plan_sha256":host.plan_digest(plan)}
@@ -1537,6 +1540,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     monkeypatch.setattr(host,"ROOT",root)
     monkeypatch.setattr(host,"STATE",state_dir)
     monkeypatch.setattr(host,"ETC",etc)
+    monkeypatch.setattr(host,"RUNTIME",tmp_path/"runtime")
     monkeypatch.setattr(host.nginx,"NGINX_DIR",nginx_dir)
     monkeypatch.setattr(svc,"SYSTEMD",systemd)
     monkeypatch.setattr(svc,"TMPFILES_DIR",tmpfiles)
@@ -1751,8 +1755,11 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             active=new
             active_doc=CANDIDATE
         elif case in ("pending","rollback-plan-pending"):
-            inputs={**evidence(),"identity":host.identity(second),"tree_sha256":seal(second),
-                "revision":"head1","configuration":upgrade.config_transition(new,second,conf.read_bytes())[1]}
+            inputs={"identity":host.identity(second),"tree_sha256":seal(second),
+                "revision":"head1","head":"head2",
+                "configuration":upgrade.config_transition(new,second,conf.read_bytes())[1],
+                "units":upgrade.unit_transition(new,second,dedicated=dedicated),
+                "package_actions":[],"payload_sha256":payload_digest}
             prepared=upgrade.candidate_evidence(source,staged,**inputs)
             upgrade.write(root,source,prepared)
             upgrade.Execution.start(root,source,prepared)
@@ -1776,7 +1783,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             host._committed_install_record_locked(root,state_dir)
     assert h.upgrade_version_history()["receipt_count"]==(1 if case in ("repair-first","repair-first-reversed") or case.startswith("reconcile-first-") else 2)
     if case.startswith("uninstall-run-"):
-        h.database_url="postgresql://fixture@localhost/fixture"
+        h.database_url=None if dedicated else "postgresql://fixture@localhost/fixture"
         h.update(install_plan=plan)
         retained=case.startswith("uninstall-run-retained-")
         if retained:
@@ -1786,7 +1793,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             monkeypatch.setattr(purge,"account_state",lambda:{"user":{"uid":uid,"gid":gid,
                 "home":str(state_dir),"shell":"/usr/sbin/nologin"},"group":gid})
             monkeypatch.setattr(purge,"require_idle_account",lambda *a:None)
-            retained_identity={"mode":"external","system_identifier":"123456","database_oid":42}
+            retained_identity={"mode":"dedicated" if dedicated else "external","system_identifier":"123456","database_oid":42}
             monkeypatch.setattr(h,"retained_database_identity",lambda release:dict(retained_identity))
         original_host=h.receipt.read_bytes()
         args=dict(active_payload=active_payload,active_doc=active_doc,active_workspace=tmp_path)
@@ -1956,6 +1963,131 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                         h.reconcile_retained_stage(**resume)
                 else:
                     assert h.reconcile_retained_stage(**resume)==status
+                if "-activate-" in case:
+                    import copy
+                    from install_reinstall import RetainedActivation,ACTIVATION,archive_path,PHASES,PRIOR_STATE
+                    from types import SimpleNamespace
+                    # Concrete file publication and journal readback, with
+                    # controlled runtime/package/database adapters only.
+                    b=copy.copy(h)
+                    b.doc=second_doc
+                    b.release=prepared[0]
+                    b.payload=active_payload
+                    b.plan={**h.plan,"packages":[]}
+                    b.trust={"fixture":True}
+                    runtime={"staged":False,"active":False,"reloaded":False}
+                    effects=[]
+                    def stage_units():
+                        effects.append("units")
+                        svc.stage_files(b.release,root,dedicated=dedicated,systemd=systemd,tmpfiles=tmpfiles)
+                        assert tx.switch_current(root,expected=None,target="releases/"+b.release.name)
+                        runtime["staged"]=True
+                        return True
+                    def activate():
+                        effects.append("activate")
+                        if case=="uninstall-run-retained-stage-activate-unknown":
+                            raise OSError("fixture activation interruption")
+                        runtime["active"]=True
+                        return True
+                    def checked(*cmd,**kw):
+                        assert cmd==("/usr/bin/systemctl","reload","nginx")
+                        runtime["reloaded"]=True
+                        effects.append("reload")
+                        if case=="uninstall-run-retained-stage-activate-gap":
+                            raise OSError("fixture activation interruption")
+                        return ""
+                    b.checked=checked
+                    b.units=SimpleNamespace(stage=stage_units,activate=activate,
+                        uninstall_stopped=lambda:runtime["staged"] and not runtime["active"],
+                        maintenance_snapshot=lambda:{unit:("inactive" if unit==svc.MIGRATE or not runtime["active"] else "active") for unit in svc.UNITS},
+                        state=lambda unit:{"UnitFileState":"enabled" if unit==svc.TARGET else "static",
+                            "ActiveState":"inactive" if unit==svc.MIGRATE or not runtime["active"] else "active"})
+                    b.reinstall_health=lambda:runtime["active"] and runtime["reloaded"]
+                    b.candidate_python=lambda *a,**kw:"fixture site"
+                    def package_noop():
+                        effects.append("packages-noop")
+                        tx.atomic_json(root/".install-packages.json",{"schema_version":2,"status":"APPLIED",
+                            "actions":[],"effect_started":False,"before_package_state":{"fixture":1},"after_package_state":{"fixture":1}})
+                        return True
+                    b.apply_packages=package_noop
+                    monkeypatch.setattr(RetainedActivation,"_backend",lambda self,*a:b)
+                    monkeypatch.setattr(RetainedActivation,"_admit_ports",lambda *a:None)
+                    # Keep the old projection intact until the new epoch
+                    # projection phase. Interruption after write is recoverable.
+                    write_state=b.install_state
+                    def projection(**kw):
+                        result=write_state(**kw)
+                        if case=="uninstall-run-retained-stage-activate-projection":
+                            raise OSError("fixture projection interruption")
+                        return result
+                    b.install_state=projection
+                    archive=archive_path(root,status["receipt_sha256"])
+                    opts=dict(expected_receipt_sha256=status["receipt_sha256"],confirm="REINSTALL",
+                              writers_quiesced=True,active_trust={"fixture":True},**args)
+                    if case=="uninstall-run-retained-stage-activate-stale":
+                        opts["expected_receipt_sha256"]="0"*64
+                        with pytest.raises(tx.RecoveryRequired):
+                            h.activate_retained_reinstall(**opts)
+                        assert not effects and not (evidence/ACTIVATION).exists()
+                        return
+                    if case=="uninstall-run-retained-stage-activate-nginx":
+                        b.candidate_python=lambda *a,**kw:"different nginx rendering"
+                        with pytest.raises(tx.RecoveryRequired,match="nginx configuration differs"):
+                            h.activate_retained_reinstall(**opts)
+                        assert not effects and not site.exists()
+                        return
+                    if case=="uninstall-run-retained-stage-activate-drift":
+                        retained_identity["database_oid"]=43
+                        with pytest.raises(tx.RecoveryRequired):
+                            h.activate_retained_reinstall(**opts)
+                        assert not effects and not (evidence/ACTIVATION).exists()
+                        return
+                    original_rename=tx.rename_noreplace
+                    if case=="uninstall-run-retained-stage-activate-archive":
+                        def archive_gap(source,target):
+                            if source==evidence and target==archive:
+                                raise OSError("fixture archive interruption")
+                            return original_rename(source,target)
+                        monkeypatch.setattr(tx,"rename_noreplace",archive_gap)
+                    if case in ("uninstall-run-retained-stage-activate-success","uninstall-run-retained-stage-activate-dedicated"):
+                        result=h.activate_retained_reinstall(**opts)
+                    else:
+                        with pytest.raises(OSError,match="fixture"):
+                            h.activate_retained_reinstall(**opts)
+                        monkeypatch.setattr(tx,"rename_noreplace",original_rename)
+                        pending=h.retained_reinstall_status()
+                        assert pending["status"]=="RECOVERY_REQUIRED"
+                        with pytest.raises(tx.RecoveryRequired,match="uninstall evidence"):
+                            host.committed_install_record(root,state_dir)
+                        opts["expected_receipt_sha256"]=pending["receipt_sha256"]
+                        if case=="uninstall-run-retained-stage-activate-unknown":
+                            before=list(effects)
+                            with pytest.raises(tx.RecoveryRequired):
+                                h.activate_retained_reinstall(**opts,reconcile=True)
+                            assert effects==before and evidence.is_dir()
+                            return
+                        result=h.activate_retained_reinstall(**opts,reconcile=True)
+                    assert result["status"]=="REINSTALLED" and result["database_reused"]
+                    assert not evidence.exists() and archive.is_dir()
+                    assert effects==["packages-noop","units","activate","reload"]
+                    record=host.committed_install_record(root,state_dir)
+                    assert record["version"]==second_doc["version"] and record["last_operation"]=="retained-reinstall"
+                    assert host.original_install_plan(root,state_dir)==b.plan
+                    journal=tx.read_json(root/".install-transaction.json")
+                    assert journal["operation"]=="retained-reinstall" and [p["name"] for p in journal["phases"]]==list(PHASES)
+                    assert (archive/PRIOR_STATE).read_bytes()==before_state
+                    assert (archive/"retained-root"/".install-host.json").read_bytes()==original_host
+                    assert conf.read_bytes()==before_config and (state_dir/"tls/server.key").read_bytes()==b"server.key"
+                    assert b.reinstall_admission()["status"]=="ALREADY_INSTALLED"
+                    history=b.upgrade_version_history()
+                    assert len(history["versions"])==1 and history["versions"][0]["version"]==second_doc["version"]
+                    next_plan=b.plan_uninstall()
+                    assert next_plan["active_artifact"]==second_doc and next_plan["retained_database"]==retained_identity
+                    assert archive.is_dir()
+                    # The current epoch must refuse if the archived proof is changed.
+                    (archive/PRIOR_STATE).write_text("foreign")
+                    with pytest.raises(tx.RecoveryRequired,match="prior projection"):
+                        host.committed_install_record(root,state_dir)
                 return
             if case=="uninstall-run-retained-plan":
                 admission=h.plan_retained_reinstall(**args)

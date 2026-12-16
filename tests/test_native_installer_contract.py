@@ -1939,6 +1939,8 @@ def test_operator_external_url_file_is_private_and_not_echoed(tmp_path):
     ("archive-purge","archive_completed_purge","ARCHIVE",False,(),("receipt_hash",),{"status":"EVIDENCE_ARCHIVED"},0),
     ("retained-reinstall-stage","stage_retained_reinstall","REINSTALL",True,("active",),("plan",),{"status":"STAGED"},0),
     ("retained-reinstall-reconcile","reconcile_retained_stage","REINSTALL",True,("active",),("receipt_hash",),{"status":"STAGED"},0),
+    ("retained-reinstall-activate","activate_retained_reinstall","REINSTALL",True,("active",),("receipt_hash",),{"status":"REINSTALLED"},0),
+    ("retained-activation-reconcile","activate_retained_reinstall","REINSTALL",True,("active",),("receipt_hash",),{"status":"REINSTALLED"},0),
 ])
 def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,confirm,writers,roles,options,result,code):
     import inspect
@@ -1974,7 +1976,7 @@ def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,co
             prefix="candidate" if op=="backup" else "active"
             assert fields[prefix+"_doc"]==verified["active"][1]
             assert fields[prefix+"_payload"]==verified["active"][0]
-        if op=="retained-reinstall-stage":
+        if op in ("retained-reinstall-stage","retained-reinstall-activate","retained-activation-reconcile"):
             assert fields["active_trust"]==verified["active"][3]
         if "target" in roles:
             assert fields["target_doc"]==verified["target"][1]

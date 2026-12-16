@@ -2071,8 +2071,9 @@ uninstall receipts remain protected. Public purge-plan and purge-status
 are observation-only, and purge and purge-reconcile remain internal
 qualification contracts. Real host/DB/account operations and alongside
 snapshot qualification are not established by private fixture results.
-Retained-data reinstall execution is not yet supported. Completed purge
-evidence may be retired by the separate archive contract below.
+Completed purge evidence may be retired by the separate archive
+contract below. Retained-data reinstall uses its separate verified
+staging and activation contract.
 
 
 ### WP-I-C post-purge archive and retained-data reinstall admission
@@ -2101,11 +2102,10 @@ quiescence through the read-only backup adapter. Any purge receipt
 blocks this path. Older uninstall plans without the active artifact
 and revision bindings cannot admit it. The returned plan is explicitly
 non-authorizing: no fresh database provisioning, migration, seed,
-secret rotation, or service activation is performed. Existing data
-reinstallation still needs a separately journaled reconstruction of
-the release and units, a new lifecycle epoch and actual host
-qualification. External database system identity and the full
-canonical migration graph must be verified before effect admission.
+secret rotation, or service activation is performed. Existing data reinstallation requires the separately journaled
+reconstruction, activation and epoch publication described below.
+External database system identity and the full canonical migration
+graph must be verified before effect admission.
 
 ### WP-I-C retained reinstall release preparation
 
@@ -2137,6 +2137,62 @@ PREPARED or STAGED release. Unknown partial creation/preparation is
 not replayed; changed seals refuse reconciliation. The original
 uninstall evidence remains in place, so ordinary fresh/committed
 admission and purge remain blocked. STAGED explicitly does not
-authorize activation. Unit/nginx publication, health and new epoch
-commit/archival are the next implementation boundary; real installed
-host qualification remains pending.
+authorize activation. Unit/nginx publication, health and new epoch commit/archival use the
+separate activation contract below; real installed host qualification
+remains pending.
+
+
+### WP-I-C retained reinstall activation and new lifecycle epoch
+
+Internal retained-reinstall-activate requires REINSTALL, exclusive
+writers, the exact STAGED receipt and verified active bundle. Internal
+retained-activation-reconcile requires the current activation receipt
+digest instead. The active artifact becomes the origin of a new
+lifecycle epoch, rather than falsely recording fresh provisioning.
+The protected external activation receipt has seven ordered phases:
+retained-admission, packages, units, nginx, activation, health and
+install-state. It publishes each intent before effects and admits a
+pending phase only from independently complete readback. Incomplete
+or unknown effects are frozen for explicit reconciliation; no automatic
+start, migration, package mutation or destructive replay is used.
+
+The new host receipt binds the retained configuration, account,
+directories, DB and TLS, the newly sealed release and the new immutable
+install plan with no package actions. Package closure is re-admitted
+with a no-op package receipt. The original install-state projection is
+saved in the protected evidence before any replacement. Before start,
+the runtime directory layout and socket admission are checked; units
+and the current pointer are reconstructed with the existing no-replace
+publisher. Nginx uses the existing certificate/key and canonical
+renderer. The rendered bytes must equal the uninstall-time site
+digest, and configuration validation must pass. A changed renderer or
+network layout that changes those bytes refuses the activation rather
+than implicitly modifying the proxy. The existing target activation
+path runs without the migration unit; HTTPS GET health does not use
+the original seed password. No DB provisioning, seed or secret
+rotation is performed.
+
+After verified health and projection, the new immutable transaction
+records operation retained-reinstall and its actual seven phases.
+Normal admission remains blocked by the active uninstall evidence
+until the complete protected archive is atomically renamed without
+replacement to a sibling addressed by the STAGED receipt SHA-256.
+Subsequent committed-install admission verifies the archived stage,
+activation, original uninstall inventory, all historical release seals
+and original projection. The new epoch uses the active bundle as its
+original signed artifact; earlier lifecycle receipts are not rewritten
+or silently merged into the new version list. Any altered prior proof
+or unknown archive content fails closed.
+
+The local Native contract regression passed 676 distinct cases:
+264 installer, 383 upgrade (206 standalone and 177 linked) and 29
+bundle cases. Linked fixtures cover dedicated and external retained
+activation, completed-effect reconciliation, unknown activation
+refusal, projection/archival interruption, drift and new-epoch
+admission and next uninstall planning. The pre-existing pending
+fixture's local-variable collision was fixed using exact candidate
+evidence; its pending-state refusal assertions are unchanged.
+Systemd, nginx, package and database callbacks in retained activation
+tests are controlled adapters; filesystem publication uses temporary
+trees. Real Ubuntu Noble lifecycle qualification and public effect
+activation remain pending.

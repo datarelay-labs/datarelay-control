@@ -307,15 +307,22 @@ def committed_install_record(root, state_dir):
 
 def _committed_install_record_locked(root, state_dir, *, allow_current_repair=False,
                                      allow_unit_repair=False, allow_runtime_repair=False,
-                                     allow_restore=False, allow_upgrade=False, allow_retention=False):
+                                     allow_restore=False, allow_upgrade=False, allow_retention=False, retained_evidence=None):
     """Caller holds the lifecycle lock."""
-    if exists(uninstall_evidence_dir(root)):
+    if exists(uninstall_evidence_dir(root)) and retained_evidence is None:
         raise tx.RecoveryRequired("uninstall evidence requires separate reconciliation")
     journal = tx.read_json(root / ".install-transaction.json")
     host = tx.read_json(root / ".install-host.json")
-    if (journal.get("schema_version") != 1 or journal.get("operation") != "install"
+    phases=tx.PHASES
+    if journal.get("operation")=="retained-reinstall":
+        from install_reinstall import PHASES,verify_epoch
+        phases=PHASES
+        verify_epoch(root,journal,host,pending_evidence=retained_evidence)
+    elif journal.get("operation")!="install" or retained_evidence is not None:
+        raise tx.RecoveryRequired("invalid installation epoch operation")
+    if (journal.get("schema_version") != 1
             or journal.get("status") != "COMMITTED"
-            or journal.get("phases") != [{"name": name, "status": "APPLIED"} for name in tx.PHASES]
+            or journal.get("phases") != [{"name": name, "status": "APPLIED"} for name in phases]
             or host.get("schema_version") != 1 or host.get("final_state") != "VERIFIED"
             or any(journal.get(k) != host.get(k) for k in ("version", "artifact_sha256", "plan_sha256"))):
         raise tx.RecoveryRequired("committed installation evidence missing")
@@ -1111,7 +1118,7 @@ class FreshHost:
         return sorted({str(self.config), str(site), str(ROOT / "current"), str(active_release),
                        str(STATE / "install-state.json"), *map(str, tls), *unit_files})
 
-    def install_state(self):
+    def install_state(self,*,last_operation="install"):
         files = self.collect_install_evidence()
         state = self.read()
         record = {"schema_version": 2, "status": "INSTALL_VERIFIED", "version": self.doc["version"],
@@ -1121,7 +1128,7 @@ class FreshHost:
                   "server_name": self.plan["server_name"], "packages": self.plan["packages"],
                   "cluster_created": self.dedicated, "nginx_default_removed": state.get("default_site") == "REMOVED",
                   "files": files, "directories": sorted(state["directories"]),
-                  "last_operation": "install", "result": "success"}
+                  "last_operation": last_operation, "result": "success"}
         if not self.write_install_state(record):
             return False
         # Bind the exact projection to the protected host receipt before
@@ -4350,8 +4357,8 @@ class FreshHost:
             active_workspace=active_workspace,active_trust=active_trust)
 
     def retained_reinstall_status(self):
-        from install_reinstall import RetainedStage
-        return RetainedStage(self).status()
+        from install_reinstall import RetainedActivation
+        return RetainedActivation(self).status()
 
     def reconcile_retained_stage(self,*,expected_receipt_sha256,confirm,writers_quiesced=False,
                                  active_payload=None,active_doc=None,active_workspace=None):
@@ -4359,6 +4366,14 @@ class FreshHost:
         return RetainedStage(self).reconcile(expected_receipt_sha256=expected_receipt_sha256,confirm=confirm,
             writers_quiesced=writers_quiesced,active_payload=active_payload,active_doc=active_doc,
             active_workspace=active_workspace)
+
+    def activate_retained_reinstall(self,*,expected_receipt_sha256,confirm,writers_quiesced=False,
+                                    active_payload=None,active_doc=None,active_workspace=None,active_trust=None,
+                                    reconcile=False):
+        from install_reinstall import RetainedActivation
+        return RetainedActivation(self).execute(expected_receipt_sha256=expected_receipt_sha256,
+            confirm=confirm,writers_quiesced=writers_quiesced,active_payload=active_payload,
+            active_doc=active_doc,active_workspace=active_workspace,active_trust=active_trust,reconcile=reconcile)
 
     def archive_completed_purge(self,*,expected_receipt_sha256,confirm):
         from install_purge import Purge

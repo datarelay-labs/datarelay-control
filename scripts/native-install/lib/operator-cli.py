@@ -62,6 +62,8 @@ EFFECTS = {
     "archive-purge": ("ARCHIVE", False, (), ("expected_receipt_sha256",)),
     "retained-reinstall-stage": ("REINSTALL", True, ("active",), ("expected_plan_sha256",)),
     "retained-reinstall-reconcile": ("REINSTALL", True, ("active",), ("expected_receipt_sha256",)),
+    "retained-reinstall-activate": ("REINSTALL", True, ("active",), ("expected_receipt_sha256",)),
+    "retained-activation-reconcile": ("REINSTALL", True, ("active",), ("expected_receipt_sha256",)),
 }
 REQUIRED_OPTIONS = {"expected_receipt_sha256", "expected_plan_sha256", "dump"}
 EFFECT_OPTIONS = set().union(*(set(entry[3]) for entry in EFFECTS.values()))
@@ -243,7 +245,7 @@ def result_code(result):
     if status in ("AWAITING_DBA","AWAITING_EXPLICIT_RESTORE","AWAITING_RESOURCE_RECOVERY"):
         return 6,result
     if status in ("ALREADY_INSTALLED","REPAIRED","PREPARED","RESTORED","ALREADY_RESTORED",
-                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP","UNINSTALLED","PURGED","STAGED"):
+                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP","UNINSTALLED","PURGED","STAGED","REINSTALLED"):
         return 0,result
     raise tx.RecoveryRequired("unrecognized lifecycle result")
 
@@ -269,7 +271,7 @@ def dispatch_effect(args, original, active, target, candidate):
             raise tx.RecoveryRequired("approved install plan changed")
     elif op=="recover-install":
         plan=host.interrupted_install_plan(host.ROOT,doc)
-    elif op=="retained-reinstall-reconcile":
+    elif op in ("retained-reinstall-reconcile","retained-reinstall-activate","retained-activation-reconcile"):
         plan=host.uninstall_original_plan(host.ROOT,doc,retained_stage=True)
     elif op in ("uninstall-reconcile","purge","purge-reconcile","archive-purge","retained-reinstall-stage"):
         plan=host.uninstall_original_plan(host.ROOT,doc)
@@ -281,6 +283,11 @@ def dispatch_effect(args, original, active, target, candidate):
         return result_code(backend.execute())
     if op=="uninstall-reconcile":
         return result_code(backend.reconcile_uninstall(expected_receipt_sha256=args.expected_receipt_sha256,confirm=args.confirm))
+    if op in ("retained-reinstall-activate","retained-activation-reconcile"):
+        source={} if active is None else dict(active_payload=active[0],active_doc=active[1],
+            active_workspace=active[2],active_trust=active[3])
+        return result_code(backend.activate_retained_reinstall(expected_receipt_sha256=args.expected_receipt_sha256,
+            confirm=args.confirm,writers_quiesced=args.writers_quiesced,reconcile=op=="retained-activation-reconcile",**source))
     if op in ("retained-reinstall-stage","retained-reinstall-reconcile"):
         source={} if active is None else dict(active_payload=active[0],active_doc=active[1],active_workspace=active[2])
         if op=="retained-reinstall-stage":
