@@ -42,10 +42,11 @@ def _https_redirect_target(*, https_port: int | None = None) -> str:
     return f"https://$host:{effective_https_port}"
 
 
-def _proxy_common_directives(connection_variable: str = "$connection_upgrade") -> str:
+def _proxy_common_directives(connection_variable: str = "$connection_upgrade",
+                             host_variable: str = "$host") -> str:
     return (
         "    proxy_http_version 1.1;\n"
-        "    proxy_set_header Host $host;\n"
+        f"    proxy_set_header Host {host_variable};\n"
         "    proxy_set_header X-Real-IP $remote_addr;\n"
         "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
         "    proxy_set_header X-Forwarded-Proto $scheme;\n"
@@ -60,8 +61,9 @@ def _location_blocks(
     api_upstream: str = "$gdc_api_upstream",
     ui_upstream: str = "$gdc_ui_upstream",
     connection_variable: str = "$connection_upgrade",
+    host_variable: str = "$host",
 ) -> str:
-    common = _proxy_common_directives(connection_variable)
+    common = _proxy_common_directives(connection_variable, host_variable)
     return (
         "    location /api/ {\n"
         f"{common}"
@@ -179,8 +181,12 @@ def render_native_nginx_site_conf(
         raise ValueError("native flags must be boolean")
 
     upstream = f"http://127.0.0.1:{api_port}"
-    location = _location_blocks(upstream, upstream, "$datarelay_control_connection_upgrade")
-    blocks = ["map $http_upgrade $datarelay_control_connection_upgrade { default upgrade; '' close; }\n"]
+    # Preserve the incoming authority (including a non-default port). MCP
+    # validates it against its configured issuer; do not substitute a trusted host.
+    location = _location_blocks(upstream, upstream, "$datarelay_control_connection_upgrade",
+                                "$datarelay_control_request_authority")
+    blocks = ["map $http_upgrade $datarelay_control_connection_upgrade { default upgrade; '' close; }\n",
+              "map $http_host $datarelay_control_request_authority { default $http_host; '' $host; }\n"]
 
     def listeners(port: int, tls: bool = False) -> str:
         suffix = " ssl" if tls else ""
