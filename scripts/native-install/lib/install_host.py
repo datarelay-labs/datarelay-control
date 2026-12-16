@@ -766,7 +766,7 @@ class FreshHost:
                 raise tx.RecoveryRequired("resource history source differs")
             if row["status"]=="ROLLED_BACK":
                 effects=row["execution"]
-                if effects.get("migration_possible") is not False or effects.get("activation_possible") is not False:
+                if not upgrade.verified_upgrade_reversal(row):
                     raise tx.RecoveryRequired("rollback database effects require reconciliation")
                 evidence=effects.get("rollback_resources")
                 if not isinstance(evidence,dict):
@@ -2876,6 +2876,30 @@ class FreshHost:
                 or upgrade.read(ROOT,execution.record)!=row
                 or effects["migration_possible"] or effects["activation_possible"]):
             return False
+        evidence=self._reverse_upgrade_resources(execution)
+        if not isinstance(evidence,dict):
+            return False
+        release,_,_=self._execution_source(execution)
+        url=database.read_config(release,self.config)["DATABASE_URL"]
+        if (not self.dedicated and url!=self.database_url) or backup.require_no_other_sessions(url) is not True:
+            return False
+        if database.migration_check(release,self.config,fresh=False)["repo_heads"]!=[row["source_revision"]]:
+            return False
+        execution.save(rollback_resources=evidence)
+        if self.units.resume_after_restore() is not True:
+            return False
+        self._collect_execution_resources(execution,rollback_evidence=evidence)
+        return (database.migration_check(release,self.config,fresh=False)["repo_heads"]==[row["source_revision"]]
+                and self.reinstall_health() is True)
+
+    def _reverse_upgrade_resources(self,execution):
+        """Reverse known files/pointer with existing owned-file lineage. No DB or start effects."""
+        row=execution.row
+        effects=row["execution"]
+        if (execution.root!=ROOT or row["phase"]!="ROLLING_BACK" or upgrade.read(ROOT,execution.record)!=row
+                or (effects["migration_possible"] or effects["activation_possible"]) and
+                    effects.get("recovery",{}).get("status")!="REVERSING"):
+            return False
         release,state,history=self._execution_source(execution)
         if not history and (not same_identity(release,state["release_identity"])
                 or prepare.sealed_tree_digest(release)!=state["release_tree_sha256"]):
@@ -2916,7 +2940,9 @@ class FreshHost:
                 if item["before"]!=config:
                     raise tx.RecoveryRequired("rollback configuration lineage differs")
                 path=self.config
-                body=archive[str(path).lstrip("/")]
+                body=archive.get(str(path).lstrip("/"),archive.get("etc/datarelay-control/datarelay-control.env"))
+                if not isinstance(body,bytes):
+                    raise tx.RecoveryRequired("rollback source configuration missing")
                 unit_key=None
                 parent=self.verify_directory(ETC)
             elif key.startswith("unit:"):
@@ -2951,7 +2977,7 @@ class FreshHost:
         if current!=source_target and not tx.switch_current(ROOT,expected=current,target=source_target):
             return False
         evidence={"configuration":config,"units":list(overlays.values())}
-        if history:
+        if history or effects.get("recovery"):
             self._verify_rollback_projection(execution.row,evidence,state=state)
         services.verify_published_files(release,ROOT,dedicated=self.dedicated,
             replacements=evidence["units"],**({"historical_release":self.release} if history else {}))
@@ -2961,17 +2987,7 @@ class FreshHost:
         self._collect_execution_resources(execution,maintenance=True,rollback_evidence=evidence)
         if not self.units.maintenance_stopped():
             return False
-        url=database.read_config(release,self.config)["DATABASE_URL"]
-        if (not self.dedicated and url!=self.database_url) or backup.require_no_other_sessions(url) is not True:
-            return False
-        if database.migration_check(release,self.config,fresh=False)["repo_heads"]!=[row["source_revision"]]:
-            return False
-        execution.save(rollback_resources=evidence)
-        if self.units.resume_after_restore() is not True:
-            return False
-        self._collect_execution_resources(execution,rollback_evidence=evidence)
-        return (database.migration_check(release,self.config,fresh=False)["repo_heads"]==[row["source_revision"]]
-                and self.reinstall_health() is True)
+        return evidence
 
     def _active_lifecycle_locked(self, root):
         """Resolve the effective release under the existing lifecycle lock.
@@ -3002,7 +3018,7 @@ class FreshHost:
             return {**record, **row["candidate"]}, row, None, ()
         if row["status"] == "ROLLED_BACK":
             effects = row["execution"]
-            if effects.get("migration_possible") is not False or effects.get("activation_possible") is not False:
+            if not upgrade.verified_upgrade_reversal(row):
                 raise tx.RecoveryRequired("rollback database effects require reconciliation")
             resources = effects.get("rollback_resources")
             if not isinstance(resources, dict):
@@ -3112,6 +3128,27 @@ class FreshHost:
             confirm=confirm,writers_quiesced=writers_quiesced,active_payload=active_payload,
             active_doc=active_doc,active_workspace=active_workspace,action="restore")
 
+    def complete_uncertain_upgrade_recovery(self,candidate_payload,candidate_doc,workspace,*,
+            expected_receipt_sha256,confirm,writers_quiesced=False,
+            active_payload=None,active_doc=None,active_workspace=None):
+        """Explicitly reverse resources and activate the verified restored source."""
+        if confirm!="RECOVER" or writers_quiesced is not True:
+            raise ValueError("RECOVER confirmation and exclusive writers required")
+        return self._uncertain_upgrade_recovery(candidate_payload,candidate_doc,workspace,
+            expected_receipt_sha256=expected_receipt_sha256,expected_plan_sha256=None,
+            confirm=confirm,writers_quiesced=writers_quiesced,active_payload=active_payload,
+            active_doc=active_doc,active_workspace=active_workspace,action="complete")
+
+    def reconcile_uncertain_upgrade_recovery(self,candidate_payload,candidate_doc,workspace,*,
+            expected_receipt_sha256,confirm,active_payload=None,active_doc=None,active_workspace=None):
+        """Read-only live-source reconciliation after durable activation intent."""
+        if confirm!="RECOVER":
+            raise ValueError("RECOVER confirmation required")
+        return self._uncertain_upgrade_recovery(candidate_payload,candidate_doc,workspace,
+            expected_receipt_sha256=expected_receipt_sha256,expected_plan_sha256=None,
+            confirm=confirm,writers_quiesced=False,active_payload=active_payload,
+            active_doc=active_doc,active_workspace=active_workspace,action="reconcile")
+
     def _uncertain_upgrade_recovery(self,candidate_payload,candidate_doc,workspace,*,
             expected_receipt_sha256,expected_plan_sha256,confirm,writers_quiesced,
             active_payload,active_doc,active_workspace,action):
@@ -3149,7 +3186,7 @@ class FreshHost:
             directory_identity=self.verify_directory(folder)
             snapshot_binding={}
             with backup.private_directory(folder,directory_identity) as directory:
-                def admit(e,*,empty=False,expected_identity=None,expected_revision=None):
+                def closure():
                     for payload,work,expected in ((candidate_payload,workspace,row["candidate_payload_sha256"]),
                             (source_payload,source_workspace,active.get("candidate_payload_sha256") if active else None)):
                         observed=verified_payload_digest(payload)
@@ -3160,6 +3197,8 @@ class FreshHost:
                         raise tx.RecoveryRequired("recovery source payload binding missing")
                     if self.verify_directory(folder)!=directory_identity:
                         raise tx.RecoveryRequired("recovery backup directory changed")
+                def admit(e,*,empty=False,expected_identity=None,expected_revision=None):
+                    closure()
                     _,files=self.upgrade_verified_backup(e)
                     _,state=self.history_resource_projection(self.read(),history,pending_transition=e.row,
                                                              recovery_pending=True)
@@ -3246,6 +3285,56 @@ class FreshHost:
                     return upgrade.restore_uncertain_recovery_database(root,original,directory,
                         expected_receipt_sha256=expected_receipt_sha256,confirm=confirm,
                         writers_quiesced=writers_quiesced,admit=admit_restore,restore=restore,verify=verify)
+                if action in ("complete","reconcile"):
+                    entry=row["execution"].get("recovery",{})
+                    def admit_complete(e):
+                        admit(e,expected_identity=entry["restore"]["database_identity"],expected_revision=row["source_revision"])
+                        return True
+                    def source_check(e,*,stopped):
+                        closure()
+                        evidence=e.row["execution"]["rollback_resources"]
+                        _,state,_=self._execution_source(e)
+                        self._verify_rollback_projection(e.row,evidence,state=state)
+                        self._collect_execution_resources(e,maintenance=stopped,rollback_evidence=evidence)
+                        _,files=self.upgrade_verified_backup(e)
+                        effective={**state,"config_identity":evidence["configuration"]["identity"],
+                                   "config_sha256":evidence["configuration"]["sha256"]}
+                        snapshot=self.backup_config_snapshot(evidence=effective)
+                        for name,path in (("etc/datarelay-control/datarelay-control.env",self.config),
+                                          ("var/lib/datarelay-control/tls/server.crt",STATE/"tls/server.crt"),
+                                          ("var/lib/datarelay-control/tls/server.key",STATE/"tls/server.key")):
+                            key=str(path).lstrip("/")
+                            if snapshot[key]!=files.get(key,files.get(name)):
+                                raise tx.RecoveryRequired("recovered source archive configuration differs")
+                        url=database.read_config(source,self.config)["DATABASE_URL"]
+                        if (snapshot_binding and url!=snapshot_binding["url"] or
+                                not self.dedicated and url!=self.database_url):
+                            raise tx.RecoveryRequired("recovered source endpoint differs")
+                        if self.dedicated:
+                            observed=database.dedicated_restore_identity(**self.dedicated_restore_endpoint(url))
+                        else:
+                            observed=backup.external_rollback_identity(url)
+                        expected=entry["restore"]["database_identity"]
+                        if (set(observed)!=set(expected) or any(observed[k]!=v for k,v in expected.items() if k!="sessions")
+                                or stopped and (observed!=expected or not self.units.maintenance_stopped()
+                                    or backup.require_no_other_sessions(url) is not True)):
+                            raise tx.RecoveryRequired("recovered source database identity or writers differ")
+                        if database.migration_check(source,self.config,fresh=False)["repo_heads"]!=[row["source_revision"]]:
+                            raise tx.RecoveryRequired("recovered source revision differs")
+                        upgrade.verify_uncertain_recovery_archives(directory,e.row)
+                        return True
+                    def activate(e):
+                        source_check(e,stopped=True)
+                        return self.units.resume_after_restore()
+                    def verify(e):
+                        return source_check(e,stopped=False) and self.reinstall_health() is True
+                    if action=="reconcile":
+                        return upgrade.reconcile_uncertain_recovery_completion(root,original,directory,
+                            expected_receipt_sha256=expected_receipt_sha256,confirm=confirm,verify=verify)
+                    return upgrade.complete_uncertain_recovery(root,original,directory,
+                        expected_receipt_sha256=expected_receipt_sha256,confirm=confirm,
+                        writers_quiesced=writers_quiesced,admit=admit_complete,
+                        reverse=self._reverse_upgrade_resources,activate=activate,verify=verify)
                 if action!="prepare":
                     raise ValueError("invalid uncertain recovery action")
                 return upgrade.prepare_uncertain_recovery(root,original,directory,

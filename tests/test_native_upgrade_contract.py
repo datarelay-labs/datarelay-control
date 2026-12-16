@@ -1388,7 +1388,8 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "execute-reconcile-endpoint","reconcile-first-running","reconcile-first-verify","reconcile-first-commit",
     "reconcile-first-recovery-success","reconcile-first-recovery-writers","reconcile-first-recovery-identity",
     "recovery-linked-success","reconcile-first-recovery-dedicated-success",
-    "reconcile-first-recovery-external-nonempty",
+    "reconcile-first-recovery-external-nonempty","reconcile-first-recovery-health-success",
+    "reconcile-first-recovery-reverse-success",
     "repair-pointer","repair-pointer-reversal","repair-pointer-reconcile","repair-pointer-foreign",
     "repair-runtime","repair-runtime-reconcile","repair-runtime-foreign","repair-wrong-bundle",
     "repair-then-successor","repair-first","repair-first-reversed","repair-unit","repair-unit-reversal","repair-unit-reconcile",
@@ -1672,7 +1673,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         from install_backup import private_directory,put,config_tar,fingerprint
         h.database_url="postgresql://fixture@localhost/fixture"
         h.units.maintenance_stopped=lambda:True
-        h.units.maintenance_snapshot=lambda:{"fixture":"inactive"}
+        h.units.maintenance_snapshot=lambda **kw:{"fixture":"inactive"}
         row=terminal
         identity=row["execution"]["backup_receipt"]["database_before"]
         live_identity=identity
@@ -1762,6 +1763,91 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 h.restore_uncertain_upgrade_database(active_payload,active_doc,tmp_path,
                     expected_receipt_sha256=restored["receipt_sha256"],confirm="RESTORE",**restore_kwargs)
             assert calls==expected_calls
+            # Real fixture-owned files and current pointer reverse; only service/DB effects are substituted.
+            source_release=new if case.startswith("recovery-linked-") else old
+            source_bundle={"candidate_payload":active_payload,"candidate_doc":CANDIDATE,"candidate_workspace":tmp_path} if source_release==new else {}
+            running=False
+            def reload_units():
+                assert not running
+                calls.append("reload")
+                return True
+            def resume():
+                nonlocal running
+                assert tx.current_target(root)=="releases/"+source_release.name
+                calls.append("start")
+                running=True
+                return True
+            h.units.reload_upgrade_units=reload_units
+            h.units.resume_after_restore=resume
+            h.units.maintenance_snapshot=lambda **kw:{"fixture":"active" if running else "inactive"}
+            h.units.maintenance_stopped=lambda:not running
+            h.units.state=lambda name:{"UnitFileState":"enabled","ActiveState":"inactive" if name==svc.MIGRATE or not running else "active"}
+            monkeypatch.setattr(db,"migration_check",lambda release,config,*,fresh:
+                {"repo_heads":[revision],"db_revision_is_head":True} if release==source_release else pytest.fail("incorrect recovered release"))
+            complete_kwargs=dict(expected_receipt_sha256=restored["receipt_sha256"],confirm="RECOVER",**restore_kwargs)
+            if case=="reconcile-first-recovery-reverse-success":
+                h.units.reload_upgrade_units=lambda:False
+                with pytest.raises(tx.RecoveryRequired):
+                    h.complete_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**complete_kwargs)
+                latest=upgrade.read_chain(root,original)[-1]
+                assert latest["execution"]["recovery"]["status"]=="REVERSING"
+                assert latest["status"]=="RECOVERY_REQUIRED" and not running
+                with pytest.raises(tx.RecoveryRequired):
+                    h.complete_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,
+                        **{**complete_kwargs,"expected_receipt_sha256":upgrade.digest(latest)})
+                with pytest.raises(tx.RecoveryRequired):
+                    h.reconcile_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,
+                        expected_receipt_sha256=upgrade.digest(latest),confirm="RECOVER")
+                assert calls==expected_calls
+                assert h.reinstall_admission(**source_bundle)["status"]=="RECOVERY_REQUIRED"
+                return
+            if case=="reconcile-first-recovery-health-success":
+                h.reinstall_health=lambda:False
+                with pytest.raises(tx.RecoveryRequired):
+                    h.complete_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**complete_kwargs)
+                pending=upgrade.read_chain(root,original)[-1]
+                assert running and pending["execution"]["recovery"]["status"]=="ACTIVATING"
+                with pytest.raises(tx.RecoveryRequired):
+                    h.reconcile_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,
+                        expected_receipt_sha256=upgrade.digest(pending),confirm="RECOVER")
+                h.reinstall_health=lambda:True
+                completed=h.reconcile_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,
+                    expected_receipt_sha256=upgrade.digest(pending),confirm="RECOVER")
+            else:
+                completed=h.complete_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**complete_kwargs)
+            assert completed["status"]=="RECOVERED" and running
+            latest=upgrade.read_chain(root,original)[-1]
+            assert latest["status"]=="ROLLED_BACK" and latest["execution"]["recovery"]["status"]=="COMPLETE"
+            assert latest["execution"]["migration_possible"] is True
+            assert latest["execution"]["activation_possible"] is True
+            assert upgrade.verified_upgrade_reversal(latest)
+            assert completed["receipt_sha256"]==upgrade.digest(latest)
+            assert calls==expected_calls+["reload","start"]
+            assert tx.current_target(root)=="releases/"+source_release.name
+            assert h.reinstall_admission(**source_bundle)["status"]=="ALREADY_INSTALLED"
+            assert h.receipt.read_bytes()==original_host
+            assert (root/".install-units.json").read_bytes()==original_units
+            with pytest.raises(tx.RecoveryRequired):
+                h.complete_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,
+                    expected_receipt_sha256=completed["receipt_sha256"],confirm="RECOVER",**restore_kwargs)
+            assert calls==expected_calls+["reload","start"]
+            chain=upgrade.read_chain(root,original)
+            record=original
+            for prior in chain[:-1]:
+                record=upgrade.terminal_source(record,prior)
+            changed={**latest,"execution":{**latest["execution"],"migration_possible":False}}
+            with pytest.raises(tx.RecoveryRequired):
+                upgrade.validate_binding(changed,record)
+            changed={**latest,"execution":{**latest["execution"],"recovery":{
+                **latest["execution"]["recovery"],"completion":{**latest["execution"]["recovery"]["completion"],"resources_sha256":"0"*64}}}}
+            with pytest.raises(tx.RecoveryRequired):
+                upgrade.validate_binding(changed,record)
+            with tx.exclusive(root):
+                next_source,staged=upgrade.begin_successor(root,original,last_doc,expected_previous=latest)
+                assert next_source["version"]==source_release.name
+                assert upgrade.read_chain(root,original)[-2]==latest
+                assert staged["previous_sha256"]==upgrade.digest(latest)
+            return
         else:
             with pytest.raises(tx.RecoveryRequired):
                 h.prepare_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**kwargs)

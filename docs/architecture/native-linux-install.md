@@ -1732,8 +1732,9 @@ For external upgrades, explicit `external_recovery_identity=True` opts
 into the read-only physical identity query before and during backup and
 subsequent candidate checks. Existing external upgrades without recorded
 identity are not upgraded to proven identity by assumption. Existing
-DB privileges are required; no grants are made. The concrete host preparation adapter has controlled first and linked
-transition fixture coverage. The external identity opt-in still requires
+DB privileges are required; no grants are made. The concrete host
+preparation adapter has controlled first and linked transition fixture
+coverage. The external identity opt-in still requires
 additional integration coverage. No public CLI or live-host qualification
 is claimed.
 
@@ -1760,6 +1761,36 @@ receipt digest. Only verified results reach RESTORED and return
 AWAITING_RESOURCE_RECOVERY. The original upgrade migration/activation
 flags and interrupted receipt digest are retained. No resource reversal,
 service activation or terminal rollback authority is granted by this
-operation. Those stages remain to be implemented. Controlled first,
+operation; the separate completion path below handles them. Controlled first,
 linked, dedicated and external host fixtures substitute database effects;
 real PostgreSQL/DBA and installed-host validation remain outstanding.
+
+
+### Uncertain-recovery resource completion
+
+`complete_uncertain_upgrade_recovery` requires RECOVER, exclusive writer
+confirmation and the exact RESTORED receipt. It independently checks
+both backup archives, stopped candidate resources, source revision and
+restored DB physical identity. It records REVERSING before using the
+same owned-file/pointer reversal adapter as pre-migration rollback,
+without repeating any database operation. Original installation receipts
+remain immutable; reverse configuration/unit inode and content lineage
+is retained in the existing upgrade journal. After verified reversal,
+ACTIVATING intent and the resource projection are recorded before start.
+Source package closure, configuration/TLS, endpoint, DB identity,
+revision, runtime and HTTPS must all verify before terminal ROLLED_BACK.
+
+The nested COMPLETE recovery proof binds the restored DB and reversed
+resources to the original source. Original migration/activation flags
+are never cleared; the original interrupted phase and digest remain
+reconstructible by excluding the separately recorded reverse effects.
+Normal active lifecycle and successor admission accept this verified
+terminal reversal. The separate `reconcile_uncertain_upgrade_recovery`
+path only accepts durable ACTIVATING intent and independently verified
+already-active source; it cannot repeat restore, file reversal or start.
+Interrupted REVERSING remains pending and requires explicit assessment.
+Controlled first, linked and dedicated host fixtures exercise actual
+private file/pointer effects with simulated DB/service adapters,
+failed reversal, activation health failure/reconciliation, tampered
+proof rejection and successor continuity. Live qualification and CLI
+remain separate gates.

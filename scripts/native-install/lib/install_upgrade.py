@@ -217,6 +217,17 @@ def history_path(root, sha256):
     return root / (".install-upgrade-" + sha256 + ".json")
 
 
+def verified_upgrade_reversal(row):
+    """Accept old pre-migration reversal or explicitly completed DB recovery."""
+    effects=row.get("execution",{})
+    if row.get("status")!="ROLLED_BACK" or effects.get("rollback_verified") is not True or not isinstance(effects.get("rollback_resources"),dict):
+        return False
+    if effects.get("recovery") is not None:
+        validate_uncertain_recovery(row)
+        return effects["recovery"]["status"]=="COMPLETE"
+    return effects.get("migration_possible") is False and effects.get("activation_possible") is False
+
+
 def terminal_source(record, row):
     """Resolve a terminal transition's historical source, never live authority."""
     validate_binding(row, record)
@@ -225,8 +236,7 @@ def terminal_source(record, row):
         return {**record, **row["candidate"], "previous_sha256":digest(row)}
     if row["status"] == "ROLLED_BACK":
         effects = row["execution"]
-        if (effects.get("migration_possible") is False and effects.get("activation_possible") is False
-                and isinstance(effects.get("rollback_resources"),dict)):
+        if verified_upgrade_reversal(row):
             return {**record, "previous_sha256":digest(row)}
     raise tx.RecoveryRequired("upgrade predecessor is not a verified terminal transition")
 
@@ -858,14 +868,16 @@ def validate_uncertain_recovery(row):
     entry = effects.get("recovery")
     if entry is None:
         return
-    if (row["operation"] != "upgrade" or row["status"] != "RECOVERY_REQUIRED"
-            or not isinstance(entry, dict) or set(entry)-{"restore"} != {"schema_version", "status", "original_status",
+    finalizing = isinstance(entry,dict) and entry.get("status") in ("REVERSING", "ACTIVATING", "COMPLETE")
+    complete = finalizing and entry["status"]=="COMPLETE"
+    if (row["operation"] != "upgrade" or row["status"] != ("ROLLED_BACK" if complete else "RECOVERY_REQUIRED")
+            or not isinstance(entry, dict) or set(entry)-{"restore", "original_phase", "completion"} != {"schema_version", "status", "original_status",
                 "receipt_sha256", "plan_sha256", "database_identity", "revision", "safety"}
-            or entry["schema_version"] != 1 or entry["status"] not in ("BACKING_UP", "BACKED_UP", "RESTORING", "RESTORED")
+            or entry["schema_version"] != 1 or entry["status"] not in ("BACKING_UP", "BACKED_UP", "RESTORING", "RESTORED", "REVERSING", "ACTIVATING", "COMPLETE")
             or entry["original_status"] not in ("RUNNING", "RECOVERY_REQUIRED")
-            or row["phase"] not in ("MIGRATING", "MIGRATED", "ACTIVATING", "VERIFYING", "COMMITTING")
-            or effects.get("migration_possible") is not True or effects.get("rollback_verified")
-            or effects.get("active") or effects.get("maintenance")
+            or (row["phase"]!="ROLLING_BACK" if finalizing else row["phase"] not in ("MIGRATING", "MIGRATED", "ACTIVATING", "VERIFYING", "COMMITTING"))
+            or effects.get("migration_possible") is not True or bool(effects.get("rollback_verified"))!=complete
+            or effects.get("active") or (effects.get("maintenance") and not complete)
             or entry["revision"] not in (row["source_revision"], row["candidate_head"])
             or not recovery_database_identity(row["mode"], entry["database_identity"])
             or not isinstance(effects.get("backup_receipt"), dict)
@@ -873,16 +885,37 @@ def validate_uncertain_recovery(row):
             or any(not isinstance(entry[k], str) or not tx.DIGEST.fullmatch(entry[k])
                    for k in ("receipt_sha256", "plan_sha256"))):
         raise tx.RecoveryRequired("uncertain recovery admission differs")
-    prior = {**row, "status": entry["original_status"],
-             "execution": {k:v for k,v in effects.items() if k != "recovery"}}
+    prior_effects = {k:v for k,v in effects.items() if k not in ("recovery", "rollback_resources", "rollback_verified", "maintenance")}
+    if finalizing:
+        if entry.get("original_phase") not in ("MIGRATING", "MIGRATED", "ACTIVATING", "VERIFYING", "COMMITTING"):
+            raise tx.RecoveryRequired("uncertain recovery original phase missing")
+        prior_effects["files"]=[f for f in effects["files"] if not f["key"].startswith("rollback:")]
+        if entry["status"] in ("ACTIVATING", "COMPLETE") and not isinstance(effects.get("rollback_resources"),dict):
+            raise tx.RecoveryRequired("uncertain recovery reverse evidence missing")
+    elif ("original_phase" in entry or "rollback_resources" in effects or
+            any(f["key"].startswith("rollback:") for f in effects["files"])):
+        raise tx.RecoveryRequired("premature uncertain recovery reverse evidence")
+    prior = {**row, "status": entry["original_status"], "phase":entry.get("original_phase",row["phase"]),
+             "execution": prior_effects}
+    # Preserve an explicitly recorded false flag in the original receipt.
+    if not finalizing and "rollback_verified" in effects:
+        prior_effects["rollback_verified"]=effects["rollback_verified"]
     if digest(prior) != entry["receipt_sha256"]:
         raise tx.RecoveryRequired("uncertain recovery original receipt differs")
     restored = entry.get("restore")
-    if entry["status"] == "RESTORED":
+    if entry["status"] == "RESTORED" or finalizing:
         if not valid_uncertain_restore_proof(row, restored):
             raise tx.RecoveryRequired("uncertain restore proof differs")
     elif restored is not None:
         raise tx.RecoveryRequired("premature uncertain restore proof")
+    if complete:
+        expected={"source":row["source"],"revision":row["source_revision"],
+                  "resources_sha256":digest(effects["rollback_resources"]),
+                  "restore_sha256":digest(restored),"verified":True}
+        if entry.get("completion")!=expected:
+            raise tx.RecoveryRequired("uncertain recovery completion proof differs")
+    elif "completion" in entry:
+        raise tx.RecoveryRequired("premature uncertain recovery completion")
     safety = entry["safety"]
     if entry["status"] == "BACKING_UP":
         if safety is not None:
@@ -1032,6 +1065,72 @@ def restore_uncertain_recovery_database(root, original, directory, *, expected_r
     e.save(recovery={**entry,"status":"RESTORED","restore":proof})
     return {"status":"AWAITING_RESOURCE_RECOVERY","receipt_sha256":digest(e.row),
             "restore":proof,"automatic_replay_allowed":False}
+
+
+def complete_uncertain_recovery(root,original,directory,*,expected_receipt_sha256,confirm,
+                                writers_quiesced,admit,reverse,activate,verify):
+    """Reverse verified resources after DB restore; never replay uncertain effects."""
+    if confirm!="RECOVER" or writers_quiesced is not True:
+        raise ValueError("RECOVER confirmation and exclusive writers required")
+    chain=read_chain(root,original)
+    if not chain:
+        raise tx.RecoveryRequired("uncertain recovery receipt missing")
+    row=chain[-1]
+    entry=row.get("execution",{}).get("recovery",{})
+    if row["status"]!="RECOVERY_REQUIRED" or entry.get("status")!="RESTORED" or digest(row)!=expected_receipt_sha256:
+        raise tx.RecoveryRequired("uncertain recovery completion handoff changed or attempted")
+    verify_uncertain_recovery_archives(directory,row)
+    source=original
+    for prior in chain[:-1]:
+        source=terminal_source(source,prior)
+    if len(chain)>1:
+        source={**source,"history_origin":original}
+    e=Execution(root,source,row)
+    if admit(e) is not True or read(root,source)!=row:
+        raise tx.RecoveryRequired("uncertain recovery resource admission changed")
+    entry={**entry,"original_phase":row["phase"],"status":"REVERSING"}
+    e.save("ROLLING_BACK",recovery=entry)
+    resources=reverse(e)
+    if not isinstance(resources,dict) or set(resources)!={"configuration","units"}:
+        raise tx.RecoveryRequired("uncertain recovery resource reversal not verified")
+    verify_uncertain_recovery_archives(directory,e.row)
+    entry={**entry,"status":"ACTIVATING"}
+    e.save(recovery=entry,rollback_resources=resources)
+    if activate(e) is not True or verify(e) is not True:
+        raise tx.RecoveryRequired("uncertain recovery source activation not verified")
+    verify_uncertain_recovery_archives(directory,e.row)
+    proof={"source":row["source"],"revision":row["source_revision"],
+           "resources_sha256":digest(resources),"restore_sha256":digest(entry["restore"]),"verified":True}
+    e.save(status="ROLLED_BACK",rollback_verified=True,recovery={**entry,"status":"COMPLETE","completion":proof})
+    return {"status":"RECOVERED","receipt_sha256":digest(e.row),"source":row["source"],"automatic_replay_allowed":False}
+
+
+def reconcile_uncertain_recovery_completion(root,original,directory,*,expected_receipt_sha256,confirm,verify):
+    """Confirm already-active restored source without replaying any effects."""
+    if confirm!="RECOVER":
+        raise ValueError("RECOVER confirmation required")
+    chain=read_chain(root,original)
+    if not chain:
+        raise tx.RecoveryRequired("uncertain recovery receipt missing")
+    row=chain[-1]
+    entry=row.get("execution",{}).get("recovery",{})
+    if row["status"]!="RECOVERY_REQUIRED" or entry.get("status")!="ACTIVATING" or digest(row)!=expected_receipt_sha256:
+        raise tx.RecoveryRequired("uncertain recovery not eligible for activation reconciliation")
+    verify_uncertain_recovery_archives(directory,row)
+    source=original
+    for prior in chain[:-1]:
+        source=terminal_source(source,prior)
+    if len(chain)>1:
+        source={**source,"history_origin":original}
+    e=Execution(root,source,row)
+    if verify(e) is not True or read(root,source)!=row:
+        raise tx.RecoveryRequired("uncertain recovery active source not independently verified")
+    verify_uncertain_recovery_archives(directory,row)
+    proof={"source":row["source"],"revision":row["source_revision"],
+           "resources_sha256":digest(row["execution"]["rollback_resources"]),
+           "restore_sha256":digest(entry["restore"]),"verified":True}
+    e.save(status="ROLLED_BACK",rollback_verified=True,recovery={**entry,"status":"COMPLETE","completion":proof})
+    return {"status":"RECOVERED","receipt_sha256":digest(e.row),"source":row["source"],"automatic_replay_allowed":False}
 
 
 def prepared_view(row):
