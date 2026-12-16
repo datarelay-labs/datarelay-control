@@ -28,7 +28,7 @@ On the owner's 2026-11-27 instruction, the Master WBS C-PERF entry (#354/#466) i
 
 ## Owner-directed native install amendment (2026-12-12)
 
-On the owner's 2026-12-12 instruction, the Master WBS carries a new dated block, "OWNER-DIRECTED NATIVE LINUX INSTALL PROGRAM — 2026-12-12" (C-NATIVE-1 to C-NATIVE-21): production installs move from Docker to a native, systemd-managed install on Ubuntu 24.04 LTS x86_64 with Python 3.12 and PostgreSQL 16; production Docker images and the Docker offline package are frozen but kept; Docker stays the development and CI test infrastructure. Filename and internal version/header metadata remain **unchanged**. The amendment does not change the Product Charter, the product feature set or the delivery model, and records its state only as designed, pending implementation. Design: [`docs/architecture/native-linux-install.md`](../architecture/native-linux-install.md).
+The Master WBS Native Linux Install Program was introduced on 2026-12-12 and corrected by the owner on 2026-12-17: C-NATIVE-1 through C-NATIVE-20 are the active roadmap. Native Ubuntu 24.04 LTS x86_64, Python 3.12, PostgreSQL 16 and systemd are the sole deployment target. Comparative deployment work and alternative deployment qualification are excluded; historical infrastructure is not an active roadmap obligation. Filename and internal version/header metadata remain unchanged. The amendment does not change the Product Charter, the feature set or delivery model. Design: [`docs/architecture/native-linux-install.md`](../architecture/native-linux-install.md).
 
 ## Rules
 

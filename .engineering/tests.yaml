@@ -523,21 +523,6 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
-  - id: NATIVE-PERFORMANCE-OBSERVATION-CONTRACT
-    name: Native and Docker performance observation comparison
-    level: unit
-    cost: cheap
-    domains: [runtime, e2e, release]
-    triggers: [affected, pr]
-    platforms: [linux]
-    command: "python3 -m pytest --noconftest -q tests/test_native_performance_contract.py"
-    invariants:
-      - "Require the same exact commit, machine, boot, workload, fanout and non-overlapping measurement intervals."
-      - "Reduce actual event offer/receiver identities and timestamped API/scheduler resource observations; detect loss, duplicates, failures, CPU/peak counter reset, identity drift and sampling gaps."
-      - "Apply the section 13.4 numeric thresholds without inventing missing measurements; a comparison result never qualifies the installed performance gate by itself."
-    origin: "docs/architecture/native-linux-install.md"
-    release_gate: false
-
   - id: NATIVE-RUNTIME-ATTACH-CONTRACT
     name: Native runtime installed HTTPS attach boundary
     level: unit

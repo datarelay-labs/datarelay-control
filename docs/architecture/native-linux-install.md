@@ -1,8 +1,8 @@
 # Native Linux Install
 
 **Role:** Derived design and implementation plan for installing Data Relay Control on a Linux host without Docker. It does not create product scope; authority is the Product Charter, the Master WBS native install amendment (2026-12-12) and the current specs listed in [`source-of-truth-index.md`](source-of-truth-index.md).
-**Status:** Designed; pending implementation. Not merged, not deployed, not released.
-**Decision:** Owner instruction of 2026-12-12: carry out all 21 native install roadmap items in order; production installs move to a native, systemd-managed Linux install; production Docker images and the Docker offline package are frozen (no new development) but kept working; Docker stays the development and CI test infrastructure.
+**Status:** Internal implementation completed for WP-I-A/B/C; WP-I-D actual native-host qualification pending. Not merged, not deployed, not released.
+**Decision:** Native Linux installation is the only active deployment roadmap. The owner instruction of 2026-12-17 supersedes earlier comparative deployment work: no container deployment development, comparative benchmark, baseline provisioning, or qualification obligation is part of this program. The existing unrelated frozen deployment and test assets are outside this roadmap cleanup.
 
 This document is the implementation contract for the program. Later phases implement it item by item. Where a choice was open, the decision and its reason are recorded here so that implementers do not have to guess. File and line references were checked against branch `feat/control-native-install-20261212` at `1293d3d1`.
 
@@ -12,13 +12,13 @@ This document is the implementation contract for the program. Later phases imple
 
 | # | Decision |
 |---|---|
-| D1 | Implement all 21 roadmap items (section 4), in order. |
+| D1 | Implement the active items 1–20 (section 4) in order; the former item 21 is retired from the active roadmap. |
 | D2 | First supported target: Ubuntu 24.04 LTS (noble), x86_64, Python 3.12, PostgreSQL 16. |
-| D3 | Keep the existing Docker deployment code and Docker compatibility. |
+| D3 | Native Linux is the sole active deployment target. Historical compatibility assets are not an active development or acceptance target. |
 | D4 | Support native install, upgrade, rollback, backup, restore, uninstall and air-gapped install. |
 | D5 | Never conflict with a PostgreSQL server or nginx that already exists on the host. |
 | D6 | Manage every product process with systemd. |
-| D7 | Remove Docker-coupled product code, or split its behaviour by deployment mode (Native / Docker). |
+| D7 | Native product operations must not depend on container infrastructure. |
 | D8 | Remove the PostgreSQL superuser dependency and fix the protection-salt defect. |
 | D9 | Ship an air-gapped bundle that contains every dependency. |
 | D10 | Verify on real native hosts: full functionality, performance and the whole install lifecycle. |
@@ -93,9 +93,9 @@ The mode check lives in one small module, `app/platform_admin/deployment_mode.py
 
 ## 4. Roadmap items
 
-The 21 items keep the numbering of the research report and are executed in that order (D1). Items 3, 4, 5 and 8 may run in parallel. Each item lists its decision, the files, the tests and acceptance criteria. "Phase" groups items into reviewable pull requests (section 15).
+The 20 active items keep the numbering of the research report and are executed in that order (D1). Items 3, 4, 5 and 8 may run in parallel. Each item lists its decision, the files, the tests and acceptance criteria. "Phase" groups items into reviewable pull requests (section 15).
 
-### Item 1 — Decision record and Docker freeze policy (Phase 0)
+### Item 1 — Native decision record and documentation (Phase 0)
 
 - **Decision:** this document plus the dated Master WBS amendment "OWNER-DIRECTED NATIVE LINUX INSTALL PROGRAM — 2026-12-12" are the decision record. No separate ADR file.
 - **Files:** `docs/architecture/native-linux-install.md` (new), `docs/source-of-truth/MASTER-WBS-Version-1.2.1-FINAL.txt` (amendment), `docs/source-of-truth/README.md`, `docs/architecture/source-of-truth-index.md`, `docs/README.md`, banners in `docs/deployment/{install-guide,upgrade-guide,https-reverse-proxy,backup-restore,offline-install,offline-install-validation}.md`.
@@ -164,7 +164,7 @@ The 21 items keep the numbering of the research report and are executed in that 
 - **Tests:** `tests/test_native_install_layout_contract.py` parses the units: required hardening keys present; `--no-proxy-headers` and `--host 127.0.0.1` in the API command; `GDC_ENABLE_IN_PROCESS_SCHEDULER=false` in the API unit; no secret values in any unit; `EnvironmentFile=` points at the env file. CI runs `systemd-analyze verify` and `systemd-analyze security` (exposure score recorded, not gated).
 - **Acceptance:** after install, `systemctl is-active` is `active` for api and scheduler and `inactive` (exited 0) for migrate; exactly one process imports `app.scheduler.standalone` and no API worker starts the in-process scheduler (E2E checks the log line and process list).
 
-### Item 10 — Native nginx and the Native/Docker split
+### Item 10 — Native nginx and product operations
 
 - **Decision:** sections 3 and 9.
 - **Files:** `app/platform_admin/deployment_mode.py` (new), `app/platform_admin/nginx_runtime.py`, `app/platform_admin/network_config.py`, `app/platform_admin/router.py`, `app/platform_admin/schemas.py`, `app/platform_admin/native_nginx_apply.py` (new; API side of the protocol), `app/platform_admin/native_nginx_helper.py` (new; root side, `python -m`), `app/config.py` (`GDC_DEPLOYMENT_MODE`, `GDC_NGINX_SERVER_NAME`, `GDC_NATIVE_NGINX_REQUEST_DIR`), `app/production_security.py`, frontend files listed in section 3.
@@ -238,15 +238,8 @@ The 21 items keep the numbering of the research report and are executed in that 
 
 - **Decision:** section 16 lists every test to keep, retarget or add. Documentation:
   - New `docs/deployment/native-install-guide.md`, `native-upgrade-rollback.md`, `native-backup-restore.md`, `native-offline-install.md`, `native-nginx.md` (operator docs derived from this design).
-  - The existing Docker deployment docs keep their content with the "frozen" banner (added in Phase 0).
-  - `README.md` requirements: native first, Docker as development.
+  - Current native operator documentation describes only the supported native deployment path.
 - **Acceptance:** `DOC-SOT-INTEGRITY` passes; every operator command in the native docs is executed by the E2E harness (the harness reads the commands from the docs' fenced blocks marked `native-e2e`).
-
-### Item 21 — Docker production freeze
-
-- **Decision:** section 14. Freeze markers (comments and banners only) land in Phase 0. At the end of the program the freeze list is re-checked and kept accurate. Nothing is deleted (D3); deletion would need a new owner decision.
-- **Tests:** `tests/test_docker_freeze_markers.py` (added with item 20) asserts every file in section 14 carries the marker, so the freeze cannot silently disappear.
-- **Acceptance:** the Docker production paths still build and pass their existing tests unchanged, apart from the security exception for the salt (section 6.3).
 
 ## 5. Filesystem layout, user and naming
 
@@ -635,7 +628,7 @@ The installer creates a temporary apt source `deb [trusted=yes] file:<extract>/d
 
 - **Authoritative:** GitHub Actions `ubuntu-24.04` virtual machines (real systemd, real kernel), new workflow `.github/workflows/native-install.yml`. The runner image ships PostgreSQL 16 and nginx: the *alongside* scenario uses them as the pre-existing services; the *fresh* scenario purges them first.
 - **Offline:** the installer runs in a `systemd-run --scope` whose cgroup has an nftables rule `socket cgroupv2 level 2 "<scope>" counter drop` for all non-loopback egress; the test fails if the counter is non-zero.
-- **Local reproduction:** a systemd-enabled `ubuntu:24.04` container with `--network none`, documented for developers (Docker as test infrastructure). Not a release gate.
+- **Local reproduction:** a dedicated Ubuntu 24.04 VM with real systemd, using the same native installer contract. Not a release gate.
 
 ### 13.2 Lifecycle scenarios
 
@@ -645,44 +638,42 @@ The installer creates a temporary apt source `deb [trusted=yes] file:<extract>/d
 
 - `E2E-NATIVE-RUNTIME` gets an attach mode (`--attach-url`, `--attach-env`) that runs its One Stream → five Routes → five Destinations checks against the installed instance through nginx instead of starting its own processes.
 - Browser Surface Reconciliation and the two-user Full User E2E (`docs/FULL_USER_E2E_SCENARIOS.md`) run against the installed native instance over HTTPS, including the network/HTTPS settings flow of item 10.
-- `E2E-FULL-REGRESSION` stays a code regression on the Docker test stack; it is not a native install test.
+- Existing general code regression is independent of native installed-host qualification.
 
-### 13.4 Performance
+### 13.4 Native runtime performance
 
-On the installed product, same machine type, same commit, same workload, compared with the Docker image run of that commit: EPS, latency p50/p95/p99, CPU per event (systemd `CPUUsageNSec` of api + scheduler), peak memory (`MemoryPeak`). Pass: zero delivery failures and exactly-once delivery; EPS ≥ 90 % of Docker; CPU per event and peak memory ≤ 110 % of Docker; RSS growth ≤ 10 % over a 30-minute soak. Numbers are recorded in the run log and the C-PERF evidence format.
+Measure the installed native product on a dedicated Ubuntu 24.04 host
+using its actual API and scheduler. Record source and receiver event
+identities, EPS, latency p50/p95/p99, CPU per event, peak memory and
+30-minute RSS growth. Require zero delivery failures, exactly-once
+delivery and RSS growth no greater than 10%. Record the measured
+throughput and resource values without a comparative deployment
+baseline or an invented absolute throughput target. The original
+C-PERF product data-plane optimization requirements remain separate.
 
 ### 13.5 Engineering scenarios
 
 New in `.engineering/tests.yaml`: `NATIVE-INSTALL-CONTRACT` (unit tests of sections 3-12, triggers: pr), `NATIVE-INSTALL-LIFECYCLE-E2E` (13.2), `NATIVE-INSTALL-OFFLINE-E2E`, `NATIVE-INSTALL-FUNCTIONAL-E2E` (13.3), `NATIVE-INSTALL-PERFORMANCE` (13.4); the last four are release gates for native releases. `RUST-NATIVE-DATAPLANE-PACKAGING` gains the release-wheel invariant (item 4). `.engineering/release.yaml` gets a native smoke command next to `scripts/release/public-smoke.sh`.
 
-## 14. Docker production freeze (item 21)
+## 14. Excluded deployment work
 
-Frozen = no new development, no deletion, still built and tested as today. Allowed changes: security fixes (the salt, section 6.3) and changes needed to keep existing tests green. Every frozen file carries a marker comment or banner pointing to this document.
-
-| Path | Marker |
-|---|---|
-| `deploy/docker-compose.https.yml` | header comment |
-| `deploy/docker-compose.offline.yml` | header comment |
-| `scripts/build-offline-package.sh` | comment after the shebang |
-| `scripts/offline/*` (`_common.sh`, `collect-docker-debs.sh`, `templates/**`) | comment after the shebang / header comment / banner in READMEs |
-| `scripts/install-docker-ubuntu2404.sh` | comment after the shebang |
-| `docker/Dockerfile.api` runtime stage, `docker.io` and Compose plugin install | comment above the `RUN` line |
-| `docs/deployment/{install-guide,upgrade-guide,https-reverse-proxy,backup-restore,offline-install,offline-install-validation}.md` | banner |
-
-Not frozen (development and CI test infrastructure): `docker-compose.platform.yml`, `docker-compose.test.yml` and other test stacks, `docker/Dockerfile.frontend`, the rest of `docker/Dockerfile.api` (it builds the dev/CI image), `docker/reverse-proxy/`, `scripts/release/*` (still the Docker lifecycle; they receive the salt step), `scripts/testing/*`, `e2e/*`.
+Native Linux is the only active deployment roadmap. No comparative
+deployment work, baseline provisioning, or alternative deployment
+qualification is scheduled. Existing historical deployment assets and
+general test infrastructure are outside this implementation program.
 
 ## 15. Phases and order
 
 | Phase | Items | Content | Merge unit |
 |---|---|---|---|
-| 0 | 1, 21 (markers) | This design, WBS amendment, banners, freeze markers | this commit |
+| 0 | 1 | Native design and WBS amendment | initial design |
 | 1 | 2, 3, 4, 5, 15, 17 | Artefacts: matrix check, lock, wheel, dist, build identity, SBOM | PR 1 |
-| 2 | 6, 7 | Absolute paths, archive setting, salt fix (Docker and native) | PR 2 |
+| 2 | 6, 7 | Absolute paths, archive setting, salt fix | PR 2 |
 | 3 | 8, 9 | PostgreSQL provisioning, units | PR 3 |
-| 4 | 10 | Native/Docker split, nginx helper, frontend copy | PR 4 |
+| 4 | 10 | Native nginx helper, frontend copy | PR 4 |
 | 5 | 11, 12, 13, 14, 18 | Lifecycle scripts | PR 5 |
 | 6 | 16 | Bundle and signing | PR 6 |
-| 7 | 19, 20, 21 (closeout) | CI, E2E, docs, freeze guard test | PR 7 |
+| 7 | 19, 20 | Native CI, E2E and operator documentation | PR 7 |
 
 Items are started in numeric order (D1); 3, 4, 5 and 8 may overlap. A phase is complete only when its tests pass in CI; Phase 7 completes the program only when every scenario of section 13 passes on one commit.
 
@@ -701,7 +692,7 @@ Items are started in numeric order (D1); 3, 4, 5 and 8 may overlap. A phase is c
 | `tests/test_compose_proxy_trust_contract.py` | Keep; add the salt pass-through check |
 | `test_release_postgres_catalog_readiness.py`, `test_migration_integrity.py`, `test_database_url_resolution.py`, `test_dev_bootstrap_contract.py`, `test_dev_validation_*`, `test_foundation_package_build_auth.py`, `test_legacy_resurrection_gates.py` | Keep (Docker/dev scope) |
 | `frontend/src/App.test.tsx:83-99`, `frontend/src/components/settings/admin-network-settings-page.test.tsx` | Keep Docker fixtures; add native fixtures |
-| New | `test_native_install_preflight_contract.py`, `test_requirements_lock_drift.py`, `test_native_install_layout_contract.py`, `test_native_pg_provision_contract.py`, `test_native_nginx_apply_protocol.py`, `test_native_installer_contract.py`, `test_native_backup_restore_contract.py`, `test_native_bundle_contract.py`, `test_docker_freeze_markers.py`, `e2e/native-install/*` |
+| New | `test_native_install_preflight_contract.py`, `test_requirements_lock_drift.py`, `test_native_install_layout_contract.py`, `test_native_pg_provision_contract.py`, `test_native_nginx_apply_protocol.py`, `test_native_installer_contract.py`, `test_native_backup_restore_contract.py`, `test_native_bundle_contract.py`, `e2e/native-install/*` |
 
 ## 17. Risks
 
@@ -722,7 +713,6 @@ Items are started in numeric order (D1); 3, 4, 5 and 8 may overlap. A phase is c
 - Docker → native migration of existing installs.
 - Protection salt rotation.
 - Next platforms (RHEL family, Debian, ARM64, other PostgreSQL majors) after the first native release is stable (D11).
-- Deleting frozen Docker production paths (not planned; D3).
 
 
 ### Runtime profile staging (implementation checkpoint, 2026-12-16)
@@ -2410,11 +2400,11 @@ identity reach the job summary.
 The new scenario contracts run without Foundation redistribution
 approval. The signed failure bundle and installed attach scenarios
 remain NOT RUN until a complete qualified product bundle is available.
-Browser Surface Reconciliation, Full User E2E and the real native/Docker
-performance comparison remain separate pending gates.
+Browser Surface Reconciliation, Full User E2E and standalone native runtime
+performance remain separate pending gates.
 
 
-### WP-I-D browser environment preflight and performance evidence foundation
+### WP-I-D browser environment preflight
 
 Hosted run 49930226223 on 707660f2 completed the contract and the
 independent PostgreSQL non-superuser jobs successfully. The rebuilt
@@ -2444,28 +2434,15 @@ support assets. The machine preflight is not a substitute for those
 gates. Do not start an audit or create a competing release workstream
 while its installed candidate is unavailable.
 
-Performance foundation consists of the read-only service accounting
-adapters and raw observation reducer under e2e/native-install.
-Native measures systemd CPUUsageNSec and MemoryPeak for api and
-scheduler. Docker measures the corresponding cgroup v2 usage_usec
-(converted to ns) and memory.peak from exact fixed fixture containers
-bound to one expected image ID. Both sum process RSS from the owned
-service cgroup subtrees and refuse service identity changes. The
-reducer checks file hashes, exact commit/machine/boot/workload/fanout,
-non-overlapping windows, per-event per-route receipt multiplicity,
-latency nearest-rank p50/p95/p99, 30-minute sample interval, CPU per
-source event, combined conservative memory high-water marks and
-maximum observed RSS growth. It applies the 90/110/110/10 percent
-thresholds of section 13.4. All ratios are computed from input
-observations, not caller-supplied averages. A numeric comparison is
-not qualification authority; qualification_status remains NOT_RUN.
+### WP-I-D remaining native-only work (owner scope correction, 2026-12-17)
 
-Remaining: connect a common real HTTP load source and receivers,
-require continuous offered work across the entire 30-minute soak
-(the current reducer checks duration and sampling, not load coverage),
-bind the workload digest to the actual workload definition, provision
-the exact-commit Docker baseline on the same disposable machine without
-altering frozen production Docker artifacts, and run both deployments
-with 1/2/5-route workloads. Actual workload orchestration was not
-saved in this batch because the remote tool request was platform-blocked.
-No performance or browser user-acceptance PASS is claimed.
+The comparative deployment development is removed from the current
+roadmap, including its code, unpublished work, tests, CI registration,
+relative performance criteria and pending baseline orchestration.
+Do not recreate it on continuation. The remaining work is native
+lifecycle execution, installed functional attach, actual Browser
+Reconciliation and Full User E2E, native-only performance measurements
+under section 13.4, and native operator documentation. The previously
+deferred Foundation metadata dependency and public effect gate remain
+unchanged. No installed-host qualification is claimed from contract
+tests alone.
