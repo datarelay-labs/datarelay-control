@@ -3816,6 +3816,8 @@ class FreshHost:
         if chain:
             ctx=self._maintenance_context(root,"restore",**inputs,allow_pending=False)
             release,state=self._maintenance_resources(ctx)
+            active_identity=upgrade.release_identity(ctx["binding"]["version"],ctx["binding"]["artifact_sha256"])
+            retained_revision=ctx["inputs"][2]
         else:
             if any(v is not None for v in inputs.values()):
                 raise tx.RecoveryRequired("unexpected uninstall active bundle")
@@ -3824,6 +3826,8 @@ class FreshHost:
             release,state=self.release,self.read()
             if not self.dedicated and database.read_config(release,self.config)["DATABASE_URL"]!=self.database_url:
                 raise tx.RecoveryRequired("uninstall database endpoint differs")
+            active_identity=upgrade.release_identity(original["version"],original["artifact_sha256"])
+            retained_revision=database.migration_check(release,self.config,fresh=False)["repo_heads"][0]
         # Loaded definitions must also match the verified files before any
         # later stop/disable effect. Do not infer ownership from names.
         self.units.maintenance_snapshot()
@@ -3924,7 +3928,8 @@ class FreshHost:
             keep.extend((str(PGDATA),str(PGCONF)))
         plan={"schema_version":1,"operation":"uninstall_plan","status":"PLANNED","mode":original["mode"],
               "original":upgrade.release_identity(original["version"],original["artifact_sha256"]),
-              "active_version":release.name,"install_plan_sha256":original["plan_sha256"],
+              "active_version":release.name,"active_artifact":active_identity,"retained_revision":retained_revision,
+              "install_plan_sha256":original["plan_sha256"],
               "history_sha256":upgrade.digest(chain[-1]) if chain else None,
               "root":str(root),"root_identity":identity(root),"root_inventory":root_rows,
               "root_parent_identity":identity(tx.protected_dir(root.parent)),"current_identity":identity(root/"current"),
@@ -4213,6 +4218,98 @@ class FreshHost:
         from install_purge import Purge
         return Purge(self).reconcile(expected_receipt_sha256=expected_receipt_sha256,
             confirm_purge=confirm_purge,writers_quiesced=writers_quiesced)
+
+    def plan_retained_reinstall(self,*,active_payload=None,active_doc=None,active_workspace=None):
+        """Observation only: exact active artifact and retained resource admission."""
+        from install_purge import Purge, RECEIPT, account_state, require_idle_account
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        evidence=protected_uninstall_evidence(ROOT)
+        with tx.exclusive(evidence):
+            if exists(evidence/RECEIPT):
+                raise tx.RecoveryRequired("purge already recorded; retained reinstall refused")
+            uninstall,base=Purge(self)._context(evidence)
+            prior=uninstall["plan"]
+            active=prior.get("active_artifact")
+            revision=prior.get("retained_revision")
+            if not isinstance(active,dict) or not isinstance(revision,str) or not revision:
+                raise tx.RecoveryRequired("retained artifact and revision binding unavailable")
+            if active==prior["original"]:
+                if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                    raise tx.RecoveryRequired("unexpected retained active bundle")
+                payload,workspace=self.payload,self.workspace
+            else:
+                if (active_payload is None or active_doc is None or active_workspace is None
+                        or upgrade.release_identity(active_doc["version"],active_doc["artifact_sha256"])!=active):
+                    raise tx.RecoveryRequired("exact retained active bundle required")
+                payload,workspace=active_payload,active_workspace
+            payload_sha=verified_payload_digest(payload)
+            # Signed artifact identity is checked by the caller. Verify the
+            # extracted payload against the historical candidate evidence too.
+            moved=evidence/"retained-root"
+            original=tx.read_json(moved/".install-transaction.json")
+            chain=upgrade.read_chain(moved,original)
+            if (upgrade.digest(chain[-1]) if chain else None)!=prior["history_sha256"]:
+                raise tx.RecoveryRequired("retained release history differs")
+            if chain:
+                final=original
+                for row in chain:
+                    final=upgrade.terminal_source(final,row)
+                if upgrade.release_identity(final["version"],final["artifact_sha256"])!=active:
+                    raise tx.RecoveryRequired("retained active artifact differs")
+            if active!=prior["original"]:
+                matches=[row for row in chain if row["candidate"]==active and row["status"]=="COMMITTED"]
+                if not matches or any(row.get("candidate_payload_sha256")!=payload_sha for row in matches):
+                    raise tx.RecoveryRequired("retained active payload differs")
+            uid,gid=base["service_uid"],base["service_gid"]
+            expected={"user":{"uid":uid,"gid":gid,"home":str(STATE),"shell":"/usr/sbin/nologin"},"group":gid}
+            if (base["account"]!="CREATED" or uid<=0 or gid<=0 or account_state()!=expected):
+                raise tx.RecoveryRequired("retained service account differs")
+            require_idle_account(uid,gid)
+            for name,item in base["directories"].items():
+                path=Path(name)
+                if path==ROOT/"releases":
+                    continue
+                if (not any(path==parent or parent in path.parents for parent in (ETC,STATE,LOG))
+                        or item["status"]!="CREATED" or not same_identity(path,item["identity"])):
+                    raise tx.RecoveryRequired("retained directory identity differs")
+            config=prior["retained_config"]
+            if not same_identity(self.config,config["identity"]) or packages.digest(self.config)!=config["sha256"]:
+                raise tx.RecoveryRequired("retained configuration differs")
+            for path,key in ((STATE/"install-state.json","state_file"),
+                             (STATE/"tls/server.crt","tls_server_crt"),(STATE/"tls/server.key","tls_server_key")):
+                ident=base[key] if key=="state_file" else base[key]["identity"]
+                sha=base["projection_sha256"] if key=="state_file" else base[key]["sha256"]
+                if not same_identity(path,ident) or packages.digest(path)!=sha:
+                    raise tx.RecoveryRequired("retained state or TLS differs")
+            if self.dedicated:
+                if (base["cluster"]!="BOOTSTRAPPED" or not same_identity(PGDATA,base["pgdata_identity"])
+                        or not same_identity(PGCONF,base["pgconf_identity"])):
+                    raise tx.RecoveryRequired("retained dedicated cluster differs")
+                rows=self.cluster_state()
+                if (len(rows)!=1 or int(rows[0]["port"])!=self.plan["pg_port"]
+                        or rows[0].get("pgdata")!=str(PGDATA) or rows[0].get("running") is not True):
+                    raise tx.RecoveryRequired("retained dedicated cluster not active")
+            elif base.get("external_admitted") is not True:
+                raise tx.RecoveryRequired("retained external database admission missing")
+            url=database.read_config(payload/"release",self.config)["DATABASE_URL"]
+            if not self.dedicated and url!=self.database_url:
+                raise tx.RecoveryRequired("retained external endpoint differs")
+            backup.verify_restored_revision(backup.connection_env(url),revision)
+            backup.require_no_other_sessions(url)
+            if packages.planner.plan(payload/"debs",workspace,mode=self.plan["mode"])["install_actions"]:
+                raise tx.RecoveryRequired("retained package closure differs")
+            plan={"schema_version":1,"status":"PLANNED","operation":"retained_reinstall_plan",
+                  "original":prior["original"],"active":active,"payload_sha256":payload_sha,
+                  "uninstall_receipt_sha256":upgrade.digest(uninstall),"revision":revision,
+                  "configuration":config,"mode":self.plan["mode"],"keep_paths":prior["keep_paths"],
+                  "no_fresh_database":True,"no_seed":True,"no_secret_rotation":True,
+                  "execution_authorized":False}
+            return {**plan,"reinstall_plan_sha256":upgrade.digest(plan)}
+
+    def archive_completed_purge(self,*,expected_receipt_sha256,confirm):
+        from install_purge import Purge
+        return Purge(self).archive_completed(expected_receipt_sha256=expected_receipt_sha256,confirm=confirm)
 
     def upgrade_version_history(self):
         """Historical version/receipt inventory; not an effect or health authorization."""

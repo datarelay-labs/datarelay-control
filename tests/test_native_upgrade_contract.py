@@ -1450,7 +1450,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
 
 
 
-@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","uninstall-run-success","uninstall-run-stale","uninstall-run-unconfirmed","uninstall-run-file-gap","uninstall-run-detach-gap","uninstall-run-release-gap","uninstall-run-foreign","success","rollback","staged","config-drift","unit-drift",
+@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","uninstall-run-success","uninstall-run-stale","uninstall-run-unconfirmed","uninstall-run-file-gap","uninstall-run-detach-gap","uninstall-run-release-gap","uninstall-run-foreign","uninstall-run-retained-plan","uninstall-run-retained-config","uninstall-run-retained-bundle","uninstall-run-retained-db","uninstall-run-retained-purge","success","rollback","staged","config-drift","unit-drift",
     "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
     "stage-success","stage-source-drift","stage-failure","stage-repeat",
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
@@ -1778,6 +1778,14 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     if case.startswith("uninstall-run-"):
         h.database_url="postgresql://fixture@localhost/fixture"
         h.update(install_plan=plan)
+        retained=case.startswith("uninstall-run-retained-")
+        if retained:
+            import install_purge as purge
+            uid,gid=10001,10002
+            h.update(account="CREATED",service_uid=uid,service_gid=gid)
+            monkeypatch.setattr(purge,"account_state",lambda:{"user":{"uid":uid,"gid":gid,
+                "home":str(state_dir),"shell":"/usr/sbin/nologin"},"group":gid})
+            monkeypatch.setattr(purge,"require_idle_account",lambda *a:None)
         original_host=h.receipt.read_bytes()
         args=dict(active_payload=active_payload,active_doc=active_doc,active_workspace=tmp_path)
         plan=h.plan_uninstall(**args)
@@ -1844,7 +1852,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 raise OSError("fixture gap")
             gap.avoids_symlink_attacks=True
             monkeypatch.setattr(shutil,"rmtree",gap)
-        if case=="uninstall-run-success":
+        if case=="uninstall-run-success" or retained:
             result=h.execute_uninstall(**opts)
         else:
             with pytest.raises(OSError,match="fixture gap"):
@@ -1880,6 +1888,33 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         assert h.uninstall_status()["status"]=="UNINSTALLED"
         assert host.uninstall_original_plan(root,SOURCE)==h.plan
         assert h.reconcile_uninstall(expected_receipt_sha256=result["receipt_sha256"],confirm="UNINSTALL")==result
+        if retained:
+            # Read-only DB checks use controlled adapters, never the live DB.
+            checked_revisions=[]
+            def verify_revision(env,rev):
+                if case=="uninstall-run-retained-db":
+                    raise tx.RecoveryRequired("fixture DB revision differs")
+                checked_revisions.append(rev)
+            monkeypatch.setattr(host.backup,"verify_restored_revision",verify_revision)
+            monkeypatch.setattr(host.backup,"require_no_other_sessions",lambda url:True)
+            monkeypatch.setattr(host.backup,"connection_env",lambda url:{"fixture":"read-only"})
+            if case=="uninstall-run-retained-config":
+                conf.write_text("changed config")
+            if case=="uninstall-run-retained-bundle":
+                args["active_doc"]=CANDIDATE
+            if case=="uninstall-run-retained-purge":
+                tx.atomic_json(evidence/purge.RECEIPT,{"fixture":True})
+            if case=="uninstall-run-retained-plan":
+                admission=h.plan_retained_reinstall(**args)
+                assert admission==h.plan_retained_reinstall(**args)
+                assert admission["active"]==second_doc and admission["revision"]=="head2"
+                assert admission["no_fresh_database"] and admission["no_seed"] and admission["no_secret_rotation"]
+                assert admission["execution_authorized"] is False
+                assert checked_revisions==["head2","head2"]
+            else:
+                with pytest.raises(tx.RecoveryRequired):
+                    h.plan_retained_reinstall(**args)
+            assert not root.exists() and (moved/".install-host.json").read_bytes()==original_host
         return
     if case.startswith("uninstall-plan"):
         h.database_url="postgresql://fixture@localhost/fixture"

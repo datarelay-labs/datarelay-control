@@ -306,6 +306,47 @@ class Purge:
                 raise tx.RecoveryRequired("purge receipt changed")
             return self._run(evidence,row,state)
 
+    def archive_completed(self,*,expected_receipt_sha256,confirm):
+        """Retire a verified purge gate without deleting any lifecycle evidence.
+
+        The destination is a content-addressed protected sibling. Fresh
+        installation still independently admits all normal host resources.
+        """
+        if confirm!="ARCHIVE" or not tx.DIGEST.fullmatch(expected_receipt_sha256):
+            raise ValueError("explicit archive confirmation and exact receipt required")
+        self._verify_bundle()
+        evidence=host.protected_uninstall_evidence(host.ROOT)
+        with tx.exclusive(evidence):
+            uninstall,state=self._context(evidence)
+            row=self._receipt(evidence,uninstall)
+            if upgrade.digest(row)!=expected_receipt_sha256 or not row["verified"]:
+                raise tx.RecoveryRequired("completed purge receipt required")
+            # A verified complete receipt makes _run a postcondition-only
+            # check, with zero effect callbacks or new journal writes.
+            if row["completed"]!=self._steps(row["plan"]) or row["intent"] is not None:
+                raise tx.RecoveryRequired("purge progress is not terminal")
+            result=self._run(evidence,row,state)
+            if result["status"]!="PURGED" or result["receipt_sha256"]!=expected_receipt_sha256:
+                raise tx.RecoveryRequired("purge postconditions differ")
+            if {p.name for p in evidence.iterdir()}!={".install.lock","receipt.json",RECEIPT,"retained-root"}:
+                raise tx.RecoveryRequired("purge evidence contains unknown entries")
+            host.require_unmounted_tree(evidence)
+            parent=tx.protected_dir(evidence.parent)
+            if not host.same_identity(parent,uninstall["plan"]["root_parent_identity"]):
+                raise tx.RecoveryRequired("purge evidence parent differs")
+            ident=host.identity(evidence)
+            archive=parent/(evidence.name+"-purged-"+expected_receipt_sha256)
+            tx.rename_noreplace(evidence,archive)
+            tx.sync_dir(parent)
+            if (host.exists(evidence) or not host.same_identity(archive,ident)
+                    or stat.S_IMODE(archive.stat().st_mode)!=0o700
+                    or upgrade.digest(tx.read_json(archive/RECEIPT))!=expected_receipt_sha256
+                    or tx.read_json(archive/"receipt.json")!=uninstall):
+                raise tx.RecoveryRequired("purge archive publication differs")
+            return {"status":"EVIDENCE_ARCHIVED","archive":str(archive),
+                    "receipt_sha256":expected_receipt_sha256,"fresh_install_requires_admission":True,
+                    "external_database_retained":result["external_database_retained"]}
+
     @staticmethod
     def _steps(plan):
         return (["cluster"] if plan["cluster"] is not None else [])+[

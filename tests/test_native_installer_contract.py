@@ -1760,6 +1760,7 @@ def load_operator():
     ("uninstall-status", [], 0),
     ("purge-plan", [], 0),
     ("purge-status", [], 0),
+    ("retained-reinstall-plan", ["--active-bundle","active"], 0),
     ("status", ["--active-bundle","active"], 0),
     ("rollback-plan", ["--active-bundle","active","--target-bundle","target",
                        "--receipt","receipt.json","--external-dba"], 0),
@@ -1796,6 +1797,10 @@ def test_operator_cli_readonly_dispatch(tmp_path,monkeypatch,capsys,operation,ex
             assert kw["candidate_doc"]["version"]=="active"
             calls.append(("status",))
             return {"status":"ALREADY_INSTALLED","changed":False}
+        def plan_retained_reinstall(self,**kw):
+            assert kw["active_doc"]["version"]=="active"
+            calls.append(("retained-reinstall-plan",))
+            return {"status":"PLANNED","execution_authorized":False}
         def plan_purge(self):
             calls.append(("purge-plan",))
             return {"status":"PLANNED"}
@@ -1927,6 +1932,7 @@ def test_operator_external_url_file_is_private_and_not_echoed(tmp_path):
     ("uninstall-reconcile","reconcile_uninstall","UNINSTALL",False,(),("receipt_hash",),{"status":"UNINSTALLED"},0),
     ("purge","execute_purge",None,True,(),("plan","hostname"),{"status":"PURGED"},0),
     ("purge-reconcile","reconcile_purge",None,True,(),("receipt_hash","hostname"),{"status":"PURGED"},0),
+    ("archive-purge","archive_completed_purge","ARCHIVE",False,(),("receipt_hash",),{"status":"EVIDENCE_ARCHIVED"},0),
 ])
 def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,confirm,writers,roles,options,result,code):
     import inspect
@@ -2121,6 +2127,7 @@ def test_purge_tree_snapshot_private_fixture(tmp_path,case):
     "external","dedicated","wrong-host","missing-writers","stale-plan",
     "foreign-cluster","active-client","unknown-cluster-effect",
     "completed-cluster-effect","account-effect","tree-effect","final-check","external-config-drift",
+    "archive","archive-stale","archive-foreign","archive-collision","archive-reappeared",
 ])
 def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     """Private fixture only: every OS and database effect is a controlled adapter."""
@@ -2156,9 +2163,10 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
                      pgconf_identity=host.identity(host.PGCONF))
     tx.atomic_json(moved/".install-host.json",state)
     original={"version":"1.0.0","artifact_sha256":"a"*64}
-    uninstall={"phase":"COMPLETE","plan":{"original":original,
+    uninstall={"phase":"COMPLETE","plan":{"original":original,"root_parent_identity":host.identity(host.ROOT.parent),
         "retained_config":{"identity":host.identity(host.ETC/"fixture"),
                            "sha256":host.packages.digest(host.ETC/"fixture")}}}
+    tx.atomic_json(evidence/"receipt.json",uninstall)
     monkeypatch.setattr(host.prepare.verifier,"verify_inventory",lambda p:None)
     monkeypatch.setattr(purge,"account_state",lambda:{**observed})
     monkeypatch.setattr(purge,"require_idle_account",lambda *a:None)
@@ -2279,6 +2287,28 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     assert (moved/".install-host.json").exists()
     assert engine.reconcile(expected_receipt_sha256=result["receipt_sha256"],confirm_purge=socket.gethostname(),
                             writers_quiesced=True)==result
+    if case.startswith("archive"):
+        digest=result["receipt_sha256"]
+        archive=evidence.parent/(evidence.name+"-purged-"+digest)
+        old_calls=list(calls)
+        if case=="archive-foreign":
+            (evidence/"foreign").write_text("fixture")
+        if case=="archive-collision":
+            archive.mkdir()
+        if case=="archive-reappeared":
+            host.ETC.mkdir()
+        if case=="archive-stale":digest="0"*64
+        if case!="archive":
+            with pytest.raises((tx.RecoveryRequired,OSError)):
+                engine.archive_completed(expected_receipt_sha256=digest,confirm="ARCHIVE")
+            assert evidence.is_dir() and calls==old_calls
+            return
+        saved={str(p.relative_to(evidence)):p.read_bytes() for p in evidence.rglob("*") if p.is_file()}
+        result=engine.archive_completed(expected_receipt_sha256=digest,confirm="ARCHIVE")
+        assert result["status"]=="EVIDENCE_ARCHIVED" and result["fresh_install_requires_admission"]
+        assert not evidence.exists() and archive.is_dir() and calls==old_calls
+        assert {str(p.relative_to(archive)):p.read_bytes() for p in archive.rglob("*") if p.is_file()}==saved
+
 
 @pytest.mark.parametrize("extra",[[],["--writers-quiesced"],["--writers-quiesced","--confirm-purge","wrong-host"]])
 def test_operator_purge_confirmation_refused_before_bundle(monkeypatch,extra):

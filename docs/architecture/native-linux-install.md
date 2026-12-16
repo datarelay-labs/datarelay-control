@@ -2071,5 +2071,38 @@ uninstall receipts remain protected. Public purge-plan and purge-status
 are observation-only, and purge and purge-reconcile remain internal
 qualification contracts. Real host/DB/account operations and alongside
 snapshot qualification are not established by private fixture results.
-A retained-data reinstall or a new install after retirement of the
-protected evidence is not yet supported.
+Retained-data reinstall execution is not yet supported. Completed purge
+evidence may be retired by the separate archive contract below.
+
+
+### WP-I-C post-purge archive and retained-data reinstall admission
+
+A verified complete purge can be archived by internal archive-purge
+with ARCHIVE confirmation and the exact purge receipt digest. Under
+the existing evidence lock it rechecks all final postconditions,
+the original uninstall receipt, the fixed protected parent and the
+exact evidence inventory. It uses a no-replace atomic rename to a
+content-addressed sibling; no receipts or data are erased. Unknown
+entries, a destination collision, a stale receipt, or reappearing
+product resources refuse archival. Ordinary fresh-install admission
+continues to check all canonical paths, account, packages, ports and DB
+conditions after the active evidence gate is retired. External DB
+retention is not a claim that its database is empty. This is an
+internal execution contract; no public effect gate is changed.
+
+New uninstall plans also bind the active signed artifact identity and
+verified DB revision. The public read-only retained-reinstall-plan
+operation authenticates the original and exact active bundle, checks
+the protected historical lineage and extracted payload, original
+retained directory/account identities, configuration and TLS bytes,
+install-state receipt, unchanged package closure, dedicated cluster
+paths when applicable, and the existing DB revision and writer
+quiescence through the read-only backup adapter. Any purge receipt
+blocks this path. Older uninstall plans without the active artifact
+and revision bindings cannot admit it. The returned plan is explicitly
+non-authorizing: no fresh database provisioning, migration, seed,
+secret rotation, or service activation is performed. Existing data
+reinstallation still needs a separately journaled reconstruction of
+the release and units, a new lifecycle epoch and actual host
+qualification. External database system identity and the full
+canonical migration graph must be verified before effect admission.
