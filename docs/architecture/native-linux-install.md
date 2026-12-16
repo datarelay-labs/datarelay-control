@@ -2412,3 +2412,60 @@ approval. The signed failure bundle and installed attach scenarios
 remain NOT RUN until a complete qualified product bundle is available.
 Browser Surface Reconciliation, Full User E2E and the real native/Docker
 performance comparison remain separate pending gates.
+
+
+### WP-I-D browser environment preflight and performance evidence foundation
+
+Hosted run 49930226223 on 707660f2 completed the contract and the
+independent PostgreSQL non-superuser jobs successfully. The rebuilt
+Control wheel passed its exact license metadata/content check, and
+SBOM validation now reports only the previously deferred Foundation
+security wheel and ten npm components. No installed-host scenario
+ran. The owner-deferred dependency and all inventory gates remain
+unchanged.
+
+The new browser-preflight scenario admits the exact signed dedicated
+candidate and supplies only its public TLS certificate to a separate
+non-root Chromium step. It uses a private runner HOME/NSS trust
+database, not a system trust change or ignored HTTPS errors. The
+machine observation requires the installed login controls and
+exact-HEAD readiness through the real browser. It does not sign in,
+mutate product state, execute network settings, attest a full contract
+read or count any BFS/FUE scenario as PASS. The CI VM is discarded at
+job end; it cannot be presented as a persistent interactive audit
+environment.
+
+Actual Browser Reconciliation and Full User E2E require an exclusively
+owned installed HTTPS audit environment, full read of their respective
+canonical contracts, an ACTIVE audit packet, real persona-led browser
+actions including network/HTTPS settings, mandatory scenario ledgers,
+cleanup and same-HEAD final evidence. Reuse existing user-lifecycle
+support assets. The machine preflight is not a substitute for those
+gates. Do not start an audit or create a competing release workstream
+while its installed candidate is unavailable.
+
+Performance foundation consists of the read-only service accounting
+adapters and raw observation reducer under e2e/native-install.
+Native measures systemd CPUUsageNSec and MemoryPeak for api and
+scheduler. Docker measures the corresponding cgroup v2 usage_usec
+(converted to ns) and memory.peak from exact fixed fixture containers
+bound to one expected image ID. Both sum process RSS from the owned
+service cgroup subtrees and refuse service identity changes. The
+reducer checks file hashes, exact commit/machine/boot/workload/fanout,
+non-overlapping windows, per-event per-route receipt multiplicity,
+latency nearest-rank p50/p95/p99, 30-minute sample interval, CPU per
+source event, combined conservative memory high-water marks and
+maximum observed RSS growth. It applies the 90/110/110/10 percent
+thresholds of section 13.4. All ratios are computed from input
+observations, not caller-supplied averages. A numeric comparison is
+not qualification authority; qualification_status remains NOT_RUN.
+
+Remaining: connect a common real HTTP load source and receivers,
+require continuous offered work across the entire 30-minute soak
+(the current reducer checks duration and sampling, not load coverage),
+bind the workload digest to the actual workload definition, provision
+the exact-commit Docker baseline on the same disposable machine without
+altering frozen production Docker artifacts, and run both deployments
+with 1/2/5-route workloads. Actual workload orchestration was not
+saved in this batch because the remote tool request was platform-blocked.
+No performance or browser user-acceptance PASS is claimed.

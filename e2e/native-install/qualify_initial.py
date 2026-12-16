@@ -196,6 +196,19 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
                 and report["checks"]>0 and fixture_snapshot()==before,"installed functional evidence differs")
         record("native-runtime-functional-attach",checks=report["checks"],routes=5,same_service_processes=True)
         return
+    if scenario=="browser-preflight":
+        from qualify_modes import plan_install,install_and_admit
+        before=fixture_snapshot()
+        _,sha=plan_install(operator,base,"dedicated")
+        install_and_admit(operator,base,sha,"dedicated")
+        require(fixture_snapshot()==before,"browser preflight changed independent fixture")
+        cert=Path("/opt/datarelay-control/.install-tls.crt")
+        # Only the public certificate is made readable to the separate
+        # non-root browser step; no credentials or private keys.
+        (out/"browser-public-ca.crt").write_bytes(cert.read_bytes())
+        record("browser-host-admission",https_verified=True,
+            public_ca_sha256=file_hash(cert),user_acceptance_qualified=False)
+        return
     require(scenario=="alongside","unknown qualification scenario")
     before = fixture_snapshot()
     record("alongside-baseline", fingerprint=hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest())
@@ -240,7 +253,7 @@ def main():
     p.add_argument("--evidence", type=Path, required=True)
     p.add_argument("--expected-proof", required=True)
     p.add_argument("--expected-pin", required=True)
-    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach"), default="alongside")
+    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight"), default="alongside")
     args = p.parse_args()
     qualify(args.bundles.absolute(), args.evidence.absolute(), args.expected_proof, args.expected_pin,args.scenario)
 

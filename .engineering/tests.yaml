@@ -337,6 +337,7 @@ scenarios:
       - "Separate signed test-only migration-failure candidate is derived from a fully qualified unsigned bundle by adding one failing revision, regenerating both inventories and using variant-bound test trust; normal scenarios reject it."
       - "Hosted pre-migration switch fault requires independently verified exit 5 reversal and unchanged physical DB identity; actual failing migration must retain exit 6 uncertainty, not replay, and verify explicit safety capture, DB restore and resource completion."
       - "Control wheel uses the existing exact license text and explicit PEP 639 LicenseRef; installed metadata and bundled license bytes must match without waiving the Foundation inventory requirement."
+      - "Installed Chromium machine preflight uses the admitted public TLS certificate in private runner trust, observes the rendered login form and live exact-head readiness, and never records BFS/FUE persona PASS."
       - "Fixture and workflow contracts do not count as execution of any installed host scenario."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
@@ -521,6 +522,21 @@ scenarios:
       - "Unverified rollback raises RecoveryRequired; privileged host adapter, durable journal and installed lifecycle are separate acceptance criteria."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
+
+  - id: NATIVE-PERFORMANCE-OBSERVATION-CONTRACT
+    name: Native and Docker performance observation comparison
+    level: unit
+    cost: cheap
+    domains: [runtime, e2e, release]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_performance_contract.py"
+    invariants:
+      - "Require the same exact commit, machine, boot, workload, fanout and non-overlapping measurement intervals."
+      - "Reduce actual event offer/receiver identities and timestamped API/scheduler resource observations; detect loss, duplicates, failures, CPU/peak counter reset, identity drift and sampling gaps."
+      - "Apply the section 13.4 numeric thresholds without inventing missing measurements; a comparison result never qualifies the installed performance gate by itself."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: false
 
   - id: NATIVE-RUNTIME-ATTACH-CONTRACT
     name: Native runtime installed HTTPS attach boundary

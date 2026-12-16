@@ -97,7 +97,7 @@ def test_workflow_is_private_hosted_qualification_not_release():
     assert set(doc["jobs"])=={"contract","pg-nonsuperuser","alongside-initial"}
     assert doc["jobs"]["pg-nonsuperuser"]["needs"]=="contract"
     assert "build-test-bundles" not in json.dumps(doc["jobs"]["pg-nonsuperuser"])
-    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach"]
+    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight"]
     for job in doc["jobs"].values():
         assert job["runs-on"]=="ubuntu-24.04"
         assert job["steps"][0]["with"]["persist-credentials"]=="false"
@@ -605,3 +605,16 @@ def test_fault_bundle_derivation_preserves_original_and_verifies_inventory(tmp_p
     verifier.verify_inventory(target)
     verifier.verify_inventory(target/"release")
     assert (target/"release/alembic/versions"/f.FILE).is_file()
+
+def test_installed_browser_preflight_is_not_user_acceptance():
+    source=(ROOT/"e2e/native-install/browser-preflight.mjs").read_text()
+    assert "chromium.launch({headless: true})" in source
+    assert "ignoreHTTPSErrors: false" in source
+    assert "body.build_identity.git_sha, sha" in source
+    assert "user_acceptance_qualified: false" in source
+    assert "surface_reconciliation: 'NOT_RUN', full_user_e2e: 'NOT_RUN'" in source
+    assert ".fill(" not in source and ".click(" not in source
+    workflow=(ROOT/".github/workflows/native-install.yml").read_text()
+    assert 'certutil -A -d "sql:$HOME/.pki/nssdb"' in workflow
+    assert 'export HOME="$(mktemp -d' in workflow
+    assert "ignore-certificate-errors" not in workflow

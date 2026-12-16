@@ -17,6 +17,7 @@ on:
           - pre-migration-failure
           - migration-failure
           - functional-attach
+          - browser-preflight
 
 permissions:
   contents: read
@@ -46,7 +47,7 @@ jobs:
       - name: Native installer contracts
         run: |
           export PYTHONPATH="$PWD/vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl:$PWD"
-          python -m pytest --noconftest -q tests/test_native_qualification_contract.py tests/test_native_runtime_attach_contract.py tests/test_native_install_preflight_contract.py tests/test_requirements_lock_drift.py tests/test_native_installer_contract.py tests/test_native_upgrade_contract.py tests/test_native_bundle_contract.py
+          python -m pytest --noconftest -q tests/test_native_qualification_contract.py tests/test_native_runtime_attach_contract.py tests/test_native_performance_contract.py tests/test_native_install_preflight_contract.py tests/test_requirements_lock_drift.py tests/test_native_installer_contract.py tests/test_native_upgrade_contract.py tests/test_native_bundle_contract.py
   pg-nonsuperuser:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -157,6 +158,21 @@ jobs:
             launch+=(systemd-run --scope --slice=system.slice --unit=drc-native-qualification-offline.scope)
           fi
           "${launch[@]}" env GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" python3.12 -B e2e/native-install/qualify_initial.py --bundles "$RUNNER_TEMP/native-qualification/qualified" --evidence "$RUNNER_TEMP/native-qualification-evidence" --expected-proof "$EXPECTED_PROOF" --expected-pin "$EXPECTED_PIN" --scenario "$QUALIFICATION_SCENARIO"
+      - name: Installed Chromium HTTPS machine preflight (not user acceptance)
+        if: inputs.scenario == 'browser-preflight'
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get install -y libnss3-tools
+          (cd e2e && npm ci && npx playwright install --with-deps chromium)
+          # Trust only the admitted fixture public certificate in a private
+          # runner HOME; do not change global trust or ignore TLS errors.
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          export HOME="$(mktemp -d "$RUNNER_TEMP/native-browser-home.XXXXXX")"
+          mkdir -p "$HOME/.pki/nssdb"
+          certutil -N -d "sql:$HOME/.pki/nssdb" --empty-password
+          certutil -A -d "sql:$HOME/.pki/nssdb" -n native-qualification -t "P,," -i "$RUNNER_TEMP/native-qualification-evidence/browser-public-ca.crt"
+          node e2e/native-install/browser-preflight.mjs "$RUNNER_TEMP/native-qualification-evidence"
+          python -m json.tool "$RUNNER_TEMP/native-browser-preflight.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Record sanitized qualification evidence
         if: always()
         run: |
