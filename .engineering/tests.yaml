@@ -308,6 +308,8 @@ scenarios:
       - "Optional MCP selection is packaging only; no service activation, schema migration, or new permissions."
       - "Unsigned native archive composition requires an exact-commit frontend receipt, both first-party wheel receipts, qualified component inventory, and complete indexed deb bytes; nested SHA256SUMS and archive bytes are reproducible."
       - "Archive composition does not qualify package dependency closure, signing, publication or installation."
+      - "Noble OS packages come from one authenticated immutable Ubuntu snapshot, with isolated APT state, indexed package hashes, copyright paths and an independent exact-version local solver receipt."
+      - "Pre-venv verification uses independently pinned Ed25519 SPKI and existing PF-12C manifest fields, rejects unsafe archives and verifies complete root/release checksum inventories before private staging; never authorizes installation."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

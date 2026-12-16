@@ -788,3 +788,46 @@ installer. The input provenance/OS closure, actual full-bundle build,
 PF-12C signature/verification and install/upgrade lifecycle remain
 independent acceptance gates. Unknown licenses must not be replaced with
 invented values to satisfy the assembly gate.
+
+### Pinned Noble package collection and pre-venv verification (implementation checkpoint, 2026-12-16)
+
+Run `scripts/native-install/build/collect-noble-debs.sh --snapshot YYYYMMDDTHHMMSSZ --out NEW_DIR`
+on the Noble amd64 build environment. The collector uses only the exact
+official snapshot URL for noble, noble-updates and noble-security, the
+Ubuntu archive keyring, signed APT metadata and an empty private dpkg
+status. It downloads without installing, collects the actual .deb bytes
+and resolved copyright paths, creates Packages/Packages.gz, and
+independently solves the same exact versions using only that local index.
+The output is `debs/` and `sbom/{debs.txt,debs-snapshot.txt,debs-offline-plan.txt}`.
+The latter files must accompany the prepared Python/npm/Rust inventory.
+The assembler checks the snapshot identifier and exact solver versions
+against the package index and hashes. A build receipt is not an actual
+offline installation/upgrade qualification. The clean-container build
+and no-egress install gate remain separately required.
+
+The trusted bootstrap distribution contains
+`verify-native-bundle.sh` and `lib/verify-bundle.py` together. Obtain
+these from a trusted installer distribution, not by executing unverified
+archive content. Invoke with `--archive`, `--manifest`, `--signature`,
+`--trusted-public-key`, `--expected-public-key-sha256`,
+`--expected-publisher` and `--out` (a new directory in an operator-owned
+private staging parent). The key and expected pin are outside the package.
+OpenSSL 3 verifies the detached signature over exact private copies of the
+manifest and signature. The Ed25519 SPKI algorithm/pin and PF-12C schema
+are checked, the compressed archive is copied while hashing and measuring
+the signed bytes, and only the verified copy is unpacked. Extraction
+rejects traversal, duplicate paths, links, special files, sparse files
+and special permission bits; bounded file count and expanded size prevent
+unbounded staging (200,000 members and 20 GiB). Root and release
+SHA256SUMS must cover every regular file, and version and identity copies
+must agree. File ownership is not taken from the archive. Failure exits 4
+without a verified output; success only establishes private staging.
+It does not execute package scripts, activate MCP, modify database state,
+or grant release/installation authority. The canonical product PF-12C
+verifier remains required after venv creation. Release signing and
+trusted distribution of the bootstrap are separate gates.
+
+Native bundle versions now match the existing Foundation PF-12C numeric
+version contract, not arbitrary prerelease strings. Snapshot provenance is
+retained in the checksummed SBOM; the future signed release reference
+must also record the snapshot as specified in section 12.1.

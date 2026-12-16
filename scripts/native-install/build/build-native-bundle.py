@@ -130,6 +130,14 @@ def validate_debs(root, inventory):
         entries.add(tuple(fields[:3]))
     if entries != set(records.values()):
         raise ValueError("deb inventory does not cover index")
+    # The collector's exact snapshot and offline-solver receipt are part of
+    # the payload contract. This is a receipt cross-check, not a fresh install.
+    collector = load_module("native_deb_collector", HERE / "collect-noble-debs.py")
+    collector.snapshot_id((inventory.parent / "debs-snapshot.txt").read_text().strip())
+    expected = {package: version for package, version, _ in records.values()}
+    if len(expected) != len(records) or expected != collector.planned_versions(
+            (inventory.parent / "debs-offline-plan.txt").read_text()):
+        raise ValueError("offline deb closure receipt does not match index")
 
 
 def write_archive(payload, target):
@@ -153,7 +161,7 @@ def write_archive(payload, target):
 
 def assemble(repo, commit, version, frontend, wheel_dirs, first_party, dataplane_receipt,
              debs, sbom, out, *, with_mcp=False):
-    if not re.fullmatch(r"[0-9][A-Za-z0-9.+-]{0,79}", version):
+    if not re.fullmatch(r"(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})", version):
         raise ValueError("invalid bundle version")
     sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "--verify",
                                    "--end-of-options", commit + "^{commit}"], text=True).strip()

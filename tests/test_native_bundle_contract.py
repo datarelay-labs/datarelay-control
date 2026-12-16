@@ -279,6 +279,9 @@ def _bundle_assembly_fixture(tmp_path, *, with_mcp):
         rows.append("\t".join((name, "1.0", digest, name, "fixture/copyright")))
     (debs / "Packages").write_text("\n".join(index))
     (sbom / "debs.txt").write_text("\n".join(rows) + "\n")
+    (sbom / "debs-snapshot.txt").write_text("20241201T000000Z\n")
+    (sbom / "debs-offline-plan.txt").write_text(
+        "".join(f"Inst {name} (1.0 localhost [amd64])\n" for name in sorted(builder.DEB_PACKAGES)))
     args = (repo, sha, "1.0.0", frontend, [wheels], first, dataplane_receipt, debs, sbom)
     return builder, args
 
@@ -343,6 +346,13 @@ def test_unsigned_bundle_rejects_incomplete_or_untrusted_inputs(tmp_path):
         builder.assemble(*args, tmp_path / "out")
     assert not (tmp_path / "out").exists()
     lock_inventory.write_text(original)
+    plan = sbom / "debs-offline-plan.txt"
+    original_plan = plan.read_text()
+    plan.write_text(original_plan.replace("(1.0 ", "(2.0 ", 1))
+    with pytest.raises(ValueError, match="closure receipt"):
+        builder.assemble(*args, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    plan.write_text(original_plan)
     next(debs.glob("*.deb")).write_bytes(b"modified")
     with pytest.raises(ValueError, match="deb index mismatch"):
         builder.assemble(*args, tmp_path / "out")
@@ -366,3 +376,221 @@ def test_unsigned_bundle_rejects_links_and_path_traversal(tmp_path):
         with tarfile.open(fileobj=stream, mode="r") as archive:
             with pytest.raises(ValueError, match="unsafe archive member"):
                 builder.extract_regular(archive, tmp_path / "extract")
+
+
+
+def _signed_native_fixture(tmp_path):
+    """Ephemeral test key only, never a production or publisher signing key."""
+    import hashlib
+    import json
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    builder, args = _bundle_assembly_fixture(tmp_path, with_mcp=False)
+    archive = builder.assemble(*args, tmp_path / "package")
+    trust = tmp_path / "trust"
+    trust.mkdir()
+    private = Ed25519PrivateKey.generate()
+    pub = private.public_key()
+    key = trust / "publisher.pem"
+    key.write_bytes(pub.public_bytes(serialization.Encoding.PEM,
+                                     serialization.PublicFormat.SubjectPublicKeyInfo))
+    pin = hashlib.sha256(pub.public_bytes(serialization.Encoding.DER,
+                                          serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
+    manifest = archive.parent / "manifest.json"
+    sig = archive.parent / "manifest.sig"
+    doc = {
+        "schema_version": 1, "product_ref": "datarelay.control",
+        "release_ref": "control.native.fixture", "version": "1.0.0",
+        "kind": "product_release", "artifact_filename": archive.name,
+        "artifact_sha256": builder.sha256(archive), "artifact_bytes": archive.stat().st_size,
+        "publisher_key_ref": "datarelay.fixture",
+    }
+    def sign():
+        manifest.write_text(json.dumps(doc, sort_keys=True))
+        sig.write_bytes(private.sign(manifest.read_bytes()))
+    sign()
+    return builder, archive, manifest, sig, key, pin, private, doc, sign
+
+
+def _native_verify_cli(fixture, out, **changes):
+    import subprocess
+    _, archive, manifest, sig, key, pin, *_ = fixture
+    options = {"archive": archive, "manifest": manifest, "signature": sig,
+               "trusted-public-key": key, "expected-public-key-sha256": pin,
+               "expected-publisher": "datarelay.fixture", "out": out}
+    options.update(changes)
+    command = ["bash", str(ROOT / "scripts/native-install/verify-native-bundle.sh")]
+    for name, value in options.items():
+        command.extend(("--" + name, str(value)))
+    return subprocess.run(command, capture_output=True, text=True, timeout=30)
+
+
+def test_native_pre_venv_verifier_matches_pf12c_and_stages(tmp_path):
+    import subprocess
+    from app.offline.signed_bundle_verifier import verify_signed_offline_bundle
+    fixture = _signed_native_fixture(tmp_path)
+    _, archive, manifest, sig, key, pin, *_ = fixture
+    canonical = verify_signed_offline_bundle(
+        archive_path=archive, manifest_path=manifest, signature_path=sig,
+        trusted_public_key_path=key, expected_public_key_sha256=pin,
+        expected_product_ref="datarelay.control", expected_publisher_key_ref="datarelay.fixture")
+    assert not canonical.installation_authorized
+    out = tmp_path / "verified"
+    result = _native_verify_cli(fixture, out)
+    assert result.returncode == 0, result.stderr
+    assert "installation not authorized" in result.stdout
+    assert (out / "release/VERSION").read_text() == "1.0.0\n"
+    subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=out, check=True, capture_output=True)
+    assert _native_verify_cli(fixture, out).returncode == 4
+    assert (out / "release/VERSION").is_file()
+
+
+def test_native_pre_venv_verifier_rejects_bad_inputs(tmp_path):
+    fixture = _signed_native_fixture(tmp_path)
+    _, archive, manifest, sig, key, pin, private, doc, sign = fixture
+    out = tmp_path / "verified"
+    assert _native_verify_cli(fixture, out, **{"expected-public-key-sha256": "0"*64}).returncode == 4
+    alias = key.with_name("alias.pem")
+    alias.symlink_to(key)
+    assert _native_verify_cli(fixture, out, **{"trusted-public-key": alias}).returncode == 4
+    nested = archive.parent / "key.pem"
+    nested.write_bytes(key.read_bytes())
+    assert _native_verify_cli(fixture, out, **{"trusted-public-key": nested}).returncode == 4
+    old = sig.read_bytes()
+    sig.write_bytes(b"0"*64)
+    assert _native_verify_cli(fixture, out).returncode == 4
+    sig.write_bytes(old)
+    doc["product_ref"] = "other.product"
+    sign()
+    assert _native_verify_cli(fixture, out).returncode == 4
+    doc["product_ref"] = "datarelay.control"
+    sign()
+    manifest.write_bytes(manifest.read_bytes().replace(b'"schema_version": 1', b'"schema_version": 1, "schema_version": 1'))
+    sig.write_bytes(private.sign(manifest.read_bytes()))
+    assert _native_verify_cli(fixture, out).returncode == 4
+    sign()
+    with archive.open("ab") as stream:
+        stream.write(b"tampered")
+    assert _native_verify_cli(fixture, out).returncode == 4
+    assert not out.exists()
+
+
+def test_native_pre_venv_verifier_rejects_signed_unsafe_payload(tmp_path):
+    import io
+    import tarfile
+    fixture = _signed_native_fixture(tmp_path)
+    builder, archive, _, _, _, _, _, doc, sign = fixture
+    out = tmp_path / "verified"
+    for kind, name in ((tarfile.REGTYPE, "../outside"), (tarfile.SYMTYPE, "link")):
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            if kind == tarfile.SYMTYPE:
+                info.linkname = "/outside"
+            else:
+                info.size = 4
+            tar.addfile(info, io.BytesIO(b"test") if info.isfile() else None)
+        doc["artifact_sha256"], doc["artifact_bytes"] = builder.sha256(archive), archive.stat().st_size
+        sign()
+        assert _native_verify_cli(fixture, out).returncode == 4
+        assert not out.exists() and not (tmp_path / "outside").exists()
+
+
+def test_native_pre_venv_verifier_rejects_signed_incomplete_checksum(tmp_path):
+    import tarfile
+    fixture = _signed_native_fixture(tmp_path)
+    builder, archive, _, _, _, _, _, doc, sign = fixture
+    unpack = tmp_path / "payload"
+    unpack.mkdir()
+    with tarfile.open(archive) as tar:
+        builder.extract_regular(tar, unpack)
+    (unpack / "release/unlisted.txt").write_text("not covered")
+    # Outer inventory updated, nested release inventory deliberately stale.
+    builder.checksums(unpack)
+    changed = tmp_path / "changed.tar.gz"
+    builder.write_archive(unpack, changed)
+    changed.replace(archive)
+    doc["artifact_sha256"], doc["artifact_bytes"] = builder.sha256(archive), archive.stat().st_size
+    sign()
+    out = tmp_path / "verified"
+    assert _native_verify_cli(fixture, out).returncode == 4
+    assert not out.exists()
+
+
+
+def _noble_collector():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "noble_collector", ROOT / "scripts/native-install/build/collect-noble-debs.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_noble_snapshot_sources_and_state_isolated(tmp_path):
+    import subprocess
+    import pytest
+    module = _noble_collector()
+    for bad in ("latest", "20240201T000000Z", "20241301T000000Z", "20241201T000000Z\n", "20990101T000000Z"):
+        with pytest.raises(ValueError):
+            module.snapshot_id(bad)
+    snap = module.snapshot_id("20241201T000000Z")
+    root = tmp_path / "apt"
+    env = module.prepare(root, snap)
+    sources = (root / "etc/sources.list").read_text().splitlines()
+    assert len(sources) == 3
+    assert all("https://snapshot.ubuntu.com/ubuntu/20241201T000000Z/" in line for line in sources)
+    assert all("signed-by=" in line and "trusted=yes" not in line for line in sources)
+    assert (root / "state/status").read_bytes() == b""
+    result = subprocess.run(["apt-config", "dump"], env=env, capture_output=True, text=True, check=True)
+    assert f'Dir::State::status "{root}/state/status";' in result.stdout
+    assert f'Dir::Etc::sourceparts "{root}/etc/sources";' in result.stdout
+    assert f'Dir::Cache::archives "{root}/archives";' in result.stdout
+    assert 'Acquire::AllowInsecureRepositories "false";' in result.stdout
+    assert "Post-Invoke" not in result.stdout
+
+
+def test_noble_deb_real_index_inventory_and_offline_solver(tmp_path):
+    import gzip
+    import shutil
+    import subprocess
+    import pytest
+    for command in ("dpkg-deb", "apt-ftparchive", "apt-get"):
+        if not shutil.which(command):
+            pytest.skip(command + " required for actual local APT fixture")
+    module = _noble_collector()
+    debs = tmp_path / "debs"
+    debs.mkdir()
+    names = (*module.PACKAGES, "drc-test-shared-dependency")
+    for name in names:
+        root = tmp_path / (name + "-fixture")
+        (root / "DEBIAN").mkdir(parents=True)
+        control = f"Package: {name}\nVersion: 1.0\nArchitecture: all\nMaintainer: Fixture <fixture@example.invalid>\nDescription: synthetic package\n"
+        if name == "nginx":
+            control += "Depends: drc-test-shared-dependency\n"
+        (root / "DEBIAN/control").write_text(control)
+        docs = root / "usr/share/doc" / name
+        docs.mkdir(parents=True)
+        (docs / "copyright").write_text("Synthetic fixture, not distribution metadata.\n")
+        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(root),
+                        str(debs / (name + "_1.0_all.deb"))], check=True, capture_output=True)
+    with (debs / "Packages").open("wb") as stream:
+        subprocess.run(["apt-ftparchive", "packages", "."], cwd=debs, stdout=stream, check=True)
+    (debs / "Packages.gz").write_bytes(gzip.compress((debs / "Packages").read_bytes(), mtime=0))
+    inventory = tmp_path / "debs.txt"
+    assert module.inventory(debs, inventory) == set(names)
+    assert len(inventory.read_text().splitlines()) == len(names)
+    env = module.prepare(tmp_path / "offline", "20241201T000000Z", local=debs)
+    module.apt(env, "update", capture=True)
+    plan = module.apt(env, "-s", "--no-install-recommends", "install", *module.PACKAGES, capture=True)
+    assert module.planned_versions(plan.stdout) == {name: "1.0" for name in names}
+    assert (tmp_path / "offline/state/status").read_bytes() == b""
+    # Remove the only satisfier and regenerate the index; the local solver must fail.
+    (debs / "drc-test-shared-dependency_1.0_all.deb").unlink()
+    with (debs / "Packages").open("wb") as stream:
+        subprocess.run(["apt-ftparchive", "packages", "."], cwd=debs, stdout=stream, check=True)
+    (debs / "Packages.gz").write_bytes(gzip.compress((debs / "Packages").read_bytes(), mtime=0))
+    env = module.prepare(tmp_path / "missing", "20241201T000000Z", local=debs)
+    module.apt(env, "update", capture=True)
+    with pytest.raises(subprocess.CalledProcessError):
+        module.apt(env, "-s", "--no-install-recommends", "install", *module.PACKAGES, capture=True)
