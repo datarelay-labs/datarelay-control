@@ -1466,8 +1466,8 @@ automatic recovery is enabled.
 
 Existing first-transition execution remains supported. Effective-release
 maintenance and explicit database recovery are implemented below.
-Package transitions have a guarded internal execution path; interrupted
-package-effect reconciliation and release cleanup remain outstanding.
+Package transitions have guarded internal execution and recovery paths;
+unproven package effects and release cleanup remain outstanding.
 Earlier committed release trees must remain available for
 history validation until retention is implemented without weakening the
 evidence contract. Tests exercise actual internal dispatch, isolated real
@@ -1825,9 +1825,36 @@ package evidence are verified. This is not an OS package downgrade.
 
 Any failure after APPLYING is recovery-required; no automatic APT
 replay, downgrade, removal or implicit application rollback is allowed.
-Unknown package outcomes, and package-effect failures before migration
-intent, still need a separate operator reconciliation path. Controlled
+Unknown package outcomes still require operator assessment. Verified
+package-effect failures before migration intent use the separate
+recovery path below. Controlled
 journal and linked-host fixtures substitute package-manager effects,
 covering explicit scope, exact actions, failed admission, interruption,
 receipt and state drift, incompatible source closure, and successful
 activation. Live APT/systemd qualification and public CLI remain gates.
+
+
+### Retained-package recovery before migration
+
+`recover_upgrade_packages` requires an exact current receipt, RECOVER
+confirmation and exclusive writer exclusion. An outer APPLYING state is
+eligible only if the independent canonical APT receipt already proves
+APPLIED, including lock admission, guard cleanup and unchanged marks.
+An inner APPLYING state, missing receipt, changed host package state or
+incompatible source/target closure is not promoted to success. The
+recovery path checks package-manager locks and recorded guard absence,
+source DB identity/revision and verified pre-upgrade archive. It does
+not run APT, downgrade, remove packages or restore/migrate the database.
+
+The same owned-file/pointer reversal engine records REVERSING before
+resource effects and ACTIVATING before source start. Source configuration,
+TLS, package closure, identity/revision and HTTPS are verified before
+terminal ROLLED_BACK with explicit retained-package completion evidence.
+The prior interrupted receipt is digest-bound, including its original
+package transition state. The reconciliation mode only verifies an
+already-active source with durable ACTIVATING intent; it never repeats
+APT, file effects or service start. Uncertain reversal remains pending.
+Controlled linked host fixtures cover recovery from outer APPLYING,
+post-package configuration failure, failed health/reconciliation,
+unknown package outcome and incompatible closure. Real APT and combined
+post-migration retained-package recovery require further qualification.

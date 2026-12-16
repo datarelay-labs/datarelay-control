@@ -1457,6 +1457,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "execute-backup-error","execute-source-drift","execute-package-drift","execute-unconfirmed",
     "execute-active-payload-drift","execute-after-reversal","execute-candidate-drift",
     "execute-packages-success","execute-packages-unconfirmed","execute-packages-error","execute-packages-source-incompatible",
+    "execute-packages-recover-config","execute-packages-recover-health","execute-packages-recover-unknown",
     "execute-reconcile-success","execute-reconcile-stale","execute-reconcile-archive",
     "execute-reconcile-candidate","execute-reconcile-source","execute-reconcile-unit",
     "execute-reconcile-head","execute-reconcile-runtime","execute-reconcile-unconfirmed",
@@ -2813,10 +2814,10 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                         assert actions==package_actions and mode=="external"
                         calls.append("apt")
                         package_state=package_after
-                        tx.atomic_json(directory/".install-packages.json",{"schema_version":2,"status":"APPLIED",
+                        tx.atomic_json(directory/".install-packages.json",{"schema_version":2,"status":"APPLYING" if case.endswith("-unknown") else "APPLIED",
                             "actions":actions,"effect_started":True,"before_package_state":package_before,
                             "after_package_state":package_after,"lock_verified":True,"guards_restored":True,"host_marks_verified":True})
-                        return case!="execute-packages-error"
+                        return case not in ("execute-packages-error","execute-packages-recover-health","execute-packages-recover-unknown")
                     monkeypatch.setattr(host.packages,"apply_packages",apply_packages)
                     options={**source_args,"allow_package_changes":case!="execute-packages-unconfirmed","external_recovery_identity":True}
                     if case=="execute-packages-unconfirmed":
@@ -2824,6 +2825,12 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                             h.execute_prepared_upgrade(payload,last_doc,tmp_path,confirm="UPGRADE",writers_quiesced=True,**options)
                         assert not calls and tx.read_json(root/upgrade.RECEIPT)==prepared
                         return
+                    if case=="execute-packages-recover-config":
+                        configure=h.upgrade_configure
+                        def interrupted_config(e):
+                            assert configure(e)
+                            return False
+                        h.upgrade_configure=interrupted_config
                     result=h.execute_prepared_upgrade(payload,last_doc,tmp_path,confirm="UPGRADE",writers_quiesced=True,**options)
                     latest=upgrade.read_chain(root,original)[-1]
                     if case=="execute-packages-success":
@@ -2833,10 +2840,42 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                         assert h.reinstall_admission(candidate_payload=payload,candidate_doc=last_doc,candidate_workspace=tmp_path)["status"]=="ALREADY_INSTALLED"
                     else:
                         assert result==6 and not running and latest["status"]=="RECOVERY_REQUIRED"
-                        assert latest["execution"]["package_transition"]["status"]=="APPLYING"
+                        assert latest["execution"]["package_transition"]["status"]==("APPLIED" if case.endswith("-config") else "APPLYING")
                         assert calls==["stop","backup","apt"]
                         assert tx.current_target(root)=="releases/"+source_release.name
                         assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
+                        from contextlib import nullcontext
+                        monkeypatch.setattr(host.packages,"package_cleanup_lock",nullcontext)
+                        monkeypatch.setattr(db,"read_config",lambda release,config:db.bootstrap_module(release).parse_native_env(config.read_text()))
+                        h.database_url=db.read_config(source_release,conf)["DATABASE_URL"]
+                        recovery_args={**source_args,"confirm":"RECOVER","writers_quiesced":True,
+                            "expected_receipt_sha256":upgrade.digest(latest)}
+                        if case in ("execute-packages-source-incompatible","execute-packages-recover-unknown"):
+                            with pytest.raises(tx.RecoveryRequired):
+                                h.recover_upgrade_packages(payload,last_doc,tmp_path,**recovery_args)
+                            assert upgrade.read_chain(root,original)[-1]==latest and not running
+                        else:
+                            if case.endswith("-health"):
+                                h.reinstall_health=lambda:False
+                                with pytest.raises(tx.RecoveryRequired):
+                                    h.recover_upgrade_packages(payload,last_doc,tmp_path,**recovery_args)
+                                pending=upgrade.read_chain(root,original)[-1]
+                                assert pending["execution"]["package_recovery"]["status"]=="ACTIVATING" and running
+                                h.reinstall_health=lambda:True
+                                result=h.recover_upgrade_packages(payload,last_doc,tmp_path,
+                                    **{**recovery_args,"expected_receipt_sha256":upgrade.digest(pending),"reconcile":True})
+                            else:
+                                result=h.recover_upgrade_packages(payload,last_doc,tmp_path,**recovery_args)
+                            assert result["status"]=="RECOVERED" and result["packages_retained"] and running
+                            final=upgrade.read_chain(root,original)[-1]
+                            assert final["status"]=="ROLLED_BACK" and upgrade.verified_upgrade_reversal(final)
+                            assert conf.read_bytes()==source_body
+                            assert calls==["stop","backup","apt","start"]
+                            assert h.reinstall_admission(**args)["status"]=="ALREADY_INSTALLED"
+                            with pytest.raises(tx.RecoveryRequired):
+                                h.recover_upgrade_packages(payload,last_doc,tmp_path,
+                                    **{**recovery_args,"expected_receipt_sha256":upgrade.digest(final)})
+                            assert calls.count("apt")==1
                     assert h.receipt.read_bytes()==original_host
                     assert (root/".install-units.json").read_bytes()==original_units
                     return

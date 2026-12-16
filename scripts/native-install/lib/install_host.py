@@ -2903,6 +2903,103 @@ class FreshHost:
             return upgrade.reconcile_transition(root,original,confirm=confirm,
                 expected_receipt_sha256=expected_receipt_sha256,verify=verify)
 
+    def recover_upgrade_packages(self,candidate_payload,candidate_doc,workspace,*,expected_receipt_sha256,
+            confirm,writers_quiesced=False,active_payload=None,active_doc=None,active_workspace=None,reconcile=False):
+        """Explicit pre-migration recovery with verified retained packages only.
+
+        Never invokes APT, DB restore, migration or package downgrade. Reconcile
+        mode verifies an already-active restored source without starting units.
+        """
+        if confirm!="RECOVER" or type(reconcile) is not bool or (not reconcile and writers_quiesced is not True):
+            raise ValueError("RECOVER confirmation and exclusive writers required")
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        tx.protected_dir(candidate_payload)
+        prepare.verifier.verify_inventory(candidate_payload)
+        with tx.exclusive(ROOT) as root:
+            original=_committed_install_record_locked(root,STATE,allow_upgrade=True)
+            if any(original[k]!=v for k,v in (("version",self.doc["version"]),
+                    ("artifact_sha256",self.doc["artifact_sha256"]),("plan_sha256",plan_digest(self.plan)),("mode",self.plan["mode"]))):
+                raise tx.RecoveryRequired("package recovery original identity differs")
+            chain=upgrade.read_chain(root,original)
+            if not chain or upgrade.digest(chain[-1])!=expected_receipt_sha256:
+                raise tx.RecoveryRequired("package recovery receipt changed")
+            row=chain[-1]
+            if row["candidate"]!=upgrade.release_identity(candidate_doc["version"],candidate_doc["artifact_sha256"]):
+                raise tx.RecoveryRequired("package recovery candidate differs")
+            history=tuple(chain[:-1])
+            source,state=self.history_resource_projection(self.read(),history)
+            candidate=root/"releases"/row["candidate"]["version"]
+            active=next((r for r in reversed(history) if r["status"]=="COMMITTED"),None)
+            if history:
+                source_payload,source_workspace,_=self._active_bundle_inputs(root,{**original,**row["source"]},
+                    active,None,history=history,candidate_payload=active_payload,candidate_doc=active_doc,candidate_workspace=active_workspace)
+            else:
+                if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                    raise tx.RecoveryRequired("unexpected package recovery source inputs")
+                source_payload,source_workspace=self.payload,self.workspace
+            def closure(e,proof):
+                if (not row.get("candidate_payload_sha256") or active is not None and not active.get("candidate_payload_sha256")
+                        or not same_identity(candidate,row["candidate_identity"])
+                        or prepare.sealed_tree_digest(candidate)!=row["candidate_tree_sha256"]):
+                    raise tx.RecoveryRequired("package recovery release binding differs")
+                for payload,work,expected in ((candidate_payload,workspace,row["candidate_payload_sha256"]),
+                        (source_payload,source_workspace,active.get("candidate_payload_sha256") if active else None)):
+                    if (expected is not None and verified_payload_digest(payload)!=expected
+                            or packages.planner.plan(payload/"debs",work,mode=row["mode"])["install_actions"]):
+                        raise tx.RecoveryRequired("retained packages not compatible with both releases")
+                with packages.package_cleanup_lock():
+                    if upgrade.package_application_proof(root,e.row)!=proof or packages.package_state()!=proof["after"]:
+                        raise tx.RecoveryRequired("package recovery live package evidence differs")
+                    receipt=tx.read_json(upgrade.package_transition_directory(root,e.row)/".install-packages.json")
+                    for guard in receipt.get("guards",[]):
+                        path=Path(guard["path"])
+                        if path not in (packages.POLICY,packages.NO_MAIN) or path.exists() or path.is_symlink():
+                            raise tx.RecoveryRequired("package recovery guard cleanup not confirmed")
+            def database_check(e,*,stopped):
+                _,files=self.upgrade_verified_backup(e)
+                before=row["execution"]["backup_receipt"].get("database_before")
+                archive_env=files.get(str(self.config).lstrip("/"),files.get("etc/datarelay-control/datarelay-control.env"))
+                expected=database.bootstrap_module(source).parse_native_env(archive_env.decode())
+                actual=database.read_config(source,self.config)
+                url=actual["DATABASE_URL"]
+                if any(not expected.get(k) or actual.get(k)!=expected[k] for k in ("DATABASE_URL","ENCRYPTION_KEY","GDC_PROTECTION_HASH_SALT")):
+                    raise tx.RecoveryRequired("package recovery database or key identity differs")
+                if not self.dedicated and url!=self.database_url:
+                    raise tx.RecoveryRequired("package recovery external endpoint differs")
+                observed=(database.dedicated_restore_identity(**self.dedicated_restore_endpoint(url)) if self.dedicated else backup.external_rollback_identity(url))
+                if (not upgrade.recovery_database_identity(row["mode"],before) or set(observed)!=set(before)
+                        or any(observed[k]!=v for k,v in before.items() if k!="sessions")
+                        or stopped and (observed!=before or not self.units.maintenance_stopped() or backup.require_no_other_sessions(url) is not True)
+                        or database.migration_check(source,self.config,fresh=False)["repo_heads"]!=[row["source_revision"]]):
+                    raise tx.RecoveryRequired("package recovery source database differs")
+                return files
+            def admit(e,proof):
+                closure(e,proof)
+                database_check(e,stopped=True)
+                return True
+            def source_check(e,*,stopped):
+                closure(e,e.row["execution"]["package_transition"]["proof"])
+                evidence=e.row["execution"]["rollback_resources"]
+                self._verify_rollback_projection(e.row,evidence,state=state)
+                self._collect_execution_resources(e,maintenance=stopped,rollback_evidence=evidence)
+                files=database_check(e,stopped=stopped)
+                effective={**state,"config_identity":evidence["configuration"]["identity"],"config_sha256":evidence["configuration"]["sha256"]}
+                snapshot=self.backup_config_snapshot(evidence=effective)
+                for name,path in (("etc/datarelay-control/datarelay-control.env",self.config),
+                        ("var/lib/datarelay-control/tls/server.crt",STATE/"tls/server.crt"),
+                        ("var/lib/datarelay-control/tls/server.key",STATE/"tls/server.key")):
+                    key=str(path).lstrip("/")
+                    if snapshot[key]!=files.get(key,files.get(name)):
+                        raise tx.RecoveryRequired("package recovery source config/TLS differs")
+                return True
+            def activate(e):
+                source_check(e,stopped=True)
+                return self.units.resume_after_restore()
+            return upgrade.recover_package_transition(root,original,expected_receipt_sha256=expected_receipt_sha256,
+                confirm=confirm,writers_quiesced=writers_quiesced,admit=admit,reverse=self._reverse_upgrade_resources,
+                activate=activate,verify=lambda e:source_check(e,stopped=False) and self.reinstall_health() is True,reconcile=reconcile)
+
     def upgrade_rollback_before_migration(self,execution):
         """Reverse known files and pointer before any migration or activation.
 
@@ -2961,7 +3058,10 @@ class FreshHost:
                 self._collect_execution_resources(execution,maintenance=True)
             else:
                 self.restore_static_admission()
-            if not self.units.quiesce_for_restore():
+            if effects.get("package_recovery"):
+                if not self.units.maintenance_stopped():
+                    return False
+            elif not self.units.quiesce_for_restore():
                 return False
         config={"identity":state["config_identity"],"sha256":state["config_sha256"]}
         overlays={(r["kind"],r["name"]):dict(r) for r in state.get("unit_repair",{}).get("files",[])}
@@ -3017,7 +3117,7 @@ class FreshHost:
         if current!=source_target and not tx.switch_current(ROOT,expected=current,target=source_target):
             return False
         evidence={"configuration":config,"units":list(overlays.values())}
-        if history or effects.get("recovery"):
+        if history or effects.get("recovery") or effects.get("package_recovery"):
             self._verify_rollback_projection(execution.row,evidence,state=state)
         services.verify_published_files(release,ROOT,dedicated=self.dedicated,
             replacements=evidence["units"],**({"historical_release":self.release} if history else {}))

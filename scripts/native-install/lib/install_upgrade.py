@@ -141,8 +141,8 @@ def validate_package_transition(row):
             or entry["preparation_sha256"]!=row["preparation_sha256"] or entry["actions_sha256"]!=digest(actions)
             or entry["status"] not in ("APPLYING","APPLIED")
             or row["phase"] in ("STAGING","STAGED","QUIESCING","BACKING_UP")
-            or row["phase"]=="ROLLING_BACK" and not effects.get("recovery")
-            or row["status"]=="ROLLED_BACK" and effects.get("recovery",{}).get("status")!="COMPLETE"):
+            or row["phase"]=="ROLLING_BACK" and not (effects.get("recovery") or effects.get("package_recovery"))
+            or row["status"]=="ROLLED_BACK" and not (effects.get("recovery",{}).get("status")=="COMPLETE" or effects.get("package_recovery",{}).get("status")=="COMPLETE")):
         raise tx.RecoveryRequired("upgrade package transition identity differs")
     proof=entry["proof"]
     if entry["status"]=="APPLYING":
@@ -179,6 +179,96 @@ def verify_transition_packages(root,row,*,live=False):
             or live and packages.package_state()!=entry["proof"]["after"]):
         raise tx.RecoveryRequired("upgrade package evidence or live state changed")
     return True
+
+
+def validate_package_recovery(row):
+    effects=row.get("execution",{})
+    entry=effects.get("package_recovery")
+    if entry is None:
+        return
+    if (not isinstance(entry,dict) or set(entry)!={"status","original_phase","original_status","original_package_transition","receipt_sha256","completion"}
+            or entry["status"] not in ("REVERSING","ACTIVATING","COMPLETE")
+            or entry["original_phase"] not in ("BACKED_UP","CONFIGURING","CONFIGURED","UPDATING_UNITS","UNITS_UPDATED","SWITCHING","SWITCHED")
+            or entry["original_status"] not in ("RUNNING","RECOVERY_REQUIRED")
+            or row["operation"]!="upgrade" or row["phase"]!="ROLLING_BACK"
+            or effects.get("migration_possible") is not False or effects.get("activation_possible") is not False
+            or effects.get("recovery") or effects.get("active")
+            or effects.get("package_transition",{}).get("status")!="APPLIED"
+            or not isinstance(entry["receipt_sha256"],str) or not tx.DIGEST.fullmatch(entry["receipt_sha256"])):
+        raise tx.RecoveryRequired("package recovery lineage differs")
+    complete=entry["status"]=="COMPLETE"
+    if row["status"]!=("ROLLED_BACK" if complete else "RECOVERY_REQUIRED") or bool(effects.get("rollback_verified"))!=complete:
+        raise tx.RecoveryRequired("package recovery terminal state differs")
+    if entry["status"] in ("ACTIVATING","COMPLETE") and not isinstance(effects.get("rollback_resources"),dict):
+        raise tx.RecoveryRequired("package recovery reverse proof missing")
+    prior_effects={k:v for k,v in effects.items() if k not in ("package_recovery","rollback_resources","rollback_verified","maintenance")}
+    prior_effects["package_transition"]=entry["original_package_transition"]
+    prior_effects["files"]=[f for f in effects["files"] if not f["key"].startswith("rollback:")]
+    prior={**row,"status":entry["original_status"],"phase":entry["original_phase"],"execution":prior_effects}
+    validate_package_transition(prior)
+    if digest(prior)!=entry["receipt_sha256"]:
+        raise tx.RecoveryRequired("package recovery original receipt differs")
+    if complete:
+        if entry["completion"]!={"source":row["source"],"revision":row["source_revision"],
+                "packages_sha256":digest(effects["package_transition"]),"resources_sha256":digest(effects["rollback_resources"]),"verified":True}:
+            raise tx.RecoveryRequired("package recovery completion differs")
+    elif entry["completion"] is not None:
+        raise tx.RecoveryRequired("premature package recovery completion")
+
+
+def recover_package_transition(root,original,*,expected_receipt_sha256,confirm,writers_quiesced,admit,reverse,activate,verify,reconcile=False):
+    """Retain independently verified packages, never repeat APT or change the DB."""
+    if confirm!="RECOVER" or (not reconcile and writers_quiesced is not True):
+        raise ValueError("RECOVER confirmation and exclusive writers required")
+    chain=read_chain(root,original)
+    if not chain or digest(chain[-1])!=expected_receipt_sha256:
+        raise tx.RecoveryRequired("package recovery receipt differs")
+    row=chain[-1]
+    effects=row["execution"]
+    prior=effects.get("package_transition")
+    if not isinstance(prior,dict) or effects.get("migration_possible") is not False or effects.get("activation_possible") is not False:
+        raise tx.RecoveryRequired("package recovery requires pre-migration effects")
+    source=original
+    for item in chain[:-1]:
+        source=terminal_source(source,item)
+    if len(chain)>1: source={**source,"history_origin":original}
+    e=Execution(root,source,row)
+    if reconcile:
+        entry=effects.get("package_recovery",{})
+        if entry.get("status")!="ACTIVATING" or row["status"]!="RECOVERY_REQUIRED":
+            raise tx.RecoveryRequired("package recovery activation not eligible")
+        verify_transition_packages(root,row,live=True)
+    else:
+        if (row["status"] not in ("RUNNING","RECOVERY_REQUIRED") or row["phase"] not in
+                ("BACKED_UP","CONFIGURING","CONFIGURED","UPDATING_UNITS","UNITS_UPDATED","SWITCHING","SWITCHED")
+                or effects.get("package_recovery") or effects.get("rollback_resources") or effects.get("rollback_verified")):
+            raise tx.RecoveryRequired("package recovery already attempted or ineligible")
+        # Only a fully APPLIED canonical receipt proves an interrupted outer
+        # APPLYING journal can be reconciled. Unknown dpkg/script effects are not inferred.
+        proof=package_application_proof(root,row)
+        if packages.package_state()!=proof["after"] or (prior["status"]=="APPLIED" and prior["proof"]!=proof):
+            raise tx.RecoveryRequired("package recovery canonical evidence differs")
+        if admit(e,proof) is not True or read(root,source)!=row or package_application_proof(root,row)!=proof or packages.package_state()!=proof["after"]:
+            raise tx.RecoveryRequired("package recovery admission differs")
+        entry={"status":"REVERSING","original_phase":row["phase"],"original_status":row["status"],
+               "original_package_transition":prior,"receipt_sha256":expected_receipt_sha256,"completion":None}
+        e.save("ROLLING_BACK",status="RECOVERY_REQUIRED",package_transition={**prior,"status":"APPLIED","proof":proof},package_recovery=entry)
+        resources=reverse(e)
+        if not isinstance(resources,dict) or set(resources)!={"configuration","units"}:
+            raise tx.RecoveryRequired("package recovery resources not confirmed")
+        verify_transition_packages(root,e.row,live=True)
+        entry={**entry,"status":"ACTIVATING"}
+        e.save(package_recovery=entry,rollback_resources=resources)
+        if activate(e) is not True:
+            raise tx.RecoveryRequired("package recovery activation not confirmed")
+    if verify(e) is not True or read(root,source)!=e.row:
+        raise tx.RecoveryRequired("package recovery source not verified")
+    verify_transition_packages(root,e.row,live=True)
+    completion={"source":row["source"],"revision":row["source_revision"],
+                "packages_sha256":digest(e.row["execution"]["package_transition"]),
+                "resources_sha256":digest(e.row["execution"]["rollback_resources"]),"verified":True}
+    e.save(status="ROLLED_BACK",rollback_verified=True,package_recovery={**entry,"status":"COMPLETE","completion":completion})
+    return {"status":"RECOVERED","receipt_sha256":digest(e.row),"packages_retained":True,"automatic_replay_allowed":False}
 
 
 def validate_binding(receipt, record):
@@ -245,6 +335,7 @@ def validate_binding(receipt, record):
                 or digest(prior)!=reconciliation["receipt_sha256"]):
             raise tx.RecoveryRequired("upgrade reconciled receipt digest differs")
     validate_package_transition(receipt)
+    validate_package_recovery(receipt)
     validate_uncertain_recovery(receipt)
     maintenance_records(receipt,allow_pending=tuple(MAINTENANCE_STATES))
     return receipt
@@ -297,6 +388,10 @@ def verified_upgrade_reversal(row):
         validate_package_transition(row)
         validate_uncertain_recovery(row)
         return effects["recovery"]["status"]=="COMPLETE"
+    if effects.get("package_transition"):
+        validate_package_transition(row)
+        validate_package_recovery(row)
+        return effects.get("package_recovery",{}).get("status")=="COMPLETE"
     return effects.get("migration_possible") is False and effects.get("activation_possible") is False
 
 
