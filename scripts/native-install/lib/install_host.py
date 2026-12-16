@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import stat
 import subprocess
@@ -80,7 +81,7 @@ def archived_release_seal_path(root, sha256):
     return tx.protected_dir(root) / (".install-release-seal-" + sha256 + ".jsonl")
 
 
-def read_archived_release_seal(root, sha256, *, required_files=()):
+def read_archived_release_seal(root, sha256, *, required_files=(), remaining_records=None):
     """Read only protected canonical records bound to an existing tree seal."""
     path = archived_release_seal_path(root, sha256)
     try:
@@ -90,7 +91,7 @@ def read_archived_release_seal(root, sha256, *, required_files=()):
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                     or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
                 raise tx.RecoveryRequired("untrusted historical release seal archive")
-            return prepare.verify_sealed_manifest(stream, sha256, required_files=required_files)
+            return prepare.verify_sealed_manifest(stream, sha256, required_files=required_files, remaining_records=remaining_records)
     except (OSError, ValueError) as exc:
         raise tx.RecoveryRequired("historical release seal archive invalid") from exc
 
@@ -286,7 +287,7 @@ def committed_install_record(root, state_dir):
 
 def _committed_install_record_locked(root, state_dir, *, allow_current_repair=False,
                                      allow_unit_repair=False, allow_runtime_repair=False,
-                                     allow_restore=False, allow_upgrade=False):
+                                     allow_restore=False, allow_upgrade=False, allow_retention=False):
     """Caller holds the lifecycle lock."""
     journal = tx.read_json(root / ".install-transaction.json")
     host = tx.read_json(root / ".install-host.json")
@@ -325,7 +326,7 @@ def _committed_install_record_locked(root, state_dir, *, allow_current_repair=Fa
         chain = upgrade.read_chain(root, journal)
         pending=tuple(kind for kind,allowed in (
             ("current_repair",allow_current_repair),("runtime_repair",allow_runtime_repair),
-            ("unit_repair",allow_unit_repair),("restore",allow_restore)) if allowed)
+            ("unit_repair",allow_unit_repair),("restore",allow_restore),("retention",allow_retention)) if allowed)
         upgrade.maintenance_records(chain[-1],allow_pending=pending)
         if (len(chain)>1 or chain[-1]["phase"] not in ("STAGING", "STAGED")) and not allow_upgrade:
             raise tx.RecoveryRequired("upgrade transition requires reconciliation")
@@ -778,11 +779,11 @@ class FreshHost:
                 raise tx.RecoveryRequired("upgrade configuration digest differs")
         return active_release, state
 
-    def _maintenance_unit_projection(self,release,state,row):
+    def _maintenance_unit_projection(self,release,state,row,*,unit_digests=None):
         repair=row.get("execution",{}).get("maintenance",{}).get("unit_repair")
         if repair is None:
             return state
-        expected=services.expected_files(release,dedicated=self.dedicated)
+        expected=services.expected_file_digests(release,dedicated=self.dedicated) if unit_digests is None else unit_digests
         baseline={(r["kind"],r["name"]):r for r in tx.read_json(ROOT/".install-units.json")["files"]}
         replacements={(r["kind"],r["name"]):r for r in state.get("unit_repair",{}).get("files",[])}
         baseline.update(replacements)
@@ -791,7 +792,7 @@ class FreshHost:
             after=item["after"]
             key=after["kind"],after["name"]
             if (key in seen or key not in expected or item["before"]!=baseline.get(key)
-                    or after["sha256"]!=hashlib.sha256(expected[key]).hexdigest()
+                    or after["sha256"]!=expected[key]
                     or after["status"] not in ("PUBLISHING","PUBLISHED")
                     or (repair["status"]=="VERIFIED" and after["status"]!="PUBLISHED")
                     or (after["status"]=="PUBLISHED" and
@@ -802,16 +803,42 @@ class FreshHost:
             replacements[key]=after
         return {**state,"unit_repair":{"files":list(replacements.values())}}
 
-    def history_resource_projection(self,state,history,*,pending_transition=None,recovery_pending=False):
+    def _historical_unit_digests(self, release, expected_identity, tree_sha256, *, retention_pending=False):
+        """Read live seal, or exact retired-history proof; never execute an archive."""
+        if exists(release):
+            if not same_identity(release, expected_identity) or prepare.sealed_tree_digest(release)!=tree_sha256:
+                raise tx.RecoveryRequired("historical committed release seal differs")
+            return services.expected_file_digests(release,dedicated=self.dedicated)
+        original=_committed_install_record_locked(ROOT,STATE,allow_upgrade=True,allow_retention=retention_pending)
+        chain=upgrade.read_chain(ROOT,original)
+        retired=upgrade.retired_releases(original,chain,allow_pending=retention_pending).get(release.name)
+        if retired is None or retired["identity"]!=expected_identity or retired["tree_sha256"]!=tree_sha256:
+            raise tx.RecoveryRequired("missing release without verified retirement")
+        paths=services.expected_file_paths(dedicated=self.dedicated)
+        digests=read_archived_release_seal(ROOT,tree_sha256,required_files=paths.values())
+        return {key:digests[path] for key,path in paths.items()}
+
+    def _original_unit_digests(self, *, retention_pending=False):
+        state=self.read()
+        return self._historical_unit_digests(self.release,state["release_identity"],state["release_tree_sha256"],retention_pending=retention_pending)
+
+    def history_resource_projection(self,state,history,*,pending_transition=None,recovery_pending=False,retention_pending=False):
         """Fold terminal receipts from original ownership to effective resources.
 
-        Historical seals remain required until retention is independently
-        qualified. Never use a historical inode as a current file identity.
+        Only journaled retired history may use archived seal records.
+        The projected endpoint must always remain a live sealed release.
         """
+        # A verified retirement promises absence, not merely an archived
+        # hash. Reject reappearing version paths and leftover quarantine.
+        for row in history:
+            retired=row.get("execution",{}).get("maintenance",{}).get("retention")
+            if retired is not None and retired["status"]=="VERIFIED":
+                for item in retired["releases"]:
+                    parent=ROOT/"releases"
+                    if exists(parent/item["version"]) or exists(parent/(".retired-"+item["version"]+"-"+item["tree_sha256"])):
+                        raise tx.RecoveryRequired("verified retired release reappeared")
         release=self.release
-        if (not same_identity(release,state["release_identity"])
-                or prepare.sealed_tree_digest(release)!=state["release_tree_sha256"]):
-            raise tx.RecoveryRequired("original history release seal differs")
+        unit_digests=self._historical_unit_digests(release,state["release_identity"],state["release_tree_sha256"],retention_pending=retention_pending)
         if pending_transition is not None:
             rollback=pending_transition["operation"]=="rollback"
             phases=("UPDATING_UNITS","SWITCHING","RESTORING","RESTORED","ACTIVATING","VERIFYING","COMMITTING") if rollback else (
@@ -849,17 +876,15 @@ class FreshHost:
                 self._verify_rollback_projection(row,evidence,state=state)
                 state={**state,"config_identity":evidence["configuration"]["identity"],
                     "config_sha256":evidence["configuration"]["sha256"],"unit_repair":{"files":evidence["units"]}}
-                state=self._maintenance_unit_projection(release,state,row)
+                state=self._maintenance_unit_projection(release,state,row,unit_digests=unit_digests)
                 continue
             if row["status"]!="COMMITTED" and row is not pending_transition:
                 raise tx.RecoveryRequired("nonterminal resource history")
             candidate=ROOT/"releases"/row["candidate"]["version"]
-            if (not same_identity(candidate,row["candidate_identity"])
-                    or prepare.sealed_tree_digest(candidate)!=row["candidate_tree_sha256"]):
-                raise tx.RecoveryRequired("historical committed release seal differs")
+            candidate_digests=self._historical_unit_digests(candidate,row["candidate_identity"],row["candidate_tree_sha256"],retention_pending=retention_pending)
             if row["configuration"]["before_sha256"]!=state["config_sha256"]:
                 raise tx.RecoveryRequired("historical configuration source differs")
-            plan=upgrade.unit_transition(release,candidate,dedicated=self.dedicated)
+            plan=upgrade.unit_digest_transition(unit_digests,candidate_digests)
             if plan!=row["units"]:
                 raise tx.RecoveryRequired("historical unit plan differs")
             upgrade.verify_transition_packages(ROOT,row)
@@ -902,12 +927,15 @@ class FreshHost:
                 raise tx.RecoveryRequired("historical configuration projection differs")
             state={**state,"unit_repair":{"files":list(replacements.values())}}
             release=candidate
-            state=self._maintenance_unit_projection(release,state,row)
+            unit_digests=candidate_digests
+            state=self._maintenance_unit_projection(release,state,row,unit_digests=unit_digests)
+        if not exists(release):
+            raise tx.RecoveryRequired("projected active or rollback release is retired or missing")
         return release,state
 
     def collect_install_evidence(self, *, allow_missing_current=False, allow_missing_units=False,
                                  allow_inactive_runtime=False, maintenance=False, transition=None,
-                                 rollback_evidence=None, history=(), recovery_pending=False):
+                                 rollback_evidence=None, history=(), recovery_pending=False, retention_pending=False):
         """Check concrete receipts at the commit boundary; no new effects."""
         state = self.read()
         if (state.get("migration_verified") is not True or state.get("health_verified") is not True
@@ -915,10 +943,13 @@ class FreshHost:
             raise tx.RecoveryRequired("migration, HTTPS or health evidence missing")
         if not self.owned_directories_confirmed(state):
             raise tx.RecoveryRequired("installed directory/account evidence missing")
-        if state.get("release_status") != "PREPARED" or not same_identity(self.release, state["release_identity"]):
+        if state.get("release_status") != "PREPARED":
             raise tx.RecoveryRequired("candidate release identity changed")
-        if prepare.sealed_tree_digest(self.release) != state.get("release_tree_sha256"):
-            raise tx.RecoveryRequired("sealed release contents changed")
+        if not history:
+            if not same_identity(self.release,state["release_identity"]):
+                raise tx.RecoveryRequired("candidate release identity changed")
+            if prepare.sealed_tree_digest(self.release)!=state.get("release_tree_sha256"):
+                raise tx.RecoveryRequired("sealed release contents changed")
         if recovery_pending and (not maintenance or transition is None or rollback_evidence is not None):
             raise tx.RecoveryRequired("recovery resource admission requires stopped candidate")
         if history:
@@ -926,7 +957,8 @@ class FreshHost:
                 transition["status"]=="RECOVERY_REQUIRED" and (transition["operation"]=="rollback"
                     or upgrade.upgrade_reconciliation_eligible(transition))) else None
             active_release,state=self.history_resource_projection(state,history,pending_transition=pending,
-                **({"recovery_pending":True} if recovery_pending else {}))
+                **({"recovery_pending":True} if recovery_pending else {}),
+                **({"retention_pending":True} if retention_pending else {}))
             if rollback_evidence is not None:
                 state={**state,"config_identity":rollback_evidence["configuration"]["identity"],
                     "config_sha256":rollback_evidence["configuration"]["sha256"],
@@ -955,7 +987,7 @@ class FreshHost:
         replacements = state.get("unit_repair", {}).get("files", [])
         if history:
             unit_files,_=services.inspect_published_files(active_release,ROOT,dedicated=self.dedicated,
-                replacements=replacements,historical_release=self.release,allow_missing=allow_missing_units)
+                replacements=replacements,historical_digests=self._original_unit_digests(retention_pending=retention_pending),allow_missing=allow_missing_units)
         elif transition is None:
             unit_files, _ = services.inspect_published_files(
                 self.release, ROOT, dedicated=self.dedicated, replacements=replacements,
@@ -1224,7 +1256,8 @@ class FreshHost:
         if upgrade.read(root,context["source"])!=context["latest"]:
             raise tx.RecoveryRequired("maintenance lifecycle receipt changed")
         self.collect_install_evidence(history=context["history"],**options)
-        release,state=self.history_resource_projection(self.read(),context["history"])
+        release,state=self.history_resource_projection(self.read(),context["history"],
+            **({"retention_pending":True} if options.get("retention_pending") else {}))
         payload,workspace,revision=context["inputs"]
         active=context["active"]
         if active is not None:
@@ -1305,7 +1338,7 @@ class FreshHost:
         release,state=self._maintenance_resources(ctx,allow_missing_units=True)
         rows=[dict(r) for r in state.get("unit_repair",{}).get("files",[])]
         _,missing=services.inspect_published_files(release,root,dedicated=self.dedicated,
-            replacements=rows,allow_missing=True,historical_release=self.release)
+            replacements=rows,allow_missing=True,historical_digests=self._original_unit_digests())
         previous=ctx["entries"].get("unit_repair")
         if not missing and (previous is None or previous["status"]=="VERIFIED"):
             return {"status":"ALREADY_INSTALLED","changed":False}
@@ -1329,7 +1362,7 @@ class FreshHost:
         count=0
         try:
             count=services.repair_missing_files(release,root,None,repair_state,
-                dedicated=self.dedicated,historical_release=self.release,persist=persist)
+                dedicated=self.dedicated,historical_digests=self._original_unit_digests(),persist=persist)
             self._maintenance_resources(ctx)
             persist("VERIFIED")
             return {"status":"REPAIRED","changed":bool(count),"files_restored":count}
@@ -1936,7 +1969,7 @@ class FreshHost:
             state,_=self._rollback_check(e,ctx,stopped=True,full_resources=False)
             return services.apply_upgrade_files(ctx["source"],ctx["target"],root,dedicated=self.dedicated,
                 replacements=state.get("unit_repair",{}).get("files",[]),expected_changes=plan["units"],
-                record=e.record_file,historical_release=self.release)
+                record=e.record_file,historical_digests=self._original_unit_digests())
         def switch(e):
             self._rollback_check(e,ctx,stopped=True,full_resources=False)
             self._verify_linked_candidate_units(e,ctx["history"])
@@ -2683,7 +2716,7 @@ class FreshHost:
     def _verify_linked_candidate_units(self,execution,history):
         release,state=self.history_resource_projection(self.read(),history,pending_transition=execution.row)
         paths,_=services.inspect_published_files(release,ROOT,dedicated=self.dedicated,
-            replacements=state["unit_repair"]["files"],historical_release=self.release)
+            replacements=state["unit_repair"]["files"],historical_digests=self._original_unit_digests())
         return paths
 
     def upgrade_update_units(self,execution):
@@ -2693,7 +2726,7 @@ class FreshHost:
         self.upgrade_verified_backup(execution)
         release,state,history=self._execution_source(execution)
         replacements = state.get("unit_repair",{}).get("files",[])
-        options={"historical_release":self.release} if history else {}
+        options={"historical_digests":self._original_unit_digests()} if history else {}
         if not services.apply_upgrade_files(release,candidate,ROOT,dedicated=self.dedicated,
             replacements=replacements,expected_changes=execution.row["units"],record=execution.record_file,**options):
             return False
@@ -3192,7 +3225,7 @@ class FreshHost:
         if history or effects.get("recovery") or effects.get("package_recovery"):
             self._verify_rollback_projection(execution.row,evidence,state=state)
         services.verify_published_files(release,ROOT,dedicated=self.dedicated,
-            replacements=evidence["units"],**({"historical_release":self.release} if history else {}))
+            replacements=evidence["units"],**({"historical_digests":self._original_unit_digests()} if history else {}))
         if any(item[4] is not None for item in planned):
             if not self.units.reload_upgrade_units():
                 return False
@@ -3556,48 +3589,141 @@ class FreshHost:
                     expected_receipt_sha256=expected_receipt_sha256,expected_plan_sha256=expected_plan_sha256,
                     confirm=confirm,writers_quiesced=writers_quiesced,admit=admit,capture=capture)
 
+    def _archive_retention_locked(self,ctx):
+        root=ctx["root"]
+        chain=ctx["history"]
+        active,_=self._maintenance_resources(ctx)
+        original=_committed_install_record_locked(root,STATE,allow_upgrade=True)
+        retired=upgrade.retired_releases(original,chain)
+        versions=[v for v in upgrade.committed_versions(original,chain) if v["version"] not in retired]
+        if active.name!=versions[0]["version"] or tx.current_target(root)!="releases/"+active.name:
+            raise tx.RecoveryRequired("retention active release differs")
+        plan=upgrade.retained_releases(versions[0],versions)
+        state=self.read()
+        seals={original["version"]:(state["release_identity"],state["release_tree_sha256"])}
+        for row in chain:
+            if row["status"]!="COMMITTED":
+                continue
+            version=row["candidate"]["version"]
+            evidence=row["candidate_identity"],row["candidate_tree_sha256"]
+            if version in seals and seals[version]!=evidence:
+                raise tx.RecoveryRequired("retention historical seal lineage differs")
+            seals[version]=evidence
+        archived=[]
+        for candidate in plan["cleanup_candidates"]:
+            version=candidate["version"]
+            expected_identity,sha256=seals[version]
+            archive_release_seal(root,root/"releases"/version,expected_identity=expected_identity,
+                sha256=sha256,required_files=services.expected_file_paths(dedicated=self.dedicated).values())
+            archived.append({**candidate,"identity":expected_identity,"tree_sha256":sha256})
+        if upgrade.read_chain(root,original)!=list(chain) or tx.current_target(root)!="releases/"+active.name:
+            raise tx.RecoveryRequired("retention lifecycle changed during archive")
+        return {"status":"EVIDENCE_ARCHIVED","history_sha256":upgrade.digest(chain[-1]),
+                "keep":plan["keep"],"archived":archived}
+
     def archive_retention_evidence(self, *, expected_history_sha256, active_payload,
                                    active_doc, active_workspace):
-        """Prepare immutable evidence for old committed releases, without cleanup.
-
-        The existing active-release admission and lifecycle lock protect the
-        complete history, resource, package, database and health preconditions.
-        Archive presence alone never authorizes deletion or historical fallback.
-        """
+        """Prepare immutable evidence for old committed releases, without cleanup."""
         with tx.exclusive(ROOT) as root:
-            ctx = self._maintenance_context(root, "restore", active_payload=active_payload,
-                active_doc=active_doc, active_workspace=active_workspace, allow_pending=False)
-            chain = ctx["history"]
-            if upgrade.digest(chain[-1]) != expected_history_sha256:
+            ctx=self._maintenance_context(root,"retention",active_payload=active_payload,
+                active_doc=active_doc,active_workspace=active_workspace,allow_pending=False)
+            if upgrade.digest(ctx["latest"])!=expected_history_sha256:
                 raise tx.RecoveryRequired("retention history changed")
-            active, _ = self._maintenance_resources(ctx)
-            original = _committed_install_record_locked(root, STATE, allow_upgrade=True)
-            versions = upgrade.committed_versions(original, chain)
-            if active.name != versions[0]["version"] or tx.current_target(root) != "releases/" + active.name:
-                raise tx.RecoveryRequired("retention active release differs")
-            plan = upgrade.retained_releases(versions[0], versions)
-            state = self.read()
-            seals = {original["version"]: (state["release_identity"], state["release_tree_sha256"])}
-            for row in chain:
-                if row["status"] != "COMMITTED":
-                    continue
-                version = row["candidate"]["version"]
-                evidence = row["candidate_identity"], row["candidate_tree_sha256"]
-                if version in seals and seals[version] != evidence:
-                    raise tx.RecoveryRequired("retention historical seal lineage differs")
-                seals[version] = evidence
-            archived = []
-            for candidate in plan["cleanup_candidates"]:
-                version = candidate["version"]
-                expected_identity, sha256 = seals[version]
-                archive_release_seal(root, root / "releases" / version,
-                    expected_identity=expected_identity, sha256=sha256,
-                    required_files=services.expected_file_paths(dedicated=self.dedicated).values())
-                archived.append({**candidate, "identity": expected_identity, "tree_sha256": sha256})
-            if upgrade.read_chain(root, original) != list(chain) or tx.current_target(root) != "releases/" + active.name:
-                raise tx.RecoveryRequired("retention lifecycle changed during archive")
-            return {"status": "EVIDENCE_ARCHIVED", "history_sha256": expected_history_sha256,
-                    "keep": plan["keep"], "archived": archived}
+            return self._archive_retention_locked(ctx)
+
+    def _remove_retired_release(self,root,entry,*,parent_identity):
+        """Delete only a receipt-owned tree in the fixed private release layout.
+
+        A no-replace rename isolates the tree before removal. An interrupted
+        removal may resume only when every remaining record is a verified
+        subset of the original manifest, with no foreign entries or mounts.
+        """
+        parent=tx.protected_dir(root/"releases")
+        name=entry["version"]
+        if not tx.VERSION.fullmatch(name):
+            raise tx.RecoveryRequired("retention release path differs")
+        source=parent/name
+        quarantined=parent/(".retired-"+name+"-"+entry["tree_sha256"])
+        sha=entry["tree_sha256"]
+        ident=entry["identity"]
+        def check_parent():
+            if not same_identity(parent,parent_identity):
+                raise tx.RecoveryRequired("retention release directory changed")
+        def check_tree(path,*,partial):
+            check_parent()
+            if not same_identity(path,ident):
+                raise tx.RecoveryRequired("retention release inode differs")
+            # Refuse mounted filesystems including same-device bind mounts.
+            with open("/proc/self/mountinfo","r") as stream:
+                for line in stream:
+                    mount=Path(re.sub(r"\\([0-7]{3})",lambda m:chr(int(m[1],8)),line.split()[4]))
+                    if mount==path or path in mount.parents:
+                        raise tx.RecoveryRequired("retention tree contains mount")
+            if partial:
+                read_archived_release_seal(root,sha,remaining_records=prepare.sealed_tree_manifest(
+                    path,allow_dangling_links=True))
+            elif prepare.sealed_tree_digest(path)!=sha:
+                raise tx.RecoveryRequired("retention release seal differs")
+            if not same_identity(path,ident):
+                raise tx.RecoveryRequired("retention release inode changed")
+        check_parent()
+        read_archived_release_seal(root,sha,required_files=services.expected_file_paths(dedicated=self.dedicated).values())
+        if tx.current_target(root)=="releases/"+name:
+            raise tx.RecoveryRequired("cannot retire active release")
+        if exists(source):
+            if exists(quarantined):
+                raise tx.RecoveryRequired("retention quarantine already exists")
+            check_tree(source,partial=False)
+            tx.rename_noreplace(source,quarantined)
+            tx.sync_dir(parent)
+        if exists(quarantined):
+            check_tree(quarantined,partial=True)
+            if not shutil.rmtree.avoids_symlink_attacks:
+                raise tx.RecoveryRequired("safe retention removal unavailable")
+            fd=os.open(parent,os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:
+                if upgrade.file_identity(os.fstat(fd))!=parent_identity or not same_identity(quarantined,ident):
+                    raise tx.RecoveryRequired("retention removal identity changed")
+                shutil.rmtree(quarantined.name,dir_fd=fd)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        check_parent()
+        if exists(source) or exists(quarantined):
+            raise tx.RecoveryRequired("retention removal incomplete")
+        tx.sync_dir(parent)
+
+    def execute_release_retention(self, *, expected_history_sha256, confirm, active_payload,
+                                  active_doc, active_workspace, reconcile=False):
+        """Explicit internal cleanup; never called by ordinary upgrade or repair."""
+        if confirm!="PRUNE" or type(reconcile) is not bool:
+            raise ValueError("PRUNE confirmation required")
+        with tx.exclusive(ROOT) as root:
+            ctx=self._maintenance_context(root,"retention",active_payload=active_payload,
+                active_doc=active_doc,active_workspace=active_workspace,allow_pending=reconcile)
+            if upgrade.digest(ctx["latest"])!=expected_history_sha256:
+                raise tx.RecoveryRequired("retention history changed")
+            entry=ctx["entries"].get("retention")
+            if reconcile:
+                if entry is None or entry["status"]!="REMOVING":
+                    raise tx.RecoveryRequired("no interrupted retention to reconcile")
+                self._maintenance_resources(ctx,retention_pending=True)
+            else:
+                plan=self._archive_retention_locked(ctx)
+                if not plan["archived"]:
+                    return {"status":"NOOP","history_sha256":expected_history_sha256,"retired":[]}
+                if entry is not None:
+                    raise tx.RecoveryRequired("retention receipt already exists for transition")
+                self._maintenance_mark(ctx,"retention",dict(status="REMOVING",releases=plan["archived"]))
+                entry=ctx["entries"]["retention"]
+            parent_identity=self.verify_directory(root/"releases")
+            for item in entry["releases"]:
+                self._maintenance_resources(ctx,retention_pending=True)
+                self._remove_retired_release(root,item,parent_identity=parent_identity)
+            self._maintenance_resources(ctx,retention_pending=True)
+            self._maintenance_mark(ctx,"retention",dict(status="VERIFIED",releases=entry["releases"]))
+            return {"status":"RETIRED","history_sha256":upgrade.digest(ctx["latest"]),
+                    "retired":entry["releases"]}
 
     def upgrade_version_history(self):
         """Historical version/receipt inventory; not an effect or health authorization."""
@@ -3608,7 +3734,10 @@ class FreshHost:
                 raise tx.RecoveryRequired("upgrade history original identity differs")
             chain=upgrade.read_chain(root,original)
             versions=upgrade.committed_versions(original,chain)
-            return {"versions":versions,"retention":upgrade.retained_releases(versions[0],versions),
+            retired=upgrade.retired_releases(original,chain)
+            available=[v for v in versions if v["version"] not in retired]
+            return {"versions":versions,"retention":upgrade.retained_releases(available[0],available),
+                    "retired":list(retired.values()),
                     "latest_status":chain[-1]["status"] if chain else None,
                     "receipt_count":len(chain)}
 

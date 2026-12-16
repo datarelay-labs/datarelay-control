@@ -140,7 +140,7 @@ RELEASE_LINKS = {
 }
 
 
-def sealed_tree_manifest(release):
+def sealed_tree_manifest(release, *, allow_dangling_links=False):
     """Yield the original canonical seal records, including installed wheels."""
     private_parent(release.parent)
     if release.is_symlink() or not release.is_dir():
@@ -153,7 +153,7 @@ def sealed_tree_manifest(release):
             raise ValueError("sealed release ownership changed")
         if stat.S_ISLNK(info.st_mode):
             target = os.readlink(path)
-            if target not in RELEASE_LINKS.get(relative, set()) or not path.exists():
+            if target not in RELEASE_LINKS.get(relative, set()) or (not allow_dangling_links and not path.exists()):
                 raise ValueError("sealed release link changed")
             kind, value = "link", target
         elif stat.S_ISDIR(info.st_mode) and mode == 0o755:
@@ -182,7 +182,7 @@ def sealed_tree_digest(release):
     return manifest.hexdigest()
 
 
-def verify_sealed_manifest(stream, expected_sha256, *, required_files=()):
+def verify_sealed_manifest(stream, expected_sha256, *, required_files=(), remaining_records=None):
     """Verify archived seal evidence without reading or executing a release.
 
     Trust comes from the pre-existing lifecycle tree digest, never from the
@@ -195,6 +195,8 @@ def verify_sealed_manifest(stream, expected_sha256, *, required_files=()):
     found = {}
     manifest = hashlib.sha256()
     total = 0
+    remaining = iter(remaining_records) if remaining_records is not None else iter(())
+    pending = next(remaining,None)
     while True:
         line = stream.readline(16385)
         if not line:
@@ -203,6 +205,8 @@ def verify_sealed_manifest(stream, expected_sha256, *, required_files=()):
         if len(line) > 16384 or total > 256 * 1024 * 1024 or not line.endswith(b"\n"):
             raise ValueError("historical release manifest exceeds limits or is incomplete")
         manifest.update(line)
+        if pending == line:
+            pending = next(remaining,None)
         row = json.loads(line)
         if not isinstance(row, list) or len(row) != 4 or not isinstance(row[0], str):
             raise ValueError("invalid historical release manifest row")
@@ -211,7 +215,7 @@ def verify_sealed_manifest(stream, expected_sha256, *, required_files=()):
             if name in found or kind != "file" or mode not in (0o644, 0o755) or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
                 raise ValueError("invalid historical release file evidence")
             found[name] = value
-    if manifest.hexdigest() != expected_sha256 or set(found) != required:
+    if manifest.hexdigest() != expected_sha256 or set(found) != required or pending is not None:
         raise ValueError("historical release manifest differs from lifecycle seal")
     return found
 

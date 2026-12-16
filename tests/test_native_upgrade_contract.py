@@ -1450,7 +1450,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
 
 
 
-@pytest.mark.parametrize("case",["retention-evidence","retention-stale","success","rollback","staged","config-drift","unit-drift",
+@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","success","rollback","staged","config-drift","unit-drift",
     "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
     "stage-success","stage-source-drift","stage-failure","stage-repeat",
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
@@ -1777,6 +1777,125 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         assert (root/upgrade.RECEIPT).read_bytes()==before
         assert h.receipt.read_bytes()==original_host
         assert h.active_upgrade_record()["candidate"]==last_doc
+        if case=="retention-evidence":
+            return
+        if case in ("retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed"):
+            foreign=root/"releases"/"9.9.9"
+            foreign.mkdir()
+            (foreign/"operator-file").write_text("untouched")
+            if case=="retention-unconfirmed":
+                with pytest.raises(ValueError,match="PRUNE confirmation"):
+                    h.execute_release_retention(**args,confirm="UPGRADE")
+                assert old.is_dir() and (root/upgrade.RECEIPT).read_bytes()==before
+                return
+            if case!="retention-execute":
+                original_rmtree=shutil.rmtree
+                def interrupted(path,*,dir_fd):
+                    assert path.startswith(".retired-"+old.name+"-")
+                    quarantined=root/"releases"/path
+                    (quarantined/ENV_TEMPLATE).unlink()
+                    if case=="retention-foreign":
+                        (quarantined/"foreign").write_bytes(b"foreign")
+                    raise OSError("fixture interruption during removal")
+                interrupted.avoids_symlink_attacks=True
+                monkeypatch.setattr(shutil,"rmtree",interrupted)
+                with pytest.raises(OSError,match="fixture interruption"):
+                    h.execute_release_retention(**args,confirm="PRUNE")
+                monkeypatch.setattr(shutil,"rmtree",original_rmtree)
+                assert not old.exists()
+                pending=upgrade.read_chain(root,original)[-1]
+                assert pending["execution"]["maintenance"]["retention"]["status"]=="REMOVING"
+                with pytest.raises(tx.RecoveryRequired,match="maintenance requires reconciliation"):
+                    h.active_upgrade_record()
+                with pytest.raises(tx.RecoveryRequired,match="retention history changed"):
+                    h.execute_release_retention(**args,confirm="PRUNE",reconcile=True)
+                resume={**args,"expected_history_sha256":upgrade.digest(pending)}
+                if case=="retention-foreign":
+                    with pytest.raises(tx.RecoveryRequired,match="historical release seal archive invalid"):
+                        h.execute_release_retention(**resume,confirm="PRUNE",reconcile=True)
+                    assert (root/"releases"/(".retired-"+old.name+"-"+result["archived"][0]["tree_sha256"])/"foreign").read_bytes()==b"foreign"
+                    assert upgrade.read_chain(root,original)[-1]==pending
+                    return
+                completed=h.execute_release_retention(**resume,confirm="PRUNE",reconcile=True)
+            else:
+                completed=h.execute_release_retention(**args,confirm="PRUNE")
+            assert completed["status"]=="RETIRED" and completed["retired"]==result["archived"]
+            assert not old.exists() and not list((root/"releases").glob(".retired-*"))
+            assert all(tree.is_dir() for tree in (new,second,last))
+            assert (foreign/"operator-file").read_text()=="untouched"
+            assert h.active_upgrade_record()["candidate"]==last_doc
+            assert h.reinstall_admission(candidate_payload=active_payload,candidate_doc=last_doc,
+                candidate_workspace=tmp_path)["status"]=="ALREADY_INSTALLED"
+            assert h.upgrade_version_history()["retired"]==result["archived"]
+            assert h.receipt.read_bytes()==original_host
+            assert (root/".install-units.json").read_bytes()==original_units
+            retry={**args,"expected_history_sha256":completed["history_sha256"]}
+            assert h.execute_release_retention(**retry,confirm="PRUNE")["status"]=="NOOP"
+            assert h.archive_retention_evidence(**retry)["archived"]==[]
+            return
+        if case=="retention-archive-only":
+            shutil.rmtree(old)
+            with pytest.raises(tx.RecoveryRequired,match="missing release without verified retirement"):
+                h.active_upgrade_record()
+            return
+        archived=result["archived"]
+        if case=="retention-keep":
+            archived=[{**CANDIDATE,"identity":host.identity(new),"tree_sha256":seal(new)}]
+        elif case=="retention-wrong-identity":
+            archived=[{**archived[0],"identity":{**archived[0]["identity"],"inode":archived[0]["identity"]["inode"]+1}}]
+        with tx.exclusive(root):
+            ctx=h._maintenance_context(root,"restore",active_payload=active_payload,
+                active_doc=last_doc,active_workspace=tmp_path,allow_pending=False)
+            mark=dict(status="REMOVING" if case=="retention-pending" else "VERIFIED",releases=archived)
+            if case=="retention-keep":
+                with pytest.raises(tx.RecoveryRequired,match="outside historical retention policy"):
+                    h._maintenance_mark(ctx,"retention",mark)
+                assert (root/upgrade.RECEIPT).read_bytes()==before
+                return
+            h._maintenance_mark(ctx,"retention",mark)
+        # Only test-owned fixture trees are removed. This exercises the
+        # reader's contract independently of the future cleanup executor.
+        shutil.rmtree(old)
+        if case=="retention-pending":
+            with pytest.raises(tx.RecoveryRequired,match="maintenance requires reconciliation"):
+                h.active_upgrade_record()
+            return
+        if case=="retention-tampered":
+            path=host.archived_release_seal_path(root,archived[0]["tree_sha256"])
+            path.write_bytes(path.read_bytes()+b"[]\n")
+            with pytest.raises(tx.RecoveryRequired,match="historical release seal archive invalid"):
+                h.active_upgrade_record()
+            return
+        if case=="retention-wrong-identity":
+            with pytest.raises(tx.RecoveryRequired,match="missing release without verified retirement"):
+                h.active_upgrade_record()
+            return
+        if case=="retention-missing-active":
+            shutil.rmtree(last)
+            with pytest.raises(tx.RecoveryRequired,match="missing release without verified retirement"):
+                h.active_upgrade_record()
+            return
+        if case=="retention-reappeared":
+            old.mkdir()
+            with pytest.raises(tx.RecoveryRequired,match="verified retired release reappeared"):
+                h.active_upgrade_record()
+            return
+        assert h.active_upgrade_record()["candidate"]==last_doc
+        assert h.reinstall_admission(candidate_payload=active_payload,candidate_doc=last_doc,
+            candidate_workspace=tmp_path)["status"]=="ALREADY_INSTALLED"
+        assert h.receipt.read_bytes()==original_host
+        assert (root/".install-units.json").read_bytes()==original_units
+        with tx.exclusive(root):
+            chain=upgrade.read_chain(root,original)
+            assert upgrade.retired_releases(original,chain)=={old.name:archived[0]}
+            target,_=h.history_resource_projection(h.read(),chain[:1])
+            assert target==new
+            with pytest.raises(tx.RecoveryRequired,match="projected active or rollback release"):
+                h.history_resource_projection(h.read(),[])
+            next_doc={"version":"1.13.0","artifact_sha256":"3"*64}
+            next_source,staged=upgrade.begin_successor(root,original,next_doc,expected_previous=chain[-1])
+            assert next_source["version"]==last.name
+            assert h.history_resource_projection(h.read(),upgrade.read_chain(root,original))[0]==last
         return
     if case.startswith(("reconcile-first-recovery-","recovery-linked-")):
         from install_backup import private_directory,put,config_tar,fingerprint

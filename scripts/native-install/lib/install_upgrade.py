@@ -57,6 +57,7 @@ MAINTENANCE_STATES = {
     "runtime_repair": ("STARTING","RECOVERY_REQUIRED","VERIFIED"),
     "unit_repair": ("PUBLISHING","RECOVERY_REQUIRED","VERIFIED"),
     "restore": ("RUNNING","RECOVERY_REQUIRED","VERIFIED"),
+    "retention": ("REMOVING","VERIFIED"),
 }
 
 
@@ -99,6 +100,24 @@ def maintenance_records(row, *, allow_pending=()):
                         or not isinstance(f["before"],dict) or not isinstance(f["after"],dict)
                         for f in files):
                     raise tx.RecoveryRequired("maintenance unit inventory missing")
+            if kind=="retention":
+                releases=item.get("releases")
+                if (set(item)!={*binding,"status","releases"} or not isinstance(releases,list)
+                        or not releases or len(releases)>MAX_HISTORY):
+                    raise tx.RecoveryRequired("retention receipt inventory differs")
+                seen=set()
+                for release in releases:
+                    if not isinstance(release,dict) or set(release)!={"version","artifact_sha256","identity","tree_sha256"}:
+                        raise tx.RecoveryRequired("retention release binding differs")
+                    release_identity(release["version"],release["artifact_sha256"])
+                    ident=release["identity"]
+                    if (release["version"] in seen or release["version"]==binding["version"]
+                            or not isinstance(release["tree_sha256"],str) or not tx.DIGEST.fullmatch(release["tree_sha256"])
+                            or not isinstance(ident,dict) or set(ident)!={"device","inode","uid","gid","mode"}
+                            or any(type(v) is not int or v<0 for v in ident.values())
+                            or ident["inode"]==0 or ident["mode"]!=0o755):
+                        raise tx.RecoveryRequired("retention release evidence differs")
+                    seen.add(release["version"])
             if kind=="restore":
                 phases=("QUIESCING","BACKING_UP","BACKED_UP","RECREATING","RECREATED",
                     "RESTORING","RESTORED","MIGRATING","MIGRATED","ACTIVATING","VERIFYING","COMPLETE")
@@ -466,6 +485,7 @@ def validated_chain(root, original, latest):
             else:
                 expected_revision = row["source_revision"]
                 expected_config = row["configuration"]["before_sha256"]
+    retired_releases(original,rows)
     return rows
 
 
@@ -541,6 +561,37 @@ def committed_versions(original, chain):
     return result
 
 
+def retired_releases(original, chain, *, allow_pending=False):
+    """Validate terminal retention receipts against their historical admission.
+
+    The linked journal remains the only authority. A standalone seal archive
+    or pending cleanup is not retirement evidence. Later rollback cannot
+    reactivate a retired release.
+    """
+    retired={}
+    for i,row in enumerate(chain):
+        if row["source"]["version"] in retired or row["candidate"]["version"] in retired:
+            raise tx.RecoveryRequired("retired release cannot be activated or used as source")
+        item=row.get("execution",{}).get("maintenance",{}).get("retention")
+        if item is None:
+            continue
+        maintenance_records(row,allow_pending=tuple(MAINTENANCE_STATES))
+        versions=[v for v in committed_versions(original,chain[:i+1]) if v["version"] not in retired]
+        eligible=retained_releases(versions[0],versions)["cleanup_candidates"]
+        for release in item["releases"]:
+            version=release["version"]
+            if version in retired or release_identity(version,release["artifact_sha256"]) not in eligible:
+                raise tx.RecoveryRequired("retirement outside historical retention policy")
+            prior=next((r for r in reversed(chain[:i+1]) if r["status"]=="COMMITTED"
+                        and r["candidate"]["version"]==version),None)
+            if prior is not None and (release["identity"]!=prior["candidate_identity"]
+                    or release["tree_sha256"]!=prior["candidate_tree_sha256"]):
+                raise tx.RecoveryRequired("retirement historical seal differs")
+            if item["status"]=="VERIFIED" or (allow_pending and i==len(chain)-1):
+                retired[version]=release
+    return retired
+
+
 def config_transition(source_release, candidate_release, original):
     """Preserve existing assignments and add only signed new defaults.
 
@@ -599,15 +650,19 @@ def config_transition(source_release, candidate_release, original):
                   "added_keys":sorted(additions)}
 
 
-def unit_transition(source_release,candidate_release,*,dedicated):
-    old = services.expected_files(source_release,dedicated=dedicated)
-    new = services.expected_files(candidate_release,dedicated=dedicated)
+def unit_digest_transition(old, new):
+    """Derive the canonical unit plan from authenticated file digests."""
     if set(old) != set(new):
         raise tx.RecoveryRequired("candidate unit inventory changed")
     return [{"kind":kind,"name":name,
-             "before_sha256":hashlib.sha256(old[kind,name]).hexdigest(),
-             "after_sha256":hashlib.sha256(new[kind,name]).hexdigest()}
+             "before_sha256":old[kind,name], "after_sha256":new[kind,name]}
             for kind,name in old if old[kind,name] != new[kind,name]]
+
+
+def unit_transition(source_release,candidate_release,*,dedicated):
+    return unit_digest_transition(
+        services.expected_file_digests(source_release,dedicated=dedicated),
+        services.expected_file_digests(candidate_release,dedicated=dedicated))
 
 
 def candidate_evidence(record, receipt, *, identity, tree_sha256, revision, head,

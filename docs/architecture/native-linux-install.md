@@ -1880,9 +1880,34 @@ committed versions retained). Archive evidence binds the original version,
 artifact, directory identity and tree seal without changing any original
 receipt, current pointer, database, services or release tree.
 
-This is evidence preparation only. Archive presence does not authorize
-cleanup or substitute for a missing live release. Historical resource
-projection, explicit durable retirement/cleanup and interrupted cleanup
-reconciliation remain to be integrated before any release deletion. A
-rollback target must still be independently admitted as a live release.
-No public CLI or actual installed-host cleanup is qualified.
+Archive presence alone does not authorize cleanup or substitute for a
+missing live release. The internal retention operation requires explicit
+PRUNE confirmation and the exact current terminal receipt digest. It
+records REMOVING in the existing maintenance evidence before any removal.
+It isolates only the exact verified version directory by no-replace rename
+to a fixed quarantine name under the protected releases parent, then
+removes it using the symlink-resistant descriptor-relative filesystem
+primitive. Mounted trees, foreign paths, changed seals and inode drift
+are refused. Unknown release directories, backups, configuration, packages
+and service-writable data are not cleanup targets.
+
+An interruption blocks ordinary lifecycle admission. Explicit reconciliation
+requires the new exact receipt digest and PRUNE confirmation. Remaining
+quarantine records must be an exact subset of the original verified seal;
+partial removal cannot authorize foreign or modified content. The same
+live active-resource, package, database revision and health checks apply
+before and after removal. VERIFIED requires source and quarantine absence.
+Repeated completed requests without new candidates are no-ops.
+
+The linked history validates retirement eligibility at its original
+terminal transition, preserving the complete original journal and all
+backup receipts. Historical unit projection uses exact archived SHA-256
+records only for journaled retired releases; an ordinary missing tree,
+archive-only evidence, changed manifest, reappearing retired path or
+unverified cleanup is not accepted. Active and rollback endpoints must
+still have their actual sealed trees. Later history cannot reactivate a
+retired version. The retention inventory excludes retired versions from
+the next active-plus-two policy calculation but reports their identities
+separately. Tests use private temporary trees, controlled database/service
+adapters and actual file effects, including interrupted cleanup. No public
+CLI or actual installed-host cleanup is qualified.

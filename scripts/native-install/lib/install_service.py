@@ -45,6 +45,11 @@ def expected_files(release, *, dedicated):
             for key, path in expected_file_paths(dedicated=dedicated).items()}
 
 
+def expected_file_digests(release, *, dedicated):
+    return {key: hashlib.sha256(body).hexdigest()
+            for key, body in expected_files(release, dedicated=dedicated).items()}
+
+
 def checked_file(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -123,7 +128,7 @@ def stage_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=T
 
 def inspect_published_files(release, journal_root, *, dedicated, replacements=(),
                             allow_missing=False, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,
-                            historical_release=None):
+                            historical_release=None, historical_digests=None):
     """Inspect the original inventory plus receipt-owned replacement inodes.
 
     Missing paths are repair candidates only when every other path is
@@ -133,7 +138,10 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
     receipt = read_json(protected_dir(journal_root) / ".install-units.json")
     expected = expected_files(release, dedicated=dedicated)
-    historical = expected if historical_release is None else expected_files(historical_release,dedicated=dedicated)
+    if historical_digests is not None and historical_release is not None:
+        raise RecoveryRequired("conflicting historical unit evidence")
+    historical = historical_digests if historical_digests is not None else (
+        expected_file_digests(release if historical_release is None else historical_release, dedicated=dedicated))
     if set(historical)!=set(expected):
         raise RecoveryRequired("effective unit inventory differs")
     if receipt.get("schema_version") != 1 or receipt.get("dedicated") is not dedicated:
@@ -163,7 +171,7 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
         key = original["kind"], original["name"]
         digest = hashlib.sha256(expected[key]).hexdigest()
         if (original.get("status") != "PUBLISHED"
-                or original.get("sha256") != hashlib.sha256(historical[key]).hexdigest()):
+                or original.get("sha256") != historical[key]):
             raise RecoveryRequired("original published unit evidence differs")
         row = overlay.get(key, original)
         if row.get("sha256") != digest:
@@ -182,16 +190,16 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
 
 
 def verify_published_files(release, journal_root, *, dedicated, replacements=(),
-                           systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,historical_release=None):
+                           systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,historical_release=None, historical_digests=None):
     paths, _ = inspect_published_files(release, journal_root, dedicated=dedicated,
                                       replacements=replacements, systemd=systemd, tmpfiles=tmpfiles,
-                                      historical_release=historical_release)
+                                      historical_release=historical_release,historical_digests=historical_digests)
     return paths
 
 
 def repair_missing_files(release, journal_root, host_receipt, host_state, *,
                          dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,
-                         historical_release=None,persist=None):
+                         historical_release=None,persist=None,historical_digests=None):
     """Publish only missing exact unit bytes using existing durable publish.
 
     Caller holds lifecycle lock, verified original bundle and admitted all
@@ -213,7 +221,7 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
     rows = repair["files"]
     _, missing = inspect_published_files(release, root, dedicated=dedicated,
         replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles,
-        historical_release=historical_release)
+        historical_release=historical_release,historical_digests=historical_digests)
     expected = expected_files(release, dedicated=dedicated)
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
     # Reconcile a file published before an interrupted receipt update.
@@ -228,7 +236,7 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
         # A fresh complete inventory check before each publication.
         _, still_missing = inspect_published_files(release, root, dedicated=dedicated,
             replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles,
-        historical_release=historical_release)
+        historical_release=historical_release,historical_digests=historical_digests)
         if key not in still_missing:
             raise RecoveryRequired("unit appeared during repair")
         row = {"kind": key[0], "name": key[1],
@@ -241,7 +249,7 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
         else:
             publish(path, expected[key], host_state, host_receipt, row,persist=save)
     verify_published_files(release, root, dedicated=dedicated, replacements=rows,
-                           systemd=systemd, tmpfiles=tmpfiles,historical_release=historical_release)
+                           systemd=systemd, tmpfiles=tmpfiles,historical_release=historical_release,historical_digests=historical_digests)
     return len(missing)
 
 
@@ -316,7 +324,7 @@ def verify_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=
 
 
 def apply_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(),
-                        expected_changes,record,systemd=SYSTEMD,tmpfiles=TMPFILES_DIR,historical_release=None):
+                        expected_changes,record,systemd=SYSTEMD,tmpfiles=TMPFILES_DIR,historical_release=None, historical_digests=None):
     """Replace only verified original unit/drop-in/tmpfiles bytes.
 
     Retain original receipt unchanged. Each new inode/digest is recorded
@@ -327,7 +335,7 @@ def apply_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(
     import install_upgrade as upgrade
     root = protected_dir(journal_root)
     verify_published_files(source,root,dedicated=dedicated,replacements=replacements,
-                           systemd=systemd,tmpfiles=tmpfiles,historical_release=historical_release)
+                           systemd=systemd,tmpfiles=tmpfiles,historical_release=historical_release,historical_digests=historical_digests)
     if upgrade.unit_transition(source,candidate,dedicated=dedicated)!=expected_changes:
         raise RecoveryRequired("upgrade unit plan differs")
     old,new = expected_files(source,dedicated=dedicated),expected_files(candidate,dedicated=dedicated)
