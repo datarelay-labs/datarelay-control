@@ -1450,7 +1450,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
 
 
 
-@pytest.mark.parametrize("case",["success","rollback","staged","config-drift","unit-drift",
+@pytest.mark.parametrize("case",["retention-evidence","retention-stale","success","rollback","staged","config-drift","unit-drift",
     "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
     "stage-success","stage-source-drift","stage-failure","stage-repeat",
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
@@ -1560,7 +1560,12 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     def seal(path):
         return upgrade.digest([(str(p.relative_to(path)),hashlib.sha256(p.read_bytes()).hexdigest())
             for p in sorted(path.rglob("*")) if p.is_file()])
-    monkeypatch.setattr(host.prepare,"sealed_tree_digest",seal)
+    if case.startswith("retention-"):
+        for tree in (old, new, second):
+            host.prepare.seal_release(tree)
+        seal=host.prepare.sealed_tree_digest
+    else:
+        monkeypatch.setattr(host.prepare,"sealed_tree_digest",seal)
     for name in ("server.crt","server.key"):
         (state_dir/"tls"/name).write_bytes(name.encode())
     (root/".install-tls.crt").write_bytes(b"trust")
@@ -1745,6 +1750,34 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         with pytest.raises(tx.RecoveryRequired,match="upgrade transition requires reconciliation"):
             host._committed_install_record_locked(root,state_dir)
     assert h.upgrade_version_history()["receipt_count"]==(1 if case in ("repair-first","repair-first-reversed") or case.startswith("reconcile-first-") else 2)
+    if case.startswith("retention-"):
+        last=candidate_tree(root/"releases"/last_doc["version"])
+        host.prepare.seal_release(last)
+        with tx.exclusive(root):
+            source,staged=upgrade.begin_successor(root,original,last_doc,expected_previous=terminal)
+            terminal=commit_transition(source,staged,second,last,"head3")
+        active=last
+        h.database_url="postgresql://fixture@localhost/fixture"
+        args=dict(active_payload=active_payload,active_doc=last_doc,active_workspace=tmp_path,
+                  expected_history_sha256=upgrade.digest(terminal))
+        if case=="retention-stale":
+            with pytest.raises(tx.RecoveryRequired,match="retention history changed"):
+                h.archive_retention_evidence(**{**args,"expected_history_sha256":"0"*64})
+            assert not list(root.glob(".install-release-seal-*.jsonl"))
+            return
+        before=(root/upgrade.RECEIPT).read_bytes()
+        result=h.archive_retention_evidence(**args)
+        assert result["status"]=="EVIDENCE_ARCHIVED"
+        assert result["keep"]==[last_doc,second_doc,CANDIDATE]
+        assert result["archived"]==[{**upgrade.release_identity(SOURCE["version"],SOURCE["artifact_sha256"]),
+            "identity":host.identity(old),"tree_sha256":seal(old)}]
+        assert h.archive_retention_evidence(**args)==result
+        assert all(tree.is_dir() for tree in (old,new,second,last))
+        assert tx.current_target(root)=="releases/"+last.name
+        assert (root/upgrade.RECEIPT).read_bytes()==before
+        assert h.receipt.read_bytes()==original_host
+        assert h.active_upgrade_record()["candidate"]==last_doc
+        return
     if case.startswith(("reconcile-first-recovery-","recovery-linked-")):
         from install_backup import private_directory,put,config_tar,fingerprint
         h.database_url="postgresql://fixture@localhost/fixture"
@@ -2963,3 +2996,63 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             h.backup_installed(**args)
     assert h.receipt.read_bytes()==original_host
     assert (root/".install-units.json").read_bytes()==original_units
+
+@pytest.mark.parametrize("case",["success","stale-seal","foreign-inode","missing-file",
+    "tampered-archive","symlink","hardlink","wrong-mode","race"])
+def test_protected_retention_seal_archive(tmp_path,monkeypatch,case):
+    release=candidate_tree(tmp_path/"releases"/SOURCE["version"])
+    host.prepare.seal_release(release)
+    sha=host.prepare.sealed_tree_digest(release)
+    ident=host.identity(release)
+    required=list(svc.expected_file_paths(dedicated=True).values())
+    path=host.archived_release_seal_path(tmp_path,sha)
+    expected={name:hashlib.sha256((release/name).read_bytes()).hexdigest() for name in required}
+    with tx.exclusive(tmp_path):
+        if case=="stale-seal":
+            (release/ENV_TEMPLATE).write_text("changed")
+        elif case=="foreign-inode":
+            ident={**ident,"inode":ident["inode"]+1}
+        elif case=="missing-file":
+            required.append("absent")
+        elif case=="race":
+            def race(source,target):
+                target.write_bytes(b"foreign")
+                target.chmod(0o600)
+                raise FileExistsError("racing publication")
+            monkeypatch.setattr(tx,"rename_noreplace",race)
+        if case in ("stale-seal","foreign-inode","missing-file","race"):
+            with pytest.raises((tx.RecoveryRequired,ValueError,FileExistsError)):
+                host.archive_release_seal(tmp_path,release,expected_identity=ident,sha256=sha,
+                    required_files=required)
+            assert not list(tmp_path.glob(".install-release-seal-tmp-*"))
+            if case=="race":
+                assert path.read_bytes()==b"foreign"
+            else:
+                assert not path.exists()
+            return
+        assert host.archive_release_seal(tmp_path,release,expected_identity=ident,sha256=sha,
+            required_files=required)==expected
+        inode=path.stat().st_ino
+        assert host.archive_release_seal(tmp_path,release,expected_identity=ident,sha256=sha,
+            required_files=required)==expected
+        assert path.stat().st_ino==inode
+        if case=="success":
+            shutil.rmtree(release)  # test-owned temporary tree only
+            assert host.read_archived_release_seal(tmp_path,sha,required_files=required)==expected
+            return
+        if case=="tampered-archive":
+            path.write_bytes(path.read_bytes()+b"[]\n")
+        elif case=="symlink":
+            alternate=tmp_path/"alternate"
+            path.rename(alternate)
+            path.symlink_to(alternate)
+        elif case=="hardlink":
+            (tmp_path/"hardlink").hardlink_to(path)
+        elif case=="wrong-mode":
+            path.chmod(0o644)
+        with pytest.raises(tx.RecoveryRequired):
+            host.read_archived_release_seal(tmp_path,sha,required_files=required)
+        with pytest.raises(tx.RecoveryRequired):
+            host.archive_release_seal(tmp_path,release,expected_identity=ident,sha256=sha,
+                required_files=required)
+        assert release.is_dir()

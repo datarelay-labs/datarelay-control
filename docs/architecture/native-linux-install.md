@@ -1858,3 +1858,31 @@ Controlled linked host fixtures cover recovery from outer APPLYING,
 post-package configuration failure, failed health/reconciliation,
 unknown package outcome and incompatible closure. Real APT and combined
 post-migration retained-package recovery require further qualification.
+
+### Retention seal evidence preparation
+
+Historical verification currently depends on committed release trees. Before
+any cleanup, preserve the original canonical seal records (paths, kinds,
+modes, and hashes or approved symlink targets) without persisting executable
+file contents. The archive is content-addressed by the existing lifecycle
+tree SHA-256, not a new trust anchor. The digest format is unchanged.
+Publication uses a protected mode-0600 single-link file, bounded streaming,
+file fsync, no-replace rename, directory fsync and readback against the
+original seal. Existing archives must verify and are not replaced. Foreign
+inodes, seal drift, symlinks, hardlinks, missing required unit entries and
+racing publication fail closed.
+
+The internal archive operation admits a terminal exact-history digest under
+the lifecycle lock, checks the active authenticated bundle, resource
+projection, package closure, database revision and HTTPS health, then derives
+cleanup candidates only from committed history (active plus two previous
+committed versions retained). Archive evidence binds the original version,
+artifact, directory identity and tree seal without changing any original
+receipt, current pointer, database, services or release tree.
+
+This is evidence preparation only. Archive presence does not authorize
+cleanup or substitute for a missing live release. Historical resource
+projection, explicit durable retirement/cleanup and interrupted cleanup
+reconciliation remain to be integrated before any release deletion. A
+rollback target must still be independently admitted as a live release.
+No public CLI or actual installed-host cleanup is qualified.

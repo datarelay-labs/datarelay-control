@@ -30,15 +30,19 @@ TMPFILES_DIR = Path("/etc/tmpfiles.d")
 ROOT = Path("/opt/datarelay-control")
 
 
-def expected_files(release, *, dedicated):
-    source = release / "packaging/native"
-    files = {("unit", name): (source / "systemd" / name).read_bytes() for name in UNITS}
+def expected_file_paths(*, dedicated):
+    """Canonical mapping from installed unit identity to sealed release path."""
+    files = {("unit", name): "packaging/native/systemd/" + name for name in UNITS}
     if dedicated:
-        dropin = (source / "systemd/dedicated-postgres.conf").read_bytes()
         for name in (API, SCHEDULER, MIGRATE):
-            files[("unit", name + ".d/50-dedicated-postgres.conf")] = dropin
-    files[("tmpfiles", TMPFILES)] = (source / "tmpfiles" / TMPFILES).read_bytes()
+            files[("unit", name + ".d/50-dedicated-postgres.conf")] = "packaging/native/systemd/dedicated-postgres.conf"
+    files[("tmpfiles", TMPFILES)] = "packaging/native/tmpfiles/" + TMPFILES
     return files
+
+
+def expected_files(release, *, dedicated):
+    return {key: (release / path).read_bytes()
+            for key, path in expected_file_paths(dedicated=dedicated).items()}
 
 
 def checked_file(path):

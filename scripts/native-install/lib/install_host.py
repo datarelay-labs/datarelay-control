@@ -74,6 +74,78 @@ def same_identity(path, expected):
     return not path.is_symlink() and identity(path) == expected
 
 
+def archived_release_seal_path(root, sha256):
+    if not isinstance(sha256, str) or not tx.DIGEST.fullmatch(sha256):
+        raise tx.RecoveryRequired("invalid release seal digest")
+    return tx.protected_dir(root) / (".install-release-seal-" + sha256 + ".jsonl")
+
+
+def read_archived_release_seal(root, sha256, *, required_files=()):
+    """Read only protected canonical records bound to an existing tree seal."""
+    path = archived_release_seal_path(root, sha256)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                raise tx.RecoveryRequired("untrusted historical release seal archive")
+            return prepare.verify_sealed_manifest(stream, sha256, required_files=required_files)
+    except (OSError, ValueError) as exc:
+        raise tx.RecoveryRequired("historical release seal archive invalid") from exc
+
+
+def archive_release_seal(root, release, *, expected_identity, sha256, required_files=()):
+    """Persist verified hash records before retention; never remove a release.
+
+    Caller holds the lifecycle lock and has admitted the historical receipt.
+    The original release identity and seal remain the authority, not a new
+    checksum or archive filename. Publication never replaces existing data.
+    """
+    root = tx.protected_dir(root)
+    release = Path(release)
+    if release.parent != root / "releases" or not tx.VERSION.fullmatch(release.name):
+        raise tx.RecoveryRequired("release archive path outside owned layout")
+    tx.protected_dir(release.parent)
+    path = archived_release_seal_path(root, sha256)
+
+    def check_identity():
+        if not same_identity(release, expected_identity):
+            raise tx.RecoveryRequired("historical release identity differs")
+
+    check_identity()
+    if exists(path):
+        if prepare.sealed_tree_digest(release) != sha256:
+            raise tx.RecoveryRequired("historical release seal differs")
+        check_identity()
+        result = read_archived_release_seal(root, sha256, required_files=required_files)
+        tx.sync_dir(root)
+        return result
+
+    fd, name = tempfile.mkstemp(prefix=".install-release-seal-tmp-", dir=root)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "w+b") as stream:
+            total = 0
+            for record in prepare.sealed_tree_manifest(release):
+                total += len(record)
+                if len(record) > 16384 or total > 256 * 1024 * 1024:
+                    raise tx.RecoveryRequired("historical release seal archive exceeds limits")
+                stream.write(record)
+            stream.flush()
+            stream.seek(0)
+            result = prepare.verify_sealed_manifest(stream, sha256, required_files=required_files)
+            check_identity()
+            os.fsync(stream.fileno())
+        tx.rename_noreplace(temporary, path)
+        tx.sync_dir(root)
+        if read_archived_release_seal(root, sha256, required_files=required_files) != result:
+            raise tx.RecoveryRequired("historical release seal publication differs")
+        return result
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def create_directory(path, uid, gid, mode):
     """Fresh directory only, fixed parent; never chmod/chown an existing path."""
     if exists(path):
@@ -3483,6 +3555,49 @@ class FreshHost:
                 return upgrade.prepare_uncertain_recovery(root,original,directory,
                     expected_receipt_sha256=expected_receipt_sha256,expected_plan_sha256=expected_plan_sha256,
                     confirm=confirm,writers_quiesced=writers_quiesced,admit=admit,capture=capture)
+
+    def archive_retention_evidence(self, *, expected_history_sha256, active_payload,
+                                   active_doc, active_workspace):
+        """Prepare immutable evidence for old committed releases, without cleanup.
+
+        The existing active-release admission and lifecycle lock protect the
+        complete history, resource, package, database and health preconditions.
+        Archive presence alone never authorizes deletion or historical fallback.
+        """
+        with tx.exclusive(ROOT) as root:
+            ctx = self._maintenance_context(root, "restore", active_payload=active_payload,
+                active_doc=active_doc, active_workspace=active_workspace, allow_pending=False)
+            chain = ctx["history"]
+            if upgrade.digest(chain[-1]) != expected_history_sha256:
+                raise tx.RecoveryRequired("retention history changed")
+            active, _ = self._maintenance_resources(ctx)
+            original = _committed_install_record_locked(root, STATE, allow_upgrade=True)
+            versions = upgrade.committed_versions(original, chain)
+            if active.name != versions[0]["version"] or tx.current_target(root) != "releases/" + active.name:
+                raise tx.RecoveryRequired("retention active release differs")
+            plan = upgrade.retained_releases(versions[0], versions)
+            state = self.read()
+            seals = {original["version"]: (state["release_identity"], state["release_tree_sha256"])}
+            for row in chain:
+                if row["status"] != "COMMITTED":
+                    continue
+                version = row["candidate"]["version"]
+                evidence = row["candidate_identity"], row["candidate_tree_sha256"]
+                if version in seals and seals[version] != evidence:
+                    raise tx.RecoveryRequired("retention historical seal lineage differs")
+                seals[version] = evidence
+            archived = []
+            for candidate in plan["cleanup_candidates"]:
+                version = candidate["version"]
+                expected_identity, sha256 = seals[version]
+                archive_release_seal(root, root / "releases" / version,
+                    expected_identity=expected_identity, sha256=sha256,
+                    required_files=services.expected_file_paths(dedicated=self.dedicated).values())
+                archived.append({**candidate, "identity": expected_identity, "tree_sha256": sha256})
+            if upgrade.read_chain(root, original) != list(chain) or tx.current_target(root) != "releases/" + active.name:
+                raise tx.RecoveryRequired("retention lifecycle changed during archive")
+            return {"status": "EVIDENCE_ARCHIVED", "history_sha256": expected_history_sha256,
+                    "keep": plan["keep"], "archived": archived}
 
     def upgrade_version_history(self):
         """Historical version/receipt inventory; not an effect or health authorization."""

@@ -140,12 +140,11 @@ RELEASE_LINKS = {
 }
 
 
-def sealed_tree_digest(release):
-    """Read-only fingerprint of the sealed release, including installed wheels."""
+def sealed_tree_manifest(release):
+    """Yield the original canonical seal records, including installed wheels."""
     private_parent(release.parent)
     if release.is_symlink() or not release.is_dir():
         raise ValueError("sealed release missing")
-    manifest = hashlib.sha256()
     for path in sorted([release, *release.rglob("*")]):
         info = path.lstat()
         relative = path.relative_to(release).as_posix()
@@ -171,9 +170,50 @@ def sealed_tree_digest(release):
             kind = "file"
         else:
             raise ValueError("sealed release mode or type changed")
-        manifest.update((json.dumps([relative, kind, mode, value], ensure_ascii=True,
-                                    separators=(",", ":")) + "\n").encode())
+        yield (json.dumps([relative, kind, mode, value], ensure_ascii=True,
+                          separators=(",", ":")) + "\n").encode()
+
+
+def sealed_tree_digest(release):
+    """The existing seal format is unchanged; consume canonical records."""
+    manifest = hashlib.sha256()
+    for record in sealed_tree_manifest(release):
+        manifest.update(record)
     return manifest.hexdigest()
+
+
+def verify_sealed_manifest(stream, expected_sha256, *, required_files=()):
+    """Verify archived seal evidence without reading or executing a release.
+
+    Trust comes from the pre-existing lifecycle tree digest, never from the
+    archive filename or a new self-asserted checksum. Return only requested
+    regular-file digests; no executable contents are stored or reconstructed.
+    """
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise ValueError("invalid historical release seal")
+    required = set(required_files)
+    found = {}
+    manifest = hashlib.sha256()
+    total = 0
+    while True:
+        line = stream.readline(16385)
+        if not line:
+            break
+        total += len(line)
+        if len(line) > 16384 or total > 256 * 1024 * 1024 or not line.endswith(b"\n"):
+            raise ValueError("historical release manifest exceeds limits or is incomplete")
+        manifest.update(line)
+        row = json.loads(line)
+        if not isinstance(row, list) or len(row) != 4 or not isinstance(row[0], str):
+            raise ValueError("invalid historical release manifest row")
+        name, kind, mode, value = row
+        if name in required:
+            if name in found or kind != "file" or mode not in (0o644, 0o755) or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise ValueError("invalid historical release file evidence")
+            found[name] = value
+    if manifest.hexdigest() != expected_sha256 or set(found) != required:
+        raise ValueError("historical release manifest differs from lifecycle seal")
+    return found
 
 
 def seal_release(release):

@@ -1049,3 +1049,27 @@ def test_sealed_release_fingerprint_detects_runtime_drift(tmp_path):
     (release / "unexpected").symlink_to(wheel_file)
     with pytest.raises(ValueError, match="link changed"):
         module.sealed_tree_digest(release)
+
+
+def test_historical_release_manifest_proves_files_after_tree_absence(tmp_path):
+    import hashlib
+    import io
+    import shutil
+    module = _release_preparation()
+    release = tmp_path / "1.2.3"
+    release.mkdir(mode=0o755)
+    unit = release / "unit.service"
+    unit.write_bytes(b"fixture unit")
+    unit.chmod(0o644)
+    seal = module.sealed_tree_digest(release)
+    manifest = b"".join(module.sealed_tree_manifest(release))
+    assert hashlib.sha256(manifest).hexdigest() == seal
+    # Only this test-owned fixture is removed; no host release is touched.
+    shutil.rmtree(release)
+    assert module.verify_sealed_manifest(io.BytesIO(manifest), seal, required_files=["unit.service"]) == {
+        "unit.service": hashlib.sha256(b"fixture unit").hexdigest()}
+    for damaged in (manifest[:-1], manifest.replace(b"unit.service", b"fake.service"), manifest + b"[]\n"):
+        with pytest.raises(ValueError):
+            module.verify_sealed_manifest(io.BytesIO(damaged), seal, required_files=["unit.service"])
+    with pytest.raises(ValueError):
+        module.verify_sealed_manifest(io.BytesIO(manifest), seal, required_files=["missing.service"])
