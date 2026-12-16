@@ -10,16 +10,17 @@ import argparse
 from datetime import datetime, timezone
 import gzip
 import hashlib
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import sys
 
 PACKAGES = ("postgresql-16", "postgresql-client-16", "postgresql-common",
             "nginx", "python3.12-venv")
-KEYRING = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from native_apt import prepare, apt
 
 
 def snapshot_id(value):
@@ -29,56 +30,6 @@ def snapshot_id(value):
     if date < datetime(2024, 4, 25, tzinfo=timezone.utc) or date > datetime.now(timezone.utc):
         raise ValueError("snapshot must be an existing Noble date")
     return value
-
-
-def prepare(root, snapshot, *, local=None):
-    """Local is only used for offline solver verification of authenticated downloads."""
-    if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(root)):
-        raise ValueError("APT workspace must have a simple absolute path")
-    for name in ("etc/parts", "etc/sources", "etc/preferences", "etc/auth",
-                 "etc/trusted", "lists/partial", "archives/partial", "state", "log"):
-        (root / name).mkdir(parents=True)
-    (root / "state/status").touch()
-    (root / "state/extended_states").touch()
-    if local is None:
-        # Use the exact official snapshot URI, never a mutable archive fallback.
-        uri = f"https://snapshot.ubuntu.com/ubuntu/{snapshot}/"
-        source = "".join(
-            f"deb [arch=amd64 signed-by={KEYRING}] {uri} {suite} main universe\n"
-            for suite in ("noble", "noble-updates", "noble-security")
-        )
-    else:
-        source = f"deb [trusted=yes] {local.as_uri()} ./\n"
-    (root / "etc/sources.list").write_text(source)
-    values = {
-        "Dir::Etc::main": "/dev/null", "Dir::Etc::parts": root / "etc/parts",
-        "Dir::Etc::sourcelist": root / "etc/sources.list",
-        "Dir::Etc::sourceparts": root / "etc/sources",
-        "Dir::Etc::preferences": "/dev/null",
-        "Dir::Etc::preferencesparts": root / "etc/preferences",
-        "Dir::Etc::netrc": "/dev/null", "Dir::Etc::netrcparts": root / "etc/auth",
-        "Dir::Etc::trusted": "/dev/null", "Dir::Etc::trustedparts": root / "etc/trusted",
-        "Dir::Log": root / "log",
-        "Dir::State": root / "state", "Dir::State::status": root / "state/status",
-        "Dir::State::extended_states": root / "state/extended_states",
-        "Dir::State::lists": root / "lists", "Dir::Cache": root / "archives",
-        "Dir::Cache::archives": root / "archives",
-        "APT::Architecture": "amd64", "APT::Install-Recommends": "false",
-        "APT::Install-Suggests": "false", "Acquire::Retries": "0",
-        "Acquire::Languages": "none", "APT::Update::Error-Mode": "any",
-        "APT::Get::AllowUnauthenticated": "false",
-        "Acquire::AllowInsecureRepositories": "false",
-        "Acquire::AllowDowngradeToInsecureRepositories": "false",
-    }
-    config = root / "apt.conf"
-    config.write_text("".join(f'{k} "{v}";\n' for k, v in values.items())
-                      + 'APT::Architectures { "amd64"; };\n')
-    return {**os.environ, "APT_CONFIG": str(config), "LC_ALL": "C"}
-
-
-def apt(env, *args, capture=False):
-    return subprocess.run(["apt-get", *args], env=env, check=True, text=True,
-                          capture_output=capture, timeout=1800)
 
 
 def sha256(path):
@@ -195,7 +146,7 @@ def collect(snapshot, out):
         (sbom / "debs-snapshot.txt").write_text(snapshot + "\n")
         # Independently re-solve against only the exact local repository,
         # starting from an empty package status, never install.
-        offline = prepare(root / "offline", snapshot, local=debs)
+        offline = prepare(root / "offline", local=debs)
         apt(offline, "update")
         plan = apt(offline, "-s", "--no-install-recommends", "install", *PACKAGES, capture=True)
         if selected != planned_versions(plan.stdout):

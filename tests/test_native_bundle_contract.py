@@ -580,17 +580,59 @@ def test_noble_deb_real_index_inventory_and_offline_solver(tmp_path):
     inventory = tmp_path / "debs.txt"
     assert module.inventory(debs, inventory) == set(names)
     assert len(inventory.read_text().splitlines()) == len(names)
-    env = module.prepare(tmp_path / "offline", "20241201T000000Z", local=debs)
+    env = module.prepare(tmp_path / "offline", local=debs)
     module.apt(env, "update", capture=True)
     plan = module.apt(env, "-s", "--no-install-recommends", "install", *module.PACKAGES, capture=True)
     assert module.planned_versions(plan.stdout) == {name: "1.0" for name in names}
     assert (tmp_path / "offline/state/status").read_bytes() == b""
+    # Existing installed status is copied, never mutated. A newer installed
+    # nginx is not downgraded and the other packages remain resolvable.
+    host_status = tmp_path / "host-status"
+    installed = ("Package: nginx\nStatus: install ok installed\nPriority: optional\n"
+                 "Section: httpd\nInstalled-Size: 1\nMaintainer: Fixture <fixture@example.invalid>\n"
+                 "Architecture: all\nVersion: 2.0\nDescription: fixture nginx\n")
+    host_status.write_text(installed)
+    plan_module = _native_apt_plan()
+    result = plan_module.plan(debs, tmp_path, installed_status=host_status)
+    assert result["ok"] and result["installation_authorized"] is False
+    assert not any(row["package"] == "nginx" for row in result["install_actions"])
+    assert host_status.read_text() == installed
     # Remove the only satisfier and regenerate the index; the local solver must fail.
     (debs / "drc-test-shared-dependency_1.0_all.deb").unlink()
     with (debs / "Packages").open("wb") as stream:
         subprocess.run(["apt-ftparchive", "packages", "."], cwd=debs, stdout=stream, check=True)
     (debs / "Packages.gz").write_bytes(gzip.compress((debs / "Packages").read_bytes(), mtime=0))
-    env = module.prepare(tmp_path / "missing", "20241201T000000Z", local=debs)
+    env = module.prepare(tmp_path / "missing", local=debs)
     module.apt(env, "update", capture=True)
     with pytest.raises(subprocess.CalledProcessError):
         module.apt(env, "-s", "--no-install-recommends", "install", *module.PACKAGES, capture=True)
+
+
+
+def _native_apt_plan():
+    import importlib.util
+    import sys
+    path = ROOT / "scripts/native-install/lib/apt-plan.py"
+    sys.path.insert(0, str(path.parent))
+    spec = importlib.util.spec_from_file_location("native_apt_plan", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_native_apt_host_plan_refuses_remove_downgrade_and_unrecognized_actions():
+    import pytest
+    module = _native_apt_plan()
+    assert module.check_plan("Inst example [1:1.0-1] (1:1.0-2 localhost [amd64])\n"
+                             "Inst new-package (1.0 localhost [all])\n") == [
+        {"package": "example", "previous": "1:1.0-1", "candidate": "1:1.0-2"},
+        {"package": "new-package", "previous": None, "candidate": "1.0"}]
+    for line in ("Remv example [1.0]", "Purg example [1.0]",
+                 "Inst example [2:1.0] (1:9.0 localhost [amd64])",
+                 "Inst example unexpected-record"):
+        with pytest.raises(ValueError):
+            module.check_plan(line)
+    with pytest.raises(ValueError, match="only metadata"):
+        module.apt({}, "install", "nginx")
+    with pytest.raises(ValueError, match="only metadata"):
+        module.apt({}, "-s", "--no-install-recommends", "install", "--allow-downgrades")

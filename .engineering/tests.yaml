@@ -310,6 +310,7 @@ scenarios:
       - "Archive composition does not qualify package dependency closure, signing, publication or installation."
       - "Noble OS packages come from one authenticated immutable Ubuntu snapshot, with isolated APT state, indexed package hashes, copyright paths and an independent exact-version local solver receipt."
       - "Pre-venv verification uses independently pinned Ed25519 SPKI and existing PF-12C manifest fields, rejects unsafe archives and verifies complete root/release checksum inventories before private staging; never authorizes installation."
+      - "Host APT planning copies installed status into the same isolated local-only solver, rejects removals/downgrades, preserves newer packages, and exposes no package application interface."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

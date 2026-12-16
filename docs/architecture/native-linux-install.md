@@ -831,3 +831,17 @@ Native bundle versions now match the existing Foundation PF-12C numeric
 version contract, not arbitrary prerelease strings. Snapshot provenance is
 retained in the checksummed SBOM; the future signed release reference
 must also record the snapshot as specified in section 12.1.
+
+### Read-only host package planning (implementation checkpoint, 2026-12-16)
+
+The build collector and host diagnostic share `lib/native_apt.py` for
+private APT state. The helper supports only metadata refresh, download-only
+and simulation; it has no package application call. After bundle verification
+the installer can use `lib/apt-plan.py` with the verified local repository.
+It copies the installed dpkg status into a private workspace, solves against
+only local indexed packages and rejects any removal or downgrade using
+Debian version comparison. An already newer installed package is not
+replaced with the older bundle version. The diagnostic returns a plan
+and explicitly does not grant installation authority. Recheck host state
+before a future effectful transaction, and do not treat this simulation as
+permission to upgrade shared services or as an actual install result.
