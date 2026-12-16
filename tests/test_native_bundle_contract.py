@@ -603,6 +603,23 @@ def test_noble_deb_real_index_inventory_and_offline_solver(tmp_path):
     assert result["ok"] and result["installation_authorized"] is False
     assert not any(row["package"] == "nginx" for row in result["install_actions"])
     assert host_status.read_text() == installed
+    # A genuinely unpacked unrelated package must not be configured by the
+    # installer as a hidden side effect of satisfying the required closure.
+    pending_status = tmp_path / "pending-status"
+    pending = ("Package: drc-unrelated-pending\nStatus: install ok unpacked\n"
+               "Priority: optional\nSection: misc\nInstalled-Size: 1\n"
+               "Maintainer: Fixture <fixture@example.invalid>\n"
+               "Architecture: all\nVersion: 1.0\nDescription: pending fixture\n")
+    pending_status.write_text(installed + "\n" + pending)
+    pending_env = module.prepare(tmp_path / "pending", local=debs,
+                                 installed_status=pending_status)
+    module.apt(pending_env, "update", capture=True)
+    pending_plan = module.apt(pending_env, "-s", "--no-install-recommends",
+                              "install", *module.PACKAGES, capture=True)
+    assert "Conf drc-unrelated-pending (1.0" in pending_plan.stdout
+    with pytest.raises(ValueError, match="outside the admitted"):
+        plan_module.plan(debs, tmp_path, installed_status=pending_status)
+    assert pending_status.read_text() == installed + "\n" + pending
     # The installer re-solves the exact local deb files with no download or
     # removals, not just the package names. No host apply is executed.
     import install_packages
@@ -657,6 +674,109 @@ def test_native_apt_host_plan_refuses_remove_downgrade_and_unrecognized_actions(
     with pytest.raises(ValueError, match="only metadata"):
         module.apt({}, "-s", "--no-install-recommends", "install", "--allow-downgrades")
 
+
+def test_native_apt_plan_rejects_unadmitted_configuration():
+    import pytest
+    module = _native_apt_plan()
+    approved = "Inst example [1.0] (2.0 localhost [amd64])\n"
+    assert module.check_plan(approved + "Conf example (2.0 localhost [amd64])\n") == [
+        {"package": "example", "previous": "1.0", "candidate": "2.0"}]
+    for extra in (
+        "Conf unrelated (1.0 localhost [amd64])",
+        "Conf example (1.0 localhost [amd64])",
+        "Conf example unexpected-record",
+        "Conf example (2.0 localhost [amd64])\nConf example (2.0 localhost [amd64])",
+    ):
+        with pytest.raises(ValueError):
+            module.check_plan(approved + extra)
+    with pytest.raises(ValueError):
+        module.check_plan("Conf unrelated (1.0 localhost [amd64])")
+
+
+def test_native_apt_locked_hook_with_actual_apt_and_private_state(tmp_path, monkeypatch):
+    """Actual APT lock/protocol, but deliberately abort before any dpkg effect."""
+    import shutil
+    import subprocess
+    import pytest
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/native-install/lib"))
+    import install_packages as packages
+    from native_apt import prepare, apt
+    import install_transaction as tx
+    for executable in ("dpkg-deb", "apt-ftparchive", "apt-get"):
+        if not shutil.which(executable):
+            pytest.skip(executable + " required")
+    repository = tmp_path / "debs"
+    repository.mkdir()
+    package = "drc-hook-fixture"
+    version = "1:2.0+dfsg~test-2"
+    root = tmp_path / "fixture"
+    (root / "DEBIAN").mkdir(parents=True)
+    (root / "DEBIAN/control").write_text(
+        f"Package: {package}\nVersion: {version}\nArchitecture: all\n"
+        "Maintainer: Fixture <fixture@example.invalid>\nDescription: fixture\n")
+    deb = repository / "fixture.deb"
+    subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(root), str(deb)],
+                   check=True, capture_output=True)
+    with (repository / "Packages").open("wb") as stream:
+        subprocess.run(["apt-ftparchive", "packages", "."], cwd=repository,
+                       stdout=stream, check=True)
+    apt_root = tmp_path / "apt"
+    env = prepare(apt_root, local=repository)
+    apt(env, "update", capture=True)
+    status = apt_root / "state/status"
+    marks = apt_root / "state/extended_states"
+    policy = tmp_path / "policy-rc.d"
+    monkeypatch.setattr(packages, "DPKG_STATUS", status)
+    monkeypatch.setattr(packages, "EXTENDED_STATES", marks)
+    monkeypatch.setattr(packages, "POLICY", policy)
+    actions = [{"package": package, "previous": None, "candidate": version}]
+    archives = packages.stage_cached_debs([deb], actions, apt_root / "archives")
+    archive = Path(archives[package]["path"])
+    assert archive.name == "drc-hook-fixture_1%3a2.0+dfsg~test-2_all.deb"
+    before = packages.package_state()
+    state = tmp_path / "receipt"
+    receipt = {"schema_version": 2, "status": "APPLYING", "effect_started": True,
+               "before_package_state": before, "actions": actions, "archives": archives,
+               "guards": [], "directories": []}
+    tx.atomic_json(state, receipt)
+    hook_args = packages.apt_hook_args(tmp_path, state, tmp_path)
+    hook = tmp_path / "apt-effect-admission"
+    # Substitute only private state/guard paths in the fixture.
+    # /bin/false replaces dpkg, allowing actual APT pre/post hooks without
+    # any package installation or maintainer script effects.
+    bindings = ("import install_packages as packages\n"
+                f"packages.DPKG_STATUS = Path({str(status)!r})\n"
+                f"packages.EXTENDED_STATES = Path({str(marks)!r})\n"
+                f"packages.POLICY = Path({str(policy)!r})\n")
+    hook.write_text(hook.read_text().replace(
+        "from install_packages import apply_guard_hook",
+        bindings + "from install_packages import apply_guard_hook"))
+    cleanup = tmp_path / "apt-effect-cleanup"
+    cleanup.write_text(cleanup.read_text().replace(
+        "from install_packages import restore_guard_hook",
+        bindings + "from install_packages import restore_guard_hook"))
+    args = packages.apt_args([deb], simulate=False)
+    args[1:1] = ["-o", "Dir::Bin::dpkg=/bin/false", *hook_args]
+    result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode != 0
+    assert "Sub-process /bin/false returned an error code" in result.stderr, result.stderr
+    verified = tx.read_json(state)
+    assert verified["lock_verified"] is True
+    assert verified["guards_restored"] is True
+    assert verified["guards"][0]["path"] == str(policy)
+    assert not policy.exists()
+    assert packages.package_state() == before
+    # A change while waiting for APT admission must reject before publishing
+    # any guard; use a valid APT mark paragraph for the private fixture.
+    tx.atomic_json(state, receipt)
+    marks.write_text("Package: unrelated\nArchitecture: amd64\nAuto-Installed: 1\n\n")
+    changed = packages.package_state()
+    result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode != 0
+    assert "NATIVE_APT_LOCKED_ADMISSION=FAIL" in result.stderr
+    assert not tx.read_json(state).get("lock_verified")
+    assert not policy.exists()
+    assert packages.package_state() == changed
 
 
 def _release_preparation():

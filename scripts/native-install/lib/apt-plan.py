@@ -21,9 +21,20 @@ PACKAGES = ("postgresql-16", "postgresql-client-16", "postgresql-common",
 
 def check_plan(text):
     installs = []
+    configurations = {}
     for line in text.splitlines():
         if line.startswith(("Remv ", "Purg ")):
             raise ValueError("APT would remove an installed package")
+        if line.startswith("Conf "):
+            match = re.fullmatch(
+                r"Conf ([A-Za-z0-9+.-]+(?::[A-Za-z0-9-]+)?) \(([^ ]+) .+\)(?: \[.*\])?", line)
+            if match is None:
+                raise ValueError("unexpected APT configure record")
+            package, candidate = match.groups()
+            if package in configurations:
+                raise ValueError("duplicate package configuration")
+            configurations[package] = candidate
+            continue
         if not line.startswith("Inst "):
             continue
         match = re.fullmatch(
@@ -42,6 +53,9 @@ def check_plan(text):
         installs.append({"package": package, "previous": previous, "candidate": candidate})
     if len({row["package"] for row in installs}) != len(installs):
         raise ValueError("duplicate package action")
+    admitted = {row["package"]: row["candidate"] for row in installs}
+    if any(admitted.get(package) != candidate for package, candidate in configurations.items()):
+        raise ValueError("APT would configure a package outside the admitted installation")
     return installs
 
 

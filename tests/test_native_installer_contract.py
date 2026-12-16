@@ -776,3 +776,73 @@ def test_package_state_distinguishes_missing_from_empty_marks(tmp_path, monkeypa
     marks.touch()
     assert missing["extended_states_sha256"] is None
     assert packages.package_state() != missing
+
+
+@pytest.mark.parametrize("change", [
+    "version", "old-arch", "new-arch", "remove", "unknown", "duplicate",
+    "missing", "tampered", "wrong-path", "legacy-protocol",
+])
+def test_apt_locked_protocol_rejects_changed_operations(tmp_path, change):
+    import install_packages as packages
+    archive = tmp_path / "fixture.deb"
+    archive.write_bytes(b"approved bytes")
+    actions = [{"package": "fixture", "previous": "1.0", "candidate": "2.0"}]
+    archives = {"fixture": {"path": str(archive), "sha256": packages.digest(archive),
+                            "architecture": "amd64"}}
+    unpack = f"fixture 1.0 amd64 none < 2.0 amd64 none {archive}"
+    configure = "fixture 1.0 amd64 none < 2.0 amd64 none **CONFIGURE**"
+    header = "VERSION 3\nfixture=setting\n\n"
+    packages.validate_apt_protocol(header + unpack + "\n" + configure, actions, archives)
+    if change == "version":
+        unpack = unpack.replace("< 2.0", "< 3.0")
+    elif change == "old-arch":
+        unpack = unpack.replace("1.0 amd64", "1.0 i386")
+    elif change == "new-arch":
+        configure = configure.replace("2.0 amd64", "2.0 i386")
+    elif change == "remove":
+        configure = configure.replace("**CONFIGURE**", "**REMOVE**")
+    elif change == "unknown":
+        configure = configure.replace("fixture ", "other ", 1)
+    elif change == "duplicate":
+        configure += "\n" + configure
+    elif change == "missing":
+        unpack = configure
+    elif change == "tampered":
+        archive.write_bytes(b"changed")
+    elif change == "wrong-path":
+        unpack = unpack.replace(str(archive), str(tmp_path / "other.deb"))
+    else:
+        header = header.replace("VERSION 3", "VERSION 2")
+    with pytest.raises(tx.RecoveryRequired):
+        packages.validate_apt_protocol(header + unpack + "\n" + configure, actions, archives)
+
+
+@pytest.mark.parametrize("busy", ["lock-frontend", "lock"])
+def test_apt_fallback_cleanup_preserves_guards_while_package_manager_busy(tmp_path, monkeypatch, busy):
+    import subprocess
+    import sys
+    import install_packages as packages
+    status = tmp_path / "status"
+    status.touch()
+    for name in ("lock-frontend", "lock"):
+        (tmp_path / name).touch()
+    policy = tmp_path / "policy-rc.d"
+    monkeypatch.setattr(packages, "DPKG_STATUS", status)
+    monkeypatch.setattr(packages, "POLICY", policy)
+    receipt = {"schema_version": 2, "guards": [], "directories": [],
+               "effect_started": True}
+    packages.guard_file(policy, b"fixture guard", 0o755, receipt, tmp_path / "receipt")
+    # POSIX locks are per-process; a separate fixture process must hold it.
+    child = subprocess.Popen([sys.executable, "-c",
+        "import fcntl,sys; f=open(sys.argv[1],'r+'); "
+        "fcntl.lockf(f,fcntl.LOCK_EX); print('locked',flush=True); sys.stdin.read()",
+        str(tmp_path / busy)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "locked"
+        with pytest.raises(tx.RecoveryRequired, match="package manager still active"):
+            packages.reconcile_guards(receipt)
+        assert policy.read_bytes() == b"fixture guard"
+    finally:
+        child.communicate(timeout=5)
+    packages.reconcile_guards(receipt)
+    assert not policy.exists()

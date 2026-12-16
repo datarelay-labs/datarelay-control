@@ -335,6 +335,7 @@ scenarios:
       - "Dedicated database provisioning binds the exact new local PostgreSQL 16 cluster and creates only the restricted application role and database with the required extension; external admission is read-only."
       - "Fresh migration preflight uses the canonical --pre-upgrade contract; pg_stat_statements-owned objects do not count as partially initialized application schema, while ordinary public views still do."
       - "Exact verified local deb files are re-solved with no download or removal; temporary package guards never overwrite operator files, and ambiguous package effects require recovery."
+      - "APT rejects unrelated configure operations, stages verified archives in a private cache, checks the v3 action protocol and host fingerprints under the frontend lock, and restores only owned guards under package locks; private-state fixtures substitute a failing dpkg executable."
       - "Product units, tmpfiles and current are staged before migration; activation follows exact candidate head verification. Compensation binds created file inodes and digests."
       - "Initial HTTPS uses the canonical renderer and certificate generator, rejects nginx conflict warnings, verifies TLS and health/login, and preserves unknown existing sites."
       - "The concrete fresh-host backend binds all eleven package, directory, release, config, DB, unit, migration, activation, HTTPS, health and state callbacks to the single durable transaction; it remains internal until actual host qualification."

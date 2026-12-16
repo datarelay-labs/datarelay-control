@@ -987,9 +987,20 @@ No descendant or ordinary protected API is exempted.
 
 The local package effect handler re-solves the exact hash-verified .deb
 files against current installed state, using --no-download, --no-remove,
-and no external repository. It writes temporary package-service and
-cluster guards without replacing operator files, with protected ownership
-receipts and cleanup. Package state changes and ambiguous maintainer-script
+and no external repository. Simulation rejects configure-only work outside
+the admitted package/version set. Verified files are staged in a private
+APT archive cache using the exact APT archive names, including epoch
+encoding. The APT v3 pre-install hook checks the frontend lock, dpkg and
+extended-state fingerprints, and the unpack/configure operations against
+the admitted package identities and archive digests before publishing
+temporary package-service and cluster guards. The post-invoke hook removes
+only receipt-bound guards while the frontend lock is held; interrupted
+cleanup requires both frontend and dpkg locks before removing a retained
+guard. Operator files are never replaced. Private-state tests execute
+real APT hooks with dpkg replaced by a failing executable, not real host
+installation. Preservation of automatic/manual marks after a successful
+package effect and complete live-host concurrency qualification remain
+separate acceptance work. Package state changes and ambiguous maintainer-script
 effects are not automatically reversed by removing or downgrading shared
 packages; recovery requires explicit reconciliation. The actual effect
 handler must run within the confirmed host installer and is not available
