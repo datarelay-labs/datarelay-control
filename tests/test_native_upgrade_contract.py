@@ -1450,7 +1450,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
 
 
 
-@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","uninstall-run-success","uninstall-run-stale","uninstall-run-unconfirmed","uninstall-run-file-gap","uninstall-run-detach-gap","uninstall-run-release-gap","uninstall-run-foreign","uninstall-run-retained-plan","uninstall-run-retained-config","uninstall-run-retained-bundle","uninstall-run-retained-db","uninstall-run-retained-purge","success","rollback","staged","config-drift","unit-drift",
+@pytest.mark.parametrize("case",["retention-evidence","retention-stale","retention-history","retention-archive-only","retention-pending","retention-tampered","retention-keep","retention-missing-active","retention-wrong-identity","retention-execute","retention-interrupted","retention-foreign","retention-unconfirmed","retention-reappeared","uninstall-plan","uninstall-plan-foreign-root","uninstall-plan-foreign-release","uninstall-plan-release-drift","uninstall-plan-unit-drift","uninstall-run-success","uninstall-run-stale","uninstall-run-unconfirmed","uninstall-run-file-gap","uninstall-run-detach-gap","uninstall-run-release-gap","uninstall-run-foreign","uninstall-run-retained-plan","uninstall-run-retained-config","uninstall-run-retained-bundle","uninstall-run-retained-db","uninstall-run-retained-purge","uninstall-run-retained-identity","uninstall-run-retained-stage","uninstall-run-retained-stage-gap","uninstall-run-retained-stage-graph","uninstall-run-retained-stage-drift","success","rollback","staged","config-drift","unit-drift",
     "foreign-inode","historical-seal","missing-archive","pending","wrong-payload","wrong-bundle",
     "stage-success","stage-source-drift","stage-failure","stage-repeat",
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
@@ -1786,6 +1786,8 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             monkeypatch.setattr(purge,"account_state",lambda:{"user":{"uid":uid,"gid":gid,
                 "home":str(state_dir),"shell":"/usr/sbin/nologin"},"group":gid})
             monkeypatch.setattr(purge,"require_idle_account",lambda *a:None)
+            retained_identity={"mode":"external","system_identifier":"123456","database_oid":42}
+            monkeypatch.setattr(h,"retained_database_identity",lambda release:dict(retained_identity))
         original_host=h.receipt.read_bytes()
         args=dict(active_payload=active_payload,active_doc=active_doc,active_workspace=tmp_path)
         plan=h.plan_uninstall(**args)
@@ -1904,6 +1906,57 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 args["active_doc"]=CANDIDATE
             if case=="uninstall-run-retained-purge":
                 tx.atomic_json(evidence/purge.RECEIPT,{"fixture":True})
+            if case=="uninstall-run-retained-identity":
+                retained_identity["database_oid"]=43
+            if case.startswith("uninstall-run-retained-stage"):
+                from install_reinstall import RECEIPT
+                admission=h.plan_retained_reinstall(**args)
+                prepared=[]
+                def prepare_candidate(path,payload,doc,**trust):
+                    assert path==root/"releases"/second_doc["version"]
+                    assert payload==active_payload and doc==second_doc and trust=={"fixture":True}
+                    candidate_tree(path)
+                    prepared.append(path)
+                    if case=="uninstall-run-retained-stage-gap":
+                        raise OSError("fixture prepare interruption")
+                    return {"canonical":{"signature_verified":True}}
+                monkeypatch.setattr(host.prepare,"prepare_candidate",prepare_candidate)
+                graph_ok=case!="uninstall-run-retained-stage-graph"
+                def check_graph(release,config,*,fresh):
+                    assert not fresh and release==root/"releases"/second_doc["version"]
+                    return {"repo_heads":["head2" if graph_ok else "wrong"],"db_revision_is_head":graph_ok}
+                monkeypatch.setattr(host.database,"migration_check",check_graph)
+                stage_args=dict(expected_plan_sha256=admission["reinstall_plan_sha256"],confirm="REINSTALL",
+                                writers_quiesced=True,active_trust={"fixture":True},**args)
+                if case in ("uninstall-run-retained-stage-gap","uninstall-run-retained-stage-graph"):
+                    with pytest.raises((OSError,tx.RecoveryRequired)):
+                        h.stage_retained_reinstall(**stage_args)
+                    status=h.retained_reinstall_status()
+                    assert status["status"]=="RECOVERY_REQUIRED"
+                    resume=dict(expected_receipt_sha256=status["receipt_sha256"],confirm="REINSTALL",writers_quiesced=True,**args)
+                    if case=="uninstall-run-retained-stage-gap":
+                        with pytest.raises(tx.RecoveryRequired,match="unverified preparation"):
+                            h.reconcile_retained_stage(**resume)
+                        assert len(prepared)==1
+                        return
+                    graph_ok=True
+                    status=h.reconcile_retained_stage(**resume)
+                else:
+                    status=h.stage_retained_reinstall(**stage_args)
+                assert status["status"]=="STAGED" and status["activation_authorized"] is False
+                assert host.uninstall_original_plan(root,SOURCE,retained_stage=True)==h.plan
+                assert not (root/"current").exists() and not list(systemd.iterdir()) and not site.exists()
+                assert (moved/".install-host.json").read_bytes()==original_host
+                assert conf.read_bytes()==before_config and (state_dir/"install-state.json").read_bytes()==before_state
+                assert len(prepared)==1 and (evidence/RECEIPT).exists()
+                resume=dict(expected_receipt_sha256=status["receipt_sha256"],confirm="REINSTALL",writers_quiesced=True,**args)
+                if case=="uninstall-run-retained-stage-drift":
+                    (prepared[0]/ENV_TEMPLATE).write_text("foreign")
+                    with pytest.raises(tx.RecoveryRequired):
+                        h.reconcile_retained_stage(**resume)
+                else:
+                    assert h.reconcile_retained_stage(**resume)==status
+                return
             if case=="uninstall-run-retained-plan":
                 admission=h.plan_retained_reinstall(**args)
                 assert admission==h.plan_retained_reinstall(**args)

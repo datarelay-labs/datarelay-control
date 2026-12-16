@@ -28,7 +28,7 @@ spec.loader.exec_module(install_plan)
 # Internal contract, not a public effect-enablement switch. The executable
 # entrypoint only registers READ_OPERATIONS. Qualification can exercise the
 # internal parser/dispatcher with disposable-host adapters.
-READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan", "uninstall-plan", "uninstall-status", "purge-plan", "purge-status", "retained-reinstall-plan")
+READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan", "uninstall-plan", "uninstall-status", "purge-plan", "purge-status", "retained-reinstall-plan", "retained-reinstall-status")
 # Confirmation, required writer exclusion, bundle roles, additional options.
 EFFECTS = {
     "install": ("INSTALL", False, (), ("expected_plan_sha256", "database_mode", "http_port", "https_port", "pg_port", "server_name")),
@@ -60,6 +60,8 @@ EFFECTS = {
     "purge": (None, True, (), ("expected_plan_sha256", "confirm_purge")),
     "purge-reconcile": (None, True, (), ("expected_receipt_sha256", "confirm_purge")),
     "archive-purge": ("ARCHIVE", False, (), ("expected_receipt_sha256",)),
+    "retained-reinstall-stage": ("REINSTALL", True, ("active",), ("expected_plan_sha256",)),
+    "retained-reinstall-reconcile": ("REINSTALL", True, ("active",), ("expected_receipt_sha256",)),
 }
 REQUIRED_OPTIONS = {"expected_receipt_sha256", "expected_plan_sha256", "dump"}
 EFFECT_OPTIONS = set().union(*(set(entry[3]) for entry in EFFECTS.values()))
@@ -181,12 +183,17 @@ def database_url(path, mode):
 
 def dispatch(args, original, active, target):
     payload, doc, workspace, trust = original
-    plan = (host.uninstall_original_plan(host.ROOT,doc) if args.operation in ("uninstall-status","purge-plan","purge-status","retained-reinstall-plan")
-            else host.original_install_plan(host.ROOT,host.STATE))
+    if args.operation=="retained-reinstall-status":
+        plan=host.uninstall_original_plan(host.ROOT,doc,retained_stage=True)
+    else:
+        plan = (host.uninstall_original_plan(host.ROOT,doc) if args.operation in ("uninstall-status","purge-plan","purge-status","retained-reinstall-plan")
+                else host.original_install_plan(host.ROOT,host.STATE))
     backend = host.FreshHost(payload, workspace, doc, plan, trust,
                              database_url=database_url(args.database_url_file, plan["mode"]))
     if args.operation=="uninstall-status":
         return result_code(backend.uninstall_status())
+    if args.operation=="retained-reinstall-status":
+        return result_code(backend.retained_reinstall_status())
     if args.operation=="retained-reinstall-plan":
         inputs={} if active is None else dict(active_payload=active[0],active_doc=active[1],active_workspace=active[2])
         return 0,backend.plan_retained_reinstall(**inputs)
@@ -236,7 +243,7 @@ def result_code(result):
     if status in ("AWAITING_DBA","AWAITING_EXPLICIT_RESTORE","AWAITING_RESOURCE_RECOVERY"):
         return 6,result
     if status in ("ALREADY_INSTALLED","REPAIRED","PREPARED","RESTORED","ALREADY_RESTORED",
-                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP","UNINSTALLED","PURGED"):
+                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP","UNINSTALLED","PURGED","STAGED"):
         return 0,result
     raise tx.RecoveryRequired("unrecognized lifecycle result")
 
@@ -262,7 +269,9 @@ def dispatch_effect(args, original, active, target, candidate):
             raise tx.RecoveryRequired("approved install plan changed")
     elif op=="recover-install":
         plan=host.interrupted_install_plan(host.ROOT,doc)
-    elif op in ("uninstall-reconcile","purge","purge-reconcile","archive-purge"):
+    elif op=="retained-reinstall-reconcile":
+        plan=host.uninstall_original_plan(host.ROOT,doc,retained_stage=True)
+    elif op in ("uninstall-reconcile","purge","purge-reconcile","archive-purge","retained-reinstall-stage"):
         plan=host.uninstall_original_plan(host.ROOT,doc)
     else:
         plan=host.original_install_plan(host.ROOT,host.STATE)
@@ -272,6 +281,15 @@ def dispatch_effect(args, original, active, target, candidate):
         return result_code(backend.execute())
     if op=="uninstall-reconcile":
         return result_code(backend.reconcile_uninstall(expected_receipt_sha256=args.expected_receipt_sha256,confirm=args.confirm))
+    if op in ("retained-reinstall-stage","retained-reinstall-reconcile"):
+        source={} if active is None else dict(active_payload=active[0],active_doc=active[1],active_workspace=active[2])
+        if op=="retained-reinstall-stage":
+            if active is not None:
+                source["active_trust"]=active[3]
+            return result_code(backend.stage_retained_reinstall(expected_plan_sha256=args.expected_plan_sha256,
+                confirm=args.confirm,writers_quiesced=args.writers_quiesced,**source))
+        return result_code(backend.reconcile_retained_stage(expected_receipt_sha256=args.expected_receipt_sha256,
+            confirm=args.confirm,writers_quiesced=args.writers_quiesced,**source))
     if op=="archive-purge":
         return result_code(backend.archive_completed_purge(expected_receipt_sha256=args.expected_receipt_sha256,confirm=args.confirm))
     if op=="purge":

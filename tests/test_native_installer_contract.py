@@ -1761,6 +1761,7 @@ def load_operator():
     ("purge-plan", [], 0),
     ("purge-status", [], 0),
     ("retained-reinstall-plan", ["--active-bundle","active"], 0),
+    ("retained-reinstall-status", [], 0),
     ("status", ["--active-bundle","active"], 0),
     ("rollback-plan", ["--active-bundle","active","--target-bundle","target",
                        "--receipt","receipt.json","--external-dba"], 0),
@@ -1782,7 +1783,7 @@ def test_operator_cli_readonly_dispatch(tmp_path,monkeypatch,capsys,operation,ex
     monkeypatch.setattr(module,"verify_bundle",verify)
     plan={"mode":"external"}
     monkeypatch.setattr(module.host,"original_install_plan",lambda *a:plan)
-    monkeypatch.setattr(module.host,"uninstall_original_plan",lambda *a:plan)
+    monkeypatch.setattr(module.host,"uninstall_original_plan",lambda *a,**kw:plan)
     monkeypatch.setattr(module,"database_url",lambda *a:"fixture-secret-never-print")
     class Backend:
         def __init__(self,payload,workspace,doc,actual_plan,trust,*,database_url):
@@ -1797,6 +1798,9 @@ def test_operator_cli_readonly_dispatch(tmp_path,monkeypatch,capsys,operation,ex
             assert kw["candidate_doc"]["version"]=="active"
             calls.append(("status",))
             return {"status":"ALREADY_INSTALLED","changed":False}
+        def retained_reinstall_status(self):
+            calls.append(("retained-reinstall-status",))
+            return {"status":"STAGED","activation_authorized":False}
         def plan_retained_reinstall(self,**kw):
             assert kw["active_doc"]["version"]=="active"
             calls.append(("retained-reinstall-plan",))
@@ -1933,6 +1937,8 @@ def test_operator_external_url_file_is_private_and_not_echoed(tmp_path):
     ("purge","execute_purge",None,True,(),("plan","hostname"),{"status":"PURGED"},0),
     ("purge-reconcile","reconcile_purge",None,True,(),("receipt_hash","hostname"),{"status":"PURGED"},0),
     ("archive-purge","archive_completed_purge","ARCHIVE",False,(),("receipt_hash",),{"status":"EVIDENCE_ARCHIVED"},0),
+    ("retained-reinstall-stage","stage_retained_reinstall","REINSTALL",True,("active",),("plan",),{"status":"STAGED"},0),
+    ("retained-reinstall-reconcile","reconcile_retained_stage","REINSTALL",True,("active",),("receipt_hash",),{"status":"STAGED"},0),
 ])
 def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,confirm,writers,roles,options,result,code):
     import inspect
@@ -1951,7 +1957,7 @@ def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,co
     monkeypatch.setattr(module,"verify_bundle",verify)
     monkeypatch.setattr(module.host,"original_install_plan",lambda *a:plan)
     monkeypatch.setattr(module.host,"interrupted_install_plan",lambda *a:plan)
-    monkeypatch.setattr(module.host,"uninstall_original_plan",lambda *a:plan)
+    monkeypatch.setattr(module.host,"uninstall_original_plan",lambda *a,**kw:plan)
     monkeypatch.setattr(module.install_plan,"fresh_host_plan",lambda *a,**kw:plan)
     actual_method=getattr(module.host.FreshHost,method)
     class Backend:
@@ -1968,6 +1974,8 @@ def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,co
             prefix="candidate" if op=="backup" else "active"
             assert fields[prefix+"_doc"]==verified["active"][1]
             assert fields[prefix+"_payload"]==verified["active"][0]
+        if op=="retained-reinstall-stage":
+            assert fields["active_trust"]==verified["active"][3]
         if "target" in roles:
             assert fields["target_doc"]==verified["target"][1]
         if "candidate" in roles:

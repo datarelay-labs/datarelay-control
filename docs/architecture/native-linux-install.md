@@ -2106,3 +2106,37 @@ reinstallation still needs a separately journaled reconstruction of
 the release and units, a new lifecycle epoch and actual host
 qualification. External database system identity and the full
 canonical migration graph must be verified before effect admission.
+
+### WP-I-C retained reinstall release preparation
+
+The new uninstall plan records a read-only database instance identity
+(database OID and PostgreSQL system identifier, plus mode-specific
+endpoint evidence). A restricted external role that cannot obtain the
+identity can still uninstall; its retained data cannot authorize this
+reinstall path. Retained planning must match the recorded identity,
+not merely the same database name or migration revision.
+
+Internal retained-reinstall-stage requires REINSTALL, explicit writer
+exclusion and the exact retained plan digest. Original and active
+bundles remain independently authenticated. Under the protected
+uninstall evidence lock it records intent before creating the new
+canonical installation root, then prepares a sealed release at its
+final absolute venv path with the existing signed candidate builder.
+The protected receipt binds the new root, release parent, lock, release
+identity and seal. It rechecks retained configuration/state/TLS,
+account and directory identities, package closure, DB identity and
+revision, writer exclusion, unloaded product units, and the existing
+canonical migration graph using read-only migration validation.
+No migration, seed, secret generation, unit publication, current
+pointer, nginx publication or service activation is invoked.
+
+Public retained-reinstall-status is historical evidence only.
+Internal retained-reinstall-reconcile requires the exact receipt,
+REINSTALL and writer exclusion, and only revalidates a durably
+PREPARED or STAGED release. Unknown partial creation/preparation is
+not replayed; changed seals refuse reconciliation. The original
+uninstall evidence remains in place, so ordinary fresh/committed
+admission and purge remain blocked. STAGED explicitly does not
+authorize activation. Unit/nginx publication, health and new epoch
+commit/archival are the next implementation boundary; real installed
+host qualification remains pending.
