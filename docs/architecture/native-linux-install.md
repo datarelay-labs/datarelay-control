@@ -539,7 +539,7 @@ Main options of `install.sh`: `--bundle DIR` (required; directory holding the ar
 
 ### 10.3 Install steps
 
-1. Verify the bundle (section 12.3). 2. Preflight (sections 1, 7, 9.2; disk ≥ 5 GiB free on `/opt` and `/var/lib`). 3. Install missing OS packages from the bundle's local repository. 4. Create the user, group and directories (section 5). 5. Extract the release, create the venv from the wheelhouse with `--require-hashes`. 6. Write the env file with `bootstrap_env_secrets.py --native` (all secrets, salt, absolute paths, `GDC_DEPLOYMENT_MODE=native`, `APP_ENV=production`, `REQUIRE_AUTH=true`). 7. Provision PostgreSQL (section 7). 8. Run `python -m app.db.validate_migrations --pre-upgrade --json` (fresh bootstrap code 2 is expected), then the migrate unit. 9. Install units and tmpfiles, `systemd-tmpfiles --create`, `daemon-reload`, enable and start `datarelay-control.target`. 10. Generate the certificate and render the nginx drop-in through the helper (`native_nginx_helper render --initial`), `nginx -t`, reload. 11. Checks: `/health/live`, `/health/ready` through nginx over HTTPS, login with the seeded admin as the Docker installer does (`verify_login_endpoint`, `scripts/release/install.sh:982-1015`). 12. Write install state, print the banner (URL, the admin must change the initial password).
+1. Verify the bundle (section 12.3). 2. Preflight (sections 1, 7, 9.2; disk ≥ 5 GiB free on `/opt` and `/var/lib`). 3. Install missing OS packages from the bundle's local repository. 4. Create the user, group and directories (section 5). 5. Extract the release, create the venv from the wheelhouse with `--require-hashes`. 6. Write the env file with `bootstrap_env_secrets.py --native` (all secrets, salt, absolute paths, `GDC_DEPLOYMENT_MODE=native`, `APP_ENV=production`, `REQUIRE_AUTH=true`). 7. Provision PostgreSQL (section 7). 8. Install units and tmpfiles, atomically select the prepared release, run `systemd-tmpfiles --create` and `daemon-reload`. 9. Run `python -m app.db.validate_migrations --pre-upgrade --json` (fresh bootstrap code 2 is expected), then the explicit migrate unit; verify the actual candidate head before enabling and starting `datarelay-control.target`. 10. Generate the certificate and render the nginx drop-in through the helper (`native_nginx_helper render --initial`), `nginx -t`, reload. 11. Checks: `/health/live`, `/health/ready` through nginx over HTTPS, login with the seeded admin as the Docker installer does (`verify_login_endpoint`, `scripts/release/install.sh:982-1015`). 12. Write install state, print the banner (URL, the admin must change the initial password).
 
 The initial administrator follows the existing seed contract (`admin` with `must_change_password`, or `GDC_SEED_ADMIN_PASSWORD` if the operator provides it), as `tests/test_release_install_bootstrap_contract.py` asserts for Docker.
 
@@ -963,3 +963,45 @@ The fixture executed the canonical migrate unit commands directly, not
 via systemd; full host resource creation, compensation, real systemd,
 external DBA recovery/repair and the effectful install entrypoint still
 require integration. The fixture is not a release qualification.
+
+### Concrete package, unit and initial HTTPS phases (2026-12-16)
+
+The transaction order stages the committed systemd units, dedicated
+PostgreSQL dependency drop-ins, tmpfiles and expected current pointer
+before the explicit migration. API and standalone scheduler activation
+follows verified migration. The phase adapter starts/stops the enumerated
+product services and checks systemd state independently, not only the
+systemctl exit status. Existing unit files are never replaced. The protected
+unit receipt binds newly published file inodes and digests; compensation
+refuses changed or unknown resources and only removes empty owned drop-in
+directories. The runtime nginx apply watcher is still not enabled.
+
+The initial proxy phase uses the existing certificate generator and
+native renderer, checks the TLS key pair, publishes only a new product
+drop-in, rejects even exit-zero nginx conflicting-server-name warnings,
+and removes only the receipt-bound site during failure recovery. HTTPS
+probes verify the certificate/SNI and actual liveness, readiness and login
+on loopback. The existing health-route authentication contract now covers
+the exact GET/HEAD /health/live and /health/ready paths, like /health.
+No descendant or ordinary protected API is exempted.
+
+The local package effect handler re-solves the exact hash-verified .deb
+files against current installed state, using --no-download, --no-remove,
+and no external repository. It writes temporary package-service and
+cluster guards without replacing operator files, with protected ownership
+receipts and cleanup. Package state changes and ambiguous maintainer-script
+effects are not automatically reversed by removing or downgrading shared
+packages; recovery requires explicit reconciliation. The actual effect
+handler must run within the confirmed host installer and is not available
+through the dry-run command.
+
+Qualification at this checkpoint includes real local-file APT simulation
+and real private PostgreSQL, Uvicorn and nginx HTTPS health and login
+with production authentication enabled. Unit file staging/compensation and
+systemd command/state contracts were exercised in fixtures, not a live
+systemd install. The OS package effect handler was not executed against
+the shared development host. The remaining full host orchestration must
+supply the protected lifecycle root, service account, directories and
+provisional inaccessible install-state file, cluster creation/compensation,
+fixed-path TLS publication and final state, then qualify the actual
+effectful install and recovery in a disposable systemd environment.

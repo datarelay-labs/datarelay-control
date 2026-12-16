@@ -603,6 +603,20 @@ def test_noble_deb_real_index_inventory_and_offline_solver(tmp_path):
     assert result["ok"] and result["installation_authorized"] is False
     assert not any(row["package"] == "nginx" for row in result["install_actions"])
     assert host_status.read_text() == installed
+    # The installer re-solves the exact local deb files with no download or
+    # removals, not just the package names. No host apply is executed.
+    import install_packages
+    local_files = install_packages.plan_local_files(
+        debs, tmp_path, result["install_actions"], installed_status=host_status)
+    assert len(local_files) == len(result["install_actions"])
+    assert all(p.parent == debs for p in local_files)
+    assert host_status.read_text() == installed
+    damaged = local_files[0]
+    original = damaged.read_bytes()
+    damaged.write_bytes(original + b"tamper")
+    with pytest.raises(ValueError, match="bytes changed"):
+        install_packages.selected_debs(debs, result["install_actions"])
+    damaged.write_bytes(original)
     # Remove the only satisfier and regenerate the index; the local solver must fail.
     (debs / "drc-test-shared-dependency_1.0_all.deb").unlink()
     with (debs / "Packages").open("wb") as stream:

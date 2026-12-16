@@ -294,3 +294,279 @@ def test_native_config_refuses_symlinks_and_unprotected_file(tmp_path):
     target.chmod(0o644)
     with pytest.raises(ValueError, match="unprotected"):
         db.read_config(ROOT, target)
+
+
+
+def test_native_units_stage_and_compensate_only_owned_files(tmp_path):
+    import install_service as svc
+    systemd = tmp_path / "systemd"
+    tmpfiles = tmp_path / "tmpfiles"
+    journal = tmp_path / "journal"
+    for path in (systemd, tmpfiles, journal):
+        path.mkdir()
+    unrelated = systemd / "unrelated.service"
+    unrelated.write_text("operator configuration")
+    assert svc.stage_files(ROOT, journal, dedicated=True, systemd=systemd, tmpfiles=tmpfiles)
+    expected = svc.expected_files(ROOT, dedicated=True)
+    bases = {"unit": systemd, "tmpfiles": tmpfiles}
+    assert len(expected) == 8
+    for (kind, name), data in expected.items():
+        assert (bases[kind] / name).read_bytes() == data
+    assert not (systemd / "datarelay-control-nginx-apply.service").exists()
+    assert not (systemd / "datarelay-control-nginx-apply.path").exists()
+    assert svc.remove_files(ROOT, journal, dedicated=True, systemd=systemd, tmpfiles=tmpfiles)
+    assert list(systemd.iterdir()) == [unrelated]
+    assert not list(tmpfiles.iterdir())
+    assert unrelated.read_text() == "operator configuration"
+    assert svc.remove_files(ROOT, journal, dedicated=True, systemd=systemd, tmpfiles=tmpfiles)
+
+
+def test_native_unit_stage_rejects_existing_and_preserves_changed_files(tmp_path):
+    import install_service as svc
+    systemd = tmp_path / "systemd"
+    tmpfiles = tmp_path / "tmpfiles"
+    journal = tmp_path / "journal"
+    for path in (systemd, tmpfiles, journal):
+        path.mkdir()
+    existing = systemd / svc.API
+    existing.write_text("operator unit")
+    with pytest.raises(FileExistsError):
+        svc.stage_files(ROOT, journal, dedicated=False, systemd=systemd, tmpfiles=tmpfiles)
+    assert existing.read_text() == "operator unit"
+    assert not list(journal.iterdir())
+    existing.unlink()
+    assert svc.stage_files(ROOT, journal, dedicated=False, systemd=systemd, tmpfiles=tmpfiles)
+    assert not list(systemd.glob("*.d"))
+    # Even identical bytes at another inode are not transaction-owned.
+    body = existing.read_bytes()
+    other = systemd / "replacement"
+    other.write_bytes(body)
+    other.chmod(0o644)
+    other.replace(existing)
+    with pytest.raises(tx.RecoveryRequired, match="not owned"):
+        svc.remove_files(ROOT, journal, dedicated=False, systemd=systemd, tmpfiles=tmpfiles)
+    assert existing.read_bytes() == body
+
+
+def test_partial_unit_publication_uses_durable_inode_receipt(tmp_path, monkeypatch):
+    import install_service as svc
+    systemd = tmp_path / "systemd"
+    tmpfiles = tmp_path / "tmpfiles"
+    journal = tmp_path / "journal"
+    for path in (systemd, tmpfiles, journal):
+        path.mkdir()
+    original = svc.publish
+    def fault(dest, data, receipt, receipt_path, row):
+        original(dest, data, receipt, receipt_path, row)
+        if row["name"] == svc.SCHEDULER:
+            raise RuntimeError("injected unit write failure")
+    monkeypatch.setattr(svc, "publish", fault)
+    with pytest.raises(RuntimeError, match="injected"):
+        svc.stage_files(ROOT, journal, dedicated=True, systemd=systemd, tmpfiles=tmpfiles)
+    assert len(list(systemd.iterdir())) == 2
+    assert svc.remove_files(ROOT, journal, dedicated=True, systemd=systemd, tmpfiles=tmpfiles)
+    assert not list(systemd.iterdir())
+
+
+def test_systemd_commands_bind_migration_and_runtime_postconditions():
+    import install_service as svc
+    import subprocess
+    events = []
+    active = {name: "inactive" for name in svc.UNITS}
+    enabled = False
+    def run(*args, timeout=30):
+        nonlocal enabled
+        events.append(args)
+        action = args[1]
+        stdout = ""
+        if action == "show":
+            name = args[-1]
+            stdout = ("LoadState=loaded\nActiveState=" + active[name] +
+                      "\nSubState=dead\nResult=success\nUnitFileState=" +
+                      ("enabled" if name == svc.TARGET and enabled else "static") + "\n")
+        elif action == "enable":
+            enabled = True
+        elif action == "disable":
+            enabled = False
+        elif action == "start" and args[-1] == svc.TARGET:
+            for name in (svc.TARGET, svc.API, svc.SCHEDULER):
+                active[name] = "active"
+        elif action == "stop":
+            for name in svc.UNITS:
+                active[name] = "inactive"
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+    host = svc.NativeServices(Path("/opt/datarelay-control/releases/1.0.0"), dedicated=True, run=run)
+    assert host.start_migrate_unit()
+    assert host.activate()
+    with pytest.raises(tx.RecoveryRequired, match="active before migration"):
+        host.start_migrate_unit()
+    assert host.deactivate()
+    assert ("/usr/bin/systemctl", "start", svc.MIGRATE) in events
+    assert ("/usr/bin/systemctl", "stop", svc.TARGET, svc.API, svc.SCHEDULER, svc.MIGRATE) in events
+    assert events.index(("/usr/bin/systemctl", "start", svc.MIGRATE)) < events.index(
+        ("/usr/bin/systemctl", "start", svc.TARGET))
+    assert tx.PHASES.index("units") < tx.PHASES.index("migration") < tx.PHASES.index("activation")
+
+
+
+def test_initial_nginx_refuses_conflict_even_when_nginx_exits_zero(tmp_path):
+    import install_nginx as proxy
+    import subprocess
+    sites, journal = tmp_path / "sites", tmp_path / "journal"
+    sites.mkdir()
+    journal.mkdir()
+    other = sites / "other.conf"
+    other.write_text("existing site")
+    checks = []
+    reloads = []
+    def check():
+        present = (sites / proxy.SITE).exists()
+        checks.append(present)
+        return subprocess.CompletedProcess([], 0, "", "conflicting server name" if present else "")
+    def reload():
+        reloads.append(True)
+        return True
+    assert not proxy.apply_initial(sites, journal, "candidate site", test=check, reload=reload)
+    assert checks == [True, False] and len(reloads) == 1
+    assert not (sites / proxy.SITE).exists()
+    assert other.read_text() == "existing site"
+
+
+def test_initial_nginx_preserves_replaced_site(tmp_path):
+    import install_nginx as proxy
+    sites, journal = tmp_path / "sites", tmp_path / "journal"
+    sites.mkdir()
+    journal.mkdir()
+    site = proxy.publish_site(sites, journal, "candidate site")
+    replacement = sites / "operator.conf"
+    replacement.write_text("candidate site")
+    replacement.chmod(0o644)
+    replacement.replace(site)
+    with pytest.raises(tx.RecoveryRequired, match="ownership"):
+        proxy.remove_site(sites, journal)
+    assert site.read_text() == "candidate site"
+
+
+def test_initial_nginx_real_tls_and_health_login(tmp_path):
+    import install_nginx as proxy
+    import http.server
+    import shutil
+    import socket
+    import subprocess
+    import threading
+    import time
+    executable = shutil.which("nginx")
+    if executable is None:
+        pytest.skip("nginx not available")
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path in ("/health/live", "/health/ready")
+            data = b'{"status":"ok"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        def do_POST(self):
+            assert self.path == "/api/v1/auth/login"
+            assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {
+                "username": "admin", "password": "fixture-only"}
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+        def log_message(self, *args):
+            pass
+    upstream = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    thread.start()
+    def free_port():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+    http, https, pg = free_port(), free_port(), free_port()
+    assert len({http, https, pg, upstream.server_port}) == 4
+    sites, journal, tls = [tmp_path / x for x in ("sites", "journal", "tls")]
+    for path in (sites, journal, tls):
+        path.mkdir(mode=0o700)
+    cert, key = proxy.generate_material(tls, server_name="control.example.invalid", addresses=[])
+    assert key.stat().st_mode & 0o777 == 0o600
+    body = proxy.render_site(http=http, https=https, api=upstream.server_port, pg=pg,
+                             server_name="control.example.invalid", cert=cert, key=key, ipv6=False)
+    conf = tmp_path / "nginx.conf"
+    conf.write_text(
+        "error_log stderr;\n"
+        f"pid {tmp_path}/nginx.pid;\n"
+        "events { worker_connections 32; }\nhttp { access_log off;\n"
+        + "".join(f"{name}_temp_path {tmp_path}/{name};\n" for name in
+                  ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
+        + f"server {{ listen {http}; server_name unrelated.example.invalid; return 204; }}\n"
+        + f"include {sites}/*.conf;\n}}\n")
+    args = [executable, "-p", str(tmp_path)+"/", "-c", str(conf)]
+    process = None
+    def check():
+        return subprocess.run([*args, "-t"], capture_output=True, text=True, timeout=10)
+    def activate():
+        nonlocal process
+        process = subprocess.Popen([*args, "-g", "daemon off;"], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+        return True
+    try:
+        assert proxy.apply_initial(sites, journal, body, test=check, reload=activate)
+        for _ in range(50):
+            try:
+                if proxy.verify_https(port=https, server_name="control.example.invalid",
+                                      cert=cert, password="fixture-only"):
+                    break
+            except (OSError, ConnectionError):
+                time.sleep(0.05)
+        else:
+            pytest.fail("private nginx TLS health/login did not pass")
+        assert process.poll() is None
+    finally:
+        if process is not None:
+            process.terminate()
+            process.wait(timeout=10)
+        upstream.shutdown()
+        upstream.server_close()
+        thread.join(timeout=5)
+    assert proxy.remove_site(sites, journal)
+    assert proxy.config_valid(check())
+
+
+
+def test_package_policy_guards_restore_only_owned_files(tmp_path, monkeypatch):
+    import install_packages as packages
+    policy = tmp_path / "policy-rc.d"
+    no_main = tmp_path / "postgresql-common/createcluster.d/00-datarelay-control-no-main.conf"
+    status = tmp_path / "dpkg-status"
+    status.write_text("fixture")
+    monkeypatch.setattr(packages, "POLICY", policy)
+    monkeypatch.setattr(packages, "NO_MAIN", no_main)
+    monkeypatch.setattr(packages, "DPKG_STATUS", status)
+    receipt = {"schema_version": 1, "guards": [], "directories": [],
+               "before_status_sha256": packages.digest(status), "effect_started": False}
+    path = tmp_path / ".install-packages.json"
+    tx.atomic_json(path, receipt)
+    packages.guard_directories(receipt, path)
+    packages.guard_file(policy, b"fixture policy", 0o755, receipt, path)
+    packages.guard_file(no_main, b"fixture cluster policy", 0o644, receipt, path)
+    assert packages.compensate_packages(tmp_path)
+    assert not policy.exists()
+    assert not no_main.parent.parent.exists()
+    # Even unchanged dpkg status cannot prove that maintainer scripts had no
+    # effects after an interrupted installation attempt.
+    receipt["effect_started"] = True
+    tx.atomic_json(path, receipt)
+    assert not packages.compensate_packages(tmp_path)
+
+
+def test_package_guard_existing_operator_policy_preserved(tmp_path, monkeypatch):
+    import install_packages as packages
+    policy = tmp_path / "policy-rc.d"
+    monkeypatch.setattr(packages, "POLICY", policy)
+    policy.write_text("operator policy")
+    receipt = {"guards": [], "directories": [], "effect_started": False}
+    with pytest.raises(tx.RecoveryRequired):
+        packages.guard_file(policy, b"installer guard", 0o755, receipt, tmp_path/"receipt")
+    assert policy.read_text() == "operator policy"
+    assert receipt["guards"] == []

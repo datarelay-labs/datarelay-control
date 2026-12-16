@@ -21,7 +21,7 @@ from dataclasses import dataclass
 # Order follows native-linux-install.md 10.3. Admission and cryptographic
 # verification happen before creating a transaction.
 PHASES = ("packages", "directories", "release", "configuration", "database",
-          "migration", "units", "activation", "nginx", "health", "install-state")
+          "units", "migration", "activation", "nginx", "health", "install-state")
 VERSION = re.compile(r"(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
