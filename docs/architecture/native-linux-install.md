@@ -1,6 +1,6 @@
 # Native Linux Install
 
-**Role:** Derived design and implementation plan for installing Data Relay Control on a Linux host without Docker. It does not create product scope; authority is the Product Charter, the Master WBS native install amendment (2026-12-12) and the current specs listed in [`source-of-truth-index.md`](source-of-truth-index.md).
+**Role:** Derived design and implementation plan for installing Data Relay Control on a Linux host without Docker. It does not create product scope; authority is the Product Charter, the Master WBS native install amendment (2026-12-12, scope corrected 2026-12-17) and the current specs listed in [`source-of-truth-index.md`](source-of-truth-index.md).
 **Status:** Internal implementation completed for WP-I-A/B/C; WP-I-D actual native-host qualification pending. Not merged, not deployed, not released.
 **Decision:** Native Linux installation is the only active deployment roadmap. The owner instruction of 2026-12-17 supersedes earlier comparative deployment work: no container deployment development, comparative benchmark, baseline provisioning, or qualification obligation is part of this program. The existing unrelated frozen deployment and test assets are outside this roadmap cleanup.
 
@@ -8,7 +8,7 @@ This document is the implementation contract for the program. Later phases imple
 
 ---
 
-## 0. Owner decisions (2026-12-12, binding)
+## 0. Owner decisions (2026-12-12; scope corrected 2026-12-17)
 
 | # | Decision |
 |---|---|
@@ -515,7 +515,7 @@ packaging/native/
 
 They are copied into each release (`native-install/`, `packaging/native/`) and into the bundle root. All scripts are bash with `set -Eeuo pipefail`, shellcheck-clean, run as root, and log to `/var/log/datarelay-control/<command>-<timestamp>.log` and stdout. They never print secrets.
 
-Main options of `install.sh`: `--bundle DIR` (required; directory holding the archive, manifest and signature), `--trusted-public-key PATH`, `--expected-public-key-sha256 HEX`, `--database-url URL` (external mode), `--pg-port`, `--http-port`, `--https-port`, `--server-name`, `--non-interactive`, `--dry-run` (preflight and plan only).
+Current public `install.sh` accepts `--bundle DIR`, `--trusted-public-key PATH`, `--expected-public-key-sha256 HEX`, `--expected-publisher REF`, `--database-mode dedicated|external`, the port/server-name options, `--non-interactive` and mandatory `--dry-run`. The external dry run does not connect to the database. The public `operator.sh` exposes authenticated read-only lifecycle observation and planning; external observations use a protected `--database-url-file`, never credentials on argv. See the candidate operator guides. The following effectful lifecycle descriptions are internal design/qualification contracts, not currently available public commands.
 
 ### 10.2 Exit codes (all lifecycle scripts)
 
@@ -538,11 +538,11 @@ The initial administrator follows the existing seed contract (`admin` with `must
 
 ### 10.4 Idempotency and state
 
-`install-state.json` records version, mode (dedicated/external), ports, server name, the packages and files the installer added, whether it created the cluster, whether it disabled the nginx default site, and the last lifecycle operation with its result. Running `install.sh` again with the same version repairs (re-checks files, units, nginx drop-in, permissions) and never regenerates secrets or recreates the database. Running it with a different version exits 2 and points to `upgrade.sh`.
+`install-state.json` records version, mode (dedicated/external), ports, server name, the packages and files the installer added, whether it created the cluster, whether it disabled the nginx default site, and the last lifecycle operation with its result. Same-version read-only admission reports ALREADY_INSTALLED only after verifying live ownership and health; repairs are separately admitted internal operations. A different version requires the verified upgrade lifecycle. The public dry-run entrypoint does not perform repairs.
 
 ### 10.5 Acceptance
 
-Fresh and alongside scenarios (section 13) pass; a second run of `install.sh` with the same bundle changes nothing (file hash and permission snapshot identical, secrets unchanged); every failure injected at each step yields exit 3, 4, 5 or 6 as specified.
+Fresh and alongside scenarios (section 13) pass; a second same-version admission with the same bundle changes nothing (file hash and permission snapshot identical, secrets unchanged); every failure injected at each step yields exit 3, 4, 5 or 6 as specified.
 
 ## 11. Upgrade, rollback, backup, restore, uninstall (D4)
 
@@ -555,7 +555,7 @@ Fresh and alongside scenarios (section 13) pass; a second run of `install.sh` wi
 5. Mandatory backup (11.3) and receipt `backups/upgrade-<from>-to-<to>-<timestamp>.json` (versions, Alembic revision, dump file name, SHA256).
 6. `validate_migrations --pre-upgrade` from the new venv against the live database, with the same exit-code handling as `scripts/release/_release_migration_validate.sh`; ERROR (11) aborts.
 7. Switch `current`, `daemon-reload` if units changed, run the migrate unit, start the target, run the install checks (10.3 step 11).
-8. On any failure after step 4: automatic rollback (11.2) and exit 5; if that fails, exit 6.
+8. A verified reversal before possible migration returns exit 5. After durable possible-migration intent, or an unverified reversal, return exit 6 and preserve the receipt for explicit recovery. Never automatically replay a destructive restore.
 9. Keep the two most recent previous releases; older ones are removed.
 
 ### 11.2 Rollback
@@ -573,7 +573,7 @@ There are no downgrade migrations. Rollback = stop services, switch `current` to
 
 ### 11.4 Acceptance
 
-Upgrade N-1 → N preserves streams, routes, destinations, checkpoints, users and secrets and delivers exactly once after the upgrade; a failed migration in a test bundle ends with exit 5 and the old version serving; rollback restores the pre-upgrade data; restore of a dump taken on another day brings back that data and the product runs.
+Upgrade N-1 → N preserves streams, routes, destinations, checkpoints, users and secrets and delivers exactly once after the upgrade; a verified pre-migration reversal ends with exit 5 and the old version serving; a failed migration ends with exit 6 and requires explicit recovery; rollback restores the pre-upgrade data; restore of a dump taken on another day brings back that data and the product runs.
 
 ### 11.5 Uninstall
 
@@ -2446,3 +2446,22 @@ under section 13.4, and native operator documentation. The previously
 deferred Foundation metadata dependency and public effect gate remain
 unchanged. No installed-host qualification is claimed from contract
 tests alone.
+
+
+### Native operator documentation checkpoint (2026-12-17)
+
+The five candidate guides under docs/deployment/native-*.md now
+describe trusted bundle verification, platform and fresh admission,
+status/history and recovery planning, backup and restore preservation,
+retained uninstall/reinstall and purge boundaries, offline admission
+and the installed HTTPS surface. The documentation index and authority
+map identify the corrected native-only WBS. Public effectful commands
+are intentionally not documented as executable today; actual effects
+remain restricted to qualification. The marked native-e2e command
+blocks use the current public shell wrappers and argument contract.
+The documentation contract exercises these argument shapes and the
+real fail-closed missing-bundle path, not successful host installation.
+Positive installed-host command observations and the final public
+operator procedures must be qualified before release. Native-only
+performance measurements, actual Browser Reconciliation and Full User
+E2E are still outstanding. Foundation metadata remains owner-deferred.

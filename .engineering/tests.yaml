@@ -316,6 +316,20 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-OPERATOR-DOCS-CONTRACT
+    name: Native operator documentation and public CLI admission
+    level: unit
+    cost: cheap
+    domains: [documentation, release, e2e]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_operator_docs_contract.py"
+    invariants:
+      - "Candidate operator guides cover current public read-only operations, dry-run and signed verification; no internal effect enablement or unqualified released commands."
+      - "Documented arguments are validated using the real public parser and fail-closed missing-bundle admission; actual installed-host command execution remains separately required."
+      - "Native documentation navigation, links and scope agree with the owner-corrected Master WBS."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
   - id: NATIVE-INSTALL-QUALIFICATION-CONTRACT
     name: Native disposable host qualification pipeline contract
     level: unit
