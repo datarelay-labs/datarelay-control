@@ -1283,9 +1283,9 @@ requiring package changes is refused before service effects; package
 mutation/compensation is not yet qualified. The original installation
 projection remains historical. The active upgrade reader checks the
 committed candidate seal, actual files and prior receipt lineage,
-migration head and HTTPS; ordinary lifecycle entrypoints still refuse
-post-stage upgrade records until the active-version authority is
-integrated throughout backup, repair, reinstall and subsequent upgrades.
+migration head and HTTPS; ordinary lifecycle entrypoints other than backup still refuse
+post-stage upgrade records until active-version authority is integrated
+throughout repair, restore, reinstall and subsequent upgrades.
 
 Before migration intent, rollback can reverse exact owned configuration
 and unit files from the verified archive or sealed source, restore
@@ -1362,3 +1362,28 @@ admission and installed-host evidence still need closure. The public install com
 until real disposable-host installation and recovery qualification.
 Private fixture tests of the callback order, cluster configuration and
 identity-bound writes do not qualify root OS package or systemd effects.
+
+
+### Effective-release online backup (implementation checkpoint, 2026-12-16)
+
+The existing internal backup entrypoint resolves the effective version under
+the same protected lifecycle lock. A committed upgrade uses the exact
+candidate identity, release tree, effective configuration and migration head;
+a verified pre-migration reversal uses the original version and independently
+checks configuration/unit replacement lineage against the original receipts.
+Pending transitions and uncertain migration or activation effects are refused.
+The original installation journal, projection and resource receipts are never
+rewritten. Source identity, current pointer, complete installed resources,
+package closure, database revision, HTTPS health and optional env/TLS snapshot
+are checked before and during publication by the existing backup engine.
+
+Preparation now binds the verified extracted payload SHA256SUMS digest in
+addition to the sealed release tree and artifact identity. Candidate package
+closure is rechecked against this binding at switch, verification, commit and
+effective-release backup. A self-consistent but different payload inventory
+is not accepted. The internal authenticated-bundle caller contract remains
+unchanged; legacy receipts without a candidate inventory binding are readable
+as history but cannot authorize new candidate package/backup operations
+without reconciliation. No public effectful CLI, package mutation, database
+rollback, multi-version upgrade or actual installed-host E2E is qualified by
+this change.

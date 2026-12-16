@@ -190,7 +190,7 @@ def unit_transition(source_release,candidate_release,*,dedicated):
 
 
 def candidate_evidence(record, receipt, *, identity, tree_sha256, revision, head,
-                       configuration, units, package_actions):
+                       configuration, units, package_actions, payload_sha256=None):
     if not tx.DIGEST.fullmatch(tree_sha256):
         raise ValueError("candidate tree digest invalid")
     if not all(re.fullmatch(r"[A-Za-z0-9_]{1,64}",v) for v in (revision,head)):
@@ -199,6 +199,10 @@ def candidate_evidence(record, receipt, *, identity, tree_sha256, revision, head
               "candidate_identity":identity,"candidate_tree_sha256":tree_sha256,
               "source_revision":revision,"candidate_head":head,
               "configuration":configuration,"units":units,"package_actions":package_actions}
+    if payload_sha256 is not None:
+        if not isinstance(payload_sha256,str) or not tx.DIGEST.fullmatch(payload_sha256):
+            raise ValueError("candidate payload inventory digest invalid")
+        result["candidate_payload_sha256"] = payload_sha256
     # Bind all immutable readiness facts; the transition cannot silently
     # substitute a different staged tree, configuration plan or DB head.
     result["preparation_sha256"] = digest({k:v for k,v in result.items()
@@ -207,12 +211,13 @@ def candidate_evidence(record, receipt, *, identity, tree_sha256, revision, head
 
 
 def verify_prepared(root, record, *, candidate, identity, tree_sha256,
-                    configuration, units, package_actions, revision, head):
+                    configuration, units, package_actions, revision, head, payload_sha256=None):
     row = read(root,record)
     if row["status"] != "PREPARED":
         raise tx.RecoveryRequired("upgrade not prepared")
     if (row["candidate"] != candidate or row["candidate_identity"] != identity
             or row["candidate_tree_sha256"] != tree_sha256
+            or row.get("candidate_payload_sha256") != payload_sha256
             or row["configuration"] != configuration or row["units"] != units
             or row["package_actions"] != package_actions
             or row["source_revision"] != revision or row["candidate_head"] != head):

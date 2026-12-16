@@ -299,7 +299,9 @@ def test_candidate_inputs_read_private_proposed_env_without_live_write(tmp_path,
     monkeypatch.setattr(db,"pre_upgrade_existing",validate)
     monkeypatch.setattr(host.packages.planner,"plan",lambda *a,**kw:{"install_actions":[]})
     monkeypatch.setattr(host.prepare,"sealed_tree_digest",lambda p:"d"*64)
+    monkeypatch.setattr(host,"verified_payload_digest",lambda path:"9"*64)
     result=h._upgrade_candidate_inputs(candidate,CANDIDATE,tmp_path,workspace)
+    assert result["payload_sha256"]=="9"*64
     assert result["head"]=="new_revision" and result["revision"]=="old_revision"
     assert result["units"]==[] and result["package_actions"]==[]
     assert "fixture-password" not in json.dumps(result)
@@ -746,7 +748,8 @@ def test_execute_prepared_upgrade_connects_ordered_host_adapters(tmp_path,monkey
     h=object.__new__(host.FreshHost)
     h.payload,h.release,h.plan,h.doc=payload,old,{"mode":"external"},SOURCE
     record={**SOURCE,"plan_sha256":host.plan_digest(h.plan)}
-    inputs={**evidence(),"identity":host.identity(new)}
+    inputs={**evidence(),"identity":host.identity(new),"payload_sha256":"9"*64}
+    monkeypatch.setattr(host,"verified_payload_digest",lambda path:"9"*64)
     if case=="package-change":
         inputs["package_actions"]=[{"package":"new"}]
     monkeypatch.setattr(host,"ROOT",root)
@@ -791,3 +794,181 @@ def test_execute_prepared_upgrade_connects_ordered_host_adapters(tmp_path,monkey
             assert calls[-2:]==["migrate","rollback"]
         if case=="activation-failure":
             assert calls[-1]=="activate" and "rollback" not in calls
+
+
+@pytest.mark.parametrize("case",[
+    "committed","rollback","pending","wrong-candidate","missing-candidate",
+    "package-drift","revision-drift","health-drift","capture-drift",
+    "rollback-resource-drift","rollback-reverse-drift","rollback-uncertain",
+    "payload-drift","legacy-unbound"])
+def test_backup_resolves_terminal_upgrade_authority(tmp_path,monkeypatch,case):
+    root=tmp_path/"install"
+    old=candidate_tree(root/"releases"/SOURCE["version"])
+    new=candidate_tree(root/"releases"/CANDIDATE["version"])
+    state=tmp_path/"state"
+    state.mkdir()
+    (state/"backups").mkdir()
+    payload=tmp_path/"payload"
+    payload.mkdir()
+    candidate_payload=tmp_path/"candidate-payload"
+    candidate_payload.mkdir()
+    conf=tmp_path/"config"
+    conf.write_bytes(ORIGINAL)
+    h=object.__new__(host.FreshHost)
+    h.payload,h.release,h.plan,h.doc=payload,old,{"mode":"external"},SOURCE
+    h.workspace=tmp_path
+    h.config=conf
+    record={**SOURCE,"plan_sha256":host.plan_digest(h.plan)}
+    original_config={"identity":host.identity(conf),"sha256":hashlib.sha256(ORIGINAL).hexdigest()}
+    original_state={"config_identity":original_config["identity"],"config_sha256":original_config["sha256"]}
+    monkeypatch.setattr(host,"ROOT",root)
+    monkeypatch.setattr(host,"STATE",state)
+    monkeypatch.setattr(host,"_committed_install_record_locked",lambda *args,**kw:record)
+    monkeypatch.setattr(host.prepare.verifier,"verify_inventory",lambda path:None)
+    monkeypatch.setattr(host.prepare,"sealed_tree_digest",lambda p:"d"*64)
+    monkeypatch.setattr(host.packages.planner,"plan",lambda *a,**kw:
+                        {"install_actions":[{"package":"x"}] if case=="package-drift" else []})
+    h.read=lambda:original_state
+    h.verify_directory=lambda path:host.identity(path)
+    h.reinstall_health=lambda:case!="health-drift"
+    rollback=case.startswith("rollback")
+    (candidate_payload/"SHA256SUMS").write_text("fixture-inventory")
+    inputs={**evidence(),"identity":host.identity(new),
+            "payload_sha256":host.packages.digest(candidate_payload/"SHA256SUMS"),
+            "configuration":{"before_sha256":original_config["sha256"],
+                "after_sha256":original_config["sha256"],"added_keys":[]}}
+    if case=="legacy-unbound":
+        inputs.pop("payload_sha256")
+    with tx.exclusive(root):
+        row=upgrade.candidate_evidence(record,upgrade.begin(root,record,CANDIDATE),**inputs)
+        upgrade.write(root,record,row)
+        tx.atomic_json(root/".install-units.json",{"files":[]})
+        if case=="pending":
+            upgrade.Execution.start(root,record,row)
+        elif rollback:
+            execution=upgrade.Execution.start(root,record,row)
+            execution.save("ROLLING_BACK",rollback_resources={"configuration":original_config,"units":[]},
+                migration_possible=case=="rollback-uncertain")
+            if case=="rollback-resource-drift":
+                execution.save(rollback_resources={"configuration":{**original_config,"sha256":"f"*64},"units":[]})
+            if case=="rollback-reverse-drift":
+                execution.save(files=[{"key":"rollback:configuration"}])
+            execution.save(status="ROLLED_BACK",rollback_verified=True)
+        else:
+            def commit(e):
+                row=e.row
+                return {"candidate":row["candidate"],"source":row["source"],"head":row["candidate_head"],
+                    "tree_sha256":row["candidate_tree_sha256"],"configuration_sha256":row["configuration"]["after_sha256"],
+                    "plan_sha256":row["plan_sha256"],"backup_receipt":BACKUP_REF,"verified":True}
+            ok=lambda e:True
+            assert upgrade.run_transition(root,record,row,quiesce=ok,capture=lambda e:BACKUP_REF,
+                configure=ok,update_units=ok,switch=ok,migrate=ok,activate=ok,verify=ok,commit=commit,rollback=ok)==0
+    saved=(root/upgrade.RECEIPT).read_bytes()
+    if case=="payload-drift":
+        (candidate_payload/"SHA256SUMS").write_text("different-inventory")
+    expected_release=old if rollback else new
+    expected_revision=inputs["revision"] if rollback else inputs["head"]
+    def migration(release,config,*,fresh):
+        assert release==expected_release and config==conf and fresh is False
+        return {"repo_heads":["wrong" if case=="revision-drift" else expected_revision]}
+    monkeypatch.setattr(host.database,"migration_check",migration)
+    monkeypatch.setattr(host.database,"read_config",lambda *a:{"DATABASE_URL":"postgresql://fixture@localhost/fixture"})
+    checks=[]
+    def collect(**kw):
+        checks.append(kw)
+        assert bool(kw["rollback_evidence"])==rollback
+        assert bool(kw["transition"])!=rollback
+        if case=="capture-drift" and len(checks)>1:
+            raise tx.RecoveryRequired("configuration changed during capture")
+    h.collect_install_evidence=collect
+    def snapshot(*,evidence):
+        assert evidence["config_identity"]==original_config["identity"]
+        return {"fixture/config":ORIGINAL}
+    h.backup_config_snapshot=snapshot
+    calls=[]
+    def capture(release,folder,**kw):
+        calls.append(kw)
+        assert release==expected_release and folder==state/"backups"
+        with pytest.raises(tx.RecoveryRequired,match="another lifecycle"):
+            with tx.exclusive(root):
+                pass
+        assert kw["revalidate"]()
+        assert kw["version"]==(SOURCE if rollback else CANDIDATE)["version"]
+        assert kw["artifact_sha256"]==(SOURCE if rollback else CANDIDATE)["artifact_sha256"]
+        assert kw["revision"]==expected_revision
+        assert kw["config_files"]=={"fixture/config":ORIGINAL}
+        return {"version":kw["version"],"revision":kw["revision"]}
+    monkeypatch.setattr(host.backup,"create_backup",capture)
+    args={} if rollback or case=="missing-candidate" else {
+        "candidate_payload":candidate_payload,"candidate_workspace":tmp_path,
+        "candidate_doc":SOURCE if case=="wrong-candidate" else CANDIDATE}
+    if case in ("committed","rollback"):
+        assert h.backup_installed(with_config=True,**args)=={
+            "version":(SOURCE if rollback else CANDIDATE)["version"],"revision":expected_revision}
+        assert len(calls)==1 and len(checks)==2
+    else:
+        with pytest.raises(tx.RecoveryRequired):
+            h.backup_installed(with_config=True,**args)
+        assert len(calls)==(1 if case=="capture-drift" else 0)
+    assert (root/upgrade.RECEIPT).read_bytes()==saved
+    assert conf.read_bytes()==ORIGINAL
+
+
+@pytest.mark.parametrize("case",["reversed","not-published","foreign-reverse","foreign-projection"])
+def test_active_rollback_projection_requires_exact_reverse_lineage(tmp_path,monkeypatch,case):
+    root=tmp_path/"install"
+    root.mkdir()
+    h=object.__new__(host.FreshHost)
+    conf=tmp_path/"config"
+    conf.write_bytes(ORIGINAL)
+    original={"identity":host.identity(conf),"sha256":hashlib.sha256(ORIGINAL).hexdigest()}
+    original_state={"config_identity":original["identity"],"config_sha256":original["sha256"]}
+    h.read=lambda:original_state
+    monkeypatch.setattr(host,"ROOT",root)
+    tx.atomic_json(root/".install-units.json",{"files":[]})
+    parent=host.identity(tmp_path)
+    files=[]
+    def record(row):
+        files.append({"key":"configuration",**row})
+        if case=="not-published":
+            raise RuntimeError("fixture interrupted before replacement")
+    if case=="not-published":
+        with pytest.raises(RuntimeError,match="fixture interrupted"):
+            upgrade.replace_owned_file(conf,parent_identity=parent,before=original,
+                after=ORIGINAL+b"NEW_SETTING=true\n",record=record)
+        rows=[files[0]]
+        projected=original
+        assert host.identity(conf)==original["identity"] and conf.read_bytes()==ORIGINAL
+    else:
+        forward=upgrade.replace_owned_file(conf,parent_identity=parent,before=original,
+            after=ORIGINAL+b"NEW_SETTING=true\n",record=record)
+        rows=[{"key":"configuration",**forward}]
+        reverse_rows=[]
+        projected=upgrade.revert_owned_file(conf,forward,ORIGINAL,
+            record=lambda row:reverse_rows.append({"key":"rollback:configuration",**row}))
+        reverse=reverse_rows[-1]
+        if case=="foreign-reverse":
+            reverse={**reverse,"parent_identity":{**parent,"inode":0}}
+        rows.append(reverse)
+    resources={"configuration":projected,"units":[]}
+    if case=="foreign-projection":
+        resources={"configuration":{**projected,"identity":{**projected["identity"],"inode":0}},"units":[]}
+    if case in ("foreign-reverse","foreign-projection"):
+        with pytest.raises(tx.RecoveryRequired):
+            h._verify_rollback_projection({"execution":{"files":rows}},resources)
+    else:
+        h._verify_rollback_projection({"execution":{"files":rows}},resources)
+
+
+def test_verified_payload_inventory_binds_content_not_directory_name(tmp_path):
+    payload=tmp_path/"payload"
+    payload.mkdir()
+    (payload/"file").write_bytes(b"original")
+    listing=payload/"SHA256SUMS"
+    listing.write_text(hashlib.sha256(b"original").hexdigest()+"  file\n")
+    expected=host.verified_payload_digest(payload)
+    (payload/"file").write_bytes(b"substituted")
+    with pytest.raises(ValueError,match="payload hash mismatch"):
+        host.verified_payload_digest(payload)
+    listing.write_text(hashlib.sha256(b"substituted").hexdigest()+"  file\n")
+    assert host.verified_payload_digest(payload)!=expected
