@@ -2465,3 +2465,36 @@ Positive installed-host command observations and the final public
 operator procedures must be qualified before release. Native-only
 performance measurements, actual Browser Reconciliation and Full User
 E2E are still outstanding. Foundation metadata remains owner-deferred.
+
+
+### Native-only performance fixture checkpoint (2026-12-17)
+
+The native_soak.py fixture is specific to section 13.4. It contains
+a loopback-only synthetic HTTP source and receiver and a raw observation
+reducer. The selected initial workload is 3,000 burst source events
+and 10 EPS for 1,800 seconds (18,000 additional events) across five
+routes. These are test workload parameters, not a throughput ceiling or
+a new minimum performance requirement. The source emits unique event
+identities and the receiver validates representative payload fields.
+Duplicate receipts are preserved. The reducer requires every per-route
+receipt, zero failures, scheduled source offers within the observation
+tolerance, at least 1,800 seconds of continuous work, and bounded
+resource sample gaps. It calculates burst source EPS, per-delivery
+latency p50/p95/p99, CPU ns per source event, summed service peak memory
+and maximum observed RSS growth relative to the soak baseline. The
+API/scheduler service identities and counters must be stable; RSS
+growth must not exceed 10 percent.
+
+The private contract tests use actual loopback HTTP with synthetic
+payloads and virtual timestamps for the 30-minute evidence calculation.
+They do not measure a product instance or constitute a wall-clock soak.
+The requested installed-host resource collector and runtime attach
+orchestration did not get saved because the remote development tool
+request was platform-blocked. They remain pending, as does binding the
+raw observations to the exact installed candidate and publishing only
+sanitized aggregate evidence. The new test registration is a fixture
+contract, not the installed performance release gate. No alternative
+deployment comparison is introduced. Actual lifecycle, browser,
+functional and performance qualification remain pending the deferred
+Foundation dependency and completion of the remaining native-only
+harness. Do not enable public effects from these contracts.

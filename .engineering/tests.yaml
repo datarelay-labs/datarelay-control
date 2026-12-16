@@ -316,6 +316,20 @@ scenarios:
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 
+  - id: NATIVE-SOAK-FIXTURE-CONTRACT
+    name: Native-only synthetic workload and observation contract
+    level: unit
+    cost: cheap
+    domains: [runtime, release, e2e]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_soak_contract.py"
+    invariants:
+      - "Local synthetic HTTP fixture offers unique event IDs and records actual receiver payload and route observations without suppressing duplicates."
+      - "Thirty-minute continuous source offer schedule, complete per-route receipt set, bounded observation gaps, stable service identities, monotonic counters, CPU/event, peak memory, latency percentiles and RSS growth at most 10 percent are required."
+      - "Virtual-clock evidence and isolated loopback fixture tests are not installed-host performance qualification; the actual resource collector and installed runtime execution remain pending."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: false
   - id: NATIVE-OPERATOR-DOCS-CONTRACT
     name: Native operator documentation and public CLI admission
     level: unit
