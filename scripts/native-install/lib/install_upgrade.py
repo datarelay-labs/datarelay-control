@@ -564,6 +564,9 @@ def validate_rollback_lineage(prior,row):
     plan=row["rollback_plan"]
     if not prior or digest(prior[-1])!=plan["current_history_sha256"]:
         raise tx.RecoveryRequired("rollback predecessor differs")
+    active=next((r for r in reversed(prior) if r["status"]=="COMMITTED"),None)
+    if active is not None and active.get("candidate_payload_sha256")!=plan["source_payload_sha256"]:
+        raise tx.RecoveryRequired("rollback source inventory lineage differs")
     index,selected=rollback_selection(prior,plan["backup_receipt"]["name"])
     target=next((r for r in reversed(prior[:index]) if r["status"]=="COMMITTED"),None)
     if target is not None and (target["candidate"]!=row["candidate"]
@@ -618,9 +621,13 @@ def validate_rollback_event(row):
     if any(k not in row or v not in plan or row[k]!=plan[v] for k,v in pairs.items()):
         raise tx.RecoveryRequired("rollback immutable plan differs")
     for key in ("current_history_sha256","selected_transition_sha256","preparation_sha256",
-                "target_tree_sha256","target_payload_sha256"):
+                "target_tree_sha256","target_payload_sha256","source_payload_sha256"):
         if not isinstance(plan.get(key),str) or not tx.DIGEST.fullmatch(plan[key]):
             raise tx.RecoveryRequired("rollback plan digest missing")
+    directory=plan.get("backup_directory_identity")
+    if (not isinstance(directory,dict) or set(directory)!={"device","inode","uid","gid","mode"}
+            or any(type(v) is not int or v<0 for v in directory.values()) or directory["inode"]==0):
+        raise tx.RecoveryRequired("rollback backup directory identity invalid")
     archive=plan.get("archive")
     ref=plan.get("backup_receipt")
     if (not rollback_archive_shape(archive) or not isinstance(ref,dict)
@@ -630,6 +637,23 @@ def validate_rollback_event(row):
         raise tx.RecoveryRequired("rollback archive identity differs")
     effects=row["execution"]
     phase=ROLLBACK_PHASES.index(row["phase"])
+    if row["mode"]=="dedicated":
+        initial=plan.get("database_identity")
+        if (not isinstance(initial,dict) or "sessions" in initial
+                or type(initial.get("database_oid")) is not int or initial["database_oid"]<=0
+                or not isinstance(initial.get("system_identifier"),str)
+                or not re.fullmatch(r"[0-9]+",initial["system_identifier"])):
+            raise tx.RecoveryRequired("rollback database identity missing")
+        after=effects.get("database_after")
+        if after is not None:
+            if (phase<ROLLBACK_PHASES.index("RESTORING") or not isinstance(after,dict)
+                    or set(after)!=set(initial)|{"sessions"} or after["sessions"]!=0
+                    or any(after[k]!=v for k,v in initial.items() if k!="database_oid")
+                    or type(after["database_oid"]) is not int or after["database_oid"]<=0
+                    or after["database_oid"]==initial["database_oid"]):
+                raise tx.RecoveryRequired("rollback recreated database identity differs")
+        if phase>=ROLLBACK_PHASES.index("RESTORED") and after is None:
+            raise tx.RecoveryRequired("rollback recreated database identity missing")
     if (effects.get("migration_possible") is not False
             or effects.get("restore_possible") is not (phase>=ROLLBACK_PHASES.index("RESTORING"))
             or effects.get("activation_possible") is not (phase>=ROLLBACK_PHASES.index("ACTIVATING"))):
@@ -644,6 +668,8 @@ def validate_rollback_event(row):
                 or not isinstance(safety["archive"].get("config"),dict)
                 or not isinstance(safety.get("receipt_sha256"),str) or not tx.DIGEST.fullmatch(safety["receipt_sha256"])):
             raise tx.RecoveryRequired("rollback safety backup evidence missing")
+        if row["mode"]=="dedicated" and safety.get("database_before")!={**plan["database_identity"],"sessions":0}:
+            raise tx.RecoveryRequired("rollback safety database identity differs")
     configuration=row["configuration"]
     units=row["units"]
     if not isinstance(configuration,dict) or not isinstance(units,list):
@@ -877,7 +903,7 @@ class RollbackExecution(Execution):
 
 
 def run_rollback(root,original,plan,*,expected_plan,confirm,writers_quiesced,
-                 quiesce,capture,configure,update_units,switch,restore,activate,verify):
+                 quiesce,capture,configure,update_units,switch,restore,activate,verify,commit_verify=None):
     """Internal effect adapter sequence. No automatic replay or compensation."""
     e=RollbackExecution.begin(root,original,plan,expected_plan=expected_plan,
                               confirm=confirm,writers_quiesced=writers_quiesced)
@@ -904,6 +930,8 @@ def run_rollback(root,original,plan,*,expected_plan,confirm,writers_quiesced,
         e.advance("VERIFYING")
         proof=verify(e)
         e.advance("COMMITTING")
+        if commit_verify is not None and commit_verify(e)!=proof:
+            raise tx.RecoveryRequired("rollback commit proof changed")
         e.complete(proof)
         return 0
     except Exception:

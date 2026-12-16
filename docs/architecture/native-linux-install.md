@@ -1583,8 +1583,40 @@ repair, missing safety backup, missing configuration publication, missing
 confirmation, ambiguous restore, activation reconciliation, active release
 projection and subsequent successor intent. The original installation
 receipts and committed predecessors remain unchanged. DB and systemd
-effects are controlled adapters; the concrete host dispatch, live database
-identity/backup verification at each boundary, external empty-target
-admission and actual installed-host E2E are still outstanding. Test-only
+effects are controlled adapters. The concrete dedicated host dispatch
+is described below; external execution and actual installed-host E2E
+remain outstanding. Test-only
 tmpfs was used for filesystem fixtures when ext4 fixture creation exceeded
 the remote command deadline; it does not qualify persistence after power loss.
+
+
+### Dedicated host rollback dispatch and reconciliation
+
+The concrete FreshHost rollback entrypoint recomputes the approved plan
+under the same lifecycle lock used for execution. It binds the source and
+target payload inventories, protected backup directory identity and stable
+dedicated database identity in addition to the original plan and exact
+archived receipt. Missing explicit confirmation, stale plans or unsupported
+external database execution are rejected before any service effect.
+External rollback planning remains read-only; external database execution
+requires a separately designed DBA handoff and is not implemented here.
+
+The dedicated adapter checks the original resource history, both package
+closures, configuration and TLS archives, and database identity at each
+applicable phase. Quiescence and verified current-state safety backup
+precede configuration/unit replacement and pointer transition. The existing
+dedicated restore and empty-archive primitives are reused, without a
+downgrade migration. The recreated database identity is persisted before
+restoration; the target revision, resource ownership and HTTPS are checked
+before committing. The same checks are repeated at the commit boundary.
+Reconciliation uses the exact plan digest, both bundle inventories and
+both archived backup receipts, and does not replay restore or activation.
+Changing a backup directory inode, source inventory, archive bytes or
+database identity fails closed.
+
+Fourteen isolated host-dispatch scenarios exercise current and older
+rollback, successor preparation, verification reconciliation, wrong plan
+or confirmation, external refusal, archive/safety drift, uncertain
+recreation and database/backup-directory/payload drift. Actual private
+files and protected journals are used with controlled database and service
+adapters; this is not installed-host or live PostgreSQL qualification.
