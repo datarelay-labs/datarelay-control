@@ -22,6 +22,7 @@ import tempfile
 
 import install_database as database
 import install_backup as backup
+import install_upgrade as upgrade
 import install_nginx as nginx
 import install_packages as packages
 import install_service as services
@@ -235,6 +236,11 @@ def _committed_install_record_locked(root, state_dir, *, allow_current_repair=Fa
             or restore.get("status") not in ("RUNNING","RECOVERY_REQUIRED","VERIFIED")
             or (restore["status"] != "VERIFIED" and not allow_restore)):
         raise tx.RecoveryRequired("restore requires reconciliation")
+    upgrade_path = root / upgrade.RECEIPT
+    if exists(upgrade_path):
+        transition = upgrade.read(root, journal)
+        if transition["phase"] not in ("STAGING","STAGED"):
+            raise tx.RecoveryRequired("upgrade transition requires reconciliation")
     if host.get("resource_receipts") != resource_receipt_digests(root):
         raise tx.RecoveryRequired("committed resource receipt changed")
     directory = os.open(state_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -769,8 +775,10 @@ class FreshHost:
                     (info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != tuple(
                     state["state_file"][k] for k in ("device", "inode", "uid", "gid", "mode"))):
                 raise tx.RecoveryRequired("install-state inode changed")
-            stream.truncate(0)
             body = (json.dumps(record, sort_keys=True, indent=2) + "\n").encode()
+            if len(body) > 65536:
+                raise tx.RecoveryRequired("install-state projection too large")
+            stream.truncate(0)
             stream.write(body)
             stream.flush()
             os.fsync(stream.fileno())
@@ -1062,15 +1070,26 @@ class FreshHost:
                  (STATE / "tls/server.key", state["tls_server_key"]["identity"], state["tls_server_key"]["sha256"]))
         result = {}
         for path, expected, digest in paths:
-            self.verify_directory(path.parent)
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as stream:
-                info = os.fstat(stream.fileno())
-                actual = dict(device=info.st_dev, inode=info.st_ino, uid=info.st_uid,
-                              gid=info.st_gid, mode=stat.S_IMODE(info.st_mode))
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or actual != expected:
-                    raise tx.RecoveryRequired("backup configuration identity changed")
-                body = stream.read(1048577)
+            parent = self.verify_directory(path.parent)
+            directory = os.open(path.parent,os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:
+                info = os.fstat(directory)
+                actual = dict(device=info.st_dev,inode=info.st_ino,uid=info.st_uid,
+                              gid=info.st_gid,mode=stat.S_IMODE(info.st_mode))
+                if actual != parent:
+                    raise tx.RecoveryRequired("backup configuration directory changed")
+                fd = os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
+                with os.fdopen(fd,"rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    actual = dict(device=info.st_dev,inode=info.st_ino,uid=info.st_uid,
+                                  gid=info.st_gid,mode=stat.S_IMODE(info.st_mode))
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or actual != expected:
+                        raise tx.RecoveryRequired("backup configuration identity changed")
+                    body = stream.read(1048577)
+                if not same_identity(path.parent,parent) or not same_identity(path,expected):
+                    raise tx.RecoveryRequired("backup configuration path changed")
+            finally:
+                os.close(directory)
             if not 0 < len(body) <= 1048576 or hashlib.sha256(body).hexdigest() != digest:
                 raise tx.RecoveryRequired("backup configuration digest changed")
             result[str(path).lstrip("/")] = body
@@ -1290,3 +1309,100 @@ class FreshHost:
                     raise tx.RecoveryRequired("restored revision differs")
                 self.update(restore={**receipt,"status":"VERIFIED","phase":"COMPLETE"})
             return {"status":"RESTORED","revision":receipt["head"]}
+
+
+    def _upgrade_source_record(self, root):
+        record = _committed_install_record_locked(root, STATE)
+        if any(record[k] != v for k,v in (
+                ("version",self.doc["version"]),("artifact_sha256",self.doc["artifact_sha256"]),
+                ("plan_sha256",plan_digest(self.plan)),("mode",self.plan["mode"]))):
+            raise tx.RecoveryRequired("upgrade source installation differs")
+        if self.live_install_failure() is not None:
+            raise tx.RecoveryRequired("upgrade source not healthy")
+        self.units.maintenance_snapshot()
+        return record
+
+    def _upgrade_candidate_inputs(self, candidate, candidate_doc, candidate_payload, workspace):
+        """Read exact candidate compatibility evidence without live writes."""
+        if candidate != ROOT / "releases" / candidate_doc["version"]:
+            raise tx.RecoveryRequired("upgrade candidate path differs")
+        snapshot = self.backup_config_snapshot()
+        original = snapshot[str(self.config).lstrip("/")]
+        body, configuration = upgrade.config_transition(self.release,candidate,original)
+        revision = database.migration_check(self.release,self.config,fresh=False)["repo_heads"][0]
+        # Canonical candidate validation uses the proposed env in a private
+        # stage, not a changed live env. The root adapter reads it before
+        # dropping privileges to the product service account.
+        tx.protected_dir(workspace)
+        with tempfile.TemporaryDirectory(prefix=".upgrade-env-",dir=workspace) as scratch:
+            config = Path(scratch)/database.ENV_NAME
+            fd = os.open(config,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+            with os.fdopen(fd,"wb") as stream:
+                stream.write(body)
+            head = database.pre_upgrade_existing(candidate,config,revision)
+        if self.backup_config_snapshot() != snapshot:
+            raise tx.RecoveryRequired("upgrade configuration changed during admission")
+        unit_changes = upgrade.unit_transition(self.release,candidate,dedicated=self.dedicated)
+        package_actions = packages.planner.plan(candidate_payload/"debs",workspace,
+                                                mode=self.plan["mode"])["install_actions"]
+        return dict(identity=identity(candidate),tree_sha256=prepare.sealed_tree_digest(candidate),
+                    revision=revision,head=head,configuration=configuration,units=unit_changes,
+                    package_actions=package_actions)
+
+    def prepare_upgrade(self, candidate_payload, candidate_doc, candidate_trust, workspace):
+        """Prepare authenticated newer release at final path; old stays active.
+
+        This is deliberately not activation authority. No package install,
+        live config edit, service stop, migration, pointer switch or deletion.
+        Partial candidates are retained with durable state for reconciliation.
+        """
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        tx.protected_dir(candidate_payload)
+        prepare.verifier.verify_inventory(candidate_payload)
+        with tx.exclusive(ROOT) as root:
+            record = self._upgrade_source_record(root)
+            if not upgrade.version_order(record["version"],candidate_doc["version"]):
+                return {"status":"VERSION_REFUSED","changed":False}
+            candidate = root/"releases"/candidate_doc["version"]
+            self.verify_directory(root/"releases")
+            if exists(candidate):
+                raise tx.RecoveryRequired("candidate release already exists")
+            row = upgrade.begin(root,record,candidate_doc)
+            try:
+                result = prepare.prepare_candidate(candidate,candidate_payload,candidate_doc,
+                                                   **candidate_trust)
+                if result["canonical"]["signature_verified"] is not True:
+                    raise tx.RecoveryRequired("candidate signature not confirmed")
+                # Check sealed tree both before and after candidate code
+                # reads its migration graph and configuration.
+                tree = prepare.sealed_tree_digest(candidate)
+                inputs = self._upgrade_candidate_inputs(candidate,candidate_doc,candidate_payload,workspace)
+                if inputs["tree_sha256"] != tree:
+                    raise tx.RecoveryRequired("candidate changed during admission")
+                if self._upgrade_source_record(root) != record:
+                    raise tx.RecoveryRequired("upgrade source changed during preparation")
+                row = upgrade.candidate_evidence(record,row,**inputs)
+                upgrade.write(root,record,row)
+                return row
+            except Exception:
+                upgrade.write(root,record,{**row,"status":"RECOVERY_REQUIRED","phase":"STAGING"})
+                raise
+
+    def verify_upgrade_prepared(self,candidate_payload,candidate_doc,workspace):
+        """Revalidate exact readiness; no live effects and no fresh replay."""
+        tx.protected_dir(candidate_payload)
+        prepare.verifier.verify_inventory(candidate_payload)
+        with tx.exclusive(ROOT) as root:
+            record = self._upgrade_source_record(root)
+            candidate = root/"releases"/candidate_doc["version"]
+            candidate_ref = upgrade.release_identity(candidate_doc["version"],candidate_doc["artifact_sha256"])
+            row = upgrade.read(root,record)
+            # Do not execute candidate code until the recorded identity and
+            # seal have been reverified against the protected stage receipt.
+            if (row["status"] != "PREPARED" or row["candidate"] != candidate_ref
+                    or not same_identity(candidate,row["candidate_identity"])
+                    or prepare.sealed_tree_digest(candidate) != row["candidate_tree_sha256"]):
+                raise tx.RecoveryRequired("prepared candidate identity changed")
+            inputs = self._upgrade_candidate_inputs(candidate,candidate_doc,candidate_payload,workspace)
+            return upgrade.verify_prepared(root,record,candidate=candidate_ref,**inputs)

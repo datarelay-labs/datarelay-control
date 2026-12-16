@@ -311,8 +311,8 @@ def compatible_revision(release, config, revision):
     return row["heads"][0]
 
 
-def migrate_restored(release, config, revision, *, run_migrate_unit):
-    """Use canonical existing-revision pre-upgrade, never fresh admission."""
+def pre_upgrade_existing(release, config, revision):
+    """Read-only canonical graph and existing DB revision admission."""
     expected = compatible_revision(release, config, revision)
     result = app_command(release, config,
                          ["-m", "app.db.validate_migrations", "--json", "--pre-upgrade"])
@@ -321,7 +321,13 @@ def migrate_restored(release, config, revision, *, run_migrate_unit):
             or row.get("ok") is not True or row.get("errors") != []
             or row.get("db_revision") != revision or row.get("repo_heads") != [expected]
             or row.get("db_revision_in_repo") is not True):
-        raise RuntimeError("restored revision migration admission failed")
+        raise RuntimeError("existing revision migration admission failed")
+    return expected
+
+
+def migrate_restored(release, config, revision, *, run_migrate_unit):
+    """Use canonical existing-revision pre-upgrade, never fresh admission."""
+    expected = pre_upgrade_existing(release, config, revision)
     if run_migrate_unit() is not True:
         raise RuntimeError("restored migration unit failed")
     after = migration_check(release, config, fresh=False)

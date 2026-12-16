@@ -366,8 +366,25 @@ scenarios:
       - "Optional configuration archive contains only exact env and TLS bytes, restrictive modes and fixed regular members; no path extraction."
       - "Native restore requires complete receipt, matching digest, valid custom archive, explicit confirmation, same-connection PostgreSQL 16 empty-target admission, single transaction, and exact restored revision. The pre-created pg_stat_statements entries are filtered."
       - "The opt-in isolated PostgreSQL test uses a nonroot private SCRAM loopback cluster, verifies actual pg_dump/pg_restore, schema/data/owner readback, nonempty denial and rollback of conflicting writes; no live host database or systemd effects. Supply NATIVE_TEST_PG16_ROOT with an extracted PostgreSQL 16 distribution."
-      - "Installed restore binds source, compatible revision, immutable installation and explicit confirmation; durable phases protect quiescence, verified pre-restore backup, restoration, migration, activation and health. Pending restore blocks ordinary lifecycle operations; ambiguous database effects are never replayed. Mocked service lifecycle and external restore cover ordered effects and interruption; actual dedicated recreation remains unqualified."
+      - "Installed restore binds source, compatible revision, immutable installation and explicit confirmation; durable phases protect quiescence, verified pre-restore backup, restoration, migration, activation and health. Pending restore blocks ordinary lifecycle operations; ambiguous database effects are never replayed. Mocked service lifecycle and external restore cover ordered effects and interruption; actual isolated dedicated database recreation and archive restore verified; actual systemd host lifecycle remains unqualified."
       - "An empty external-target safety backup has null revision and cannot be selected for application restore. Actual isolated PG coverage validates empty safety capture and refusal as restore source."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-UPGRADE-PREPARATION
+    name: Native upgrade staging and rollback backup binding
+    level: unit
+    cost: cheap
+    domains: [release, persistence, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_upgrade_contract.py"
+    invariants:
+      - "Stage strictly newer authenticated release at its final version path, leave current/runtime/live configuration untouched; interrupted staging cannot be implicitly replayed."
+      - "Exact original/candidate artifact and plan identities, sealed tree, source revision/candidate head, additive configuration hashes, changed unit digests and private APT actions are bound in the prepared receipt; revalidation refuses drift."
+      - "Preserve existing configuration assignments and secrets, use only missing signed defaults and canonical legacy salt, validate the candidate against a private proposed environment."
+      - "Pre-upgrade backup receipt requires verified full native backup, exact source revision/artifact/env digest and candidate preparation; receipt publication never replaces existing evidence."
+      - "Retention planning uses committed history; no filesystem deletion or actual version activation. Pinned configuration/TLS reads refuse symlink, FIFO and changed bytes."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
 

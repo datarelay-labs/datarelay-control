@@ -149,6 +149,11 @@ def test_real_postgres_backup_and_empty_restore(tmp_path, monkeypatch):
              f"-c listen_addresses=127.0.0.1 -c unix_socket_directories={sock} -c unix_socket_permissions=0700 -p {port}",
              "-w","-t","10","start"])
         admin("postgres", "CREATE ROLE fixture LOGIN PASSWORD 'fixture@password';")
+        # Dedicated recreation is exercised only in the newly initialized,
+        # nonroot, private SCRAM fixture above. No host cluster is used.
+        admin("postgres", "CREATE ROLE datarelay_control LOGIN PASSWORD 'fixture@password';")
+        admin("postgres", "CREATE DATABASE datarelay_control OWNER datarelay_control;")
+        admin("datarelay_control", "CREATE EXTENSION pg_stat_statements; SET ROLE datarelay_control; CREATE TABLE public.alembic_version(version_num text); INSERT INTO public.alembic_version VALUES ('fixture_revision'); CREATE TABLE public.old_probe(v text); INSERT INTO public.old_probe VALUES ('before');")
         for db in ("source_db","target_db","race_target","empty_safety"):
             admin("postgres", f"CREATE DATABASE {db} OWNER fixture;")
             admin(db, "CREATE EXTENSION pg_stat_statements;")
@@ -222,6 +227,27 @@ def test_real_postgres_backup_and_empty_restore(tmp_path, monkeypatch):
                 backup.restore_empty_archive(directory,blank["dump"]["name"],url=empty_url,mode="external",
                                              expected_receipt=blank,confirm="RESTORE")
         assert admin("empty_safety","SELECT count(*) FROM pg_tables WHERE schemaname='public';") == "0"
+        import install_database as db
+        endpoint = dict(socket_dir=sock,data_directory=data,port=port,administrator="fixture_admin")
+        before = db.dedicated_restore_identity(**endpoint)
+        dedicated_url = f"postgresql://datarelay_control:fixture%40password@127.0.0.1:{port}/datarelay_control?sslmode=disable"
+        dedicated_dir = tmp_path/"dedicated_backup"
+        dedicated_dir.mkdir(mode=0o700)
+        safety = backup.create_backup(ROOT,dedicated_dir,url=dedicated_url,version="1.0.0",
+                  artifact_sha256="a"*64,mode="dedicated",revision="fixture_revision")
+        with pytest.raises(ValueError,match="confirmation"):
+            db.recreate_dedicated_database(**endpoint,expected=before,confirm="")
+        with pytest.raises(RuntimeError,match="target changed"):
+            db.recreate_dedicated_database(**endpoint,expected={**before,"database_oid":1},confirm="RESTORE")
+        assert admin("datarelay_control","SELECT v FROM public.old_probe;") == "before"
+        after = db.recreate_dedicated_database(**endpoint,expected=before,confirm="RESTORE")
+        assert after["database_oid"] != before["database_oid"]
+        assert after["system_identifier"] == before["system_identifier"]
+        with backup.private_directory(dedicated_dir) as directory:
+            backup.restore_empty_archive(directory,safety["dump"]["name"],url=dedicated_url,mode="dedicated",
+                                         expected_receipt=safety,confirm="RESTORE")
+        assert admin("datarelay_control","SELECT v FROM public.old_probe;") == "before"
+        assert admin("source_db","SELECT v FROM public.probe;") == "preserved-data"
     finally:
         if (data/"postmaster.pid").exists():
             run([bin/"pg_ctl","-D",data,"-m","fast","-w","-t","10","stop"])

@@ -1180,7 +1180,7 @@ The database recreation implementation refuses active connections
 instead of forcibly terminating unknown clients; only the exact product
 database may be recreated with explicit confirmation, never other
 databases or the cluster. A non-FORCE drop is intended to refuse racing
-connections. Actual recreation qualification remains pending. External
+connections. Actual isolated PostgreSQL recreation has now been verified; host lifecycle qualification remains pending. External
 mode requires an already empty database and never performs cluster
 administration. Both modes check for other database sessions and
 revalidate the pre-restore backup and archive before restore. A session
@@ -1199,12 +1199,51 @@ are reused; runtime activation requires exact settled unit definitions
 and dependencies, then HTTPS health and head verification. The public
 CLI remains dry-run-only.
 
-WP-I-A evidence: isolated PostgreSQL archive restore, empty-target
-safety backup and transaction rollback have real database coverage;
-service orchestration and interruption tests use controlled test
-adapters. The actual dedicated database recreation fixture and actual
-systemd lifecycle qualification have not been run. No production or
-shared-host database/service effects have been performed.
+WP-I-A evidence: isolated PostgreSQL 16.16 archive restore, empty-target
+safety backup and transaction rollback have real database coverage.
+The previously blocked dedicated recreation fixture was retried using
+the same authorized development host and passed: explicit confirmation
+and exact database identity are required, the private product database
+is recreated and its archive restored, and sibling database data is
+preserved. Service orchestration and interruption tests use controlled
+test adapters; actual systemd lifecycle qualification remains pending.
+No production or shared-host database/service effects have been performed.
+
+WP-I-B implementation checkpoint: inactive candidate preparation uses
+the existing signed bundle verifier, absolute versioned venv preparation
+and sealed tree fingerprint. Numeric version admission refuses
+same-version/downgrade candidates, and the original committed install
+record is not overwritten. A separate protected upgrade receipt records
+staging intent, exact original/candidate artifact identities, original
+plan digest, candidate directory identity and tree seal, original DB
+revision and candidate head, configuration before/after hashes and
+added-key inventory, changed unit digests and the private APT plan.
+The canonical existing-revision pre-upgrade validation runs from the
+candidate with a private proposed environment; existing values and
+operator comments are preserved byte-for-byte, only missing signed
+template defaults and the canonical legacy salt additions are planned.
+Required existing secrets must be present, and new loader/session
+environment defaults or secret defaults are refused. No live env is
+rewritten during staging. Revalidation requires all readiness evidence
+to match, and verifies the seal before executing candidate code.
+Interrupted staging retains the original active release and never
+implicitly replays a partial candidate. The original installation
+remains usable while only inactive staging is recorded; any later
+runtime transition blocks normal lifecycle admission pending reconciliation.
+
+The native pre-upgrade backup receipt binds a verified full configuration
+and PostgreSQL archive to the original version/artifact/revision, exact
+preparation digest and candidate version/artifact, including the
+original env hash. Publication is atomic no-replace and receipt-last;
+verification rechecks the archive, configuration and complete binding.
+The pure retention planner retains the active release and two previous
+committed versions, detects conflicting identities and never deletes
+unrecognized directories. These are preparation and receipt primitives,
+not activation/rollback authority. The remaining WP-I-B work is the
+concrete quiesced capture, config and unit transition, current switch,
+migration, active-version commit and verified rollback/recovery,
+including changed package admission and retained-release history.
+Public effectful commands remain unqualified.
 
 The dedicated cluster is created with explicit data directory/socket/port,
 then its recorded identity and actual pg_lsclusters inventory are checked.
