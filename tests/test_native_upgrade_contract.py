@@ -1463,7 +1463,7 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "execute-reconcile-head","execute-reconcile-runtime","execute-reconcile-unconfirmed",
     "execute-reconcile-endpoint","reconcile-first-running","reconcile-first-verify","reconcile-first-commit",
     "reconcile-first-recovery-success","reconcile-first-recovery-writers","reconcile-first-recovery-identity",
-    "recovery-linked-success","reconcile-first-recovery-dedicated-success",
+    "recovery-linked-success","recovery-linked-packages-success","recovery-linked-packages-drift","recovery-linked-packages-incompatible","recovery-linked-packages-migration-success","reconcile-first-recovery-dedicated-success",
     "reconcile-first-recovery-external-nonempty","reconcile-first-recovery-health-success",
     "reconcile-first-recovery-reverse-success",
     "repair-pointer","repair-pointer-reversal","repair-pointer-reconcile","repair-pointer-foreign",
@@ -1613,15 +1613,22 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     (payload/"SHA256SUMS").write_text("original fixture inventory")
     payload_digest=host.packages.digest(active_payload/"SHA256SUMS")
     revision="old_revision"
+    combined=case.startswith("recovery-linked-packages-")
+    pkg_actions=[{"package":"nginx","previous":"1.0","candidate":"1.1"}]
+    pkg_before={"status_sha256":"1"*64,"extended_states_sha256":"2"*64}
+    pkg_after={**pkg_before,"status_sha256":"3"*64}
+    pkg_state=pkg_before
+    pkg_calls=[]
     def commit_transition(source,staged,source_release,target,head,*,reverse=False):
-        nonlocal revision
+        nonlocal revision,pkg_state
+        with_packages=combined and source_release==new
         before=owned(conf)
         old_body=conf.read_bytes()
         after,configuration=upgrade.config_transition(source_release,target,old_body)
         units=upgrade.unit_transition(source_release,target,dedicated=dedicated)
         prepared=upgrade.candidate_evidence(source,staged,identity=host.identity(target),
             tree_sha256=seal(target),revision=revision,head=head,configuration=configuration,
-            units=units,package_actions=[],payload_sha256=payload_digest)
+            units=units,package_actions=pkg_actions if with_packages else [],payload_sha256=payload_digest)
         upgrade.write(root,source,prepared)
         def configure(e):
             if after!=old_body:
@@ -1698,8 +1705,26 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 raise KeyboardInterrupt()
             raise RuntimeError("fixture interruption")
         recovery_interrupt=case.startswith("reconcile-first-recovery-") or (case.startswith("recovery-linked-") and source_release==new)
+        def apply_package_changes(e):
+            nonlocal pkg_state
+            pkg_calls.append("apt")
+            pkg_state=pkg_after
+            directory=upgrade.package_transition_directory(root,e.row)
+            directory.mkdir(mode=0o700)
+            tx.atomic_json(directory/".install-packages.json",{
+                "schema_version":2,"status":"APPLIED","actions":pkg_actions,
+                "effect_started":True,"before_package_state":pkg_before,"after_package_state":pkg_after,
+                "lock_verified":True,"guards_restored":True,"host_marks_verified":True})
+            return True
+        def migrate(e):
+            if with_packages and case.endswith("-migration-success"):
+                raise RuntimeError("fixture migration interruption")
+            return True
+        if with_packages:
+            monkeypatch.setattr(host.packages,"package_state",lambda:pkg_state)
         callbacks=dict(quiesce=ok,capture=capture,configure=configure,update_units=update_units,
-            switch=(lambda e:False) if reverse else switch,migrate=ok,
+            switch=(lambda e:False) if reverse else switch,migrate=migrate,
+            apply_package_changes=apply_package_changes if with_packages else None,
             activate=interrupt if case=="reconcile-first-running" else ok,
             verify=interrupt if case=="reconcile-first-verify" or recovery_interrupt else ok,
             commit=interrupt if case=="reconcile-first-commit" else commit,rollback=rollback)
@@ -1709,7 +1734,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         else:
             status=upgrade.run_transition(root,source,prepared,**callbacks)
             assert status==(6 if case.startswith("reconcile-first-") or recovery_interrupt else 5 if reverse else 0)
-        if not reverse: revision=head
+        if not reverse and not (with_packages and case.endswith("-migration-success")): revision=head
         return upgrade.read(root,source)
     with tx.exclusive(root):
         first=commit_transition(original,upgrade.begin(root,original,CANDIDATE),old,new,"head1",reverse=case=="repair-first-reversed")
@@ -1942,6 +1967,19 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             confirm="RECOVER",writers_quiesced=True)
         if case.startswith("recovery-linked-"):
             kwargs.update(active_payload=active_payload,active_doc=CANDIDATE,active_workspace=tmp_path)
+        if combined:
+            assert pkg_calls==["apt"] and pkg_state==pkg_after
+            assert upgrade.verify_transition_packages(root,row,live=True)
+            if case.endswith("-drift"):
+                pkg_state={**pkg_after,"status_sha256":"4"*64}
+            if case.endswith("-incompatible"):
+                monkeypatch.setattr(host.packages.planner,"plan",lambda *a,**kw:{"install_actions":pkg_actions})
+            if case.endswith(("-drift","-incompatible")):
+                with pytest.raises(tx.RecoveryRequired,match="package"):
+                    h.prepare_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**kwargs)
+                assert not calls and pkg_calls==["apt"]
+                assert upgrade.read_chain(root,original)[-1]==row
+                return
         if case.endswith(("-success","-nonempty")):
             result=h.prepare_uncertain_upgrade_recovery(active_payload,active_doc,tmp_path,**kwargs)
             assert result["status"]=="AWAITING_EXPLICIT_RESTORE" and calls==["capture"]
@@ -2047,7 +2085,11 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             latest=upgrade.read_chain(root,original)[-1]
             assert latest["status"]=="ROLLED_BACK" and latest["execution"]["recovery"]["status"]=="COMPLETE"
             assert latest["execution"]["migration_possible"] is True
-            assert latest["execution"]["activation_possible"] is True
+            assert latest["execution"]["activation_possible"] is (not case.endswith("-migration-success"))
+            if combined:
+                assert pkg_calls==["apt"] and pkg_state==pkg_after
+                assert latest["execution"]["package_transition"]==row["execution"]["package_transition"]
+                assert upgrade.verify_transition_packages(root,latest,live=True)
             assert upgrade.verified_upgrade_reversal(latest)
             assert completed["receipt_sha256"]==upgrade.digest(latest)
             assert calls==expected_calls+["reload","start"]

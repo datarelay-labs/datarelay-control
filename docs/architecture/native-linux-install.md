@@ -1911,3 +1911,18 @@ the next active-plus-two policy calculation but reports their identities
 separately. Tests use private temporary trees, controlled database/service
 adapters and actual file effects, including interrupted cleanup. No public
 CLI or actual installed-host cleanup is qualified.
+
+### Combined retained-package database recovery
+
+The existing uncertain-upgrade recovery path is exercised with a real
+protected canonical package receipt produced by a controlled APT adapter.
+Linked upgrade fixtures cover both a migration interruption at the source
+revision and failure after migration at the candidate revision. Recovery
+requires the independently verified applied package state and compatible
+source and candidate package closures. Explicit safety backup, explicit
+source database restoration and explicit source resource reversal/activation
+preserve the package receipt and do not invoke APT a second time. Live package
+fingerprint drift and incompatible closure fail before the safety backup.
+The fixture uses actual temporary file/receipt effects and controlled
+package, database and service adapters; it is not actual installed-host
+APT, PostgreSQL or systemd qualification.
