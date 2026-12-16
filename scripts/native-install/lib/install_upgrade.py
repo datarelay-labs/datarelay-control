@@ -159,6 +159,21 @@ def validate_binding(receipt, record):
         raise tx.RecoveryRequired("upgrade rollback not confirmed")
     if receipt["operation"]=="rollback":
         validate_rollback_event(receipt)
+    reconciliation=receipt.get("execution",{}).get("reconciliation")
+    if reconciliation is not None:
+        if (receipt["operation"]!="upgrade" or receipt["status"]!="COMMITTED"
+                or not isinstance(reconciliation,dict) or set(reconciliation)!={"receipt_sha256","phase","status"}
+                or not isinstance(reconciliation["receipt_sha256"],str)
+                or not tx.DIGEST.fullmatch(reconciliation["receipt_sha256"])
+                or reconciliation["phase"] not in ("ACTIVATING","VERIFYING","COMMITTING")
+                or reconciliation["status"] not in ("RUNNING","RECOVERY_REQUIRED")):
+            raise tx.RecoveryRequired("upgrade reconciliation evidence differs")
+        prior={**receipt,"status":reconciliation["status"],"phase":reconciliation["phase"],
+            "execution":{k:v for k,v in receipt["execution"].items()
+                if k not in ("active","active_sha256","reconciliation","maintenance")}}
+        if (not upgrade_reconciliation_eligible(prior)
+                or digest(prior)!=reconciliation["receipt_sha256"]):
+            raise tx.RecoveryRequired("upgrade reconciled receipt digest differs")
     maintenance_records(receipt,allow_pending=tuple(MAINTENANCE_STATES))
     return receipt
 
@@ -1101,6 +1116,56 @@ def revert_owned_file(path,row,original,*,record,limit=262144):
     return {"identity":result["after_identity"],"sha256":result["after_sha256"]}
 
 
+def upgrade_reconciliation_eligible(row):
+    """Only durable migration completion and possible activation qualify."""
+    effects=row.get("execution",{})
+    return (isinstance(effects,dict) and row.get("operation")=="upgrade"
+            and row.get("status") in ("RUNNING","RECOVERY_REQUIRED","COMMITTED")
+            and row.get("phase") in ("ACTIVATING","VERIFYING","COMMITTING","COMPLETE")
+            and effects.get("migration_possible") is True
+            and effects.get("activation_possible") is True
+            and not effects.get("rollback_verified")
+            and not effects.get("rollback_resources")
+            and effects.get("failed_phase",row["phase"]) in ("ACTIVATING","VERIFYING","COMMITTING","COMPLETE")
+            and isinstance(effects.get("backup_receipt"),dict))
+
+
+def reconcile_transition(root,original,*,confirm,expected_receipt_sha256,verify):
+    """Confirm already-observed effects only; never rerun an upgrade callback."""
+    if confirm!="UPGRADE":
+        raise ValueError("explicit UPGRADE confirmation required")
+    chain=read_chain(root,original)
+    if not chain:
+        raise tx.RecoveryRequired("upgrade receipt missing")
+    row=chain[-1]
+    if not upgrade_reconciliation_eligible(row):
+        raise tx.RecoveryRequired("upgrade effects require explicit recovery")
+    previous=digest(row)
+    reconciliation=row["execution"].get("reconciliation")
+    if expected_receipt_sha256!=previous and not (
+            row["status"]=="COMMITTED" and isinstance(reconciliation,dict)
+            and reconciliation.get("receipt_sha256")==expected_receipt_sha256
+            and not maintenance_records(row)):
+        raise tx.RecoveryRequired("upgrade reconciliation receipt changed")
+    maintenance_records(row)
+    source=original
+    for prior in chain[:-1]:
+        source=terminal_source(source,prior)
+    if len(chain)>1:
+        source={**source,"history_origin":original}
+    e=Execution(root,source,row)
+    proof=verify(e)
+    if read(root,source)!=row:
+        raise tx.RecoveryRequired("upgrade receipt changed during reconciliation")
+    if row["status"]=="COMMITTED":
+        if proof!=row["execution"]["active"]:
+            raise tx.RecoveryRequired("upgrade reconciliation proof differs")
+        return 0
+    e.save("COMPLETE",status="COMMITTED",active=proof,active_sha256=digest(proof),
+           reconciliation={"receipt_sha256":previous,"phase":row["phase"],"status":row["status"]})
+    return 0
+
+
 def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units,
                    switch,migrate,activate,verify,commit,rollback):
     """Run an already-admitted transition using concrete effect adapters.
@@ -1149,7 +1214,8 @@ def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units
         # No automatic rollback once candidate runtime may have accepted
         # writes or commit might have changed active authority. The
         # concrete rollback adapter must also decline unknown DB effects.
-        if execution.row["execution"].get("activation_possible"):
+        if (execution.row["execution"].get("migration_possible")
+                or execution.row["execution"].get("activation_possible")):
             execution.fail()
             return 6
         try:

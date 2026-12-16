@@ -462,7 +462,7 @@ def test_ordered_upgrade_engine_requires_backup_and_explicit_rollback_evidence(t
         def rollback(execution):
             assert execution.row["phase"]=="ROLLING_BACK"
             assert execution.row["execution"]["activation_possible"] is False
-            assert execution.row["execution"]["migration_possible"] is (case=="migration")
+            assert execution.row["execution"]["migration_possible"] is False
             events.append("rollback")
             return case!="rollback-failure"
         args={name:effect(label,phase) for name,label,phase in (
@@ -485,7 +485,7 @@ def test_ordered_upgrade_engine_requires_backup_and_explicit_rollback_evidence(t
             if case=="success":
                 assert code==0 and result["status"]=="COMMITTED"
                 assert result["execution"]["active_sha256"]==upgrade.digest(result["execution"]["active"])
-            elif case in ("activate","verify","commit","rollback-failure"):
+            elif case in ("migration","activate","verify","commit","rollback-failure"):
                 assert code==6 and result["status"]=="RECOVERY_REQUIRED"
                 if case!="rollback-failure":
                     assert "rollback" not in events
@@ -808,7 +808,8 @@ def test_execute_prepared_upgrade_connects_ordered_host_adapters(tmp_path,monkey
         assert code==(0 if case=="success" else 6)
         assert upgrade.read(root,record)["status"]==("COMMITTED" if case=="success" else "RECOVERY_REQUIRED")
         if case=="migration-failure":
-            assert calls[-2:]==["migrate","rollback"]
+            assert calls[-1]=="migrate" and "rollback" not in calls
+            assert upgrade.read(root,record)["phase"]=="MIGRATING"
         if case=="activation-failure":
             assert calls[-1]=="activate" and "rollback" not in calls
 
@@ -1203,6 +1204,10 @@ def test_history_archive_atomic_publication_never_replaces_racing_file(tmp_path,
     "execute-success","execute-reversal","execute-migration-error","execute-activation-error",
     "execute-backup-error","execute-source-drift","execute-package-drift","execute-unconfirmed",
     "execute-active-payload-drift","execute-after-reversal","execute-candidate-drift",
+    "execute-reconcile-success","execute-reconcile-stale","execute-reconcile-archive",
+    "execute-reconcile-candidate","execute-reconcile-source","execute-reconcile-unit",
+    "execute-reconcile-head","execute-reconcile-runtime","execute-reconcile-unconfirmed",
+    "execute-reconcile-endpoint","reconcile-first-running","reconcile-first-verify","reconcile-first-commit",
     "repair-pointer","repair-pointer-reversal","repair-pointer-reconcile","repair-pointer-foreign",
     "repair-runtime","repair-runtime-reconcile","repair-runtime-foreign","repair-wrong-bundle",
     "repair-then-successor","repair-first","repair-first-reversed","repair-unit","repair-unit-reversal","repair-unit-reconcile",
@@ -1395,7 +1400,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
             return True
         ok=lambda e:True
         def capture(e):
-            if not case.startswith("rollback-plan-"):
+            if not case.startswith(("rollback-plan-","reconcile-first-")):
                 return BACKUP_REF
             # Test-only archive and real protected receipt publication.
             folder=state_dir/"backups"
@@ -1417,21 +1422,32 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 host.backup.put(directory,name+".native.json",(json.dumps(archived)+"\n").encode())
                 label,_=upgrade.publish_upgrade_backup(directory,prepared,archived)
                 return {"name":label,"sha256":host.backup.fingerprint(directory,label)["sha256"],"database_before":None}
-        status=upgrade.run_transition(root,source,prepared,quiesce=ok,capture=capture,
-            configure=configure,update_units=update_units,switch=(lambda e:False) if reverse else switch,
-            migrate=ok,activate=ok,verify=ok,commit=commit,rollback=rollback)
-        assert status==(5 if reverse else 0)
+        def interrupt(e):
+            if case=="reconcile-first-running":
+                raise KeyboardInterrupt()
+            raise RuntimeError("fixture interruption")
+        callbacks=dict(quiesce=ok,capture=capture,configure=configure,update_units=update_units,
+            switch=(lambda e:False) if reverse else switch,migrate=ok,
+            activate=interrupt if case=="reconcile-first-running" else ok,
+            verify=interrupt if case=="reconcile-first-verify" else ok,
+            commit=interrupt if case=="reconcile-first-commit" else commit,rollback=rollback)
+        if case=="reconcile-first-running":
+            with pytest.raises(KeyboardInterrupt):
+                upgrade.run_transition(root,source,prepared,**callbacks)
+        else:
+            status=upgrade.run_transition(root,source,prepared,**callbacks)
+            assert status==(6 if case.startswith("reconcile-first-") else 5 if reverse else 0)
         if not reverse: revision=head
         return upgrade.read(root,source)
     with tx.exclusive(root):
         first=commit_transition(original,upgrade.begin(root,original,CANDIDATE),old,new,"head1",reverse=case=="repair-first-reversed")
-        if case in ("repair-first","repair-first-reversed"):
+        if case in ("repair-first","repair-first-reversed") or case.startswith("reconcile-first-"):
             terminal=first
             active=old if case=="repair-first-reversed" else new
             active_doc=SOURCE if case=="repair-first-reversed" else CANDIDATE
         else:
             source,staged=upgrade.begin_successor(root,original,second_doc,expected_previous=first)
-        if case in ("repair-first","repair-first-reversed"):
+        if case in ("repair-first","repair-first-reversed") or case.startswith("reconcile-first-"):
             pass
         elif case=="staged":
             terminal=None
@@ -1461,7 +1477,29 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         assert host._committed_install_record_locked(root,state_dir,allow_upgrade=True)==original
         with pytest.raises(tx.RecoveryRequired,match="upgrade transition requires reconciliation"):
             host._committed_install_record_locked(root,state_dir)
-    assert h.upgrade_version_history()["receipt_count"]==(1 if case in ("repair-first","repair-first-reversed") else 2)
+    assert h.upgrade_version_history()["receipt_count"]==(1 if case in ("repair-first","repair-first-reversed") or case.startswith("reconcile-first-") else 2)
+    if case.startswith("reconcile-first-"):
+        h.database_url="postgresql://fixture@localhost/fixture"
+        assert h.reinstall_admission(candidate_payload=active_payload,candidate_doc=CANDIDATE,
+            candidate_workspace=tmp_path)["status"]=="RECOVERY_REQUIRED"
+        expected=upgrade.digest(first)
+        assert first["phase"]=={"reconcile-first-running":"ACTIVATING",
+            "reconcile-first-verify":"VERIFYING","reconcile-first-commit":"COMMITTING"}[case]
+        assert h.reconcile_upgrade(active_payload,CANDIDATE,tmp_path,confirm="UPGRADE",
+            expected_receipt_sha256=expected)==0
+        assert h.reconcile_upgrade(active_payload,CANDIDATE,tmp_path,confirm="UPGRADE",
+            expected_receipt_sha256=expected)==0
+        assert h.active_upgrade_record()["candidate"]==CANDIDATE
+        assert h.receipt.read_bytes()==original_host
+        assert (root/".install-units.json").read_bytes()==original_units
+        with tx.exclusive(root):
+            latest=upgrade.read_chain(root,original)[-1]
+            altered={**latest,"execution":{**latest["execution"],"reconciliation":{
+                **latest["execution"]["reconciliation"],"receipt_sha256":"0"*64}}}
+            with pytest.raises(tx.RecoveryRequired):
+                upgrade.write(root,original,altered)
+            assert upgrade.read_chain(root,original)[-1]==latest
+        return
     if case=="config-drift": conf.write_bytes(b"foreign config")
     if case=="unit-drift": (systemd/svc.API).write_bytes(b"foreign unit")
     if case=="foreign-inode":
@@ -2156,7 +2194,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                     if case=="execute-activation-error":
                         return False
                     running=True
-                    return True
+                    return not case.startswith("execute-reconcile-")
                 h.units=SimpleNamespace(state=unit_state,maintenance_snapshot=snapshot,
                     maintenance_stopped=lambda:not running,quiesce_for_restore=stop,
                     reload_upgrade_units=reload,resume_after_restore=resume,start_migrate_unit=lambda:True)
@@ -2240,9 +2278,53 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
                 else:
                     assert result==6 and latest["status"]=="RECOVERY_REQUIRED"
                     assert h.reinstall_admission(**args)["status"]=="RECOVERY_REQUIRED"
-                    assert not running and latest["execution"]["migration_possible"] is True
+                    assert latest["execution"]["migration_possible"] is True
                     assert not latest["execution"].get("rollback_verified")
                     active=target
+                    if case.startswith("execute-reconcile-"):
+                        assert running and latest["phase"]=="ACTIVATING"
+                        expected=upgrade.digest(latest)
+                        if case=="execute-reconcile-stale":
+                            expected="0"*64
+                        elif case=="execute-reconcile-archive":
+                            (state_dir/"backups"/dump_name).write_bytes(b"changed")
+                        elif case=="execute-reconcile-candidate":
+                            (payload/"SHA256SUMS").write_text("changed candidate")
+                        elif case=="execute-reconcile-source":
+                            (active_payload/"SHA256SUMS").write_text("changed source")
+                        elif case=="execute-reconcile-unit":
+                            (systemd/svc.API).write_bytes(b"foreign unit")
+                        elif case=="execute-reconcile-head":
+                            revision="wrong"
+                        elif case=="execute-reconcile-runtime":
+                            running=False
+                        elif case=="execute-reconcile-endpoint":
+                            h.database_url="postgresql://fixture@localhost/foreign"
+                        kwargs=dict(confirm="" if case=="execute-reconcile-unconfirmed" else "UPGRADE",
+                            expected_receipt_sha256=expected,**source_args)
+                        before_calls=list(calls)
+                        if case=="execute-reconcile-success":
+                            assert h.reconcile_upgrade(payload,last_doc,tmp_path,**kwargs)==0
+                            latest=tx.read_json(root/upgrade.RECEIPT)
+                            assert latest["status"]=="COMMITTED"
+                            assert latest["execution"]["reconciliation"]=={"receipt_sha256":expected,
+                                "phase":"ACTIVATING","status":"RECOVERY_REQUIRED"}
+                            assert h.reconcile_upgrade(payload,last_doc,tmp_path,**kwargs)==0
+                            assert h.reinstall_admission(candidate_payload=payload,candidate_doc=last_doc,
+                                candidate_workspace=tmp_path)["status"]=="ALREADY_INSTALLED"
+                        else:
+                            with pytest.raises((tx.RecoveryRequired,ValueError)):
+                                h.reconcile_upgrade(payload,last_doc,tmp_path,**kwargs)
+                            assert tx.read_json(root/upgrade.RECEIPT)==latest
+                        assert calls==before_calls
+                    else:
+                        assert not running
+                        assert latest["phase"]==("MIGRATING" if case=="execute-migration-error" else "ACTIVATING")
+                        before_calls=list(calls)
+                        with pytest.raises(tx.RecoveryRequired):
+                            h.reconcile_upgrade(payload,last_doc,tmp_path,confirm="UPGRADE",
+                                expected_receipt_sha256=upgrade.digest(latest),**source_args)
+                        assert calls==before_calls
                 assert upgrade.read_chain(root,original)[-1]==latest
         assert tx.current_target(root)=="releases/"+active.name
     elif case in ("success","rollback","staged"):

@@ -1620,3 +1620,36 @@ or confirmation, external refusal, archive/safety drift, uncertain
 recreation and database/backup-directory/payload drift. Actual private
 files and protected journals are used with controlled database and service
 adapters; this is not installed-host or live PostgreSQL qualification.
+
+
+### Interrupted upgrade reconciliation
+
+The ordered upgrade engine retains the exact failed phase and refuses
+automatic reversal as soon as migration may have started. Pre-migration
+verified reversal remains unchanged. An interrupted migration, including
+a legacy receipt in ROLLING_BACK with possible migration, is not
+automatically reconciled or replayed. No downgrade migration or destructive
+recovery is inferred from failure.
+
+The internal reconciliation entrypoint requires explicit UPGRADE
+confirmation and the exact interrupted receipt SHA-256. Only ACTIVATING,
+VERIFYING or COMMITTING after durable migration completion and activation
+intent are eligible (RUNNING after interruption or RECOVERY_REQUIRED).
+Reconciliation re-admits the original installation, verified predecessor
+chain, both payload inventories and package closures, sealed release,
+pre-upgrade backup receipt, reconstructed configuration plan, exact
+published file lineage, current pointer, TLS, runtime, database endpoint
+and dedicated identity where applicable, target migration head and HTTPS.
+It performs no host or database effects. Only after these postconditions
+are verified is the protected journal committed. The prior phase, status
+and receipt digest are retained and validated against reconstructed
+pre-commit evidence; repeated reconciliation checks the committed proof
+without replay. An inactive candidate, wrong head, stale receipt, changed
+archive, file, bundle or endpoint is rejected with the existing receipt
+unchanged. Subsequent ordinary maintenance remains governed by the existing
+terminal evidence rules.
+
+Isolated host fixtures cover first and linked upgrade reconciliation,
+interruption at activation, verification and commit, and fail-closed
+postcondition checks. Actual installed-host E2E and explicit recovery
+for genuinely ambiguous migration effects remain outstanding.
