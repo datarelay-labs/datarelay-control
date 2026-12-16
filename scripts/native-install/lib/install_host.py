@@ -729,7 +729,7 @@ class FreshHost:
             replacements[key]=after
         return {**state,"unit_repair":{"files":list(replacements.values())}}
 
-    def history_resource_projection(self,state,history,*,pending_transition=None):
+    def history_resource_projection(self,state,history,*,pending_transition=None,recovery_pending=False):
         """Fold terminal receipts from original ownership to effective resources.
 
         Historical seals remain required until retention is independently
@@ -747,6 +747,13 @@ class FreshHost:
                 pending_transition["status"]=="RECOVERY_REQUIRED" and (
                     rollback and pending_transition["phase"] in ("ACTIVATING","VERIFYING","COMMITTING")
                     or upgrade.upgrade_reconciliation_eligible(pending_transition)))
+            if recovery_pending:
+                status_ok=(not rollback and pending_transition["status"] in ("RUNNING","RECOVERY_REQUIRED")
+                    and pending_transition["execution"].get("migration_possible") is True
+                    and not pending_transition["execution"].get("rollback_resources")
+                    and not pending_transition["execution"].get("rollback_verified")
+                    and not pending_transition["execution"].get("active"))
+                phases=("MIGRATING","MIGRATED","ACTIVATING","VERIFYING","COMMITTING")
             if not status_ok or pending_transition["phase"] not in phases:
                 raise tx.RecoveryRequired("unexpected pending candidate projection")
             history=(*history,pending_transition)
@@ -824,7 +831,7 @@ class FreshHost:
 
     def collect_install_evidence(self, *, allow_missing_current=False, allow_missing_units=False,
                                  allow_inactive_runtime=False, maintenance=False, transition=None,
-                                 rollback_evidence=None, history=()):
+                                 rollback_evidence=None, history=(), recovery_pending=False):
         """Check concrete receipts at the commit boundary; no new effects."""
         state = self.read()
         if (state.get("migration_verified") is not True or state.get("health_verified") is not True
@@ -836,11 +843,14 @@ class FreshHost:
             raise tx.RecoveryRequired("candidate release identity changed")
         if prepare.sealed_tree_digest(self.release) != state.get("release_tree_sha256"):
             raise tx.RecoveryRequired("sealed release contents changed")
+        if recovery_pending and (not maintenance or transition is None or rollback_evidence is not None):
+            raise tx.RecoveryRequired("recovery resource admission requires stopped candidate")
         if history:
-            pending=transition if transition is not None and (transition["status"]=="RUNNING" or
+            pending=transition if transition is not None and (recovery_pending or transition["status"]=="RUNNING" or
                 transition["status"]=="RECOVERY_REQUIRED" and (transition["operation"]=="rollback"
                     or upgrade.upgrade_reconciliation_eligible(transition))) else None
-            active_release,state=self.history_resource_projection(state,history,pending_transition=pending)
+            active_release,state=self.history_resource_projection(state,history,pending_transition=pending,
+                **({"recovery_pending":True} if recovery_pending else {}))
             if rollback_evidence is not None:
                 state={**state,"config_identity":rollback_evidence["configuration"]["identity"],
                     "config_sha256":rollback_evidence["configuration"]["sha256"],
@@ -2477,7 +2487,7 @@ class FreshHost:
             raise tx.RecoveryRequired("upgrade source no longer healthy")
         return self.units.quiesce_for_restore()
 
-    def upgrade_capture(self,execution):
+    def upgrade_capture(self,execution,*,external_recovery_identity=False):
         """Capture pre-upgrade backup after confirmed service quiescence.
 
         The caller owns the lifecycle lock and operator authorization.
@@ -2518,13 +2528,16 @@ class FreshHost:
                 raise tx.RecoveryRequired("pre-upgrade source changed")
             return True
         quiescent()
-        before = database.dedicated_restore_identity(**endpoint) if endpoint else None
-        if before is not None and before["sessions"] != 0:
+        before = (database.dedicated_restore_identity(**endpoint) if endpoint else
+                  backup.external_rollback_identity(url) if external_recovery_identity else None)
+        if endpoint and before["sessions"] != 0:
             raise tx.RecoveryRequired("dedicated upgrade database has sessions")
         def revalidate():
             quiescent()
             if endpoint and database.dedicated_restore_identity(**endpoint) != before:
                 raise tx.RecoveryRequired("dedicated upgrade database changed")
+            if external_recovery_identity and not endpoint and backup.external_rollback_identity(url)!=before:
+                raise tx.RecoveryRequired("external upgrade database identity changed")
             return True
         folder = STATE/"backups"
         directory_identity = self.verify_directory(folder)
@@ -2650,6 +2663,9 @@ class FreshHost:
             observed=database.dedicated_restore_identity(**self.dedicated_restore_endpoint(url))
             if any(observed[k]!=before[k] for k in ("system_identifier","database_oid")):
                 raise tx.RecoveryRequired("candidate database identity changed")
+        elif execution.row["execution"]["backup_receipt"].get("database_before") is not None:
+            if backup.external_rollback_identity(url)!=execution.row["execution"]["backup_receipt"]["database_before"]:
+                raise tx.RecoveryRequired("candidate external database identity changed")
         return candidate
 
     def upgrade_migrate(self,execution):
@@ -2680,7 +2696,8 @@ class FreshHost:
                 "verified":True}
 
     def execute_prepared_upgrade(self,candidate_payload,candidate_doc,workspace,*,confirm,writers_quiesced=False,
-                                 active_payload=None,active_doc=None,active_workspace=None):
+                                 active_payload=None,active_doc=None,active_workspace=None,
+                                 external_recovery_identity=False):
         """Internal ordered upgrade execution; no host package changes.
 
         Explicit authorization is required. The public CLI is not enabled.
@@ -2689,6 +2706,8 @@ class FreshHost:
         """
         if confirm!="UPGRADE" or writers_quiesced is not True:
             raise ValueError("UPGRADE confirmation and exclusive writers required")
+        if type(external_recovery_identity) is not bool or (external_recovery_identity and self.plan["mode"]!="external"):
+            raise ValueError("external recovery identity opt-in requires external mode")
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         tx.protected_dir(candidate_payload)
@@ -2750,7 +2769,8 @@ class FreshHost:
                 source_closure()
                 return self.upgrade_rollback_before_migration(execution)
             return upgrade.run_transition(root,record,prepared,quiesce=guarded(self.upgrade_quiesce),
-                capture=guarded(self.upgrade_capture),configure=guarded(self.upgrade_configure),
+                capture=guarded((lambda e:self.upgrade_capture(e,external_recovery_identity=True))
+                    if external_recovery_identity else self.upgrade_capture),configure=guarded(self.upgrade_configure),
                 update_units=guarded(self.upgrade_update_units),switch=guarded(self.upgrade_switch,always=True),
                 migrate=guarded(self.upgrade_migrate),activate=guarded(self.upgrade_activate),
                 verify=guarded(self.upgrade_verify,always=True),commit=guarded(self.upgrade_commit,always=True),
@@ -2831,6 +2851,9 @@ class FreshHost:
                         raise tx.RecoveryRequired("upgrade reconciliation database identity differs")
                 elif url!=self.database_url:
                     raise tx.RecoveryRequired("upgrade reconciliation external endpoint differs")
+                elif (row["execution"]["backup_receipt"].get("database_before") is not None
+                        and backup.external_rollback_identity(url)!=row["execution"]["backup_receipt"]["database_before"]):
+                    raise tx.RecoveryRequired("upgrade reconciliation external database identity differs")
                 if (database.migration_check(candidate,self.config,fresh=False)["repo_heads"]!=[row["candidate_head"]]
                         or self.reinstall_health() is not True):
                     raise tx.RecoveryRequired("upgrade reconciliation candidate health differs")
@@ -3056,6 +3079,117 @@ class FreshHost:
             with backup.private_directory(folder, self.verify_directory(folder)) as directory:
                 return upgrade.uncertain_upgrade_recovery_plan(root, original, directory,
                     expected_receipt_sha256=expected_receipt_sha256)
+
+    def prepare_uncertain_upgrade_recovery(self,candidate_payload,candidate_doc,workspace,*,
+            expected_receipt_sha256,expected_plan_sha256,confirm,writers_quiesced=False,
+            active_payload=None,active_doc=None,active_workspace=None):
+        """Prepare an explicit recovery safety backup of an already stopped host.
+
+        Unknown DB contents are not treated as healthy. Only the recorded
+        source or candidate revision and exact historical DB identity qualify.
+        No stop/start, DB restore, pointer or configuration effect occurs here.
+        """
+        if confirm != "RECOVER" or writers_quiesced is not True:
+            raise ValueError("RECOVER confirmation and exclusive writers required")
+        tx.protected_dir(self.payload)
+        prepare.verifier.verify_inventory(self.payload)
+        tx.protected_dir(candidate_payload)
+        prepare.verifier.verify_inventory(candidate_payload)
+        with tx.exclusive(ROOT) as root:
+            original=_committed_install_record_locked(root,STATE,allow_upgrade=True)
+            if any(original[k]!=v for k,v in (("version",self.doc["version"]),
+                    ("artifact_sha256",self.doc["artifact_sha256"]),("mode",self.plan["mode"]),
+                    ("plan_sha256",plan_digest(self.plan)))):
+                raise tx.RecoveryRequired("recovery original identity differs")
+            chain=upgrade.read_chain(root,original)
+            if not chain or upgrade.digest(chain[-1])!=expected_receipt_sha256:
+                raise tx.RecoveryRequired("recovery receipt changed")
+            row=chain[-1]
+            if (row["candidate"]!=upgrade.release_identity(candidate_doc["version"],candidate_doc["artifact_sha256"])
+                    or row["package_actions"] or not row.get("candidate_payload_sha256")):
+                raise tx.RecoveryRequired("recovery candidate or package plan differs")
+            history=tuple(chain[:-1])
+            source,_=self.history_resource_projection(self.read(),history)
+            candidate=root/"releases"/row["candidate"]["version"]
+            active=next((r for r in reversed(history) if r["status"]=="COMMITTED"),None)
+            if history:
+                source_payload,source_workspace,_=self._active_bundle_inputs(root,{**original,**row["source"]},
+                    active,None,history=history,candidate_payload=active_payload,candidate_doc=active_doc,
+                    candidate_workspace=active_workspace)
+            else:
+                if any(v is not None for v in (active_payload,active_doc,active_workspace)):
+                    raise tx.RecoveryRequired("unexpected recovery source bundle")
+                source_payload,source_workspace=self.payload,self.workspace
+            folder=STATE/"backups"
+            directory_identity=self.verify_directory(folder)
+            snapshot_binding={}
+            with backup.private_directory(folder,directory_identity) as directory:
+                def admit(e):
+                    for payload,work,expected in ((candidate_payload,workspace,row["candidate_payload_sha256"]),
+                            (source_payload,source_workspace,active.get("candidate_payload_sha256") if active else None)):
+                        observed=verified_payload_digest(payload)
+                        if (expected is not None and expected!=observed
+                                or packages.planner.plan(payload/"debs",work,mode=row["mode"])["install_actions"]):
+                            raise tx.RecoveryRequired("recovery package closure differs")
+                    if active is not None and not active.get("candidate_payload_sha256"):
+                        raise tx.RecoveryRequired("recovery source payload binding missing")
+                    if self.verify_directory(folder)!=directory_identity:
+                        raise tx.RecoveryRequired("recovery backup directory changed")
+                    _,files=self.upgrade_verified_backup(e)
+                    _,state=self.history_resource_projection(self.read(),history,pending_transition=e.row,
+                                                             recovery_pending=True)
+                    self.collect_install_evidence(history=history,transition=e.row,maintenance=True,
+                                                  recovery_pending=True)
+                    snapshot=self.backup_config_snapshot(evidence=state)
+                    env_key=str(self.config).lstrip("/")
+                    original_env=files.get(env_key,files.get("etc/datarelay-control/datarelay-control.env"))
+                    body,config_plan=upgrade.config_transition(source,candidate,original_env)
+                    if config_plan!=row["configuration"] or snapshot[env_key]!=body:
+                        raise tx.RecoveryRequired("recovery configuration lineage differs")
+                    for name,path in (("var/lib/datarelay-control/tls/server.crt",STATE/"tls/server.crt"),
+                                      ("var/lib/datarelay-control/tls/server.key",STATE/"tls/server.key")):
+                        key=str(path).lstrip("/")
+                        if snapshot[key]!=files.get(key,files.get(name)):
+                            raise tx.RecoveryRequired("recovery TLS lineage differs")
+                    url=database.read_config(candidate,self.config)["DATABASE_URL"]
+                    if (not self.dedicated and url!=self.database_url or not self.units.maintenance_stopped()
+                            or backup.require_no_other_sessions(url) is not True):
+                        raise tx.RecoveryRequired("recovery endpoint or writer exclusion differs")
+                    if self.dedicated:
+                        observed=database.dedicated_restore_identity(**self.dedicated_restore_endpoint(url))
+                    else:
+                        observed=backup.external_rollback_identity(url)
+                    revision=None
+                    for possible in dict.fromkeys((row["source_revision"],row["candidate_head"])):
+                        try:
+                            if database.pre_upgrade_existing(candidate,self.config,possible)==row["candidate_head"]:
+                                revision=possible
+                                break
+                        except RuntimeError:
+                            continue
+                    if revision is None:
+                        raise tx.RecoveryRequired("recovery live revision is not a known boundary")
+                    current={"url":url,"snapshot":snapshot}
+                    if snapshot_binding and snapshot_binding!=current:
+                        raise tx.RecoveryRequired("recovery configuration changed during backup")
+                    snapshot_binding.update(current)
+                    return {"database_identity":observed,"revision":revision}
+                def capture(e,live,unchanged):
+                    archived=backup.create_backup(candidate,folder,url=snapshot_binding["url"],
+                        version=row["candidate"]["version"],artifact_sha256=row["candidate"]["artifact_sha256"],
+                        mode=row["mode"],revision=live["revision"],expected_directory=directory_identity,
+                        config_files=snapshot_binding["snapshot"],revalidate=unchanged)
+                    cfg=archived["config"]
+                    verified=backup.read_config_tar(directory,cfg["name"],cfg)
+                    for name,path in (("etc/datarelay-control/datarelay-control.env",self.config),
+                                      ("var/lib/datarelay-control/tls/server.crt",STATE/"tls/server.crt"),
+                                      ("var/lib/datarelay-control/tls/server.key",STATE/"tls/server.key")):
+                        if verified[name]!=snapshot_binding["snapshot"][str(path).lstrip("/")]:
+                            raise tx.RecoveryRequired("recovery safety archive configuration differs")
+                    return archived
+                return upgrade.prepare_uncertain_recovery(root,original,directory,
+                    expected_receipt_sha256=expected_receipt_sha256,expected_plan_sha256=expected_plan_sha256,
+                    confirm=confirm,writers_quiesced=writers_quiesced,admit=admit,capture=capture)
 
     def upgrade_version_history(self):
         """Historical version/receipt inventory; not an effect or health authorization."""

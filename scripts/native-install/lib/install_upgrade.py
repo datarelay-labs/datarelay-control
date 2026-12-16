@@ -174,6 +174,7 @@ def validate_binding(receipt, record):
         if (not upgrade_reconciliation_eligible(prior)
                 or digest(prior)!=reconciliation["receipt_sha256"]):
             raise tx.RecoveryRequired("upgrade reconciled receipt digest differs")
+    validate_uncertain_recovery(receipt)
     maintenance_records(receipt,allow_pending=tuple(MAINTENANCE_STATES))
     return receipt
 
@@ -813,8 +814,8 @@ def uncertain_upgrade_recovery_plan(root, original, directory, *, expected_recei
     if (row["operation"] != "upgrade" or row["status"] not in ("RUNNING", "RECOVERY_REQUIRED")
             or effects.get("migration_possible") is not True
             or row["phase"] not in (*phases, "ROLLING_BACK")
-            or phase not in phases or effects.get("rollback_verified")
-            or effects.get("active") or effects.get("maintenance")):
+            or phase not in phases or effects.get("rollback_verified") or effects.get("rollback_resources")
+            or effects.get("active") or effects.get("maintenance") or effects.get("recovery")):
         raise tx.RecoveryRequired("pending database effects not admitted for recovery planning")
     if digest(row) != expected_receipt_sha256:
         raise tx.RecoveryRequired("recovery receipt changed")
@@ -824,14 +825,7 @@ def uncertain_upgrade_recovery_plan(root, original, directory, *, expected_recei
         raise tx.RecoveryRequired("recovery archive binding missing")
     archive, _ = verified_rollback_archive(directory, row)
     before = ref.get("database_before")
-    if row["mode"] == "external":
-        identity_recorded = backup.valid_external_rollback_identity(before)
-    else:
-        identity_recorded = (isinstance(before, dict)
-            and isinstance(before.get("system_identifier"), str)
-            and re.fullmatch(r"[0-9]+", before["system_identifier"]) is not None
-            and type(before.get("database_oid")) is int and before["database_oid"] > 0
-            and before.get("sessions") == 0)
+    identity_recorded = recovery_database_identity(row["mode"], before)
     if read_chain(root, original) != chain:
         raise tx.RecoveryRequired("recovery receipt changed during planning")
     plan = {"schema_version": 1, "kind": "uncertain_upgrade_recovery",
@@ -845,6 +839,118 @@ def uncertain_upgrade_recovery_plan(root, original, directory, *, expected_recei
             "live_database_verified": False, "writers_excluded": False,
             "recovery_authorized": False, "automatic_replay_allowed": False}
     return {**plan, "recovery_plan_sha256": digest(plan)}
+
+
+def recovery_database_identity(mode, value):
+    if mode == "external":
+        return backup.valid_external_rollback_identity(value)
+    return (isinstance(value, dict) and isinstance(value.get("system_identifier"), str)
+            and re.fullmatch(r"[0-9]+", value["system_identifier"]) is not None
+            and type(value.get("database_oid")) is int and value["database_oid"] > 0
+            and type(value.get("sessions")) is int and value["sessions"] == 0)
+
+
+def validate_uncertain_recovery(row):
+    """Validate durable preparation without converting uncertain effects to success."""
+    effects = row.get("execution", {})
+    if not isinstance(effects, dict):
+        raise tx.RecoveryRequired("invalid upgrade recovery evidence")
+    entry = effects.get("recovery")
+    if entry is None:
+        return
+    if (row["operation"] != "upgrade" or row["status"] != "RECOVERY_REQUIRED"
+            or not isinstance(entry, dict) or set(entry) != {"schema_version", "status", "original_status",
+                "receipt_sha256", "plan_sha256", "database_identity", "revision", "safety"}
+            or entry["schema_version"] != 1 or entry["status"] not in ("BACKING_UP", "BACKED_UP")
+            or entry["original_status"] not in ("RUNNING", "RECOVERY_REQUIRED")
+            or row["phase"] not in ("MIGRATING", "MIGRATED", "ACTIVATING", "VERIFYING", "COMMITTING")
+            or effects.get("migration_possible") is not True or effects.get("rollback_verified")
+            or effects.get("active") or effects.get("maintenance")
+            or entry["revision"] not in (row["source_revision"], row["candidate_head"])
+            or not recovery_database_identity(row["mode"], entry["database_identity"])
+            or not isinstance(effects.get("backup_receipt"), dict)
+            or entry["database_identity"] != effects["backup_receipt"].get("database_before")
+            or any(not isinstance(entry[k], str) or not tx.DIGEST.fullmatch(entry[k])
+                   for k in ("receipt_sha256", "plan_sha256"))):
+        raise tx.RecoveryRequired("uncertain recovery admission differs")
+    prior = {**row, "status": entry["original_status"],
+             "execution": {k:v for k,v in effects.items() if k != "recovery"}}
+    if digest(prior) != entry["receipt_sha256"]:
+        raise tx.RecoveryRequired("uncertain recovery original receipt differs")
+    safety = entry["safety"]
+    if entry["status"] == "BACKING_UP":
+        if safety is not None:
+            raise tx.RecoveryRequired("premature recovery safety evidence")
+        return
+    if (not isinstance(safety, dict) or set(safety) != {"archive", "receipt_sha256"}
+            or not isinstance(safety["receipt_sha256"], str) or not tx.DIGEST.fullmatch(safety["receipt_sha256"])
+            or not rollback_archive_shape(safety["archive"]) or safety["archive"].get("mode") != row["mode"]
+            or safety["archive"].get("revision") != entry["revision"]
+            or any(safety["archive"].get(k) != v for k,v in row["candidate"].items())):
+        raise tx.RecoveryRequired("uncertain recovery safety evidence differs")
+
+
+def prepare_uncertain_recovery(root, original, directory, *, expected_receipt_sha256,
+                               expected_plan_sha256, confirm, writers_quiesced, admit, capture):
+    """Explicit stopped-host safety-backup boundary; never restore or replay effects.
+
+    Caller owns the lifecycle lock, the pinned backup directory, and supplies
+    concrete resource/DB/writer verification and canonical backup adapters.
+    A failed or interrupted capture remains pending, never implicitly retried.
+    """
+    if confirm != "RECOVER" or writers_quiesced is not True:
+        raise ValueError("RECOVER confirmation and exclusive writers required")
+    plan = uncertain_upgrade_recovery_plan(root, original, directory,
+                                           expected_receipt_sha256=expected_receipt_sha256)
+    if plan["recovery_plan_sha256"] != expected_plan_sha256 or not plan["database_identity_recorded"]:
+        raise tx.RecoveryRequired("uncertain recovery approved plan or historical identity differs")
+    chain = read_chain(root, original)
+    row = chain[-1]
+    if digest(row) != expected_receipt_sha256 or row["phase"] == "ROLLING_BACK":
+        raise tx.RecoveryRequired("uncertain recovery file reversal requires separate assessment")
+    source = original
+    for prior in chain[:-1]:
+        source = terminal_source(source, prior)
+    if len(chain) > 1:
+        source = {**source, "history_origin": original}
+    e = Execution(root, source, row)
+    live = admit(e)
+    if (not isinstance(live, dict) or set(live) != {"database_identity", "revision"}
+            or not recovery_database_identity(row["mode"], live["database_identity"])
+            or live["database_identity"] != row["execution"]["backup_receipt"]["database_before"]
+            or live["revision"] not in (row["source_revision"], row["candidate_head"])):
+        raise tx.RecoveryRequired("uncertain recovery live identity or revision differs")
+    if read(root, source) != row:
+        raise tx.RecoveryRequired("uncertain recovery receipt changed during admission")
+    entry = {"schema_version": 1, "status": "BACKING_UP", "original_status": row["status"],
+             "receipt_sha256": expected_receipt_sha256, "plan_sha256": expected_plan_sha256,
+             **live, "safety": None}
+    e.save(status="RECOVERY_REQUIRED", recovery=entry)
+    def unchanged():
+        if read(root, source) != e.row or admit(e) != live:
+            raise tx.RecoveryRequired("uncertain recovery source changed during capture")
+        verified_rollback_archive(directory, row)
+        return True
+    unchanged()
+    archive = capture(e, live, unchanged)
+    unchanged()
+    if (not rollback_archive_shape(archive) or archive.get("revision") != live["revision"]
+            or any(archive.get(k) != v for k,v in row["candidate"].items())
+            or archive["dump"]["name"] == plan["archive"]["dump"]["name"]
+            or backup.verify_backup(directory, archive["dump"]["name"], mode=row["mode"]) != archive):
+        raise tx.RecoveryRequired("uncertain recovery safety archive differs")
+    _, original_files = verified_rollback_archive(directory, row)
+    config = archive["config"]
+    captured_files = backup.read_config_tar(directory, config["name"], config)
+    env_key = "etc/datarelay-control/datarelay-control.env"
+    if (hashlib.sha256(captured_files[env_key]).hexdigest() != row["configuration"]["after_sha256"]
+            or any(captured_files[k] != original_files[k] for k in original_files if k != env_key)):
+        raise tx.RecoveryRequired("uncertain recovery safety configuration differs")
+    safety = {"archive": archive,
+              "receipt_sha256": backup.fingerprint(directory, archive["dump"]["name"]+".native.json")["sha256"]}
+    e.save(recovery={**entry, "status": "BACKED_UP", "safety": safety})
+    return {"status": "AWAITING_EXPLICIT_RESTORE", "receipt_sha256": digest(e.row),
+            "safety": safety, "automatic_replay_allowed": False}
 
 
 def prepared_view(row):
@@ -1230,6 +1336,7 @@ def upgrade_reconciliation_eligible(row):
             and effects.get("activation_possible") is True
             and not effects.get("rollback_verified")
             and not effects.get("rollback_resources")
+            and not effects.get("recovery")
             and effects.get("failed_phase",row["phase"]) in ("ACTIVATING","VERIFYING","COMMITTING","COMPLETE")
             and isinstance(effects.get("backup_receipt"),dict))
 

@@ -226,7 +226,10 @@ def test_retention_uses_committed_history_not_directory_names():
 
 @pytest.mark.parametrize("case",["ok","wrong-version","wrong-revision","wrong-config","no-config","tampered","collision",
     "recovery-plan","recovery-stale","recovery-tampered","recovery-pre-migration","recovery-no-archive",
-    "recovery-running"])
+    "recovery-running", "recovery-prepare-success", "recovery-prepare-confirm",
+    "recovery-prepare-plan", "recovery-prepare-no-identity", "recovery-prepare-drift",
+    "recovery-prepare-capture-error", "recovery-prepare-archive", "recovery-prepare-config",
+    "recovery-prepare-after-drift"])
 @pytest.mark.parametrize("linked",[False,True])
 def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,case,linked):
     import install_backup as backup
@@ -238,6 +241,9 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
     journal.mkdir()
     inputs=evidence()
     inputs["configuration"]["before_sha256"]=hashlib.sha256(ORIGINAL).hexdigest()
+    recovery_env=ORIGINAL+b"NEW=1\n"
+    if case.startswith("recovery-prepare-"):
+        inputs["configuration"]["after_sha256"]=hashlib.sha256(recovery_env).hexdigest()
     source=SOURCE
     if linked:
         first=terminal_fixture(journal,SOURCE,upgrade.begin(journal,SOURCE,CANDIDATE),
@@ -283,6 +289,10 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
         if case.startswith("recovery-"):
             ref = {"name": label, "sha256": backup.fingerprint(directory,label)["sha256"],
                    "database_before": None}
+            identity={"database":"fixture","role":"app","database_oid":42,"system_identifier":"12345",
+                      "server_address":"127.0.0.1","port":5432,"version":160002,"primary":True}
+            if case.startswith("recovery-prepare-") and case!="recovery-prepare-no-identity":
+                ref["database_before"]=identity
             execution = upgrade.Execution.start(journal, source, prepared)
             for phase in ("BACKING_UP", "BACKED_UP", "CONFIGURING", "CONFIGURED", "UPDATING_UNITS",
                           "UNITS_UPDATED", "SWITCHING", "SWITCHED"):
@@ -299,6 +309,71 @@ def test_pre_upgrade_backup_receipt_binds_rollback_target(tmp_path,monkeypatch,c
             if case == "recovery-tampered":
                 (folder/label).write_text(json.dumps({**row, "candidate": SOURCE}))
             before = (journal/upgrade.RECEIPT).read_bytes()
+            if case.startswith("recovery-prepare-"):
+                plan=upgrade.uncertain_upgrade_recovery_plan(journal,SOURCE,directory,
+                    expected_receipt_sha256=expected)
+                calls=[]
+                def admit(e):
+                    calls.append("admit")
+                    changed=case=="recovery-prepare-drift" or (case=="recovery-prepare-after-drift" and "capture" in calls)
+                    return {"database_identity":{**identity,"database_oid":43} if changed else identity,
+                            "revision":prepared["source_revision"]}
+                def capture(e,live,unchanged):
+                    calls.append("capture")
+                    assert e.row["status"]=="RECOVERY_REQUIRED"
+                    assert e.row["execution"]["recovery"]["status"]=="BACKING_UP"
+                    assert upgrade.read(journal,e.record)==e.row
+                    if case=="recovery-prepare-capture-error":
+                        raise RuntimeError("simulated backup failure")
+                    assert unchanged() is True
+                    safety_name="gdc-postgres-20261216T000001Z.dump"
+                    cfg=safety_name.removesuffix(".dump")+".config.tar"
+                    backup.put(directory,safety_name,data)
+                    backup.put(directory,safety_name+".sha256",f"{hashlib.sha256(data).hexdigest()}  {safety_name}\n".encode())
+                    backup.config_tar(directory,cfg,{
+                        "etc/datarelay-control/datarelay-control.env":ORIGINAL if case=="recovery-prepare-config" else recovery_env,
+                        "var/lib/datarelay-control/tls/server.crt":b"fixture-cert",
+                        "var/lib/datarelay-control/tls/server.key":b"fixture-key"})
+                    safety={**archived,**prepared["candidate"],"revision":live["revision"],
+                            "dump":backup.fingerprint(directory,safety_name),"config":backup.fingerprint(directory,cfg)}
+                    backup.put(directory,safety_name+".native.json",(json.dumps(safety)+"\n").encode())
+                    if case=="recovery-prepare-archive":
+                        (folder/safety_name).write_bytes(b"tampered")
+                    return safety
+                kwargs=dict(expected_receipt_sha256=expected,expected_plan_sha256=plan["recovery_plan_sha256"],
+                    confirm="RECOVER",writers_quiesced=True,admit=admit,capture=capture)
+                if case=="recovery-prepare-confirm": kwargs["confirm"]="UPGRADE"
+                if case=="recovery-prepare-plan": kwargs["expected_plan_sha256"]="0"*64
+                if case=="recovery-prepare-success":
+                    result=upgrade.prepare_uncertain_recovery(journal,SOURCE,directory,**kwargs)
+                    latest=upgrade.read_chain(journal,SOURCE)[-1]
+                    assert result["status"]=="AWAITING_EXPLICIT_RESTORE"
+                    assert result["receipt_sha256"]==upgrade.digest(latest)
+                    assert latest["execution"]["recovery"]["status"]=="BACKED_UP"
+                    assert latest["execution"]["recovery"]["safety"]==result["safety"]
+                    assert latest["execution"]["migration_possible"] is True
+                    assert not upgrade.upgrade_reconciliation_eligible(latest)
+                    assert calls.count("capture")==1
+                    # Original receipt binding is checked on every read.
+                    changed={**latest,"execution":{**latest["execution"],"failed_phase":"ACTIVATING"}}
+                    with pytest.raises(tx.RecoveryRequired):
+                        upgrade.validate_binding(changed,execution.record)
+                else:
+                    with pytest.raises((tx.RecoveryRequired,ValueError,RuntimeError)):
+                        upgrade.prepare_uncertain_recovery(journal,SOURCE,directory,**kwargs)
+                    latest=upgrade.read_chain(journal,SOURCE)[-1]
+                    if case in ("recovery-prepare-confirm","recovery-prepare-plan","recovery-prepare-no-identity","recovery-prepare-drift"):
+                        assert (journal/upgrade.RECEIPT).read_bytes()==before
+                        assert "capture" not in calls
+                    else:
+                        assert latest["execution"]["recovery"]["status"]=="BACKING_UP"
+                        assert latest["execution"]["recovery"]["safety"] is None
+                if "capture" in calls:
+                    count=len(calls)
+                    with pytest.raises(tx.RecoveryRequired):
+                        upgrade.prepare_uncertain_recovery(journal,SOURCE,directory,**kwargs)
+                    assert len(calls)==count
+                return
             if case in ("recovery-plan", "recovery-running"):
                 plan = upgrade.uncertain_upgrade_recovery_plan(journal,SOURCE,directory,
                     expected_receipt_sha256=expected)

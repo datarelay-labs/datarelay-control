@@ -1703,3 +1703,37 @@ safety backup, explicit authorization, durable execution and independent
 postcondition verification. Existing read-only reconciliation for proven
 completed effects remains separate. The effectful recovery path is not
 implemented by this planner.
+
+
+### Explicit uncertain-recovery safety capture
+
+`prepare_uncertain_upgrade_recovery` is an internal admission and backup
+operation, not the destructive restore command. It requires RECOVER,
+exclusive writer confirmation, the exact assessment and receipt digests,
+recorded physical database identity and already stopped application units.
+The original and candidate payload closures, protected file lineage,
+configuration/TLS, current pointer, recorded DB identity and a known
+source or candidate revision must be revalidated. A revision match is
+not proof of unmodified data. An intermediate or unknown revision,
+unknown identity, reverse-file effects or unqualified package change is
+not admitted by this implementation.
+
+Recovery remains RECOVERY_REQUIRED. The existing upgrade journal records
+BACKING_UP before capture and BACKED_UP only after the distinct safety
+archive and receipt/configuration fingerprints have been verified. The
+original interrupted receipt is reconstructed and digest-checked on read.
+The returned AWAITING_EXPLICIT_RESTORE receipt is not a completed rollback;
+normal reconciliation and repeated preparation cannot replay the pending
+operation. An interrupted capture is retained for separate reconciliation.
+No service start/stop, pointer change, database recreation or restore is
+performed by this preparation path.
+
+For external upgrades, explicit `external_recovery_identity=True` opts
+into the read-only physical identity query before and during backup and
+subsequent candidate checks. Existing external upgrades without recorded
+identity are not upgraded to proven identity by assumption. Existing
+DB privileges are required; no grants are made. The concrete host
+preparation adapter and external opt-in require further isolated host
+integration coverage. The actual restore, verified reverse file/resource
+projection and recovery completion path remain unimplemented. No public
+CLI or live-host qualification is claimed.
