@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import os
 import tempfile
+import stat
 
 import install_transaction as tx
 import install_database as database
@@ -21,8 +22,9 @@ import install_service as services
 
 RECEIPT = ".install-upgrade.json"
 PHASES = ("STAGING", "STAGED", "QUIESCING", "BACKING_UP", "BACKED_UP",
+          "CONFIGURING", "CONFIGURED", "UPDATING_UNITS", "UNITS_UPDATED",
           "SWITCHING", "SWITCHED", "MIGRATING", "MIGRATED",
-          "ACTIVATING", "VERIFYING", "COMMITTING", "COMPLETE")
+          "ACTIVATING", "VERIFYING", "COMMITTING", "COMPLETE", "ROLLING_BACK")
 # Terminal failed staging does not imply that the candidate is safe to reuse.
 STATUSES = ("PREPARING", "PREPARED", "RUNNING", "RECOVERY_REQUIRED",
             "ROLLED_BACK", "COMMITTED")
@@ -57,14 +59,37 @@ def validate_binding(receipt, record):
     if (candidate != release_identity(candidate.get("version"),candidate.get("artifact_sha256"))
             or not version_order(record["version"],candidate["version"])):
         raise tx.RecoveryRequired("upgrade candidate identity differs")
-    if receipt["status"] == "PREPARED":
-        if receipt["phase"] != "STAGED":
-            raise tx.RecoveryRequired("upgrade stage not confirmed")
-        stable = {k:v for k,v in receipt.items() if k not in ("status","phase","preparation_sha256")}
-        if receipt.get("preparation_sha256") != digest(stable):
+    if receipt["status"] == "PREPARED" and (receipt["phase"] != "STAGED" or "execution" in receipt):
+        raise tx.RecoveryRequired("upgrade stage not confirmed")
+    if "preparation_sha256" in receipt:
+        stable = {k:v for k,v in receipt.items()
+                  if k not in ("status","phase","preparation_sha256","execution")}
+        if receipt["preparation_sha256"] != digest(stable):
             raise tx.RecoveryRequired("upgrade preparation digest differs")
-    if receipt["status"] == "COMMITTED" and receipt["phase"] != "COMPLETE":
-        raise tx.RecoveryRequired("upgrade commit not confirmed")
+    elif receipt["phase"] != "STAGING":
+        raise tx.RecoveryRequired("upgrade preparation missing")
+    if receipt["phase"] not in ("STAGING","STAGED"):
+        execution = receipt.get("execution")
+        if (not isinstance(execution,dict) or execution.get("schema_version") != 1
+                or type(execution.get("migration_possible")) is not bool
+                or not isinstance(execution.get("files"),list)):
+            raise tx.RecoveryRequired("upgrade execution evidence missing")
+    if receipt["status"] == "COMMITTED":
+        proof = receipt.get("execution",{}).get("active")
+        if (receipt["phase"] != "COMPLETE" or not isinstance(proof,dict)
+                or proof.get("candidate") != candidate
+                or proof.get("head") != receipt.get("candidate_head")
+                or proof.get("tree_sha256") != receipt.get("candidate_tree_sha256")
+                or proof.get("configuration_sha256") != receipt.get("configuration",{}).get("after_sha256")
+                or proof.get("source") != receipt.get("source")
+                or proof.get("plan_sha256") != receipt.get("plan_sha256")
+                or proof.get("backup_receipt") != receipt["execution"].get("backup_receipt")
+                or proof.get("verified") is not True
+                or receipt["execution"].get("active_sha256") != digest(proof)):
+            raise tx.RecoveryRequired("upgrade commit not confirmed")
+    if receipt["status"] == "ROLLED_BACK" and (
+            receipt["phase"] != "ROLLING_BACK" or receipt.get("execution",{}).get("rollback_verified") is not True):
+        raise tx.RecoveryRequired("upgrade rollback not confirmed")
     return receipt
 
 
@@ -282,3 +307,287 @@ def verify_upgrade_backup(directory,name,prepared):
     if expected_name != name or expected != stored:
         raise tx.RecoveryRequired("upgrade backup receipt differs")
     return stored
+
+
+def prepared_view(row):
+    """Return the exact immutable preparation embedded in a transition."""
+    return {**{k:v for k,v in row.items() if k != "execution"},
+            "status":"PREPARED","phase":"STAGED"}
+
+
+class Execution:
+    """Lifecycle-lock-owned execution receipt; not an effect authorization.
+
+    Every effect is preceded by a durable intent. Unknown migration or
+    activation effects are never automatically replayed. The concrete
+    host adapter supplies real postconditions and rollback admission.
+    """
+    def __init__(self,root,record,row):
+        self.root,self.record = root,record
+        self.row = validate_binding(row,record)
+
+    @classmethod
+    def start(cls,root,record,row):
+        if read(root,record) != row or row["status"] != "PREPARED":
+            raise tx.RecoveryRequired("upgrade not prepared")
+        started = {**row,"status":"RUNNING","phase":"QUIESCING",
+                   "execution":{"schema_version":1,"migration_possible":False,
+                                "activation_possible":False,"backup_receipt":None,"files":[]}}
+        write(root,record,started)
+        return cls(root,record,started)
+
+    def save(self,phase=None,*,status=None,**evidence):
+        if read(self.root,self.record) != self.row:
+            raise tx.RecoveryRequired("upgrade execution receipt changed")
+        row = {**self.row,"execution":{**self.row["execution"],**evidence}}
+        if phase is not None:
+            row["phase"] = phase
+        if status is not None:
+            row["status"] = status
+        write(self.root,self.record,row)
+        self.row = row
+
+    def advance(self,phase,**evidence):
+        current = self.row["phase"]
+        if (self.row["status"] != "RUNNING" or phase == "ROLLING_BACK"
+                or current == "ROLLING_BACK" or PHASES.index(phase) != PHASES.index(current)+1):
+            raise tx.RecoveryRequired("unexpected upgrade phase transition")
+        if phase == "BACKED_UP" and not evidence.get("backup_receipt"):
+            raise tx.RecoveryRequired("verified pre-upgrade backup receipt required")
+        if phase == "MIGRATING":
+            evidence["migration_possible"] = True
+        if phase == "ACTIVATING":
+            evidence["activation_possible"] = True
+        self.save(phase,**evidence)
+
+    def record_file(self,row):
+        if self.row["phase"] not in ("CONFIGURING","UPDATING_UNITS","ROLLING_BACK"):
+            raise tx.RecoveryRequired("file effect outside transition phase")
+        files = [dict(item) for item in self.row["execution"]["files"]]
+        key = row["key"]
+        if self.row["phase"] == "CONFIGURING":
+            plan = self.row["configuration"]
+            if (key != "configuration" or row["before"]["sha256"] != plan["before_sha256"]
+                    or row["after_sha256"] != plan["after_sha256"]):
+                raise tx.RecoveryRequired("configuration transition differs from plan")
+        elif self.row["phase"] == "UPDATING_UNITS":
+            planned = {"unit:"+item["kind"]+":"+item["name"]:item for item in self.row["units"]}
+            if (key not in planned or row["before"]["sha256"] != planned[key]["before_sha256"]
+                    or row["after_sha256"] != planned[key]["after_sha256"]):
+                raise tx.RecoveryRequired("unit transition differs from plan")
+        else:
+            forward = next((item for item in files if "rollback:"+item["key"] == key),None)
+            if (forward is None or row["before"]["identity"] != forward["after_identity"]
+                    or row["before"]["sha256"] != forward["after_sha256"]
+                    or row["after_sha256"] != forward["before"]["sha256"]
+                    or row["parent_identity"] != forward["parent_identity"]):
+                raise tx.RecoveryRequired("rollback file lineage differs")
+        match = next((i for i,item in enumerate(files) if item["key"]==key),None)
+        if match is None:
+            if row.get("status") != "PUBLISHING":
+                raise tx.RecoveryRequired("file publication intent missing")
+            files.append(dict(row))
+        else:
+            previous = files[match]
+            if (previous["before"] != row["before"] or previous["after_sha256"] != row["after_sha256"]
+                    or previous["key"] != row["key"] or previous["parent_identity"] != row["parent_identity"]
+                    or previous["after_identity"] != row["after_identity"]
+                    or previous["status"] != "PUBLISHING" or row["status"] != "PUBLISHED"):
+                raise tx.RecoveryRequired("file transition identity changed")
+            files[match] = dict(row)
+        self.save(files=files)
+
+    def fail(self):
+        self.save(status="RECOVERY_REQUIRED",
+                  failed_phase=self.row["execution"].get("failed_phase",self.row["phase"]))
+
+
+def file_identity(info):
+    return {"device":info.st_dev,"inode":info.st_ino,"uid":info.st_uid,
+            "gid":info.st_gid,"mode":stat.S_IMODE(info.st_mode)}
+
+
+def read_owned_at(directory,name,expected,sha256,*,limit):
+    """Read exact receipt-owned regular file through a pinned directory."""
+    if Path(name).name != name or name in ("",".",".."):
+        raise ValueError("invalid owned file name")
+    fd = os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
+    with os.fdopen(fd,"rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or file_identity(info) != expected):
+            raise tx.RecoveryRequired("managed file identity changed")
+        body = stream.read(limit+1)
+    if len(body)>limit or hashlib.sha256(body).hexdigest()!=sha256:
+        raise tx.RecoveryRequired("managed file content changed")
+    current = os.stat(name,dir_fd=directory,follow_symlinks=False)
+    if file_identity(current)!=expected or current.st_nlink!=1:
+        raise tx.RecoveryRequired("managed file path changed")
+    return body
+
+
+def replace_owned_file(path,*,parent_identity,before,after,record,limit=262144):
+    """Atomic replacement of an exact owned file, durable before effect.
+
+    'before' binds inode/owner/mode and SHA256. Caller controls the root
+    lifecycle lock and protected directory. Record the staged inode
+    before rename so a crash can distinguish old/new/foreign. No
+    permission changes to the existing file, no arbitrary path override.
+    """
+    path = Path(path)
+    parent = tx.protected_dir(path.parent)
+    directory = os.open(parent,os.O_DIRECTORY|os.O_NOFOLLOW)
+    temp = None
+    try:
+        if file_identity(os.fstat(directory)) != parent_identity:
+            raise tx.RecoveryRequired("managed file directory changed")
+        original = read_owned_at(directory,path.name,before["identity"],before["sha256"],limit=limit)
+        if len(after)>limit or not after:
+            raise ValueError("invalid replacement bytes")
+        if after == original:
+            raise ValueError("unchanged file does not require replacement")
+        after_hash = hashlib.sha256(after).hexdigest()
+        fd,temporary = tempfile.mkstemp(prefix=".datarelay-transition-",dir=f"/proc/self/fd/{directory}")
+        temp = Path(temporary).name
+        with os.fdopen(fd,"wb") as stream:
+            desired = before["identity"]
+            if desired["uid"] != os.geteuid():
+                raise tx.RecoveryRequired("managed file must be operator-owned")
+            if os.fstat(stream.fileno()).st_gid != desired["gid"]:
+                os.fchown(stream.fileno(),desired["uid"],desired["gid"])
+            os.fchmod(stream.fileno(),desired["mode"])
+            stream.write(after)
+            stream.flush()
+            os.fsync(stream.fileno())
+            staged = file_identity(os.fstat(stream.fileno()))
+        evidence = {"before":before,"after_sha256":after_hash,"parent_identity":parent_identity,
+                    "after_identity":staged,"status":"PUBLISHING"}
+        record(evidence)
+        # Revalidate after recording intent. A non-cooperating privileged
+        # operator must not edit these protected paths concurrently; the
+        # lifecycle lock serializes supported operations, not arbitrary root.
+        read_owned_at(directory,path.name,before["identity"],before["sha256"],limit=limit)
+        if file_identity(parent.lstat())!=parent_identity:
+            raise tx.RecoveryRequired("managed file directory replaced")
+        os.replace(temp,path.name,src_dir_fd=directory,dst_dir_fd=directory)
+        temp = None
+        os.fsync(directory)
+        if read_owned_at(directory,path.name,staged,after_hash,limit=limit)!=after:
+            raise tx.RecoveryRequired("managed file replacement not confirmed")
+        if file_identity(parent.lstat())!=parent_identity:
+            raise tx.RecoveryRequired("managed file directory replaced")
+        result = {**evidence,"status":"PUBLISHED"}
+        record(result)
+        return result
+    finally:
+        if temp is not None:
+            try:
+                os.unlink(temp,dir_fd=directory)
+            except FileNotFoundError:
+                pass
+        os.close(directory)
+
+
+def inspect_file_transition(path,row,*,parent_identity,limit=262144):
+    """Classify durable intent as OLD, NEW, or unknown (never overwrite)."""
+    path = Path(path)
+    if row.get("parent_identity") != parent_identity:
+        raise tx.RecoveryRequired("managed file parent evidence differs")
+    parent = tx.protected_dir(path.parent)
+    directory = os.open(parent,os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        if file_identity(os.fstat(directory))!=parent_identity:
+            raise tx.RecoveryRequired("managed file parent changed")
+        for label,identity,sha in (
+            ("OLD",row["before"]["identity"],row["before"]["sha256"]),
+            ("NEW",row["after_identity"],row["after_sha256"])):
+            try:
+                read_owned_at(directory,path.name,identity,sha,limit=limit)
+            except (OSError,tx.RecoveryRequired):
+                continue
+            if file_identity(parent.lstat())!=parent_identity:
+                raise tx.RecoveryRequired("managed file parent changed")
+            return label
+        raise tx.RecoveryRequired("unknown managed file transition outcome")
+    finally:
+        os.close(directory)
+
+
+def revert_owned_file(path,row,original,*,record,limit=262144):
+    """Reverse only exact transition-owned bytes using verified archive data.
+
+    A rollback publishes a new inode and records separate durable intent;
+    the original receipt is never rewritten. If no forward effect occurred,
+    leave the original inode untouched.
+    """
+    if hashlib.sha256(original).hexdigest() != row["before"]["sha256"]:
+        raise tx.RecoveryRequired("rollback file bytes differ")
+    parent = row["parent_identity"]
+    observed = inspect_file_transition(path,row,parent_identity=parent,limit=limit)
+    if observed == "OLD":
+        return row["before"]
+    result = replace_owned_file(path,parent_identity=parent,
+        before={"identity":row["after_identity"],"sha256":row["after_sha256"]},
+        after=original,record=record,limit=limit)
+    return {"identity":result["after_identity"],"sha256":result["after_sha256"]}
+
+
+def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units,
+                   switch,migrate,activate,verify,commit,rollback):
+    """Run an already-admitted transition using concrete effect adapters.
+
+    All callbacks must return confirmed evidence/True, not success based
+    solely on command exit. The caller holds the lifecycle lock and has
+    admitted the authenticated candidate and the operator's effect scope.
+    Rollback is independently verified, never inferred from a failure.
+    """
+    execution = Execution.start(root,record,prepared)
+    def checked(fn,*args):
+        if fn(*args) is not True:
+            raise tx.RecoveryRequired("upgrade phase not confirmed")
+    try:
+        checked(quiesce,execution)
+        execution.advance("BACKING_UP")
+        receipt = capture(execution)
+        if (not isinstance(receipt,dict) or not isinstance(receipt.get("name"),str)
+                or not re.fullmatch(r"upgrade-[0-9]+\.[0-9]+\.[0-9]+-to-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}T[0-9]{6}Z\.json",receipt["name"])
+                or not isinstance(receipt.get("sha256"),str) or not tx.DIGEST.fullmatch(receipt["sha256"])):
+            raise tx.RecoveryRequired("pre-upgrade backup not confirmed")
+        execution.advance("BACKED_UP",backup_receipt=receipt)
+        execution.advance("CONFIGURING")
+        checked(configure,execution)
+        execution.advance("CONFIGURED")
+        execution.advance("UPDATING_UNITS")
+        checked(update_units,execution)
+        execution.advance("UNITS_UPDATED")
+        execution.advance("SWITCHING")
+        checked(switch,execution)
+        execution.advance("SWITCHED")
+        execution.advance("MIGRATING")
+        checked(migrate,execution)
+        execution.advance("MIGRATED")
+        execution.advance("ACTIVATING")
+        checked(activate,execution)
+        execution.advance("VERIFYING")
+        checked(verify,execution)
+        execution.advance("COMMITTING")
+        active = commit(execution)
+        if not isinstance(active,dict):
+            raise tx.RecoveryRequired("active release commit evidence missing")
+        execution.save("COMPLETE",status="COMMITTED",active=active,active_sha256=digest(active))
+        return 0
+    except Exception:
+        # No automatic rollback once candidate runtime may have accepted
+        # writes or commit might have changed active authority. The
+        # concrete rollback adapter must also decline unknown DB effects.
+        if execution.row["execution"].get("activation_possible"):
+            execution.fail()
+            return 6
+        try:
+            execution.save("ROLLING_BACK",failed_phase=execution.row["phase"])
+            checked(rollback,execution)
+            execution.save(status="ROLLED_BACK",rollback_verified=True)
+            return 5
+        except Exception:
+            execution.fail()
+            return 6

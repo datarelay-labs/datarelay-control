@@ -343,3 +343,293 @@ def test_config_snapshot_refuses_untrusted_tls_file(tmp_path,monkeypatch,case):
     else:
         with pytest.raises((OSError,tx.RecoveryRequired)):
             h.backup_config_snapshot()
+
+
+BACKUP_REF={"name":"upgrade-1.9.0-to-1.10.0-20261216T000000Z.json","sha256":"a"*64}
+
+
+def staged(root):
+    row=upgrade.candidate_evidence(SOURCE,upgrade.begin(root,SOURCE,CANDIDATE),**evidence())
+    upgrade.write(root,SOURCE,row)
+    return row
+
+
+def owned(path):
+    return {"identity":upgrade.file_identity(path.lstat()),
+            "sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+@pytest.mark.parametrize("case",["success","before","after","foreign","identical-foreign","symlink","wrong-rollback"])
+def test_owned_file_transition_and_rollback_preserve_exact_inode_evidence(tmp_path,case):
+    path=tmp_path/"managed.env"
+    original=b"OLD=value\n"
+    new=b"OLD=value\nNEW=value\n"
+    path.write_bytes(original)
+    path.chmod(0o640)
+    parent=upgrade.file_identity(tmp_path.lstat())
+    before=owned(path)
+    rows=[]
+    def record(row):
+        rows.append(row)
+        assert row["before"]==before
+        assert row["parent_identity"]==parent
+        assert path.read_bytes()==(original if row["status"]=="PUBLISHING" else new)
+        if (case=="before" and row["status"]=="PUBLISHING") or (case=="after" and row["status"]=="PUBLISHED"):
+            raise KeyboardInterrupt()
+        if case in ("foreign","identical-foreign","symlink") and row["status"]=="PUBLISHING":
+            path.rename(tmp_path/"operator-preserved")
+            if case=="symlink":
+                path.symlink_to(tmp_path/"operator-preserved")
+            else:
+                path.write_bytes(original if case=="identical-foreign" else b"operator")
+                path.chmod(0o640)
+    args=dict(parent_identity=parent,before=before,after=new,record=record)
+    if case in ("before","after"):
+        with pytest.raises(KeyboardInterrupt):
+            upgrade.replace_owned_file(path,**args)
+    elif case in ("foreign","identical-foreign","symlink"):
+        with pytest.raises((OSError,tx.RecoveryRequired)):
+            upgrade.replace_owned_file(path,**args)
+        with pytest.raises(tx.RecoveryRequired,match="unknown"):
+            upgrade.inspect_file_transition(path,rows[0],parent_identity=parent)
+        assert (tmp_path/"operator-preserved").read_bytes()==original
+        assert path.read_bytes()==(b"operator" if case=="foreign" else original)
+        return
+    else:
+        upgrade.replace_owned_file(path,**args)
+    row=rows[0]
+    assert upgrade.inspect_file_transition(path,row,parent_identity=parent)==("OLD" if case=="before" else "NEW")
+    reversed_rows=[]
+    if case=="wrong-rollback":
+        with pytest.raises(tx.RecoveryRequired,match="rollback file bytes"):
+            upgrade.revert_owned_file(path,row,b"foreign",record=reversed_rows.append)
+        assert path.read_bytes()==new
+        return
+    restored=upgrade.revert_owned_file(path,row,original,record=reversed_rows.append)
+    assert restored==owned(path)
+    assert path.read_bytes()==original and path.stat().st_mode&0o777==0o640
+    assert len(reversed_rows)==(0 if case=="before" else 2)
+    assert not list(tmp_path.glob(".datarelay-transition-*"))
+
+
+@pytest.mark.parametrize("case",["success","quiesce","capture","configure","units","switch","migration",
+                                 "activate","verify","commit","rollback-failure","interrupt"])
+def test_ordered_upgrade_engine_requires_backup_and_explicit_rollback_evidence(tmp_path,case):
+    events=[]
+    with tx.exclusive(tmp_path) as root:
+        row=staged(root)
+        def effect(name,phase):
+            def run(execution):
+                observed=upgrade.read(root,SOURCE)
+                assert observed==execution.row
+                assert observed["phase"]==phase
+                assert upgrade.prepared_view(observed)==row
+                events.append(name)
+                if name not in ("quiesce","capture"):
+                    assert observed["execution"]["backup_receipt"]==BACKUP_REF
+                if case=="interrupt" and name=="migration":
+                    raise KeyboardInterrupt()
+                if name==case or (case=="rollback-failure" and name=="switch"):
+                    raise RuntimeError("injected")
+                if name=="capture": return BACKUP_REF
+                if name=="commit":
+                    return {"candidate":CANDIDATE,"head":row["candidate_head"],
+                            "tree_sha256":row["candidate_tree_sha256"],
+                            "configuration_sha256":row["configuration"]["after_sha256"],
+                            "source":row["source"],"plan_sha256":row["plan_sha256"],
+                            "backup_receipt":BACKUP_REF,"verified":True}
+                return True
+            return run
+        def rollback(execution):
+            assert execution.row["phase"]=="ROLLING_BACK"
+            assert execution.row["execution"]["activation_possible"] is False
+            assert execution.row["execution"]["migration_possible"] is (case=="migration")
+            events.append("rollback")
+            return case!="rollback-failure"
+        args={name:effect(label,phase) for name,label,phase in (
+              ("quiesce","quiesce","QUIESCING"),("capture","capture","BACKING_UP"),
+              ("configure","configure","CONFIGURING"),("update_units","units","UPDATING_UNITS"),
+              ("switch","switch","SWITCHING"),("migrate","migration","MIGRATING"),
+              ("activate","activate","ACTIVATING"),("verify","verify","VERIFYING"),
+              ("commit","commit","COMMITTING"))}
+        if case=="interrupt":
+            with pytest.raises(KeyboardInterrupt):
+                upgrade.run_transition(root,SOURCE,row,rollback=rollback,**args)
+            result=upgrade.read(root,SOURCE)
+            assert result["phase"]=="MIGRATING" and result["execution"]["migration_possible"] is True
+            assert result["status"]=="RUNNING"
+            with pytest.raises(tx.RecoveryRequired,match="not prepared"):
+                upgrade.run_transition(root,SOURCE,row,rollback=rollback,**args)
+        else:
+            code=upgrade.run_transition(root,SOURCE,row,rollback=rollback,**args)
+            result=upgrade.read(root,SOURCE)
+            if case=="success":
+                assert code==0 and result["status"]=="COMMITTED"
+                assert result["execution"]["active_sha256"]==upgrade.digest(result["execution"]["active"])
+            elif case in ("activate","verify","commit","rollback-failure"):
+                assert code==6 and result["status"]=="RECOVERY_REQUIRED"
+                if case!="rollback-failure":
+                    assert "rollback" not in events
+            else:
+                assert code==5 and result["status"]=="ROLLED_BACK"
+                assert events[-1]=="rollback"
+            with pytest.raises(tx.RecoveryRequired,match="not prepared"):
+                upgrade.run_transition(root,SOURCE,row,rollback=rollback,**args)
+        if case=="capture": assert "configure" not in events
+        assert upgrade.prepared_view(result)==row
+
+
+def test_upgrade_unit_transition_keeps_original_and_repair_receipts(tmp_path):
+    root=tmp_path/"journal"
+    systemd=tmp_path/"systemd"
+    tmpfiles=tmp_path/"tmpfiles"
+    for p in (root,systemd,tmpfiles): p.mkdir()
+    source=candidate_tree(tmp_path/"source")
+    candidate=candidate_tree(tmp_path/"candidate")
+    assert svc.stage_files(source,root,dedicated=True,systemd=systemd,tmpfiles=tmpfiles)
+    original=(root/".install-units.json").read_bytes()
+    repair_row=tx.read_json(root/".install-units.json")["files"][0]
+    victim=systemd/repair_row["name"]
+    # Simulate a previously verified missing-file repair with a new inode.
+    victim.rename(systemd/"preserved-inode")
+    victim.write_bytes((systemd/"preserved-inode").read_bytes())
+    victim.chmod(0o644)
+    info,sha=svc.checked_file(victim)
+    overlay={**repair_row,"device":info.st_dev,"inode":info.st_ino,"sha256":sha}
+    for name in (svc.API,svc.SCHEDULER):
+        path=candidate/"packaging/native/systemd"/name
+        path.write_bytes(path.read_bytes()+b"\n# verified candidate\n")
+    plan=upgrade.unit_transition(source,candidate,dedicated=True)
+    with tx.exclusive(root):
+        prepared=upgrade.candidate_evidence(SOURCE,upgrade.begin(root,SOURCE,CANDIDATE),**{**evidence(),"units":plan})
+        upgrade.write(root,SOURCE,prepared)
+        execution=upgrade.Execution.start(root,SOURCE,prepared)
+        execution.advance("BACKING_UP")
+        execution.advance("BACKED_UP",backup_receipt=BACKUP_REF)
+        execution.advance("CONFIGURING")
+        execution.advance("CONFIGURED")
+        execution.advance("UPDATING_UNITS")
+        assert svc.apply_upgrade_files(source,candidate,root,dedicated=True,replacements=[overlay],
+            expected_changes=plan,record=execution.record_file,systemd=systemd,tmpfiles=tmpfiles)
+        rows=execution.row["execution"]["files"]
+        assert len(rows)==2
+        assert rows[0]["before"]["identity"]["inode"]==overlay["inode"]
+        for row in rows:
+            name=row["key"].split(":",2)[2]
+            path=systemd/name
+            assert row["status"]=="PUBLISHED"
+            assert upgrade.inspect_file_transition(path,row,parent_identity=row["parent_identity"])=="NEW"
+            assert path.read_bytes()==(candidate/"packaging/native/systemd"/name).read_bytes()
+        assert len(svc.verify_upgrade_files(source,candidate,root,dedicated=True,
+                   replacements=[overlay],transitions=rows,systemd=systemd,tmpfiles=tmpfiles))==8
+        with pytest.raises(tx.RecoveryRequired,match="inventory"):
+            svc.verify_upgrade_files(source,candidate,root,dedicated=True,
+                 replacements=[overlay],transitions=rows[:1],systemd=systemd,tmpfiles=tmpfiles)
+        execution.save("ROLLING_BACK")
+        for row in rows:
+            name=row["key"].split(":",2)[2]
+            path=systemd/name
+            restored=upgrade.revert_owned_file(path,row,(source/"packaging/native/systemd"/name).read_bytes(),
+                record=lambda item:execution.record_file({"key":"rollback:"+row["key"],**item}))
+            assert restored==owned(path)
+        assert (root/".install-units.json").read_bytes()==original
+        assert len(execution.row["execution"]["files"])==4
+
+
+@pytest.mark.parametrize("case",["success","not-stopped","source-drift","tampered-receipt","config-race"])
+def test_host_quiesced_backup_and_environment_transition(tmp_path,monkeypatch,case):
+    from types import SimpleNamespace
+    import install_backup as backup
+    root,state,etc=(tmp_path/name for name in ("install","state","etc"))
+    for p in (root,state,etc): p.mkdir()
+    folder=state/"backups"
+    folder.mkdir(mode=0o700)
+    env_dir=etc/"env.d"
+    env_dir.mkdir(mode=0o750)
+    source=candidate_tree(root/"releases"/SOURCE["version"])
+    candidate=candidate_tree(root/"releases"/CANDIDATE["version"])
+    h=object.__new__(host.FreshHost)
+    h.doc=SOURCE
+    h.plan={"mode":"external"}
+    h.dedicated=False
+    h.release=source
+    h.config=etc/"datarelay-control.env"
+    h.config.write_bytes(ORIGINAL)
+    h.config.chmod(0o640)
+    h.receipt=root/".install-host.json"
+    h.units=SimpleNamespace(maintenance_stopped=lambda:case!="not-stopped")
+    record={**SOURCE,"plan_sha256":host.plan_digest(h.plan)}
+    # Canonical archive paths are fixed in production. Fixture uses the
+    # same logical names while the real files live only under tmp_path.
+    config_name="etc/datarelay-control/datarelay-control.env"
+    files={config_name:ORIGINAL,"var/lib/datarelay-control/tls/server.crt":b"cert",
+           "var/lib/datarelay-control/tls/server.key":b"key"}
+    before=owned(h.config)
+    h.save({"config_identity":before["identity"],"config_sha256":before["sha256"]})
+    h.verify_directory=lambda path:host.identity(path)
+    h.restore_static_admission=lambda:None
+    h.backup_config_snapshot=lambda:{**files,str(h.config).lstrip("/"):h.config.read_bytes()}
+    monkeypatch.setattr(host,"ROOT",root)
+    monkeypatch.setattr(host,"STATE",state)
+    monkeypatch.setattr(host,"ETC",etc)
+    monkeypatch.setattr(host.prepare,"sealed_tree_digest",lambda p:"d"*64)
+    monkeypatch.setattr(db,"migration_check",lambda *a,**kw:{"repo_heads":["old_revision"]})
+    monkeypatch.setattr(backup,"require_no_other_sessions",lambda url:True)
+    monkeypatch.setattr(backup,"archive_list",lambda stream:b"1; 1259 100 TABLE public fixture fixture\n")
+    updated,plan=upgrade.config_transition(source,candidate,ORIGINAL)
+    inputs={**evidence(),"identity":host.identity(candidate),"configuration":plan}
+    name="gdc-postgres-20261216T000000Z.dump"
+    config_archive=name.removesuffix(".dump")+".config.tar"
+    def capture(*args,**kw):
+        assert kw["revision"]=="old_revision"
+        if case=="source-drift":
+            h.config.write_bytes(b"operator update")
+        assert kw["revalidate"]() is True
+        with backup.private_directory(folder) as directory:
+            data=b"PGDMPfixture"
+            backup.put(directory,name,data)
+            backup.put(directory,name+".sha256",f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode())
+            backup.config_tar(directory,config_archive,files)
+            archived={"schema_version":1,"kind":"native_postgres_backup","version":SOURCE["version"],
+                      "artifact_sha256":SOURCE["artifact_sha256"],"mode":"external",
+                      "revision":"old_revision","dump":backup.fingerprint(directory,name),
+                      "config":backup.fingerprint(directory,config_archive)}
+            backup.put(directory,name+".native.json",(json.dumps(archived)+"\n").encode())
+        return archived
+    monkeypatch.setattr(backup,"create_backup",capture)
+    original_verify=h.upgrade_verified_backup
+    def verified(execution):
+        row,observed=original_verify(execution)
+        return row,{**observed,str(h.config).lstrip("/"):observed[config_name]}
+    h.upgrade_verified_backup=verified
+    with tx.exclusive(root):
+        prepared=upgrade.candidate_evidence(record,upgrade.begin(root,record,CANDIDATE),**inputs)
+        upgrade.write(root,record,prepared)
+        execution=upgrade.Execution.start(root,record,prepared)
+        execution.advance("BACKING_UP")
+        if case in ("not-stopped","source-drift"):
+            with pytest.raises(tx.RecoveryRequired):
+                h.upgrade_capture(execution)
+            assert not list(folder.glob("upgrade-*.json"))
+            assert h.config.read_bytes()==(ORIGINAL if case=="not-stopped" else b"operator update")
+            return
+        binding=h.upgrade_capture(execution)
+        assert h.config.read_bytes()==ORIGINAL
+        execution.advance("BACKED_UP",backup_receipt=binding)
+        execution.advance("CONFIGURING")
+        if case=="tampered-receipt":
+            (folder/binding["name"]).write_text("{}")
+        elif case=="config-race":
+            h.config.write_bytes(b"operator update")
+        if case in ("tampered-receipt","config-race"):
+            with pytest.raises(tx.RecoveryRequired):
+                h.upgrade_configure(execution)
+            assert not list(env_dir.iterdir())
+            return
+        assert h.upgrade_configure(execution)
+        assert h.config.read_bytes()==updated
+        assert execution.row["execution"]["env_copy"]["status"]=="PUBLISHED"
+        copy=env_dir/execution.row["execution"]["env_copy"]["name"]
+        assert copy.read_bytes()==ORIGINAL and copy.stat().st_mode&0o777==0o600
+        assert execution.row["execution"]["files"][0]["status"]=="PUBLISHED"
+        assert h.read()["config_identity"]==before["identity"] # historical receipt unchanged

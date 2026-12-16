@@ -1238,12 +1238,49 @@ original env hash. Publication is atomic no-replace and receipt-last;
 verification rechecks the archive, configuration and complete binding.
 The pure retention planner retains the active release and two previous
 committed versions, detects conflicting identities and never deletes
-unrecognized directories. These are preparation and receipt primitives,
-not activation/rollback authority. The remaining WP-I-B work is the
-concrete quiesced capture, config and unit transition, current switch,
-migration, active-version commit and verified rollback/recovery,
-including changed package admission and retained-release history.
-Public effectful commands remain unqualified.
+unrecognized directories. The execution engine now binds the immutable preparation throughout
+all subsequent phases, records intent before quiescence, verified
+pre-upgrade backup, configuration, unit files, current switch, migration,
+activation and commit, and retains the exact failed phase. Concrete host
+adapters implement service quiescence, canonical backup/receipt capture
+with source revision and database identity revalidation, mandatory
+configuration archive verification and a private standalone env.d copy,
+and exact owned configuration and unit/drop-in/tmpfiles replacement.
+No live file transition can precede confirmed backup publication.
+Every replacement binds the planned old/new SHA256 and original inode,
+parent identity and staged replacement inode before atomic rename;
+readback verifies the actual file. The original unit and host receipts
+are retained, including prior verified repair inode overlays. The
+candidate unit verifier checks the entire inventory, including unchanged
+files, against those original receipts and completed transitions.
+The reverse file primitive admits only the recorded old or new inode
+and exact archived bytes; its new rollback inode is separately
+journaled. Unknown/foreign files are not replaced. The lifecycle lock
+serializes supported operations; an operator must not concurrently
+modify protected paths outside the lifecycle engine.
+
+The ordered transition engine is exercised with controlled effect
+adapters, including failed quiescence/capture, file changes, migration,
+activation and commit, and process interruption. Commit requires
+candidate, source, plan, tree, configuration, head and backup binding.
+Exit 5 is permitted only after an independently confirmed rollback
+adapter; ambiguous failures remain exit 6. Once candidate activation
+may have accepted writes, no implicit data-destructive rollback is
+attempted; operator-authorized reconciliation is required. This is a
+conservative qualification boundary, not a completed implementation of
+the automatic rollback acceptance contract in section 11.1.
+Actual filesystem tests cover publication, interrupted intents,
+same-content foreign inode, symlink, prior unit repair provenance,
+and reversal without rewriting historical receipts.
+
+The ordered engine is not yet connected to a complete host execution
+entrypoint. Remaining WP-I-B integration: active-release authority and
+historical projection/receipt lineage, final current switch,
+package changes and daemon reload, migration/activation and verified
+commit on that authority, and concrete rollback/reconciliation
+(including exact backup restoration and retained-release history).
+No actual host upgrade or automatic database rollback has been
+performed. Public effectful commands remain unqualified.
 
 The dedicated cluster is created with explicit data directory/socket/port,
 then its recorded identity and actual pg_lsclusters inventory are checked.

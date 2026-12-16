@@ -224,6 +224,131 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
     return len(missing)
 
 
+def verify_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(),
+                         transitions,systemd=SYSTEMD,tmpfiles=TMPFILES_DIR):
+    """Read back candidate units while original receipt stays historical.
+
+    Changes require exact original/repaired inode provenance and completed
+    transition evidence. Unchanged units still require original identity.
+    """
+    import install_upgrade as upgrade
+    root = protected_dir(journal_root)
+    bases = {"unit":protected_dir(systemd),"tmpfiles":protected_dir(tmpfiles)}
+    old,new = expected_files(source,dedicated=dedicated),expected_files(candidate,dedicated=dedicated)
+    receipt = read_json(root/".install-units.json")
+    if (receipt.get("schema_version")!=1 or receipt.get("dedicated") is not dedicated
+            or [(r["kind"],r["name"]) for r in receipt["files"]]!=list(old)
+            or set(old)!=set(new)):
+        raise RecoveryRequired("upgrade unit inventory differs")
+    dirs = receipt["directories"]
+    expected_dirs = [("unit",name+".d") for name in (API,SCHEDULER,MIGRATE)] if dedicated else []
+    if [(r["kind"],r["name"]) for r in dirs]!=expected_dirs:
+        raise RecoveryRequired("upgrade unit directory inventory differs")
+    for row in dirs:
+        path = protected_dir(bases[row["kind"]]/row["name"])
+        info = path.stat()
+        if row.get("status")!="CREATED" or (info.st_dev,info.st_ino)!=(row["device"],row["inode"]):
+            raise RecoveryRequired("upgrade unit directory identity differs")
+    original = {(r["kind"],r["name"]):r for r in receipt["files"]}
+    overlays = {}
+    for row in replacements:
+        key = row["kind"],row["name"]
+        if key not in old or key in overlays or row.get("status")!="PUBLISHED":
+            raise RecoveryRequired("upgrade unit repair evidence differs")
+        overlays[key] = row
+    changed = {"unit:"+kind+":"+name:(kind,name) for kind,name in old if old[kind,name]!=new[kind,name]}
+    observed = {}
+    for row in transitions:
+        label = row.get("key","")
+        if not label.startswith("unit:"):
+            continue
+        if label not in changed or label in observed or row.get("status")!="PUBLISHED":
+            raise RecoveryRequired("upgrade unit transition incomplete")
+        observed[label]=row
+    if set(observed)!=set(changed):
+        raise RecoveryRequired("upgrade unit transition inventory differs")
+    paths = []
+    for key,body in old.items():
+        base = original[key]
+        old_hash = hashlib.sha256(body).hexdigest()
+        if base.get("status")!="PUBLISHED" or base.get("sha256")!=old_hash:
+            raise RecoveryRequired("historical unit receipt differs")
+        prior = overlays.get(key,base)
+        if prior.get("sha256")!=old_hash:
+            raise RecoveryRequired("historical unit repair digest differs")
+        path = bases[key[0]]/key[1]
+        protected_dir(path.parent)
+        info,sha = checked_file(path)
+        label = "unit:"+key[0]+":"+key[1]
+        if label in changed:
+            row = observed[label]
+            before = row["before"]
+            if ((before["identity"]["device"],before["identity"]["inode"])!=(prior["device"],prior["inode"])
+                    or before["sha256"]!=old_hash
+                    or row["after_sha256"]!=hashlib.sha256(new[key]).hexdigest()
+                    or upgrade.inspect_file_transition(path,row,parent_identity=row["parent_identity"])!="NEW"):
+                raise RecoveryRequired("candidate unit evidence differs")
+        elif ((info.st_dev,info.st_ino)!=(prior["device"],prior["inode"]) or sha!=old_hash):
+            raise RecoveryRequired("unchanged unit evidence differs")
+        paths.append(str(path))
+    return paths
+
+
+def apply_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(),
+                        expected_changes,record,systemd=SYSTEMD,tmpfiles=TMPFILES_DIR):
+    """Replace only verified original unit/drop-in/tmpfiles bytes.
+
+    Retain original receipt unchanged. Each new inode/digest is recorded
+    through the caller's durable upgrade ledger before atomic replacement.
+    Does not reload systemd or start/stop any unit.
+    """
+    # Local import avoids circular module initialization.
+    import install_upgrade as upgrade
+    root = protected_dir(journal_root)
+    verify_published_files(source,root,dedicated=dedicated,replacements=replacements,
+                           systemd=systemd,tmpfiles=tmpfiles)
+    if upgrade.unit_transition(source,candidate,dedicated=dedicated)!=expected_changes:
+        raise RecoveryRequired("upgrade unit plan differs")
+    old,new = expected_files(source,dedicated=dedicated),expected_files(candidate,dedicated=dedicated)
+    bases = {"unit":protected_dir(systemd),"tmpfiles":protected_dir(tmpfiles)}
+    original = read_json(root/".install-units.json")
+    rows = {(row["kind"],row["name"]):row for row in original["files"]}
+    rows.update({(row["kind"],row["name"]):row for row in replacements})
+    expected = {}
+    for key,body in old.items():
+        path = bases[key[0]]/key[1]
+        parent = protected_dir(path.parent)
+        parent_identity = upgrade.file_identity(parent.lstat())
+        info,sha = checked_file(path)
+        row = rows[key]
+        if ((info.st_dev,info.st_ino)!=(row["device"],row["inode"])
+                or sha!=row["sha256"] or sha!=hashlib.sha256(body).hexdigest()):
+            raise RecoveryRequired("upgrade original unit evidence differs")
+        expected[key]={"path":path,"parent":parent_identity,
+                       "before":{"identity":upgrade.file_identity(info),"sha256":sha}}
+    # Revalidate all unchanged and newly published files, not only each
+    # changed file in isolation. No receipt rewrite is necessary.
+    for key,item in expected.items():
+        if old[key] == new[key]:
+            item["after"]=item["before"]
+            continue
+        label = "unit:"+key[0]+":"+key[1]
+        result = upgrade.replace_owned_file(item["path"],parent_identity=item["parent"],
+            before=item["before"],after=new[key],record=lambda evidence:record({"key":label,**evidence}))
+        item["after"]={"identity":result["after_identity"],"sha256":result["after_sha256"]}
+    for item in expected.values():
+        path = item["path"]
+        directory = os.open(path.parent,os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            if upgrade.file_identity(os.fstat(directory))!=item["parent"]:
+                raise RecoveryRequired("upgrade unit directory changed")
+            upgrade.read_owned_at(directory,path.name,item["after"]["identity"],
+                                  item["after"]["sha256"],limit=262144)
+        finally:
+            os.close(directory)
+    return True
+
+
 def remove_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
     """Compensate exactly recorded inodes; preserve changed/operator files."""
     journal_root = protected_dir(journal_root)

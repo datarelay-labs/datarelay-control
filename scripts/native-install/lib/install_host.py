@@ -1406,3 +1406,140 @@ class FreshHost:
                 raise tx.RecoveryRequired("prepared candidate identity changed")
             inputs = self._upgrade_candidate_inputs(candidate,candidate_doc,candidate_payload,workspace)
             return upgrade.verify_prepared(root,record,candidate=candidate_ref,**inputs)
+
+
+    def _require_upgrade_phase(self,execution,phase):
+        if (execution.root != ROOT or execution.row["phase"] != phase
+                or execution.row["status"] != "RUNNING"
+                or execution.record["version"] != self.doc["version"]
+                or execution.record["artifact_sha256"] != self.doc["artifact_sha256"]
+                or execution.record["plan_sha256"] != plan_digest(self.plan)
+                or execution.record["mode"] != self.plan["mode"]
+                or upgrade.read(ROOT,execution.record) != execution.row):
+            raise tx.RecoveryRequired("upgrade effect phase or source differs")
+        candidate = ROOT/"releases"/execution.row["candidate"]["version"]
+        if (not same_identity(candidate,execution.row["candidate_identity"])
+                or prepare.sealed_tree_digest(candidate) != execution.row["candidate_tree_sha256"]):
+            raise tx.RecoveryRequired("upgrade candidate seal changed")
+        return candidate
+
+    def upgrade_quiesce(self,execution):
+        self._require_upgrade_phase(execution,"QUIESCING")
+        if self.live_install_failure() is not None:
+            raise tx.RecoveryRequired("upgrade source no longer healthy")
+        return self.units.quiesce_for_restore()
+
+    def upgrade_capture(self,execution):
+        """Capture pre-upgrade backup after confirmed service quiescence.
+
+        The caller owns the lifecycle lock and operator authorization.
+        Reuse the same canonical backup engine and receipt verification.
+        No config, package, unit or release-pointer changes here.
+        """
+        self._require_upgrade_phase(execution,"BACKING_UP")
+        prepared = upgrade.prepared_view(execution.row)
+        record = execution.record
+        self.restore_static_admission()
+        if not self.units.maintenance_stopped():
+            raise tx.RecoveryRequired("upgrade runtime not stopped")
+        url = database.read_config(self.release,self.config)["DATABASE_URL"]
+        snapshot = self.backup_config_snapshot()
+        if hashlib.sha256(snapshot[str(self.config).lstrip("/")]).hexdigest() != prepared["configuration"]["before_sha256"]:
+            raise tx.RecoveryRequired("upgrade source environment differs")
+        revision = prepared["source_revision"]
+        endpoint = self.dedicated_restore_endpoint(url) if self.dedicated else None
+        def quiescent():
+            self._require_upgrade_phase(execution,"BACKING_UP")
+            self.restore_static_admission()
+            if (not self.units.maintenance_stopped()
+                    or backup.require_no_other_sessions(url) is not True
+                    or self.backup_config_snapshot() != snapshot
+                    or database.read_config(self.release,self.config)["DATABASE_URL"] != url
+                    or database.migration_check(self.release,self.config,fresh=False)["repo_heads"] != [revision]):
+                raise tx.RecoveryRequired("pre-upgrade source changed")
+            return True
+        quiescent()
+        before = database.dedicated_restore_identity(**endpoint) if endpoint else None
+        if before is not None and before["sessions"] != 0:
+            raise tx.RecoveryRequired("dedicated upgrade database has sessions")
+        def revalidate():
+            quiescent()
+            if endpoint and database.dedicated_restore_identity(**endpoint) != before:
+                raise tx.RecoveryRequired("dedicated upgrade database changed")
+            return True
+        folder = STATE/"backups"
+        directory_identity = self.verify_directory(folder)
+        archived = backup.create_backup(self.release,folder,url=url,
+            version=record["version"],artifact_sha256=record["artifact_sha256"],
+            mode=record["mode"],revision=revision,expected_directory=directory_identity,
+            config_files=snapshot,revalidate=revalidate)
+        revalidate()
+        with backup.private_directory(folder,directory_identity) as directory:
+            name,row = upgrade.publish_upgrade_backup(directory,prepared,archived)
+            if upgrade.verify_upgrade_backup(directory,name,prepared) != row:
+                raise tx.RecoveryRequired("pre-upgrade receipt verification failed")
+            evidence = backup.fingerprint(directory,name)
+        return {"name":name,"sha256":evidence["sha256"],"database_before":before}
+
+    def upgrade_verified_backup(self,execution):
+        binding = execution.row["execution"].get("backup_receipt")
+        if not isinstance(binding,dict) or not binding.get("name"):
+            raise tx.RecoveryRequired("pre-upgrade backup missing")
+        folder = STATE/"backups"
+        with backup.private_directory(folder,self.verify_directory(folder)) as directory:
+            row = upgrade.verify_upgrade_backup(directory,binding["name"],upgrade.prepared_view(execution.row))
+            if backup.fingerprint(directory,binding["name"])["sha256"] != binding["sha256"]:
+                raise tx.RecoveryRequired("pre-upgrade receipt bytes changed")
+            cfg = row["backup"]["config"]
+            files = backup.read_config_tar(directory,cfg["name"],cfg)
+        return row,files
+
+    def upgrade_configure(self,execution):
+        candidate = self._require_upgrade_phase(execution,"CONFIGURING")
+        if not self.units.maintenance_stopped():
+            raise tx.RecoveryRequired("runtime active before config transition")
+        row,files = self.upgrade_verified_backup(execution)
+        original = files[str(self.config).lstrip("/")]
+        if self.backup_config_snapshot() != files:
+            raise tx.RecoveryRequired("pre-upgrade configuration backup differs")
+        body,plan = upgrade.config_transition(self.release,candidate,original)
+        if plan != execution.row["configuration"]:
+            raise tx.RecoveryRequired("planned configuration changed")
+        state = self.read()
+        # Retain the canonical standalone env copy too, in the originally
+        # owned env.d directory; no overwrite and no secret journal bytes.
+        env_dir = ETC/"env.d"
+        env_name = row["backup"]["dump"]["name"].removesuffix(".dump")+".env"
+        env_identity = self.verify_directory(env_dir)
+        execution.save(env_copy={"name":env_name,"sha256":plan["before_sha256"],"status":"PUBLISHING"})
+        published = exclusive_file(env_dir,env_name,original,uid=os.geteuid(),gid=env_identity["gid"],
+                                   mode=0o600,directory_identity=env_identity)
+        directory = os.open(env_dir,os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            if upgrade.file_identity(os.fstat(directory)) != env_identity:
+                raise tx.RecoveryRequired("environment backup directory changed")
+            if upgrade.read_owned_at(directory,env_name,published,plan["before_sha256"],limit=65536)!=original:
+                raise tx.RecoveryRequired("environment backup differs")
+        finally:
+            os.close(directory)
+        execution.save(env_copy={"name":env_name,"sha256":plan["before_sha256"],
+                                 "identity":published,"status":"PUBLISHED"})
+        if body != original:
+            upgrade.replace_owned_file(self.config,parent_identity=self.verify_directory(ETC),
+                before={"identity":state["config_identity"],"sha256":state["config_sha256"]},
+                after=body,record=lambda evidence:execution.record_file({"key":"configuration",**evidence}),
+                limit=65536)
+        return True
+
+    def upgrade_update_units(self,execution):
+        candidate = self._require_upgrade_phase(execution,"UPDATING_UNITS")
+        if not self.units.maintenance_stopped():
+            raise tx.RecoveryRequired("runtime active before unit transition")
+        self.upgrade_verified_backup(execution)
+        state = self.read()
+        replacements = state.get("unit_repair",{}).get("files",[])
+        if not services.apply_upgrade_files(self.release,candidate,ROOT,dedicated=self.dedicated,
+            replacements=replacements,expected_changes=execution.row["units"],record=execution.record_file):
+            return False
+        return bool(services.verify_upgrade_files(self.release,candidate,ROOT,dedicated=self.dedicated,
+            replacements=replacements,transitions=execution.row["execution"]["files"]))
