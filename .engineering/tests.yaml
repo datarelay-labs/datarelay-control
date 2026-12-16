@@ -80,6 +80,20 @@ scenarios:
       - "Disabled, missing-build and unknown-registration routes fail closed; no write or public deployment authority is added."
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false
+  - id: NATIVE-MCP-OPTIONAL-SCHEMA
+    name: Explicit optional PostgreSQL MCP schema installation
+    level: integration
+    cost: medium
+    domains: [backend, persistence, release]
+    triggers: [manual]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_optional_schema.py"
+    invariants:
+      - "Explicit matching catalog and current product migration head; ordinary product startup never provisions optional MCP tables."
+      - "Six v1 tables installed transactionally; an exact existing schema preserves revocations; partial or structurally inconsistent schema refuses automatic repair."
+      - "No client enrollment, permission grants, destructive migration or production activation."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
   - id: NATIVE-MCP-INSTALLED-LISTENER
     name: Native MCP installed HTTP listener and built frontend artifact
     level: integration

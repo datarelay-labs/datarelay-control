@@ -62,6 +62,7 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
     from app.native_mcp.client_registry import ClientRegistry
     from app.native_mcp.grant_store import grant_metadata, pkce_s256
     from app.native_mcp.service import create_app
+    from app.native_mcp.schema import provision_v1, require_grant_schema
     from app.platform_admin.models import PlatformUser
 
     _guard_destructive_db_ops(test_db_url)
@@ -87,7 +88,9 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
                                 role="VIEWER", status="ACTIVE", token_version=1))
     db_session.commit()
 
-    grant_metadata.create_all(db_engine)
+    assert provision_v1(db_engine) is True
+    assert provision_v1(db_engine) is False
+    require_grant_schema(db_engine)
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.bind(("127.0.0.1", 0))
@@ -101,6 +104,8 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
             registered = registry.register_public(json.dumps({
                 "client_name": "Installed listener fixture", "redirect_uris": [redirect],
             }).encode())
+            assert provision_v1(db_engine) is False
+            assert registry.lookup(registered.client_id) == registered
             config = tmp_path / "install.json"
             config.write_text(json.dumps(values))
             monkeypatch.setenv("CONTROL_MCP_INSTALL_CONFIG", str(config))

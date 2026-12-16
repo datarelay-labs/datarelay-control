@@ -9,15 +9,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
-from sqlalchemy import inspect
 
-from app.native_mcp.admission import AdmissionPolicy, admissions
-from app.native_mcp.browser_consent import BrowserConsent, requests
+from app.native_mcp.admission import AdmissionPolicy
+from app.native_mcp.browser_consent import BrowserConsent
 from app.native_mcp.client_contract import _secure_url
 from app.native_mcp.client_registry import ClientRegistry
-from app.native_mcp.grant_store import (
-    GrantStore, Lifetime, clients, client_revocations, grants, proofs,
-)
+from app.native_mcp.grant_store import GrantStore, Lifetime
+from app.native_mcp.schema import require_grant_schema
 from app.native_mcp.installed_read_host import build_installed_read_host
 from app.native_mcp.product_authority import ProductAuthority
 
@@ -65,20 +63,6 @@ def load_install_config(path):
         return config, lifetime, admission
     except (OSError, TypeError, ValueError):
         raise ValueError("invalid explicit Control MCP installation configuration") from None
-
-
-def require_grant_schema(engine):
-    """Read-only preflight; never implicitly creates or repairs schema."""
-    try:
-        with engine.connect() as connection:
-            inspector = inspect(connection)
-            # Explicit runtime tables, independent of unrelated module imports.
-            for table in (grants, proofs, clients, client_revocations, admissions, requests):
-                columns = {column["name"] for column in inspector.get_columns(table.name)}
-                if not {column.name for column in table.columns} <= columns:
-                    raise ValueError()
-    except Exception:
-        raise RuntimeError("Control MCP grant schema is not ready") from None
 
 
 def create_app():
