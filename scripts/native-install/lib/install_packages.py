@@ -35,6 +35,19 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def package_state():
+    """Capture both dpkg inventory and APT automatic/manual mark evidence.
+
+    A missing extended_states file is distinct from an empty file. This
+    snapshot detects drift but does not replace APT's own locking.
+    """
+    try:
+        marks = digest(EXTENDED_STATES)
+    except FileNotFoundError:
+        marks = None
+    return {"status_sha256": digest(DPKG_STATUS), "extended_states_sha256": marks}
+
+
 def command(args, *, env, timeout=1800):
     return subprocess.run(args, env=env, capture_output=True, text=True, timeout=timeout)
 
@@ -210,19 +223,22 @@ def apply_packages(payload, workspace, journal_root, approved_actions):
     state_path = journal_root / ".install-packages.json"
     if state_path.exists() or state_path.is_symlink():
         raise RecoveryRequired("package receipt already exists")
-    before = digest(DPKG_STATUS)
+    before = package_state()
     current = planner.plan(payload / "debs", workspace)["install_actions"]
     if not same_actions(current, approved_actions):
         raise RecoveryRequired("host package plan changed")
     files = plan_local_files(payload / "debs", workspace, approved_actions)
-    if digest(DPKG_STATUS) != before:
+    if package_state() != before:
         raise RecoveryRequired("host package state changed")
-    receipt = {"schema_version": 1, "before_status_sha256": before,
+    receipt = {"schema_version": 2, "before_package_state": before,
                "actions": approved_actions, "guards": [], "directories": [],
                "effect_started": False, "status": "PREPARING"}
     atomic_json(state_path, receipt)
     if not files:
+        if package_state() != before:
+            raise RecoveryRequired("host package state changed before no-op")
         receipt["status"] = "APPLIED"
+        receipt["after_package_state"] = before
         atomic_json(state_path, receipt)
         return True
     if POLICY.exists() or POLICY.is_symlink():
@@ -235,7 +251,7 @@ def apply_packages(payload, workspace, journal_root, approved_actions):
             guard_directories(receipt, state_path)
             guard = payload / "release/packaging/native/postgres/createcluster-no-main.conf"
             guard_file(NO_MAIN, guard.read_bytes(), 0o644, receipt, state_path)
-        if digest(DPKG_STATUS) != before:
+        if package_state() != before:
             raise RecoveryRequired("host package state changed before apply")
         receipt["status"] = "APPLYING"
         receipt["effect_started"] = True
@@ -254,7 +270,7 @@ def apply_packages(payload, workspace, journal_root, approved_actions):
         if after:
             raise RuntimeError("installed package closure not satisfied")
         receipt["status"] = "APPLIED"
-        receipt["after_status_sha256"] = digest(DPKG_STATUS)
+        receipt["after_package_state"] = package_state()
         atomic_json(state_path, receipt)
     finally:
         restore_guards(receipt)
@@ -267,8 +283,11 @@ def compensate_packages(journal_root):
     if not path.exists() and not path.is_symlink():
         return True
     receipt = read_json(path)
-    if receipt.get("schema_version") != 1:
+    if receipt.get("schema_version") not in (1, 2):
         raise RecoveryRequired("unknown package receipt")
     restore_guards(receipt)
-    return (receipt.get("effect_started") is False
-            and digest(DPKG_STATUS) == receipt["before_status_sha256"])
+    # Legacy receipts never captured package marks, so cannot prove exact
+    # restoration even when dpkg status happens to match.
+    return (receipt["schema_version"] == 2
+            and receipt.get("effect_started") is False
+            and package_state() == receipt.get("before_package_state"))

@@ -543,8 +543,11 @@ def test_package_policy_guards_restore_only_owned_files(tmp_path, monkeypatch):
     monkeypatch.setattr(packages, "POLICY", policy)
     monkeypatch.setattr(packages, "NO_MAIN", no_main)
     monkeypatch.setattr(packages, "DPKG_STATUS", status)
-    receipt = {"schema_version": 1, "guards": [], "directories": [],
-               "before_status_sha256": packages.digest(status), "effect_started": False}
+    marks = tmp_path / "extended_states"
+    marks.write_text("Package: fixture\nAuto-Installed: 1\n")
+    monkeypatch.setattr(packages, "EXTENDED_STATES", marks)
+    receipt = {"schema_version": 2, "guards": [], "directories": [],
+               "before_package_state": packages.package_state(), "effect_started": False}
     path = tmp_path / ".install-packages.json"
     tx.atomic_json(path, receipt)
     packages.guard_directories(receipt, path)
@@ -732,3 +735,44 @@ def test_bootstrap_certificate_address_selection():
         {"scope":"global","family":"inet","local":"192.0.2.25"},
     ]}]
     assert host.certificate_addresses(observation)==["192.0.2.25","2001:db8::25"]
+
+
+@pytest.mark.parametrize("change", ["marks", "missing-marks", "status", "legacy", "effect"])
+def test_package_recovery_requires_complete_unchanged_state(tmp_path, monkeypatch, change):
+    import install_packages as packages
+    status = tmp_path / "status"
+    marks = tmp_path / "extended_states"
+    status.write_text("installed")
+    marks.write_text("auto")
+    monkeypatch.setattr(packages, "DPKG_STATUS", status)
+    monkeypatch.setattr(packages, "EXTENDED_STATES", marks)
+    receipt = {"schema_version": 2, "guards": [], "directories": [],
+               "before_package_state": packages.package_state(), "effect_started": False}
+    path = tmp_path / ".install-packages.json"
+    tx.atomic_json(path, receipt)
+    assert packages.compensate_packages(tmp_path)
+    if change == "marks":
+        marks.write_text("manual")
+    elif change == "missing-marks":
+        marks.unlink()
+    elif change == "status":
+        status.write_text("changed")
+    elif change == "legacy":
+        receipt["schema_version"] = 1
+    else:
+        receipt["effect_started"] = True
+    tx.atomic_json(path, receipt)
+    assert not packages.compensate_packages(tmp_path)
+
+
+def test_package_state_distinguishes_missing_from_empty_marks(tmp_path, monkeypatch):
+    import install_packages as packages
+    status = tmp_path / "status"
+    marks = tmp_path / "extended_states"
+    status.write_text("installed")
+    monkeypatch.setattr(packages, "DPKG_STATUS", status)
+    monkeypatch.setattr(packages, "EXTENDED_STATES", marks)
+    missing = packages.package_state()
+    marks.touch()
+    assert missing["extended_states_sha256"] is None
+    assert packages.package_state() != missing
