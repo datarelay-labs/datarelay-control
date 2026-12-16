@@ -213,9 +213,7 @@ Affected validation은 repository의 Engineering System metadata와 native CI ma
 
 **Data Relay Control은 source-available이며 open source가 아닙니다.**
 
-**Data Relay Source Available License 1.0**은 라이선스 조건에 따라 개인 사용, 교육/연구, 평가, 내부 상업적 사용, 내부 수정, customer-owned deployment를 허용합니다.
-
-Resale, OEM/embedding, white-labeling, commercial redistribution, derivative/competing commercial product, SaaS/MSP 제공에는 별도의 서면 commercial license가 필요합니다.
+Data Relay Control는 소스 공개형(Source Available) 소프트웨어이며 오픈소스가 아닙니다. 개인의 비상업적 사용은 무료이며, 기업·기관의 사용(내부 업무 및 고객 소유 환경 배포 포함)과 상업적 사용에는 Data Relay Labs와 별도의 서면 상용 라이선스 협의 및 계약이 필요합니다. 제3자 라이선스와 이전 버전에서 이미 부여된 권리는 유지됩니다.
 
 전체 조건은 [`LICENSE`](LICENSE)를 확인하십시오.
 
