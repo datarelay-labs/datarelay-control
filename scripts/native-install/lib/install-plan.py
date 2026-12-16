@@ -68,7 +68,10 @@ def parse_listeners(text):
     return result
 
 
-def check_ports(*, http, https, pg, name, reserved, listeners, cluster_ports):
+def check_ports(*, http, https, pg, name, reserved, listeners, cluster_ports, mode="dedicated"):
+    if mode not in ("dedicated", "external"):
+        raise ValueError("invalid database mode")
+    # pg is a nominal renderer setting in external mode, not a listener.
     ports = (http, https, pg, API_PORT)
     if any(type(p) is not int or not 1 <= p <= 65535 for p in ports) or len(set(ports)) != 4:
         raise ValueError("invalid or overlapping native ports")
@@ -76,7 +79,7 @@ def check_ports(*, http, https, pg, name, reserved, listeners, cluster_ports):
         raise ValueError("reserved platform port selected")
     if not re.fullmatch(r"_|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", name):
         raise ValueError("invalid server name")
-    if pg in cluster_ports or listeners.get(pg) or listeners.get(API_PORT):
+    if (mode == "dedicated" and (pg in cluster_ports or listeners.get(pg))) or listeners.get(API_PORT):
         raise ValueError("PostgreSQL or API port already in use")
     shared = []
     for port in (http, https):
@@ -92,19 +95,23 @@ def read_command(args):
     return subprocess.run(args, check=True, capture_output=True, text=True, timeout=20).stdout
 
 
-def fresh_host_plan(payload, workspace, *, http, https, pg, server_name):
+def fresh_host_plan(payload, workspace, *, http, https, pg, server_name, mode="dedicated"):
+    if mode not in ("dedicated", "external"):
+        raise ValueError("invalid database mode")
     if os.geteuid() != 0:
         raise ValueError("host admission requires root for authoritative socket observations")
     subprocess.run(["bash", str(HERE.parent / "preflight.sh")], check=True,
                    capture_output=True, text=True, timeout=20)
     for path in (Path("/opt/datarelay-control"), Path("/etc/datarelay-control"),
                  Path("/var/lib/datarelay-control"), Path("/run/datarelay-control"),
-                 Path("/var/log/datarelay-control"), Path("/etc/postgresql/16/drcontrol"),
-                 Path("/var/lib/postgresql/16/drcontrol"),
+                 Path("/var/log/datarelay-control"),
                  Path("/etc/nginx/conf.d/datarelay-control.conf"),
                  Path("/etc/tmpfiles.d/datarelay-control.conf")):
         if path.exists() or path.is_symlink():
             raise ValueError("existing product state requires repair or upgrade admission")
+    if mode == "dedicated" and any(p.exists() or p.is_symlink() for p in (
+            Path("/etc/postgresql/16/drcontrol"), Path("/var/lib/postgresql/16/drcontrol"))):
+        raise ValueError("dedicated cluster already exists")
     for lookup in (pwd.getpwnam, grp.getgrnam):
         try:
             lookup("datarelay-control")
@@ -120,7 +127,7 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name):
         if shutil.disk_usage(path).free < MIN_DISK:
             raise ValueError("insufficient disk space")
     cluster_ports = set()
-    if shutil.which("pg_lsclusters"):
+    if mode == "dedicated" and shutil.which("pg_lsclusters"):
         for row in read_command(["pg_lsclusters", "--no-header"]).splitlines():
             columns = row.split()
             if len(columns) < 3 or not columns[2].isdigit():
@@ -137,16 +144,17 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name):
     shared = check_ports(http=http, https=https, pg=pg, name=server_name,
                          reserved=reserved_ports(payload / "release"),
                          listeners=parse_listeners(read_command(["ss", "-Hltnp"])),
-                         cluster_ports=cluster_ports)
-    packages = apt_plan.plan(payload / "debs", workspace)
+                         cluster_ports=cluster_ports, mode=mode)
+    packages = apt_plan.plan(payload / "debs", workspace, mode=mode)
     policy = Path("/usr/sbin/policy-rc.d")
     if packages["install_actions"] and (policy.exists() or policy.is_symlink()):
         raise ValueError("existing package-service policy requires operator reconciliation")
-    return {"mode": "dedicated", "http_port": http, "https_port": https,
+    return {"mode": mode, "http_port": http, "https_port": https,
             "pg_port": pg, "api_port": API_PORT, "server_name": server_name,
             "shared_nginx_ports": shared, "packages": packages["install_actions"],
             "installation_authorized": False,
-            "requires_activation_checks": ["nginx config collision test", "database and service health"]}
+            "requires_activation_checks": ["nginx config collision test", "database and service health"]
+                + (["external database read-only admission using operator-supplied URL"] if mode == "external" else [])}
 
 
 def package_files(bundle):
@@ -170,6 +178,8 @@ def main():
     parser.add_argument("--http-port", type=int, default=18080)
     parser.add_argument("--https-port", type=int, default=18443)
     parser.add_argument("--pg-port", type=int, default=55433)
+    parser.add_argument("--database-mode", choices=("dedicated", "external"), default="dedicated",
+                        help="External dry-run plans client-only packages; DB connection is not yet checked")
     parser.add_argument("--server-name", default="_")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--non-interactive", action="store_true")
@@ -187,7 +197,7 @@ def main():
             parser.exit(4, "NATIVE_INSTALL=FAIL: bundle verification failed; no host changes\n")
         try:
             plan = fresh_host_plan(payload, workspace, http=args.http_port, https=args.https_port,
-                                   pg=args.pg_port, server_name=args.server_name)
+                                   pg=args.pg_port, server_name=args.server_name, mode=args.database_mode)
         except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
             # Never print command output or a potentially sensitive host path.
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__

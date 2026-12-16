@@ -1030,3 +1030,80 @@ def test_concrete_directory_retention_checks_identity_and_never_removes_data(tmp
     receipt["account"] = "CREATING_USER"
     assert h.compensate_directories() is False
     assert data.read_text() == "preserve"
+
+
+def test_external_plan_does_not_reserve_local_database_listener():
+    module = load_plan()
+    args = dict(http=18080, https=18443, pg=55433, name="control.example.invalid",
+                reserved=module.reserved_ports(ROOT), listeners={55433: [{"postgres"}]},
+                cluster_ports={55433})
+    with pytest.raises(ValueError, match="already in use"):
+        module.check_ports(**args)
+    assert module.check_ports(**args, mode="external") == []
+    args["listeners"][18000] = [{"other"}]
+    with pytest.raises(ValueError, match="already in use"):
+        module.check_ports(**args, mode="external")
+
+
+@pytest.mark.parametrize("package", ["postgresql", "postgresql-16", "postgresql-16-extra",
+                                    "postgresql-common", "postgresql-17:amd64"])
+def test_external_plan_never_changes_server_packages(package):
+    import install_packages as packages
+    with pytest.raises(ValueError, match="local PostgreSQL server"):
+        packages.planner.validate_mode_actions([{"package": package}], "external")
+    assert packages.planner.validate_mode_actions(
+        [{"package": "postgresql-client-16"}, {"package": "postgresql-client-common"}],
+        "external")
+
+
+@pytest.mark.parametrize("query", ["host=other", "port=5555", "dbname=other", "user=other",
+                                  "options=-csearch_path%3Dother", "sslmode=require&sslmode=disable",
+                                  "service=other", "password=secret"])
+def test_external_database_rejects_endpoint_overrides(query):
+    import install_database as db
+    with pytest.raises(ValueError, match="unsupported or ambiguous"):
+        db.validate_url("postgresql://fixture:password@db.example.invalid/app?" + query)
+
+
+def test_external_host_admission_and_migration_bind_config_without_cluster_commands(tmp_path, monkeypatch):
+    import install_host as host
+    from types import SimpleNamespace
+    url = "postgresql://fixture:password@db.example.invalid/app"
+    h = object.__new__(host.FreshHost)
+    h.dedicated = False
+    h.database_url = url
+    h.release = tmp_path
+    h.config = tmp_path / "datarelay-control.env"
+    h.config.write_text("fixture protected config")
+    h.verify_directory = lambda path: None
+    receipt = {"config_identity": host.identity(h.config),
+               "config_sha256": host.packages.digest(h.config)}
+    h.read = lambda: receipt
+    h.update = lambda **values: receipt.update(values)
+    h.checked = lambda *args, **kwargs: pytest.fail("external mode must not control local cluster")
+    h.cluster_state = lambda: pytest.fail("external mode must not enumerate local cluster")
+    monkeypatch.setattr(host.database, "read_config", lambda *args: {"DATABASE_URL": url})
+    calls = []
+    monkeypatch.setattr(host.database, "admit_database",
+                        lambda *args: calls.append("admit") or {"ok": True})
+    h.units = SimpleNamespace(migrate=lambda: calls.append("migrate") or True,
+                              stop_migration=lambda: True)
+    with pytest.raises(tx.RecoveryRequired, match="admission missing"):
+        h.migrate()
+    assert h.database()
+    assert h.migrate()
+    assert calls == ["admit", "migrate"]
+    assert receipt["external_admitted"] and receipt["migration_started"]
+    assert h.compensate_migration() is tx.Compensation.RETAINED
+    assert h.compensate_database() is tx.Compensation.RETAINED
+    h.config.write_text("changed config in same inode")
+    with pytest.raises(tx.RecoveryRequired, match="configuration changed"):
+        h.migrate()
+    assert calls == ["admit", "migrate"]
+
+
+def test_external_unit_plan_has_no_dedicated_postgres_dependency():
+    import install_service as services
+    files = services.expected_files(ROOT, dedicated=False)
+    assert set(files) == {("unit", unit) for unit in services.UNITS} | {("tmpfiles", services.TMPFILES)}
+    assert all(b"postgresql@16-drcontrol.service" not in data for data in files.values())

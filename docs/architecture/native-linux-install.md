@@ -1055,9 +1055,26 @@ probe's trust anchor. State/TLS file creation uses pinned directory
 identity and exclusive no-follow writes. The provisional install-state
 file exists before the unit's InaccessiblePaths setup.
 
-This is deliberately a fresh dedicated-mode backend; external host
-execution, repair, upgrade, full rollback and public effectful invocation
-remain unavailable. The implementation preserves cluster data, secrets,
+The internal fresh-host backend supports dedicated and external modes.
+External mode plans PostgreSQL client tools only and rejects local
+server-package actions. Its nominal pg port is retained for the existing
+nginx renderer but does not reserve a local database listener. External
+mode never provisions, starts, stops or drops a local or remote cluster,
+and never installs dedicated PostgreSQL unit dependencies. Its protected
+configuration identity and content digest are rechecked before database
+admission and migration; endpoint-overriding URL query parameters are
+rejected. The existing restricted-role recommendation remains a warning
+for superusers, as specified in 7.4. Read-only admission additionally
+checks public schema USAGE/CREATE, UTF8, writable-primary status and
+ordinary non-table relations; pg_stat_statements-owned relations remain
+exempt. A read-only connection to a private PostgreSQL 16.16 fixture
+confirmed the restricted fresh role and rejection of missing CREATE,
+missing extension and an unrelated view.
+The public dry-run accepts --database-mode external for the host/package
+plan without receiving credentials or contacting a database; actual
+database admission is deferred to the internal backend after verified
+runtime preparation. External reuse of an existing schema, repair,
+upgrade, full rollback and public effectful invocation remain unavailable. The implementation preserves cluster data, secrets,
 candidate and ambiguous service-account/directory effects rather than
 automatically deleting them; after safe runtime shutdown such retained
 effects require explicit reconciliation (exit 6), not a false exit 5.

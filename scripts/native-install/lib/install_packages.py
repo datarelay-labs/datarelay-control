@@ -439,7 +439,7 @@ def restore_guards(receipt):
             sync_dir(path.parent)
 
 
-def apply_packages(payload, workspace, journal_root, approved_actions):
+def apply_packages(payload, workspace, journal_root, approved_actions, *, mode="dedicated"):
     """Actual local-only APT effect. Must be called by confirmed host installer.
 
     No call from dry-run or qualification on a shared development host.
@@ -453,8 +453,9 @@ def apply_packages(payload, workspace, journal_root, approved_actions):
     state_path = journal_root / ".install-packages.json"
     if state_path.exists() or state_path.is_symlink():
         raise RecoveryRequired("package receipt already exists")
+    planner.validate_mode_actions(approved_actions, mode)
     before = package_state()
-    current = planner.plan(payload / "debs", workspace)["install_actions"]
+    current = planner.plan(payload / "debs", workspace, mode=mode)["install_actions"]
     if not same_actions(current, approved_actions):
         raise RecoveryRequired("host package plan changed")
     files = plan_local_files(payload / "debs", workspace, approved_actions)
@@ -500,7 +501,7 @@ def apply_packages(payload, workspace, journal_root, approved_actions):
                 or receipt.get("guards_restored") is not True
                 or receipt.get("host_marks_verified") is not True):
             raise RuntimeError("offline APT installation, locked admission or cleanup failed")
-        after = planner.plan(payload / "debs", workspace)["install_actions"]
+        after = planner.plan(payload / "debs", workspace, mode=mode)["install_actions"]
         if after:
             raise RuntimeError("installed package closure not satisfied")
         after_state = package_state()

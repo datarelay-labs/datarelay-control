@@ -24,17 +24,36 @@ def inspect(connection, *, expected_revision=None):
     table_count = int(connection.execute(text(
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','f')"
     )).scalar_one())
+    capabilities = connection.execute(text(
+        "SELECT has_schema_privilege(current_user, 'public', 'USAGE'), "
+        "has_schema_privilege(current_user, 'public', 'CREATE'), "
+        "pg_is_in_recovery(), current_setting('server_encoding')"
+    )).one()
+    other_objects = int(connection.execute(text(
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname='public' AND c.relkind IN ('v','m','S','c') "
+        "AND NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_extension e ON e.oid=d.refobjid "
+        "WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.objsubid=0 "
+        "AND d.refclassid='pg_extension'::regclass AND d.deptype='e' "
+        "AND e.extname='pg_stat_statements')"
+    )).scalar_one())
     errors = []
     warnings = []
     revisions = []
     if not 160000 <= version < 170000:
         errors.append("PostgreSQL 16.x required")
+    if not capabilities[0] or not capabilities[1]:
+        errors.append("Application role requires USAGE and CREATE on public schema")
+    if capabilities[2]:
+        errors.append("Writable primary PostgreSQL required")
+    if capabilities[3] != "UTF8":
+        errors.append("UTF8 database required")
     if role[0]:
         warnings.append("External database role is a superuser; use a restricted application role")
     if not extension:
         errors.append("DBA must run CREATE EXTENSION IF NOT EXISTS pg_stat_statements in the target database")
     if expected_revision is None:
-        if table_count:
+        if table_count or other_objects:
             errors.append("Fresh installation requires an empty public schema")
     else:
         has_revision = bool(connection.execute(text(
@@ -47,6 +66,9 @@ def inspect(connection, *, expected_revision=None):
     return {"server_version_num": version, "role_superuser": bool(role[0]),
             "role_createdb": bool(role[1]), "role_createrole": bool(role[2]),
             "extension_present": extension, "public_table_count": table_count,
+            "public_other_object_count": other_objects,
+            "schema_usage": bool(capabilities[0]), "schema_create": bool(capabilities[1]),
+            "server_in_recovery": bool(capabilities[2]), "encoding": capabilities[3],
             "revisions": revisions, "warnings": warnings, "errors": errors, "ok": not errors}
 
 

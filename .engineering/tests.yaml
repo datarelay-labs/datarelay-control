@@ -334,6 +334,7 @@ scenarios:
       - "The verified candidate is normalized to immutable runtime file modes without following links; only standard Python venv symlinks are allowed, and unexpected hardlinks or owners fail closed."
       - "Fresh native configuration reuses canonical secret bootstrap and refuses replacing existing files or following configuration symlinks."
       - "Dedicated database provisioning binds the exact new local PostgreSQL 16 cluster and creates only the restricted application role and database with the required extension; external admission is read-only."
+      - "External mode plans client-only PostgreSQL packages, reserves no local database listener, omits dedicated service dependencies and binds the protected configuration before read-only admission and migration. External recovery never stops or drops a database server; retained external migration effects require exit 6."
       - "Fresh migration preflight uses the canonical --pre-upgrade contract; pg_stat_statements-owned objects do not count as partially initialized application schema, while ordinary public views still do."
       - "Exact verified local deb files are re-solved with no download or removal; temporary package guards never overwrite operator files, and ambiguous package effects require recovery."
       - "APT rejects unrelated configure operations, stages verified archives in a private cache, checks the v3 action protocol and host fingerprints under the frontend lock, and restores only owned guards under package locks; private-state fixtures substitute a failing dpkg executable."
@@ -391,6 +392,7 @@ scenarios:
     invariants:
       - "Dedicated configuration restricts the listener, uses SCRAM and creates a non-superuser database owner."
       - "External admission is read-only; PostgreSQL 16, pg_stat_statements and empty schema or exact reuse revision are required."
+      - "Fresh admission also requires public schema USAGE/CREATE, UTF8, a primary server, and no ordinary public views/sequences/materialized views; required extension-owned relations are excluded."
       - "Actual restricted-role migration and negative missing-extension control require a fresh isolated native PostgreSQL 16 fixture."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true

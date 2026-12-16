@@ -50,8 +50,9 @@ class Result:
 
 class ReadOnlyFixture:
     def __init__(self, version=160016, role=(False, False, False), extension=True,
-                 tables=0, revisions=()):
-        self.values = [version, role, extension, tables, bool(revisions), list(revisions)]
+                 tables=0, revisions=(), capabilities=(True, True, False, "UTF8"), other_objects=0):
+        self.values = [version, role, extension, tables, capabilities, other_objects,
+                       bool(revisions), list(revisions)]
 
     def execute(self, statement):
         sql = str(statement).upper()
@@ -65,6 +66,11 @@ class ReadOnlyFixture:
     ({"version": 170001}, False),
     ({"extension": False}, False),
     ({"tables": 1}, False),
+    ({"other_objects": 1}, False),
+    ({"capabilities": (False, True, False, "UTF8")}, False),
+    ({"capabilities": (True, False, False, "UTF8")}, False),
+    ({"capabilities": (True, True, True, "UTF8")}, False),
+    ({"capabilities": (True, True, False, "LATIN1")}, False),
     ({"role": (True, True, True)}, True),
 ])
 def test_external_admission_checks(kwargs, expected):

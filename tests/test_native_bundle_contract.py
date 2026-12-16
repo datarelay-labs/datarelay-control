@@ -605,6 +605,11 @@ def test_noble_deb_real_index_inventory_and_offline_solver(tmp_path):
     assert result["ok"] and result["installation_authorized"] is False
     assert not any(row["package"] == "nginx" for row in result["install_actions"])
     assert host_status.read_text() == installed
+    external = plan_module.plan(debs, tmp_path, installed_status=host_status, mode="external")
+    assert {row["package"] for row in external["install_actions"]} == {
+        "postgresql-client-16", "python3.12-venv"}
+    assert not external["installation_authorized"]
+    assert host_status.read_text() == installed
     # A genuinely unpacked unrelated package must not be configured by the
     # installer as a hidden side effect of satisfying the required closure.
     pending_status = tmp_path / "pending-status"

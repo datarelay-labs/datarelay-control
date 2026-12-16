@@ -17,6 +17,17 @@ from native_apt import prepare, apt
 
 PACKAGES = ("postgresql-16", "postgresql-client-16", "postgresql-common",
             "nginx", "python3.12-venv")
+EXTERNAL_PACKAGES = ("postgresql-client-16", "nginx", "python3.12-venv")
+
+
+def validate_mode_actions(actions, mode):
+    if mode not in ("dedicated", "external"):
+        raise ValueError("invalid database mode")
+    if mode == "external" and any(
+            re.fullmatch(r"postgresql(?:-[0-9]+(?:-.*)?|-common)?", row["package"].split(":")[0])
+            for row in actions):
+        raise ValueError("external mode cannot install or upgrade local PostgreSQL server packages")
+    return actions
 
 
 def check_plan(text):
@@ -59,15 +70,17 @@ def check_plan(text):
     return installs
 
 
-def plan(repository, workspace, *, installed_status=Path("/var/lib/dpkg/status")):
+def plan(repository, workspace, *, installed_status=Path("/var/lib/dpkg/status"), mode="dedicated"):
+    validate_mode_actions([], mode)
+    required = PACKAGES if mode == "dedicated" else EXTERNAL_PACKAGES
     if repository.is_symlink() or not repository.is_dir() or not installed_status.is_file():
         raise ValueError("local package repository or installed state missing")
     with tempfile.TemporaryDirectory(prefix="native-apt-plan-", dir=workspace) as directory:
         root = Path(directory)
         env = prepare(root / "apt", local=repository.absolute(), installed_status=installed_status)
         apt(env, "update", capture=True)
-        result = apt(env, "-s", "--no-install-recommends", "install", *PACKAGES, capture=True)
-        actions = check_plan(result.stdout)
+        result = apt(env, "-s", "--no-install-recommends", "install", *required, capture=True)
+        actions = validate_mode_actions(check_plan(result.stdout), mode)
         return {"ok": True, "install_actions": actions, "package_count": len(actions),
                 "installation_authorized": False}
 
@@ -76,11 +89,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verified-payload", type=Path, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--database-mode", choices=("dedicated", "external"), default="dedicated")
     args = parser.parse_args()
     try:
         if not (args.verified_payload / "SHA256SUMS").is_file():
             raise ValueError("verified payload layout required")
-        result = plan(args.verified_payload / "debs", args.workspace.absolute())
+        result = plan(args.verified_payload / "debs", args.workspace.absolute(), mode=args.database_mode)
     except (OSError, ValueError, subprocess.SubprocessError):
         parser.exit(3, "NATIVE_APT_PREFLIGHT=FAIL (no host package changes)\n")
     print(json.dumps(result, sort_keys=True))

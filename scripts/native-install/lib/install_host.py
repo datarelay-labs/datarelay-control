@@ -187,7 +187,8 @@ class FreshHost:
             raise ValueError("database mode mismatch")
         tx.validate_identity(doc["version"], doc["artifact_sha256"], plan["mode"], plan_digest(plan))
         self.payload, self.workspace, self.doc, self.plan, self.trust = payload, workspace, doc, plan, trust
-        self.database_url = database_url
+        self.database_url = database.validate_url(database_url) if database_url is not None else None
+        packages.planner.validate_mode_actions(plan["packages"], plan["mode"])
         self.release = ROOT / "releases" / doc["version"]
         self.config = ETC / database.ENV_NAME
         self.dedicated = plan["mode"] == "dedicated"
@@ -231,7 +232,8 @@ class FreshHost:
                    "account": "ABSENT", "cluster": "ABSENT"})
 
     def apply_packages(self):
-        return packages.apply_packages(self.payload, self.workspace, ROOT, self.plan["packages"])
+        return packages.apply_packages(self.payload, self.workspace, ROOT, self.plan["packages"],
+                                       mode=self.plan["mode"])
 
     def compensate_packages(self):
         return packages.compensate_packages(ROOT)
@@ -328,7 +330,7 @@ class FreshHost:
         path = database.create_config(self.release, ETC, http=self.plan["http_port"],
             https=self.plan["https_port"], pg_port=self.plan["pg_port"],
             database_url=self.database_url, service_gid=state["service_gid"])
-        self.update(config_identity=identity(path))
+        self.update(config_identity=identity(path), config_sha256=packages.digest(path))
         return same_identity(path, self.read()["config_identity"])
 
     def compensate_configuration(self):
@@ -345,9 +347,24 @@ class FreshHost:
             raise tx.RecoveryRequired("unrecognized cluster inventory")
         return [row for row in result if str(row.get("version")) == "16" and row.get("cluster") == "drcontrol"]
 
+    def verify_external_config(self):
+        state = self.read()
+        self.verify_directory(ETC)
+        if (not same_identity(self.config, state.get("config_identity"))
+                or packages.digest(self.config) != state.get("config_sha256")):
+            raise tx.RecoveryRequired("external configuration changed")
+        values = database.read_config(self.release, self.config)
+        if values["DATABASE_URL"] != self.database_url:
+            raise tx.RecoveryRequired("external database target differs from admitted configuration")
+
     def database(self):
         if not self.dedicated:
-            return database.admit_database(self.release, self.config)["ok"] is True
+            self.verify_external_config()
+            report = database.admit_database(self.release, self.config)
+            if report["ok"] is not True:
+                return False
+            self.update(external_admitted=True)
+            return True
         if self.cluster_state() or any(exists(p) for p in (PGDATA, PGCONF)):
             raise tx.RecoveryRequired("dedicated cluster already exists")
         self.update(cluster="CREATING")
@@ -422,6 +439,10 @@ class FreshHost:
         return tx.Compensation.RETAINED
 
     def migrate(self):
+        if not self.dedicated:
+            if self.read().get("external_admitted") is not True:
+                raise tx.RecoveryRequired("external database admission missing")
+            self.verify_external_config()
         self.update(migration_started=True)
         return self.units.migrate()
 
@@ -577,8 +598,6 @@ class FreshHost:
     def execute(self):
         # This internal entrypoint is not called by the public CLI until the
         # actual disposable-host install and recovery gate has passed.
-        if not self.dedicated:
-            raise ValueError("external host installation is not yet qualified")
         self.begin()
         return tx.execute(ROOT, version=self.doc["version"], digest=self.doc["artifact_sha256"],
             mode=self.plan["mode"], plan_digest=plan_digest(self.plan), steps=self.steps())
@@ -590,8 +609,6 @@ class FreshHost:
         The caller supplies the same authenticated bundle and immutable plan
         as execute. No fresh admission, account creation or apply replay.
         """
-        if not self.dedicated:
-            raise ValueError("external host recovery is not yet qualified")
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
         def admit():

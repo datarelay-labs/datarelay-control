@@ -16,7 +16,7 @@ import secrets
 import stat
 import subprocess
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl
 
 from install_transaction import protected_dir, sync_dir
 
@@ -51,6 +51,20 @@ def validate_url(url):
         raise ValueError("explicit PostgreSQL host, role, password and database required")
     if parsed.port is not None and not 1 <= parsed.port <= 65535:
         raise ValueError("invalid database port")
+    # Reject ambiguous URL/query combinations that could replace the explicit
+    # server, role, database or session search path. Preserve ordinary TLS
+    # options. Do not echo parameter values (which may contain secrets).
+    allowed = {"sslmode", "sslrootcert", "sslcert", "sslkey", "sslcrl", "sslcrldir",
+               "ssl_min_protocol_version", "ssl_max_protocol_version", "connect_timeout",
+               "application_name", "channel_binding", "gssencmode", "target_session_attrs",
+               "keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count",
+               "tcp_user_timeout"}
+    try:
+        options = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        raise ValueError("invalid database URL query") from None
+    if len({key for key, _ in options}) != len(options) or any(key not in allowed for key, _ in options):
+        raise ValueError("unsupported or ambiguous database URL query")
     return url
 
 
@@ -221,7 +235,12 @@ def admit_database(release, config):
         raise ValueError("database admission failed")
     report = json.loads(result.stdout)
     if (report.get("ok") is not True or report.get("public_table_count") != 0
-            or report.get("extension_present") is not True):
+            or report.get("extension_present") is not True
+            or report.get("public_other_object_count") != 0
+            or report.get("schema_usage") is not True
+            or report.get("schema_create") is not True
+            or report.get("server_in_recovery") is not False
+            or report.get("encoding") != "UTF8"):
         raise ValueError("fresh database admission not confirmed")
     return report
 
