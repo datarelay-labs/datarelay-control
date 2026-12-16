@@ -131,6 +131,44 @@ def write_receipt(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def seal_release(release):
+    """Normalize only the new candidate to the immutable runtime layout.
+
+    The pre-venv extractor deliberately uses private file modes. Service
+    processes must be able to read the final root-owned release, without
+    any ability to write it. Permit only standard Python venv links.
+    Never chmod through a symlink or hardlink.
+    """
+    links = {
+        "venv/bin/python3.12": {"/usr/bin/python3.12", "python"},
+        "venv/bin/python": {"/usr/bin/python3.12", "python3.12"},
+        "venv/bin/python3": {"python", "python3.12"},
+        "venv/lib64": {"lib"},
+    }
+    private_parent(release.parent)
+    entries = [release, *release.rglob("*")]
+    for path in entries:
+        info = path.lstat()
+        if info.st_uid != os.geteuid() or info.st_gid != os.getegid():
+            raise ValueError("unexpected release owner or group")
+        if stat.S_ISLNK(info.st_mode):
+            if os.readlink(path) not in links.get(path.relative_to(release).as_posix(), set()):
+                raise ValueError("unexpected release symlink")
+            if not path.exists():
+                raise ValueError("dangling venv symlink")
+        elif stat.S_ISREG(info.st_mode):
+            if info.st_nlink != 1 or info.st_mode & 0o7000:
+                raise ValueError("unexpected release file link or special mode")
+        elif not stat.S_ISDIR(info.st_mode):
+            raise ValueError("unexpected release file type")
+    for path in entries:
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            continue
+        mode = 0o755 if stat.S_ISDIR(info.st_mode) or info.st_mode & 0o111 else 0o644
+        path.chmod(mode)
+
+
 def prepare_candidate(release, payload, doc, *, archive, manifest, signature,
                       key, pin, publisher, phase_changed=lambda phase: None):
     """Prepare at the final absolute version path, never move a built venv.
@@ -151,6 +189,8 @@ def prepare_candidate(release, payload, doc, *, archive, manifest, signature,
     phase_changed("canonical-verification")
     canonical = verify_canonical(release, doc, archive=archive, manifest=manifest,
                                  signature=signature, key=key, pin=pin, publisher=publisher)
+    phase_changed("seal")
+    seal_release(release)
     return {"installed_distributions": count, "release_path": str(release),
             "canonical": canonical}
 

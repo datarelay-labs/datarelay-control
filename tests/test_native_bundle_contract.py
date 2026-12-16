@@ -738,3 +738,41 @@ def test_prepare_release_canonical_failure_and_success_receipt(tmp_path, monkeyp
     assert (out / "releases/1.0.0/connectors/fixture/manifest.yaml").is_file()
     assert not (out / "current").exists()
     assert result == json.loads((out / "release-preparation.json").read_text())
+
+
+
+def test_release_sealing_normalizes_runtime_permissions_without_following_links(tmp_path):
+    import os
+    import stat
+    import pytest
+    module = _release_preparation()
+    release = tmp_path / "release"
+    release.mkdir(mode=0o700)
+    source = release / "source.py"
+    source.write_text("data")
+    source.chmod(0o600)
+    executable = release / "tool"
+    executable.write_text("#!/bin/sh\n")
+    executable.chmod(0o700)
+    outside = tmp_path / "outside"
+    outside.write_text("preserve")
+    outside.chmod(0o600)
+    alias = release / "alias"
+    alias.symlink_to(outside)
+    with pytest.raises(ValueError, match="unexpected release symlink"):
+        module.seal_release(release)
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o600
+    alias.unlink()
+    os.link(outside, alias)
+    with pytest.raises(ValueError, match="link or special mode"):
+        module.seal_release(release)
+    alias.unlink()
+    (release / "venv/bin").mkdir(parents=True)
+    (release / "venv/bin/python3.12").symlink_to("/usr/bin/python3.12")
+    (release / "venv/bin/python").symlink_to("python3.12")
+    module.seal_release(release)
+    assert stat.S_IMODE(release.stat().st_mode) == 0o755
+    assert stat.S_IMODE(source.stat().st_mode) == 0o644
+    assert stat.S_IMODE(executable.stat().st_mode) == 0o755
+    assert (release / "venv/bin/python").readlink() == Path("python3.12")
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o600

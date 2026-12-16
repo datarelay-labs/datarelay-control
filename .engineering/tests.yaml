@@ -330,6 +330,7 @@ scenarios:
       - "All begun phases, including a partially failed phase, require verified reverse compensation; unknown or failed restoration stops with recovery required."
       - "An interrupted or completed transaction cannot be implicitly replayed. Recovery must match the original plan and use resource-specific idempotent compensation."
       - "Current switches atomically only between expected product version paths; release preparation uses the final absolute venv path."
+      - "The verified candidate is normalized to immutable runtime file modes without following links; only standard Python venv symlinks are allowed, and unexpected hardlinks or owners fail closed."
       - "Fixture transaction results and dry-run plans do not qualify actual OS installation, migration, service activation, repair or rollback."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true

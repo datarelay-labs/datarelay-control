@@ -917,3 +917,13 @@ for the final absolute version path, without relocating a venv. The
 atomic current-pointer helper verifies expected old and exact product
 version targets under the lifecycle lock. No live pointer has been
 switched in qualification; only private filesystem tests were used.
+
+The pre-venv verifier intentionally extracts regular files with private
+modes. After runtime and canonical signature verification, candidate
+preparation normalizes its own tree to the section 5 runtime permissions:
+directories and executable files 0755, other files 0644. The expected
+owner/group must match the preparing operator (root:root for the eventual
+host installer). Hardlinks, special modes, foreign owners and unexpected
+symlinks are refused; only standard venv interpreter/lib64 links are
+allowed, and chmod never follows them. This does not modify any active
+release or the outer private verification workspace.
