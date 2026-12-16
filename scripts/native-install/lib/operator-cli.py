@@ -28,7 +28,7 @@ spec.loader.exec_module(install_plan)
 # Internal contract, not a public effect-enablement switch. The executable
 # entrypoint only registers READ_OPERATIONS. Qualification can exercise the
 # internal parser/dispatcher with disposable-host adapters.
-READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan", "uninstall-plan", "uninstall-status")
+READ_OPERATIONS = ("status", "history", "rollback-plan", "recovery-plan", "uninstall-plan", "uninstall-status", "purge-plan", "purge-status")
 # Confirmation, required writer exclusion, bundle roles, additional options.
 EFFECTS = {
     "install": ("INSTALL", False, (), ("expected_plan_sha256", "database_mode", "http_port", "https_port", "pg_port", "server_name")),
@@ -57,6 +57,8 @@ EFFECTS = {
     "retention-reconcile": ("PRUNE", False, ("active",), ("expected_receipt_sha256",)),
     "uninstall": ("UNINSTALL", False, ("active",), ("expected_plan_sha256",)),
     "uninstall-reconcile": ("UNINSTALL", False, (), ("expected_receipt_sha256",)),
+    "purge": (None, True, (), ("expected_plan_sha256", "confirm_purge")),
+    "purge-reconcile": (None, True, (), ("expected_receipt_sha256", "confirm_purge")),
 }
 REQUIRED_OPTIONS = {"expected_receipt_sha256", "expected_plan_sha256", "dump"}
 EFFECT_OPTIONS = set().union(*(set(entry[3]) for entry in EFFECTS.values()))
@@ -78,6 +80,7 @@ def parser(*, effect_contract=False):
     if effect_contract:
         p.add_argument("--candidate-bundle", type=Path)
         p.add_argument("--confirm")
+        p.add_argument("--confirm-purge")
         p.add_argument("--writers-quiesced", action="store_true")
         p.add_argument("--expected-plan-sha256")
         p.add_argument("--dump")
@@ -97,6 +100,10 @@ def validate_options(p, args):
         confirmation, writers, roles, options = EFFECTS[operation]
         if confirmation and args.confirm != confirmation or writers and not args.writers_quiesced:
             p.exit(10, "NATIVE_OPERATOR=REFUSED: required confirmation or writer exclusion missing\n")
+        if "confirm_purge" in options:
+            import socket
+            if args.confirm_purge!=socket.gethostname():
+                p.exit(10,"NATIVE_OPERATOR=REFUSED: exact hostname confirmation required\n")
         if not confirmation and args.confirm is not None or not writers and args.writers_quiesced:
             p.error("unexpected confirmation or writer exclusion")
         for role in ("active", "target", "candidate"):
@@ -173,12 +180,16 @@ def database_url(path, mode):
 
 def dispatch(args, original, active, target):
     payload, doc, workspace, trust = original
-    plan = (host.uninstall_original_plan(host.ROOT,doc) if args.operation=="uninstall-status"
+    plan = (host.uninstall_original_plan(host.ROOT,doc) if args.operation in ("uninstall-status","purge-plan","purge-status")
             else host.original_install_plan(host.ROOT,host.STATE))
     backend = host.FreshHost(payload, workspace, doc, plan, trust,
                              database_url=database_url(args.database_url_file, plan["mode"]))
     if args.operation=="uninstall-status":
         return result_code(backend.uninstall_status())
+    if args.operation=="purge-plan":
+        return 0,backend.plan_purge()
+    if args.operation=="purge-status":
+        return result_code(backend.purge_status())
     # Bind the original signed identity for every operation, even recovery-plan.
     # The underlying backend independently re-admits its exact receipt under lock.
     state = backend.read()
@@ -221,7 +232,7 @@ def result_code(result):
     if status in ("AWAITING_DBA","AWAITING_EXPLICIT_RESTORE","AWAITING_RESOURCE_RECOVERY"):
         return 6,result
     if status in ("ALREADY_INSTALLED","REPAIRED","PREPARED","RESTORED","ALREADY_RESTORED",
-                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP","UNINSTALLED"):
+                  "RECOVERED","EVIDENCE_ARCHIVED","RETIRED","NOOP","BACKED_UP","UNINSTALLED","PURGED"):
         return 0,result
     raise tx.RecoveryRequired("unrecognized lifecycle result")
 
@@ -247,7 +258,7 @@ def dispatch_effect(args, original, active, target, candidate):
             raise tx.RecoveryRequired("approved install plan changed")
     elif op=="recover-install":
         plan=host.interrupted_install_plan(host.ROOT,doc)
-    elif op=="uninstall-reconcile":
+    elif op in ("uninstall-reconcile","purge","purge-reconcile"):
         plan=host.uninstall_original_plan(host.ROOT,doc)
     else:
         plan=host.original_install_plan(host.ROOT,host.STATE)
@@ -257,6 +268,12 @@ def dispatch_effect(args, original, active, target, candidate):
         return result_code(backend.execute())
     if op=="uninstall-reconcile":
         return result_code(backend.reconcile_uninstall(expected_receipt_sha256=args.expected_receipt_sha256,confirm=args.confirm))
+    if op=="purge":
+        return result_code(backend.execute_purge(expected_plan_sha256=args.expected_plan_sha256,
+            confirm_purge=args.confirm_purge,writers_quiesced=args.writers_quiesced))
+    if op=="purge-reconcile":
+        return result_code(backend.reconcile_purge(expected_receipt_sha256=args.expected_receipt_sha256,
+            confirm_purge=args.confirm_purge,writers_quiesced=args.writers_quiesced))
     state=backend.read()
     if (state.get("version")!=doc["version"] or state.get("artifact_sha256")!=doc["artifact_sha256"]
             or state.get("plan_sha256")!=host.plan_digest(plan)):

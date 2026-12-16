@@ -2040,3 +2040,36 @@ evidence directory intentionally remains after keep-data uninstall.
 Reinstall from retained data and separately host-confirmed purge remain
 to be implemented/qualified. Public effects remain gated, and real
 systemd/nginx/installed-host qualification remains pending.
+
+### WP-I-C explicit purge after keep-data uninstall
+
+The internal purge engine requires a completed verified uninstall, its
+protected original receipt and bundle, an exact purge plan digest, the
+local hostname and explicit writer exclusion. It admits the exact
+retained directory identities, bounded metadata inventory, original
+local account/group identity and absence of processes using them.
+Foreign owners, links, hardlinks, mounted trees, changed inventories and
+shared accounts are refused. Dedicated mode checks the fixed PostgreSQL
+16/drcontrol paths and cluster identity, exact database/role/tablespace
+inventory and absence of additional clients and prepared transactions
+before its single cluster-removal operation. External mode never
+executes database deletion; it emits a credential-free SQL review
+handoff for the DBA and does not generate automatic role deletion.
+The external handoff also requires the retained configuration inode and
+digest from the uninstall plan; older evidence without this binding
+cannot authorize purge. The result explicitly reports external DB
+retention. Shared OS packages remain installed.
+
+The protected sibling uninstall evidence contains the purge plan and
+durable ordered effect intents. A pending destructive effect may be
+reconciled only from independently observed complete postconditions;
+unknown or partial effects are not replayed. The final verified marker
+is persisted only after all resource absence and runtime checks pass.
+The default nginx site is restored only if the original installer
+removed it; configuration validation and reload follow. Existing
+uninstall receipts remain protected. Public purge-plan and purge-status
+are observation-only, and purge and purge-reconcile remain internal
+qualification contracts. Real host/DB/account operations and alongside
+snapshot qualification are not established by private fixture results.
+A retained-data reinstall or a new install after retirement of the
+protected evidence is not yet supported.

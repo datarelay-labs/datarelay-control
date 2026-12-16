@@ -1758,6 +1758,8 @@ def load_operator():
     ("history", [], 0),
     ("uninstall-plan", ["--active-bundle","active"], 0),
     ("uninstall-status", [], 0),
+    ("purge-plan", [], 0),
+    ("purge-status", [], 0),
     ("status", ["--active-bundle","active"], 0),
     ("rollback-plan", ["--active-bundle","active","--target-bundle","target",
                        "--receipt","receipt.json","--external-dba"], 0),
@@ -1794,6 +1796,12 @@ def test_operator_cli_readonly_dispatch(tmp_path,monkeypatch,capsys,operation,ex
             assert kw["candidate_doc"]["version"]=="active"
             calls.append(("status",))
             return {"status":"ALREADY_INSTALLED","changed":False}
+        def plan_purge(self):
+            calls.append(("purge-plan",))
+            return {"status":"PLANNED"}
+        def purge_status(self):
+            calls.append(("purge-status",))
+            return {"status":"PURGED","historical":True}
         def uninstall_status(self):
             calls.append(("uninstall-status",))
             return {"status":"UNINSTALLED","historical":True}
@@ -1917,9 +1925,12 @@ def test_operator_external_url_file_is_private_and_not_echoed(tmp_path):
     ("retention-reconcile","execute_release_retention","PRUNE",False,("active",),("receipt_hash",),{"status":"RETIRED"},0),
     ("uninstall","execute_uninstall","UNINSTALL",False,("active",),("plan",),{"status":"UNINSTALLED"},0),
     ("uninstall-reconcile","reconcile_uninstall","UNINSTALL",False,(),("receipt_hash",),{"status":"UNINSTALLED"},0),
+    ("purge","execute_purge",None,True,(),("plan","hostname"),{"status":"PURGED"},0),
+    ("purge-reconcile","reconcile_purge",None,True,(),("receipt_hash","hostname"),{"status":"PURGED"},0),
 ])
 def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,confirm,writers,roles,options,result,code):
     import inspect
+    import socket
     module=load_operator()
     monkeypatch.setattr(module.os,"geteuid",lambda:0)
     plan={"mode":"dedicated"}
@@ -1962,6 +1973,8 @@ def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,co
             assert fields["confirm"]==confirm
         if "writers_quiesced" in fields:
             assert fields["writers_quiesced"] is writers
+        if "confirm_purge" in fields:
+            assert fields["confirm_purge"]==socket.gethostname()
         if "expected_receipt_sha256" in fields:
             assert fields["expected_receipt_sha256"]=="b"*64
         if "expected_history_sha256" in fields:
@@ -1985,7 +1998,8 @@ def test_operator_effect_contract_exact_dispatch(monkeypatch,capsys,op,method,co
         opts+=["--"+role+"-bundle",role]
     extras={"plan":["--expected-plan-sha256",digest],"receipt_hash":["--expected-receipt-sha256","b"*64],
             "dump":["--dump","fixture.dump"],"receipt":["--receipt","fixture.json"],
-            "config":["--with-config"],"packages":["--allow-package-changes"],"external":["--external-recovery-identity"]}
+            "config":["--with-config"],"packages":["--allow-package-changes"],"external":["--external-recovery-identity"],
+            "hostname":["--confirm-purge",socket.gethostname()]}
     for opt in options:
         opts+=extras[opt]
     assert module._run(opts,effect_contract=True)==code
@@ -2053,3 +2067,226 @@ def test_uninstall_service_postconditions(case):
     backend=svc.NativeServices(Path("/opt/datarelay-control/releases/1.0.0"),dedicated=False,run=run)
     assert backend.uninstall_stopped() is (case in ("stopped","unloaded"))
     assert backend.uninstall_unloaded() is (case=="unloaded")
+
+@pytest.mark.parametrize("verified,expected",[(False,"RECOVERY_REQUIRED"),(True,"PURGED")])
+def test_purge_final_verification_marker(verified,expected):
+    from install_purge import Purge
+    engine=Purge(None)
+    plan={"cluster":None,"directories":[],"nginx_default":None,"external_dba":None}
+    row={"plan":plan,"completed":["user","group"],"intent":None,"verified":verified}
+    assert engine._result(row)["status"]==expected
+
+
+@pytest.mark.parametrize("case",["external","protected-db","bad-endpoint"])
+def test_purge_external_handoff_is_readonly(case):
+    from install_purge import external_handoff
+    name="fixture" if case=="external" else "postgres"
+    url="postgresql://fixture:fixture-secret@example.invalid/"+name
+    if case=="bad-endpoint":
+        url+="?host=other.invalid"
+    if case=="external":
+        result=external_handoff(url)
+        assert result["dba_only"] and result["database"]==name
+        assert "fixture-secret" not in json.dumps(result)
+    else:
+        with pytest.raises(ValueError):
+            external_handoff(url)
+
+
+@pytest.mark.parametrize("case",["stable","changed","link","hardlink"])
+def test_purge_tree_snapshot_private_fixture(tmp_path,case):
+    import os
+    from install_purge import tree_snapshot
+    tree=tmp_path/"private-fixture"
+    tree.mkdir()
+    marker=tree/"marker"
+    marker.write_text("fixture")
+    args=({os.geteuid()},{os.getegid()})
+    before=tree_snapshot(tree,*args)
+    assert before==tree_snapshot(tree,*args)
+    if case=="changed":
+        marker.write_text("changed fixture")
+        assert before!=tree_snapshot(tree,*args)
+    elif case in ("link","hardlink"):
+        extra=tree/"extra"
+        if case=="link":
+            extra.symlink_to(marker)
+        else:
+            extra.hardlink_to(marker)
+        with pytest.raises(tx.RecoveryRequired):
+            tree_snapshot(tree,*args)
+    assert marker.exists()
+
+@pytest.mark.parametrize("case",[
+    "external","dedicated","wrong-host","missing-writers","stale-plan",
+    "foreign-cluster","active-client","unknown-cluster-effect",
+    "completed-cluster-effect","account-effect","tree-effect","final-check","external-config-drift",
+])
+def test_purge_state_machine_private(tmp_path,monkeypatch,case):
+    """Private fixture only: every OS and database effect is a controlled adapter."""
+    import os
+    import socket
+    import shutil
+    from types import SimpleNamespace
+    import install_host as host
+    import install_purge as purge
+    dedicated=case in ("dedicated","foreign-cluster","active-client","unknown-cluster-effect","completed-cluster-effect")
+    for name in ("ROOT","ETC","STATE","LOG","RUNTIME","PGDATA","PGCONF"):
+        monkeypatch.setattr(host,name,tmp_path/name.lower())
+    for path in (host.ETC,host.STATE,host.LOG):
+        path.mkdir()
+        (path/"fixture").write_text("test-only")
+    if dedicated:
+        for path in (host.PGDATA,host.PGCONF):
+            path.mkdir()
+    evidence=host.uninstall_evidence_dir(host.ROOT)
+    evidence.mkdir(mode=0o700)
+    moved=evidence/"retained-root"
+    moved.mkdir()
+    payload=tmp_path/"payload"
+    payload.mkdir()
+    uid,gid=10001,10002
+    expected={"user":{"uid":uid,"gid":gid,"home":str(host.STATE),"shell":"/usr/sbin/nologin"},"group":gid}
+    observed={**expected}
+    state={"account":"CREATED","service_uid":uid,"service_gid":gid,
+           "directories":{str(path):{"status":"CREATED","identity":host.identity(path)}
+                          for path in (host.ETC,host.STATE,host.LOG)}}
+    if dedicated:
+        state.update(cluster="BOOTSTRAPPED",pgdata_identity=host.identity(host.PGDATA),
+                     pgconf_identity=host.identity(host.PGCONF))
+    tx.atomic_json(moved/".install-host.json",state)
+    original={"version":"1.0.0","artifact_sha256":"a"*64}
+    uninstall={"phase":"COMPLETE","plan":{"original":original,
+        "retained_config":{"identity":host.identity(host.ETC/"fixture"),
+                           "sha256":host.packages.digest(host.ETC/"fixture")}}}
+    monkeypatch.setattr(host.prepare.verifier,"verify_inventory",lambda p:None)
+    monkeypatch.setattr(purge,"account_state",lambda:{**observed})
+    monkeypatch.setattr(purge,"require_idle_account",lambda *a:None)
+    url="postgresql://fixture:fixture-secret@example.invalid/fixture"
+    monkeypatch.setattr(host.database,"read_config",lambda *a:{"DATABASE_URL":url})
+    cluster_active=dedicated
+    calls=[]
+    def inventory():
+        return [{"port":55433,"pgdata":str(host.PGDATA),"running":True}] if cluster_active else []
+    db_identity={"system_identifier":"12345678","sessions":0}
+    cluster_info={"databases":["datarelay_control","postgres","template0","template1"],
+                  "roles":["datarelay_control","postgres"],"tablespaces":["pg_default","pg_global"],
+                  "clients":0,"prepared":0,"data_directory":str(host.PGDATA),
+                  "config_file":str(host.PGCONF/"postgresql.conf"),"hba_file":str(host.PGCONF/"pg_hba.conf"),
+                  "system_identifier":"12345678"}
+    if case=="foreign-cluster":cluster_info["databases"].append("other")
+    if case=="active-client":cluster_info["clients"]=1
+    monkeypatch.setattr(host.database,"dedicated_restore_identity",lambda **kw:db_identity)
+    monkeypatch.setattr(host.database,"admin_query",lambda **kw:json.dumps(cluster_info))
+    def checked(*args,**kw):
+        nonlocal cluster_active
+        # Never invoke any subprocess or account/database command here.
+        calls.append(args[0])
+        if args[0]=="/usr/bin/pg_dropcluster":
+            assert args[1:]==("--stop","16","drcontrol")
+            if case=="unknown-cluster-effect":
+                raise OSError("fixture interruption")
+            host.PGDATA.rmdir()
+            host.PGCONF.rmdir()
+            cluster_active=False
+            if case=="completed-cluster-effect":
+                raise OSError("fixture interruption")
+        elif args[0]=="/usr/sbin/userdel":
+            assert args[1:]==(host.ACCOUNT,)
+            observed["user"]=None
+            if case=="account-effect":
+                raise OSError("fixture interruption")
+        elif args[0]=="/usr/sbin/groupdel":
+            assert args[1:]==(host.ACCOUNT,)
+            observed["group"]=None
+        else:
+            pytest.fail("unexpected adapter command")
+    class Backend:
+        def __init__(self):
+            self.payload=payload
+            self.plan={"mode":"dedicated" if dedicated else "external","pg_port":55433}
+            self.dedicated=dedicated
+            self.config=host.ETC/"fixture"
+            self.database_url=None if dedicated else url
+            self.units=SimpleNamespace(uninstall_unloaded=lambda:True)
+        def _uninstall_receipt(self,e):return uninstall
+        def _continue_uninstall(self,e,row,*,initial):
+            assert e==evidence and row==uninstall and not initial and not host.ROOT.exists()
+        def cluster_state(self):return inventory()
+        def checked(self,*a,**kw):return checked(*a,**kw)
+    engine=purge.Purge(Backend())
+    if case=="external-config-drift":
+        (host.ETC/"fixture").write_text("changed retained config")
+    if case in ("foreign-cluster","active-client","external-config-drift"):
+        with pytest.raises(tx.RecoveryRequired):
+            engine.plan()
+        assert not calls and not (evidence/purge.RECEIPT).exists()
+        return
+    plan=engine.plan()
+    assert plan==engine.plan() and "fixture-secret" not in json.dumps(plan)
+    opts={"expected_plan_sha256":plan["purge_plan_sha256"],"confirm_purge":socket.gethostname(),
+          "writers_quiesced":True}
+    if case=="wrong-host":opts["confirm_purge"]="wrong-host"
+    if case=="missing-writers":opts["writers_quiesced"]=False
+    if case=="stale-plan":(host.STATE/"late").write_text("fixture change")
+    if case in ("wrong-host","missing-writers","stale-plan"):
+        with pytest.raises((ValueError,tx.RecoveryRequired)):
+            engine.execute(**opts)
+        assert not calls and not (evidence/purge.RECEIPT).exists()
+        return
+    # Real filesystem effects are restricted to the pytest temporary tree.
+    if case=="tree-effect":
+        original_remove=shutil.rmtree
+        def interrupted(path,*,dir_fd):
+            assert path==".etc-purge"
+            original_remove(path,dir_fd=dir_fd)
+            raise OSError("fixture interruption")
+        interrupted.avoids_symlink_attacks=True
+        monkeypatch.setattr(shutil,"rmtree",interrupted)
+    if case=="final-check":
+        original_atomic=tx.atomic_json
+        def interrupted(path,row,**kw):
+            if path==evidence/purge.RECEIPT and row.get("verified") is True:
+                raise OSError("fixture interruption")
+            return original_atomic(path,row,**kw)
+        monkeypatch.setattr(tx,"atomic_json",interrupted)
+    if case in ("unknown-cluster-effect","completed-cluster-effect","account-effect","tree-effect","final-check"):
+        with pytest.raises(OSError,match="fixture interruption"):
+            engine.execute(**opts)
+        if case=="tree-effect":
+            monkeypatch.setattr(shutil,"rmtree",original_remove)
+        if case=="final-check":
+            monkeypatch.setattr(tx,"atomic_json",original_atomic)
+        status=engine.status()
+        assert status["status"]=="RECOVERY_REQUIRED"
+        resume={"expected_receipt_sha256":status["receipt_sha256"],"confirm_purge":socket.gethostname(),
+                "writers_quiesced":True}
+        if case=="unknown-cluster-effect":
+            before=list(calls)
+            with pytest.raises(tx.RecoveryRequired,match="uncertain effect"):
+                engine.reconcile(**resume)
+            assert calls==before and engine.status()==status
+            return
+        result=engine.reconcile(**resume)
+    else:
+        result=engine.execute(**opts)
+    assert result["status"]=="PURGED" and result["os_packages_retained"]
+    assert result["external_database_retained"] is not dedicated
+    assert all(not path.exists() for path in (host.ETC,host.STATE,host.LOG,host.RUNTIME))
+    assert observed=={"user":None,"group":None}
+    assert calls.count("/usr/bin/pg_dropcluster")==int(dedicated)
+    assert calls.count("/usr/sbin/userdel")==1
+    assert (moved/".install-host.json").exists()
+    assert engine.reconcile(expected_receipt_sha256=result["receipt_sha256"],confirm_purge=socket.gethostname(),
+                            writers_quiesced=True)==result
+
+@pytest.mark.parametrize("extra",[[],["--writers-quiesced"],["--writers-quiesced","--confirm-purge","wrong-host"]])
+def test_operator_purge_confirmation_refused_before_bundle(monkeypatch,extra):
+    module=load_operator()
+    monkeypatch.setattr(module,"verify_bundle",lambda *a:pytest.fail("unexpected verification"))
+    opts=["purge","--bundle","original","--trusted-public-key","key",
+          "--expected-public-key-sha256","a"*64,"--expected-publisher","fixture",
+          "--expected-plan-sha256","b"*64,*extra]
+    with pytest.raises(SystemExit) as e:
+        module._run(opts,effect_contract=True)
+    assert e.value.code==10

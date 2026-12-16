@@ -3932,6 +3932,7 @@ class FreshHost:
               "unit_files":files,"unit_directories":dirs,
               "nginx_site":{"path":str(site),"identity":upgrade.file_identity(info),"sha256":site_receipt["sha256"],
                             "parent_identity":identity(tx.protected_dir(site.parent))},
+              "retained_config":{"identity":state["config_identity"],"sha256":state["config_sha256"]},
               "keep_paths":keep,"keep_database":True,"keep_os_packages":True,"keep_service_account":True,
               "purge":False,"requires_confirmation":"UNINSTALL"}
         if upgrade.read_chain(root,original)!=chain or tx.current_target(root)!="releases/"+release.name:
@@ -4194,6 +4195,24 @@ class FreshHost:
             read_archived_release_seal(moved,item["tree_sha256"])
         return {"status":"UNINSTALLED","receipt_sha256":upgrade.digest(row),
                 "keep_paths":plan["keep_paths"],"evidence":str(evidence)}
+
+    def plan_purge(self):
+        from install_purge import Purge
+        return Purge(self).plan()
+
+    def execute_purge(self,*,expected_plan_sha256,confirm_purge,writers_quiesced=False):
+        from install_purge import Purge
+        return Purge(self).execute(expected_plan_sha256=expected_plan_sha256,
+            confirm_purge=confirm_purge,writers_quiesced=writers_quiesced)
+
+    def purge_status(self):
+        from install_purge import Purge
+        return Purge(self).status()
+
+    def reconcile_purge(self,*,expected_receipt_sha256,confirm_purge,writers_quiesced=False):
+        from install_purge import Purge
+        return Purge(self).reconcile(expected_receipt_sha256=expected_receipt_sha256,
+            confirm_purge=confirm_purge,writers_quiesced=writers_quiesced)
 
     def upgrade_version_history(self):
         """Historical version/receipt inventory; not an effect or health authorization."""
