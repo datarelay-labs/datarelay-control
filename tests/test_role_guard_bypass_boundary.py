@@ -34,6 +34,8 @@ def test_auth_bypass_does_not_match_partial_path_segments(path: str) -> None:
 
 @pytest.mark.parametrize("path", [
     "/health",
+    "/health/live",
+    "/health/ready",
     "/docs",
     "/docs/oauth2-redirect",
     "/redoc",
@@ -94,6 +96,8 @@ def test_missing_bearer_cannot_skip_live_http_middleware_on_prefix_collision(
 
 @pytest.mark.parametrize("path", [
     "/health/internal",
+    "/health/live/private",
+    "/health/ready/private",
     "/docs/unknown",
     "/redoc/private",
     "/openapi.json/internal",
@@ -117,6 +121,8 @@ def test_only_registered_path_shapes_skip_authentication(path: str) -> None:
     ("GET", settings.API_PREFIX.rstrip("/") + "/ingest/webhook/key"),
     ("PUT", settings.API_PREFIX.rstrip("/") + "/ingest/ai/stream/v1/chat/completions"),
     ("POST", "/health"),
+    ("POST", "/health/live"),
+    ("DELETE", "/health/ready"),
     ("POST", "/docs/oauth2-redirect"),
 ])
 def test_only_intended_methods_skip_authentication(method: str, path: str) -> None:
@@ -131,6 +137,8 @@ def test_only_intended_methods_skip_authentication(method: str, path: str) -> No
     ("POST", settings.API_PREFIX.rstrip("/") + "/ingest/webhook/key"),
     ("POST", settings.API_PREFIX.rstrip("/") + "/ingest/ai/stream/v1/chat/completions"),
     ("GET", "/health"),
+    ("GET", "/health/live"),
+    ("HEAD", "/health/ready"),
     ("GET", "/docs"),
     ("GET", "/docs/oauth2-redirect"),
     ("GET", "/redoc"),
@@ -144,6 +152,10 @@ def test_registered_methods_keep_intended_bypass(method: str, path: str) -> None
     ("GET", settings.API_PREFIX.rstrip("/") + "/auth/login/admin"),
     ("POST", settings.API_PREFIX.rstrip("/") + "/ingest/webhook/key/extra"),
     ("GET", "/health/private"),
+    ("GET", "/health/live/private"),
+    ("GET", "/health/ready/private"),
+    ("POST", "/health/live"),
+    ("GET", settings.API_PREFIX.rstrip("/") + "/connectors/"),
     ("GET", settings.API_PREFIX.rstrip("/") + "/ingest/webhook/key"),
 ])
 def test_middleware_denies_unregistered_bypass_shapes_without_token(

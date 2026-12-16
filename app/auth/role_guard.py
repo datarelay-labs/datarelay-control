@@ -77,6 +77,8 @@ _BYPASS_POST_PATHS = frozenset({
 })
 _BYPASS_GET_PATHS = frozenset({
     "/health",
+    "/health/live",
+    "/health/ready",
     "/api/openapi.json",
     "/docs",
     "/docs/oauth2-redirect",
