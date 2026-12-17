@@ -246,3 +246,40 @@ transaction execution. They do not install an MCP-capable signed bundle on
 an actual OS host. A strict qualified optional artifact, real initial
 installation, optional activation/disable qualification and cross-release
 or retained-reinstall support remain separate gates.
+
+### First MCP cross-release staging and re-admission
+
+Use the canonical native upgrade journal rather than a separate current
+pointer or independent upgrade database. The first private upgrade stage
+requires the original committed MCP-capable installation, an owned
+configuration, a terminal BASE profile with the MCP listener disabled,
+and a strictly newer authenticated MCP-capable artifact. Record the
+confirmed request, original history, source admission, source resource
+digest, config receipt digest, profile history and scheduler identity
+before candidate preparation. The pending-stage profile adapter is
+observation-only; no concurrent MCP profile operation is admitted.
+
+The target is prepared at its final versioned path and independently
+re-admitted with its own lock, seal, config parser and PostgreSQL
+schema checker. For this initial compatibility class the existing
+catalog OID, role, authority, configuration digests, PostgreSQL version,
+product migration head and optional schema v1 must remain the same.
+The v1 SQL artifact, base unit digests, product environment and package
+closure must be unchanged. Candidate runtime lock identity can differ,
+but both bundles must independently pass strict verification. Read-back
+checks the exact stored source request, target seal and compatibility
+projection against fresh inputs. Unknown/failed staging retains its
+intent and requires reconciliation, not automatic replay.
+
+A staged MCP compatibility receipt is part of the existing immutable
+upgrade preparation digest, is explicitly non-activating and cannot
+enter the ordinary upgrade Execution or run_transition. In particular,
+a historical full database dump restore is not an acceptable generic
+rollback for MCP because it could resurrect revoked grants. The
+private initial backend refuses ordinary upgrade activation, rollback,
+restore and retained reinstall staging. Actual same-revision version
+switch, owned configuration receipt re-binding, cross-release profile
+history, grant-safe rollback and retained epoch execution remain open.
+Migrations that change the schema or product revision require a distinct
+compatibility and recovery contract. No fixture allowance or public
+installer authorization is widened by this private staging contract.

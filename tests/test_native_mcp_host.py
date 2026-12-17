@@ -209,3 +209,38 @@ def test_profile_https_exact_read_only_metadata(monkeypatch, enabled, mode, expe
     assert nginx.verify_profile_https(port=18443, server_name="control.example", cert=Path("fixture"),
                                       issuer=issuer, enabled=enabled) is expected
     assert calls
+
+
+def test_release_source_snapshot_requires_disabled_settled_profile(fixture):
+    import install_mcp_release as lifecycle
+    adapter, state, commands, target, context = fixture
+    with tx.exclusive(adapter.root):
+        initial = lifecycle.source_snapshot(adapter)
+    assert initial["admission"] == context["admission"]
+    assert not commands
+    _, first = begin(adapter)
+    with tx.exclusive(adapter.root):
+        with pytest.raises(tx.RecoveryRequired, match="disable MCP"):
+            lifecycle.source_snapshot(adapter)
+    _, second = begin(adapter,"mcp","base",upgrade.digest(first))
+    with tx.exclusive(adapter.root):
+        ready = lifecycle.source_snapshot(adapter)
+    assert ready["profile_history_sha256"] == upgrade.digest([first,second])
+    assert ready["configuration_receipt_sha256"] == initial["configuration_receipt_sha256"]
+    assert ready["resources_sha256"] == initial["resources_sha256"]
+
+
+def test_pending_release_profile_adapter_is_observation_only(fixture):
+    adapter,state,commands,target,context=fixture
+    adapter.observation_only=True
+    assert adapter.observe()["loaded_profile"]=="base"
+    plan=adapter.plan(source="base",target="mcp")
+    for call in (
+        lambda:adapter.execute(plan,confirm="MCP_PROFILE_TRANSITION",expected_plan_sha256=upgrade.digest(plan)),
+        lambda:adapter.complete(plan,confirm="MCP_PROFILE_COMPLETE",expected_receipt_sha256="a"*64),
+        lambda:adapter.reconcile_files(plan,confirm="MCP_PROFILE_RECONCILE_FILES",expected_receipt_sha256="a"*64),
+        lambda:adapter.stage_configuration(Path("unused"),confirm="MCP_PROFILE_STAGE_CONFIGURATION",
+            expected_admission_sha256="a"*64)):
+        with pytest.raises(tx.RecoveryRequired,match="observation only"):
+            call()
+    assert not commands and not target.exists()

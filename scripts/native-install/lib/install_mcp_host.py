@@ -22,12 +22,18 @@ class ProfileHost:
     options. health(profile) checks the existing HTTPS authority. Tests use
     private filesystem and a simulated systemd manager, never live units.
     """
-    def __init__(self, release, directory, root, *, dedicated, context, health, run=services.command):
+    def __init__(self, release, directory, root, *, dedicated, context, health, run=services.command,
+                 observation_only=False):
         self.release, self.directory, self.root = map(Path, (release, directory, root))
         self.context, self.health = context, health
         self.adapters = {profile: services.NativeServices(self.release, dedicated=dedicated,
             with_mcp=profile == "mcp", run=run) for profile in transition.PROFILES}
         self.dedicated = dedicated
+        self.observation_only = observation_only
+
+    def _require_effects(self):
+        if self.observation_only:
+            raise tx.RecoveryRequired("pending release permits profile observation only")
 
     def _context(self):
         result = deepcopy(self.context())
@@ -47,6 +53,7 @@ class ProfileHost:
         This is separate from activation, uses only the existing service
         group, and cannot provision schema or create a client/grant.
         """
+        self._require_effects()
         if confirm != "MCP_PROFILE_STAGE_CONFIGURATION":
             raise ValueError("explicit MCP configuration staging required")
         with tx.exclusive(self.root):
@@ -177,6 +184,7 @@ class ProfileHost:
         return {phase: lambda phase=phase: self._effect(plan, phase) for phase in transition.PHASES[:-1]}
 
     def execute(self, plan, *, confirm, expected_plan_sha256, expected_previous_sha256=None):
+        self._require_effects()
         plan = deepcopy(plan)
         return transition.execute(self.root, plan, confirm=confirm, expected_plan_sha256=expected_plan_sha256,
             expected_previous_sha256=expected_previous_sha256,
@@ -185,6 +193,7 @@ class ProfileHost:
 
     def reconcile_files(self, plan, *, confirm, expected_receipt_sha256):
         """Resolve only a recorded uncertain drop-in intent with API stopped."""
+        self._require_effects()
         if confirm != "MCP_PROFILE_RECONCILE_FILES":
             raise ValueError("explicit profile file reconciliation required")
         plan = deepcopy(plan)
@@ -207,6 +216,7 @@ class ProfileHost:
             return projection
 
     def complete(self, plan, *, confirm, expected_receipt_sha256):
+        self._require_effects()
         plan = deepcopy(plan)
         return transition.complete_interrupted(self.root, plan, confirm=confirm,
             expected_receipt_sha256=expected_receipt_sha256,

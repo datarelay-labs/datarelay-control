@@ -353,6 +353,13 @@ def validate_binding(receipt, record):
         if (not upgrade_reconciliation_eligible(prior)
                 or digest(prior)!=reconciliation["receipt_sha256"]):
             raise tx.RecoveryRequired("upgrade reconciled receipt digest differs")
+    if "mcp_request" in receipt or "mcp_compatibility" in receipt:
+        from install_mcp_release import validate_intent, validate_staged
+        if "mcp_request" not in receipt:
+            raise tx.RecoveryRequired("MCP preparation intent missing")
+        validate_intent(receipt)
+        if "mcp_compatibility" in receipt:
+            validate_staged(receipt)
     validate_package_transition(receipt)
     validate_package_recovery(receipt)
     validate_uncertain_recovery(receipt)
@@ -376,7 +383,7 @@ def write(root, record, receipt):
     tx.atomic_json(root/RECEIPT,receipt)
 
 
-def begin(root, record, doc):
+def begin(root, record, doc, *, mcp_request=None):
     """Caller holds lifecycle lock; no overwrite of prior transition."""
     root = tx.protected_dir(root)
     path = root/RECEIPT
@@ -388,6 +395,8 @@ def begin(root, record, doc):
            "source":release_identity(record["version"],record["artifact_sha256"]),
            "candidate":release_identity(doc["version"],doc["artifact_sha256"]),
            "mode":record["mode"],"plan_sha256":record["plan_sha256"]}
+    if mcp_request is not None:
+        row["mcp_request"] = mcp_request
     write(root,record,row)
     return row
 
@@ -1374,6 +1383,8 @@ class Execution:
 
     @classmethod
     def start(cls,root,record,row):
+        if "mcp_request" in row or "mcp_compatibility" in row:
+            raise tx.RecoveryRequired("MCP cross-release execution not qualified")
         if read(root,record) != row or row["status"] != "PREPARED":
             raise tx.RecoveryRequired("upgrade not prepared")
         started = {**row,"status":"RUNNING","phase":"QUIESCING",
@@ -1790,6 +1801,8 @@ def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units
     admitted the authenticated candidate and the operator's effect scope.
     Rollback is independently verified, never inferred from a failure.
     """
+    if "mcp_compatibility" in prepared:
+        raise tx.RecoveryRequired("MCP cross-release execution and grant-preserving rollback not qualified")
     if prepared["package_actions"] and apply_package_changes is None:
         raise tx.RecoveryRequired("explicit package transition adapter required")
     execution = Execution.start(root,record,prepared)

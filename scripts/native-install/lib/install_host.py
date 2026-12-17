@@ -378,11 +378,17 @@ def admit_prepared_mcp(release, payload, doc, plan, preparation, *,
         verifier=prepare.verifier, sealed_tree_digest=prepare.sealed_tree_digest)
 
 
-def committed_mcp_history(root, state_dir, *, revision):
+def committed_mcp_history(root, state_dir, *, revision, pending_stage=None):
     """Read the existing committed history under the caller's lifecycle lock."""
     import install_mcp_transition as profile
     original = _committed_install_record_locked(root, state_dir, allow_upgrade=True)
     chain = upgrade.read_chain(root, original)
+    if pending_stage is not None:
+        if (len(chain) != 1 or chain[-1] != pending_stage
+                or pending_stage["phase"] not in ("STAGING", "STAGED")
+                or pending_stage["status"] not in ("PREPARING", "PREPARED")):
+            raise tx.RecoveryRequired("MCP release staging intent differs")
+        chain = []
     active = (chain[-1]["candidate"] if chain[-1]["status"] == "COMMITTED"
               else chain[-1]["source"]) if chain else original
     current = tx.current_target(root)
@@ -418,7 +424,7 @@ def owned_directories_confirmed(state):
     return True
 
 
-def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, expected_revision):
+def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, expected_revision, pending_stage=None):
     """Build the private same-release adapter from authenticated input.
 
     The caller supplies the output of existing signed-bundle verification.
@@ -443,7 +449,7 @@ def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, ex
     def context():
         # All context/observations within an effect transaction run under
         # the existing lifecycle lock. Never accept a different active release.
-        history = committed_mcp_history(ROOT, STATE, revision=expected_revision)
+        history = committed_mcp_history(ROOT, STATE, revision=expected_revision, pending_stage=pending_stage)
         if (history["version"] != doc["version"] or history["artifact_sha256"] != doc["artifact_sha256"]
                 or history["mode"] != plan["mode"] or history["history_sha256"] != upgrade.digest([])):
             raise tx.RecoveryRequired("same-release first-install profile history required")
@@ -498,7 +504,8 @@ def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, ex
         return nginx.verify_profile_https(port=plan["https_port"], server_name=plan["server_name"],
             cert=ROOT / ".install-tls.crt", issuer=issuer, enabled=selected == "mcp")
 
-    return profile.ProfileHost(release, ETC, ROOT, dedicated=dedicated, context=context, health=health)
+    return profile.ProfileHost(release, ETC, ROOT, dedicated=dedicated, context=context, health=health,
+                               observation_only=pending_stage is not None)
 
 
 def resource_receipt_digests(root):
@@ -4728,6 +4735,124 @@ class McpCapableFreshHost(FreshHost):
         if interrupted_install_plan(ROOT, self.doc) != self.plan:
             raise tx.RecoveryRequired("MCP-capable interrupted install plan differs")
         return super().recover()
+
+    def _mcp_release_request_locked(self, candidate_payload, candidate_doc, *, operator_config,
+                                    expected_revision, pending_stage=None):
+        import install_mcp_release as lifecycle
+        original = _committed_install_record_locked(ROOT, STATE)
+        if tx.read_json(ROOT / ".install-transaction.json")["operation"] != "install":
+            raise tx.RecoveryRequired("retained MCP epoch requires independent admission")
+        if (original["version"] != self.doc["version"] or original["artifact_sha256"] != self.doc["artifact_sha256"]
+                or original["plan_sha256"] != plan_digest(self.plan)):
+            raise tx.RecoveryRequired("MCP release origin differs")
+        selected = native_mcp_host(self.payload, self.doc, self.plan, operator_config=operator_config,
+            expected_revision=expected_revision, pending_stage=pending_stage)
+        source = lifecycle.source_snapshot(selected)
+        prepare.verifier.require_profile_binding(prepare.verifier.runtime_profile(candidate_payload), candidate_doc)
+        return original, lifecycle.request(source, candidate_doc,
+            candidate_payload_sha256=verified_payload_digest(candidate_payload))
+
+    def plan_mcp_upgrade(self, candidate_payload, candidate_doc, *, operator_config, expected_revision):
+        self._reauthenticate()
+        with tx.exclusive(ROOT):
+            return self._mcp_release_request_locked(candidate_payload, candidate_doc,
+                operator_config=operator_config, expected_revision=expected_revision)[1]
+
+    def _reauthenticate_mcp_candidate(self, candidate_payload, candidate_doc, candidate_trust, workspace):
+        self._reauthenticate()
+        tx.protected_dir(workspace)
+        with tempfile.TemporaryDirectory(prefix=".mcp-upgrade-verify-", dir=workspace) as tmp:
+            verified = Path(tmp) / "payload"
+            doc = prepare.verifier.verify(out=verified, **candidate_trust)
+            if doc != candidate_doc or verified_payload_digest(verified) != verified_payload_digest(candidate_payload):
+                raise tx.RecoveryRequired("MCP candidate authenticated payload differs")
+
+    def prepare_mcp_upgrade(self, candidate_payload, candidate_doc, candidate_trust, workspace, *,
+                            operator_config, expected_revision, confirm, expected_plan_sha256):
+        """Private first candidate stage, no activation or schema writes."""
+        import install_mcp_release as lifecycle
+        self._reauthenticate_mcp_candidate(candidate_payload, candidate_doc, candidate_trust, workspace)
+        with tx.exclusive(ROOT) as root:
+            original, plan = self._mcp_release_request_locked(candidate_payload, candidate_doc,
+                operator_config=operator_config, expected_revision=expected_revision)
+            candidate = root / "releases" / candidate_doc["version"]
+            self.verify_directory(root / "releases")
+            if exists(candidate):
+                raise tx.RecoveryRequired("MCP candidate path already exists")
+            def source(pending):
+                record, observed = self._mcp_release_request_locked(candidate_payload, candidate_doc,
+                    operator_config=operator_config, expected_revision=expected_revision, pending_stage=pending)
+                if record != original or observed != plan:
+                    raise tx.RecoveryRequired("MCP release request changed")
+                return observed["source"]
+            def stage_candidate():
+                result = prepare.prepare_candidate(candidate, candidate_payload, candidate_doc, **candidate_trust)
+                candidate_plan = {**self.plan, **prepare.verifier.profile_evidence(candidate_doc)}
+                preparation = {"status":"PREPARED", "phase":"complete", "installation_authorized":False,
+                    **{key:candidate_doc[key] for key in ("version","artifact_sha256","manifest_sha256")}, **result}
+                validate_mcp_initial_preparation(preparation, candidate_doc, candidate_plan,
+                    release=candidate, tree=prepare.sealed_tree_digest(candidate),
+                    payload_digest=verified_payload_digest(candidate_payload))
+                inputs = self._upgrade_candidate_inputs(candidate, candidate_doc, candidate_payload, workspace)
+                evidence = admit_prepared_mcp(candidate, candidate_payload, candidate_doc, candidate_plan, preparation,
+                    config=self.config, operator_config=operator_config, expected_revision=expected_revision)
+                proof = lifecycle.compatibility(plan, evidence, preparation, inputs,
+                    source_schema=packages.digest(self.release / lifecycle.SCHEMA),
+                    candidate_schema=packages.digest(candidate / lifecycle.SCHEMA))
+                return inputs, proof
+            return lifecycle.stage(root, original, candidate_doc, plan, expected_plan_sha256=expected_plan_sha256,
+                confirm=confirm, observe_source=source, prepare_candidate=stage_candidate)
+
+    def verify_mcp_upgrade_prepared(self, candidate_payload, candidate_doc, candidate_trust, workspace, *,
+                                    operator_config, expected_revision, expected_receipt_sha256):
+        """Read-only re-admission, never replay a failed stage."""
+        import install_mcp_release as lifecycle
+        self._reauthenticate_mcp_candidate(candidate_payload, candidate_doc, candidate_trust, workspace)
+        with tx.exclusive(ROOT) as root:
+            original = _committed_install_record_locked(root, STATE)
+            row = upgrade.read(root, original)
+            if (upgrade.digest(row) != expected_receipt_sha256 or "mcp_compatibility" not in row
+                    or row["status"] != "PREPARED" or row["phase"] != "STAGED"):
+                raise tx.RecoveryRequired("MCP candidate prepared receipt differs")
+            proof = lifecycle.validate_staged(row)
+            _, plan = self._mcp_release_request_locked(candidate_payload, candidate_doc,
+                operator_config=operator_config, expected_revision=expected_revision, pending_stage=row)
+            if plan != proof["request"]:
+                raise tx.RecoveryRequired("MCP candidate source admission changed")
+            candidate = root / "releases" / row["candidate"]["version"]
+            if (not same_identity(candidate, row["candidate_identity"])
+                    or prepare.sealed_tree_digest(candidate) != row["candidate_tree_sha256"]):
+                raise tx.RecoveryRequired("MCP staged candidate seal differs")
+            candidate_plan = {**self.plan, **prepare.verifier.profile_evidence(candidate_doc)}
+            preparation = proof["candidate_preparation"]
+            validate_mcp_initial_preparation(preparation, candidate_doc, candidate_plan,
+                release=candidate, tree=row["candidate_tree_sha256"],
+                payload_digest=verified_payload_digest(candidate_payload))
+            inputs = self._upgrade_candidate_inputs(candidate, candidate_doc, candidate_payload, workspace)
+            evidence = admit_prepared_mcp(candidate, candidate_payload, candidate_doc, candidate_plan, preparation,
+                config=self.config, operator_config=operator_config, expected_revision=expected_revision)
+            observed = lifecycle.compatibility(plan, evidence, preparation, inputs,
+                source_schema=packages.digest(self.release / lifecycle.SCHEMA),
+                candidate_schema=packages.digest(candidate / lifecycle.SCHEMA))
+            if (observed != proof or self._mcp_release_request_locked(candidate_payload, candidate_doc,
+                    operator_config=operator_config, expected_revision=expected_revision, pending_stage=row)[1] != plan):
+                raise tx.RecoveryRequired("MCP candidate compatibility evidence changed")
+            return upgrade.verify_prepared(root, original, candidate=row["candidate"], **inputs)
+
+    def prepare_upgrade(self, *args, **kwargs):
+        raise tx.RecoveryRequired("use explicit MCP release preparation")
+
+    def execute_prepared_upgrade(self, *args, **kwargs):
+        raise tx.RecoveryRequired("MCP cross-release activation not qualified")
+
+    def execute_rollback(self, *args, **kwargs):
+        raise tx.RecoveryRequired("MCP rollback must preserve live grant and revocation state")
+
+    def restore_installed(self, *args, **kwargs):
+        raise tx.RecoveryRequired("MCP restore requires grant-preserving recovery admission")
+
+    def stage_retained_reinstall(self, *args, **kwargs):
+        raise tx.RecoveryRequired("MCP retained reinstall requires profile-aware epoch admission")
 
     def health(self):
         if super().health() is not True:

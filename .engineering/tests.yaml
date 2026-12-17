@@ -1186,7 +1186,7 @@ scenarios:
     domains: [release, runtime]
     triggers: [affected, pr]
     platforms: [linux]
-    command: "python3 -m pytest --noconftest -q tests/test_native_installer_contract.py tests/test_native_mcp_unit_ownership.py tests/test_native_mcp_install_admission.py tests/test_native_mcp_resources.py tests/test_native_mcp_transition.py tests/test_native_mcp_host.py"
+    command: "python3 -m pytest --noconftest -q tests/test_native_installer_contract.py tests/test_native_mcp_unit_ownership.py tests/test_native_mcp_install_admission.py tests/test_native_mcp_resources.py tests/test_native_mcp_transition.py tests/test_native_mcp_host.py tests/test_native_mcp_release.py"
     invariants:
       - "The signed-bundle dry run checks platform, disk, product state, port and local APT admission without applying host effects."
       - "A protected lifecycle journal binds release, artifact and immutable install plan digests; durable intent precedes each ordered effect."
@@ -1217,6 +1217,7 @@ scenarios:
       - "API-only profile transitions bind committed release history and fresh admission, record intent before effects, preserve scheduler identity and reject uncertain replay; private drop-in transitions preserve original base receipt and configuration."
       - "Concrete profile host adapter derives exact owned resource projections, validates public TLS metadata, and explicitly completes only an independently observed interrupted prefix; isolated file/service models are not live systemd qualification."
       - "Private MCP-capable first installation independently reauthenticates the signed strict artifact and exact fresh plan, installs base service units only and binds original preparation evidence to the immutable initial projection. Public optional effects remain closed."
+      - "First MCP cross-release preparation records the confirmed source and target request before staging; both strict candidates must admit the same disabled profile catalog, schema, revision, configuration, base units and package closure. Read-back revalidates the sealed candidate. Legacy execution and database restore are not authorized."
       - "Bounded runtime repair admits only cleanly inactive API/scheduler with active enabled target, inactive migration, exact loaded fragments/drop-ins, no pending jobs or manager reload requirement; direct dependencies already active and no unexpected conflict/hook; durable intent precedes start and health verification. Never restart active units or replay fresh installation."
       - "Fixture transaction results and dry-run plans do not qualify actual OS installation, systemd service activation, repair or rollback."
     origin: "docs/architecture/native-linux-install.md"
