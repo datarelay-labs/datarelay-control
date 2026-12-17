@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import stat
 import subprocess
 import sys
 import tempfile
@@ -125,6 +126,48 @@ def operator_call(operator, base, operation, *options, effect=False, expected="S
     return result
 
 
+def hosted_install_parent(operator):
+    """Prepare the disposable runner's canonical install parent only.
+
+    Never chown, recurse, change any other directory, or weaken access.
+    A non-root-owned or substituted /opt is an unsupported fixture.
+    Caller has already verified the signed private artifacts, exact
+    hosted run identity and absence of existing product state.
+    """
+    identity()
+    require(os.geteuid()==0,"hosted parent preparation requires root")
+    path=Path("/opt")
+    require(not any(p.is_symlink() for p in (path,*path.parents)),
+            "hosted install parent is linked")
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        before=os.fstat(fd)
+        mode=stat.S_IMODE(before.st_mode)
+        print("NATIVE_HOST_PARENT="+json.dumps({"uid":before.st_uid,"gid":before.st_gid,
+            "mode":format(mode,"04o")},sort_keys=True),flush=True)
+        require(before.st_uid==0 and stat.S_ISDIR(before.st_mode)
+                and (path.lstat().st_dev,path.lstat().st_ino)==(before.st_dev,before.st_ino),
+                "unsupported hosted install parent identity")
+        # The disposable runner may allow writes for tool installation.
+        # At this point build tools are finished; remove only group/other
+        # write bits, preserving owner, group and all remaining mode bits.
+        desired=mode & ~0o022
+        if desired!=mode:
+            os.fchmod(fd,desired)
+            os.fsync(fd)
+        after=os.fstat(fd)
+        live=path.lstat()
+        require((after.st_dev,after.st_ino,after.st_uid,after.st_gid,stat.S_IMODE(after.st_mode))==
+                (before.st_dev,before.st_ino,before.st_uid,before.st_gid,desired)
+                and (live.st_dev,live.st_ino)==(after.st_dev,after.st_ino),
+                "hosted install parent preparation differs")
+    finally:
+        os.close(fd)
+    operator.tx.protected_dir(path)
+    return {"owner_uid":before.st_uid,"original_mode":format(mode,"04o"),
+            "admitted_mode":format(desired,"04o"),"write_bits_removed":desired!=mode}
+
+
 def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
     ctx = identity()
     require(os.geteuid() == 0, "hosted qualification requires root")
@@ -176,6 +219,7 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
         (out/"result.json").write_text(json.dumps({**ctx, "scope": scenario,
             "artifact_sha256": row["bundles"][VERSIONS[0]]["artifact_sha256"],
             "steps": steps, "complete_lifecycle_qualified": False}, sort_keys=True, indent=2)+"\n")
+    record("hosted-install-parent",**hosted_install_parent(operator))
     if scenario in ("fresh","external-db"):
         from qualify_modes import qualify_mode
         return qualify_mode(operator,base,scenario,record)

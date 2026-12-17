@@ -618,3 +618,48 @@ def test_installed_browser_preflight_is_not_user_acceptance():
     assert 'certutil -A -d "sql:$HOME/.pki/nssdb"' in workflow
     assert 'export HOME="$(mktemp -d' in workflow
     assert "ignore-certificate-errors" not in workflow
+
+@pytest.mark.parametrize("case",["protected","group-write","world-write","foreign-owner","symlink"])
+def test_hosted_parent_preparation_is_narrow_and_never_changes_owner(tmp_path,monkeypatch,case):
+    from types import SimpleNamespace
+    import os,stat
+    import qualify_initial as q
+    parent=tmp_path/"opt"
+    target=parent
+    target.mkdir()
+    mode={"protected":0o755,"group-write":0o775,"world-write":0o777,
+          "foreign-owner":0o775,"symlink":0o775}[case]
+    target.chmod(mode)
+    if case=="symlink":
+        parent=tmp_path/"link"
+        parent.symlink_to(target)
+    def fixed_path(value):
+        assert value=="/opt"
+        return parent
+    real_fstat=os.fstat
+    real_fchmod=os.fchmod
+    changes=[]
+    def fixture_fstat(fd):
+        info=real_fstat(fd)
+        return SimpleNamespace(st_uid=1234 if case=="foreign-owner" else 0,
+            st_gid=info.st_gid,st_mode=info.st_mode,st_dev=info.st_dev,st_ino=info.st_ino)
+    def chmod(fd,value):
+        changes.append(value)
+        real_fchmod(fd,value)
+    monkeypatch.setattr(q,"identity",lambda:CONTEXT)
+    monkeypatch.setattr(q,"Path",fixed_path)
+    monkeypatch.setattr(q.os,"geteuid",lambda:0)
+    monkeypatch.setattr(q.os,"fstat",fixture_fstat)
+    monkeypatch.setattr(q.os,"fchmod",chmod)
+    admitted=[]
+    op=SimpleNamespace(tx=SimpleNamespace(protected_dir=lambda p:admitted.append(p)))
+    if case in ("foreign-owner","symlink"):
+        with pytest.raises(RuntimeError): q.hosted_install_parent(op)
+        assert not admitted and not changes and stat.S_IMODE(target.stat().st_mode)==mode
+        return
+    result=q.hosted_install_parent(op)
+    assert result["original_mode"]==format(mode,"04o")
+    assert result["admitted_mode"]=="0755" and result["owner_uid"]==0
+    assert result["write_bits_removed"]==(mode!=0o755)
+    assert changes==([0o755] if mode!=0o755 else [])
+    assert admitted==[parent] and stat.S_IMODE(target.stat().st_mode)==0o755

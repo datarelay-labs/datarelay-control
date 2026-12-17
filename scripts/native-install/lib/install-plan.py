@@ -102,6 +102,10 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name, mode="d
         raise ValueError("host admission requires root for authoritative socket observations")
     subprocess.run(["bash", str(HERE.parent / "preflight.sh")], check=True,
                    capture_output=True, text=True, timeout=20)
+    # Use the same canonical parent admission as the effectful backend.
+    # Do not change host ownership or permissions to make a plan pass.
+    import install_transaction as tx
+    tx.protected_dir(Path("/opt"))
     for path in (Path("/opt/datarelay-control"), Path("/opt/.datarelay-control-uninstall"),
                  Path("/etc/datarelay-control"),
                  Path("/var/lib/datarelay-control"), Path("/run/datarelay-control"),

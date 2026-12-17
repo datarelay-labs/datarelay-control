@@ -8,6 +8,7 @@ This guide describes the active Ubuntu 24.04 LTS x86_64 deployment. See the [imp
 
 - Ubuntu 24.04 LTS server, real systemd, system Python 3.12 and PostgreSQL 16.
 - At least 5 GiB available on each filesystem hosting /opt and /var/lib. Allocate additional capacity for releases, application data and backups.
+- The canonical /opt install parent must be a root-owned, non-symlink directory without group or other write permission. The dry run checks it; the product never automatically changes its permissions or ownership.
 - Root authorization for host observation and lifecycle administration. Preserve existing databases and nginx sites. A candidate requires the complete signed bundle and independently authenticated publisher trust.
 - Reserve separate HTTP/HTTPS/API/database listeners. Defaults: 18080, 18443, loopback API 18000, dedicated PostgreSQL 55433. A specific server name is required when sharing existing nginx listeners.
 

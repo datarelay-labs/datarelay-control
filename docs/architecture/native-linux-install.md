@@ -2546,3 +2546,29 @@ host failure or relaxation of host safety. Re-run the exact hosted
 candidate and resolve the observed first failed boundary before
 starting later lifecycle scenarios. No change to the public effect
 gate or product release scope.
+
+
+### Hosted parent admission diagnosis — 2026-12-17
+
+Exact CI 49940531445 passed the contracts and restricted-role
+PostgreSQL job and again built both private signed artifacts. Its
+redacted failure location was FreshHost.begin at the call to
+protected_dir(ROOT.parent), rejecting the canonical /opt parent
+at install_transaction.py line 105. This establishes the actual
+failed ownership/mode admission boundary, not the specific original
+runner uid/mode (not recorded in that run). No installation transaction
+phase was started.
+
+The read-only fresh plan now applies the same protected-parent
+check before package simulation; the product never adjusts host
+permissions or ownership. For the disposable hosted qualification
+fixture only, after exact run/artifact verification and no-existing-
+product admission, record the canonical parent uid/gid/mode. Require
+a non-linked root-owned directory and stable descriptor identity;
+remove only group/other write bits if present. No chown, recursive
+permission change, other path change, or change to the production
+admission rule. Refuse a foreign-owned or substituted parent. This
+fixture preparation is not a host repair instruction. Test contracts
+exercise protected, group-writable and world-writable temporary
+parents and refusal of a foreign-owned or linked parent. Real hosted
+preparation and installed lifecycle success remain to be observed.

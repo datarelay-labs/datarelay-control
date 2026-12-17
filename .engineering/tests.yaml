@@ -367,6 +367,7 @@ scenarios:
       - "Control wheel uses the existing exact license text and explicit PEP 639 LicenseRef; installed metadata and bundled license bytes must match without weakening the strict release inventory verdict."
       - "Installed Chromium machine preflight uses the admitted public TLS certificate in private runner trust, observes the rendered login form and live exact-head readiness, and never records BFS/FUE persona PASS."
       - "Hosted lifecycle failure observation exposes only fixed stage, exception category and allowlisted implementation source locations; public CLI output remains redacted and original exit and compensation semantics are unchanged."
+      - "Fresh dry run checks the same protected canonical install parent as execution. Only the signed-artifact-bound disposable hosted fixture may remove group/other write bits from a root-owned /opt, with no ownership change or recursion; linked or foreign-owned parents are refused."
       - "Fixture and workflow contracts do not count as execution of any installed host scenario."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true

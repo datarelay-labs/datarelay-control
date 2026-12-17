@@ -2373,3 +2373,18 @@ def test_internal_observer_reports_exact_operator_refusal_without_exception_text
     assert any(x["file"]=="operator-cli.py" and x["function"]=="_run" for x in row["sites"])
     assert "private url" not in json.dumps(seen)
     assert "private url" not in capsys.readouterr().err
+
+def test_fresh_plan_refuses_unprotected_install_parent_before_package_plan(monkeypatch,tmp_path):
+    module=load_operator()
+    monkeypatch.setattr(module.install_plan.os,"geteuid",lambda:0)
+    monkeypatch.setattr(module.install_plan.subprocess,"run",lambda *a,**kw:None)
+    observed=[]
+    def refuse(path):
+        observed.append(path)
+        raise ValueError("unprotected canonical parent")
+    monkeypatch.setattr(tx,"protected_dir",refuse)
+    monkeypatch.setattr(module.install_plan.apt_plan,"plan",lambda *a,**kw:pytest.fail("package plan must not run"))
+    with pytest.raises(ValueError,match="unprotected canonical parent"):
+        module.install_plan.fresh_host_plan(tmp_path,tmp_path,http=18080,https=18443,
+            pg=55433,server_name="_",mode="dedicated")
+    assert observed==[Path("/opt")]
