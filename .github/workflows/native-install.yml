@@ -90,7 +90,7 @@ jobs:
           assert r["external_preflight"]["nonempty"]["ok"] is False
           assert r["external_preflight"]["reuse"]["ok"] is True
           assert r["external_preflight"]["wrong_revision"]["ok"] is False
-          assert r["optional_schema_admission"]=={"missing_refused":True,"ready":True,"wrong_identity_refused":True,"idempotent":True,"durable_revocation_preserved":True}
+          assert r["optional_schema_admission"]=={"missing_refused":True,"ready":True,"wrong_identity_refused":True,"idempotent":True,"durable_revocation_preserved":True,"grant_fingerprint_verified":True}
           print("PG_NONSUPERUSER=PASS (private cluster, not installed-host qualification)")
           PY
   alongside-initial:

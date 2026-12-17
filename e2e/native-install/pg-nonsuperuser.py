@@ -156,6 +156,12 @@ try:
     with engine.begin() as conn:
         conn.execute(grants.insert().values(**grant))
         conn.execute(client_revocations.insert().values(**tombstone))
+    from app.native_mcp.grant_fingerprint import fingerprint
+    def grant_digest():
+        return fingerprint(engine, catalog=catalog, role=role, revision=revision,
+                           database_oid=ready['database_oid'])
+    before_digest = grant_digest()
+    assert len(before_digest) == 64
     engine.dispose()
     engine = create_engine(os.environ['DATABASE_URL'])
     assert provision_v1(engine) is False
@@ -163,9 +169,15 @@ try:
     with engine.connect() as conn:
         assert dict(conn.execute(grants.select()).mappings().one()) == grant
         assert dict(conn.execute(client_revocations.select()).mappings().one()) == tombstone
+    assert grant_digest() == before_digest
+    # Change a generation only in the isolated test catalog, and verify
+    # that the state fingerprint detects the difference.
+    with engine.begin() as conn:
+        conn.execute(grants.update().where(grants.c.id == grant["id"]).values(generation=8))
+    assert grant_digest() != before_digest
     print(json.dumps({'missing_refused': True, 'ready': True,
                       'wrong_identity_refused': True, 'idempotent': True,
-                      'durable_revocation_preserved': True}))
+                      'durable_revocation_preserved': True, 'grant_fingerprint_verified': True}))
 finally:
     engine.dispose()
 """
@@ -177,7 +189,7 @@ finally:
         raise RuntimeError("optional schema admission fixture failed")
     optional_report = json.loads(optional.stdout)
     assert optional_report == {"missing_refused": True, "ready": True,
-                               "wrong_identity_refused": True, "idempotent": True, "durable_revocation_preserved": True}
+                               "wrong_identity_refused": True, "idempotent": True, "durable_revocation_preserved": True, "grant_fingerprint_verified": True}
     report = {"optional_schema_admission": optional_report, "external_preflight": {"fresh": fresh, "missing_extension": missing, "nonempty": used, "reuse": reuse, "wrong_revision": wrong},
               "postgres_version_num": version, "role": ROLE, "privileged_flags": list(flags),
               "positive_full_migration": "PASS", "negative_missing_extension": "PASS",

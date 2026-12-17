@@ -314,6 +314,17 @@ def validate_binding(receipt, record):
             raise tx.RecoveryRequired("upgrade preparation digest differs")
     elif receipt["phase"] != "STAGING":
         raise tx.RecoveryRequired("upgrade preparation missing")
+    if "mcp_request" in receipt or "mcp_compatibility" in receipt:
+        from install_mcp_release import validate_intent, validate_staged
+        if "mcp_request" not in receipt:
+            raise tx.RecoveryRequired("MCP preparation intent missing")
+        validate_intent(receipt)
+        if "mcp_compatibility" in receipt:
+            validate_staged(receipt)
+            if "execution" in receipt:
+                from install_mcp_switch import validate_execution
+                validate_execution(receipt)
+        return receipt
     if receipt["phase"] not in ("STAGING","STAGED"):
         execution = receipt.get("execution")
         if (not isinstance(execution,dict) or execution.get("schema_version") != 1
@@ -353,13 +364,6 @@ def validate_binding(receipt, record):
         if (not upgrade_reconciliation_eligible(prior)
                 or digest(prior)!=reconciliation["receipt_sha256"]):
             raise tx.RecoveryRequired("upgrade reconciled receipt digest differs")
-    if "mcp_request" in receipt or "mcp_compatibility" in receipt:
-        from install_mcp_release import validate_intent, validate_staged
-        if "mcp_request" not in receipt:
-            raise tx.RecoveryRequired("MCP preparation intent missing")
-        validate_intent(receipt)
-        if "mcp_compatibility" in receipt:
-            validate_staged(receipt)
     validate_package_transition(receipt)
     validate_package_recovery(receipt)
     validate_uncertain_recovery(receipt)
@@ -410,6 +414,12 @@ def history_path(root, sha256):
 def verified_upgrade_reversal(row):
     """Accept old pre-migration reversal or explicitly completed DB recovery."""
     effects=row.get("execution",{})
+    if "mcp_request" in row:
+        from install_mcp_switch import validate_execution
+        if row.get("status") != "ROLLED_BACK":
+            return False
+        validate_execution(row)
+        return True
     if row.get("status")!="ROLLED_BACK" or effects.get("rollback_verified") is not True or not isinstance(effects.get("rollback_resources"),dict):
         return False
     if effects.get("recovery") is not None:

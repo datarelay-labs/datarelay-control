@@ -283,3 +283,37 @@ history, grant-safe rollback and retained epoch execution remain open.
 Migrations that change the schema or product revision require a distinct
 compatibility and recovery contract. No fixture allowance or public
 installer authorization is widened by this private staging contract.
+
+### Same-revision release switch and interrupted compensation
+
+The private compatible-release backend now implements a version switch
+using the existing upgrade receipt and canonical current pointer. Both
+product runtime services are quiesced (unlike the same-release API-only
+profile transition), current changes atomically, and the target BASE
+runtime starts. No migration unit, database restore, package transition,
+unit replacement, configuration rewrite or optional activation is
+available in this operation. Each effect has a durable intent and an
+independently verified postcondition. An explicitly confirmed recovery
+may complete only the observed prefix; an explicitly confirmed reversal
+of an interrupted forward operation restores the source pointer and BASE
+runtime without restoring data. A committed upgrade is not overwritten
+to simulate a later rollback.
+
+The six optional tables are fingerprinted by primary-key-ordered,
+bounded-memory streaming in one PostgreSQL repeatable-read read-only
+snapshot. The exact catalog, role, OID, revision and schema are checked
+in that snapshot. Only a SHA-256 digest leaves the process. The switch
+requires equal fingerprints and exact owned resources at its observation
+boundaries; an unexpected grant-state change refuses completion or
+reversal rather than restoring a historic database. The isolated
+restricted-role PostgreSQL fixture checks fingerprint stability after
+connection recreation and detection of a fixture grant-generation change.
+
+A terminal projection distinguishes the current release admission from
+the original ownership admission and preserves the immutable source
+configuration and profile-history receipts. It provides no optional
+activation authority. Profile history/admission re-binding after a
+committed switch, subsequent upgrades, explicit post-commit rollback
+and retained reinstall remain to be connected. The public installer
+gate remains closed; isolated pointer/service-model tests do not prove
+real signed optional systemd switching.

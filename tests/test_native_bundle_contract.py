@@ -1336,6 +1336,21 @@ def test_mcp_initial_receipt_commit_and_readback(mcp_initial_backend, monkeypatc
             host.committed_install_record(root, state)
         backend.save(original)
     assert host.committed_install_record(root, state) == record
+    # A fresh interpreter can reattach using the original authenticated
+    # artifact even after the optional resource receipts exist.
+    tx.atomic_json(root / ".install-mcp-config.json", {"fixture": "existing"})
+    initialize = host.McpCapableFreshHost._initialize_mcp
+    def initialize_fixture(self, *args, **kwargs):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(host.os, "geteuid", lambda: 0)
+            return initialize(self, *args, **kwargs)
+    monkeypatch.setattr(host.McpCapableFreshHost, "_initialize_mcp", initialize_fixture)
+    attached = host.McpCapableFreshHost.attach_committed(backend.payload, backend.workspace, doc, plan, trust)
+    assert attached.read() == backend.read()
+    with pytest.raises(tx.RecoveryRequired, match="cannot install"):
+        attached.execute(confirm="INSTALL_MCP_CAPABLE_BASE", expected_plan_sha256=host.plan_digest(plan))
+    with pytest.raises(tx.RecoveryRequired, match="cannot recover"):
+        attached.recover(confirm="RECOVER_MCP_CAPABLE_BASE", expected_plan_sha256=host.plan_digest(plan))
 
 
 def test_mcp_initial_plan_and_receipt_require_strict_identity(mcp_initial_backend):

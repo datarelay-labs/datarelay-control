@@ -125,7 +125,8 @@ def validate_staged(row):
             or type(proof["schema_version"]) is not int or proof["schema_version"] != 1
             or proof["request_sha256"] != upgrade.digest(proof["request"])
             or proof["database_restore_allowed"] is not False or proof["activation_authorized"] is not False
-            or row["operation"] != "upgrade" or row["status"] != "PREPARED" or row["phase"] != "STAGED"):
+            or row["operation"] != "upgrade"
+            or ("execution" not in row and (row["status"] != "PREPARED" or row["phase"] != "STAGED"))):
         raise tx.RecoveryRequired("MCP staged compatibility receipt differs")
     plan = proof["request"]
     if (set(plan) != {"source", "candidate", "candidate_payload_sha256", "candidate_runtime_lock_sha256",

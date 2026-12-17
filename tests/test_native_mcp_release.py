@@ -209,3 +209,106 @@ def test_private_host_stage_and_readback_refuses_seal_drift(tmp_path, inputs, mo
                    backend.restore_installed,backend.stage_retained_reinstall):
         with pytest.raises(tx.RecoveryRequired):
             method()
+
+
+@pytest.fixture
+def switch_fixture(tmp_path, inputs):
+    import install_mcp_switch as switch
+    original,target,plan,evidence,preparation,candidate_inputs=inputs
+    for version in ("1.0.0","1.1.0"):
+        (tmp_path/"releases"/version).mkdir(parents=True)
+    (tmp_path/"current").symlink_to("releases/1.0.0")
+    with tx.exclusive(tmp_path):
+        prepared=release.stage(tmp_path,original,target,plan,confirm="PREPARE_MCP_RELEASE",
+            expected_plan_sha256=upgrade.digest(plan),observe_source=lambda row:plan["source"],
+            prepare_candidate=lambda:(candidate_inputs,compat(inputs)))
+    state={"running":True,"grant":"9"*64,"fail":None}
+    calls=[]
+    def observe():
+        return dict(version=tx.current_target(tmp_path).split("/")[-1],running=state["running"],
+            health=state["running"],source_admission=plan["source"]["admission"],
+            candidate_admission=evidence, configuration_receipt_sha256=plan["source"]["configuration_receipt_sha256"],
+            profile_history_sha256=plan["source"]["profile_history_sha256"],
+            owned_resources_sha256="0"*64,grant_state_sha256=state["grant"])
+    def quiesce():
+        calls.append("stop")
+        state["running"]=False
+        if state["fail"]=="stop":
+            raise OSError("fixture stop after effect")
+        return True
+    def activate():
+        calls.append("start")
+        if state["fail"]=="start-before":
+            raise OSError("fixture start before effect")
+        state["running"]=True
+        if state["fail"]=="start-after":
+            raise OSError("fixture start after effect")
+        return True
+    def execute():
+        with tx.exclusive(tmp_path):
+            return switch.execute(tmp_path,original,prepared,confirm="SWITCH_MCP_RELEASE",
+                expected_receipt_sha256=upgrade.digest(prepared),admit=lambda:prepared,
+                observe=observe,quiesce=quiesce,activate=activate)
+    def recover(reverse=False):
+        with tx.exclusive(tmp_path):
+            row=upgrade.read(tmp_path,original)
+            action=switch.reverse if reverse else switch.complete
+            return action(tmp_path,original,confirm="REVERSE_INTERRUPTED_MCP_RELEASE" if reverse else "COMPLETE_MCP_RELEASE",
+                expected_receipt_sha256=upgrade.digest(row),admit=lambda row:True,
+                observe=observe,quiesce=quiesce,activate=activate)
+    return original, prepared, state, calls, execute, recover
+
+
+def test_mcp_switch_commit_and_canonical_history(switch_fixture,tmp_path):
+    original,prepared,state,calls,execute,recover=switch_fixture
+    result=execute()
+    assert result["status"]=="COMMITTED"
+    assert tx.current_target(tmp_path)=="releases/1.1.0"
+    assert calls==["stop","start"]
+    assert upgrade.read_chain(tmp_path,original)==[result]
+    assert upgrade.terminal_source(original,result)["version"]=="1.1.0"
+    assert result["execution"]["baseline"]["grant_state_sha256"]==result["execution"]["terminal"]["grant_state_sha256"]
+    from install_mcp_switch import terminal_binding
+    binding=terminal_binding(result)
+    assert binding["active"]==result["candidate"]
+    assert binding["effective_admission"]==result["mcp_compatibility"]["candidate_admission"]
+    assert binding["ownership_admission"]==result["mcp_request"]["source"]["admission"]
+    assert binding["activation_authorized"] is False
+    with pytest.raises(tx.RecoveryRequired):
+        recover(reverse=True)
+
+
+@pytest.mark.parametrize("point",["stop","start-before","start-after"])
+@pytest.mark.parametrize("reverse",[False,True])
+def test_mcp_switch_interrupted_effect_and_explicit_recovery(switch_fixture,tmp_path,point,reverse):
+    original,prepared,state,calls,execute,recover=switch_fixture
+    state["fail"]=point
+    with pytest.raises(OSError):
+        execute()
+    assert upgrade.read(tmp_path,original)["status"]=="RECOVERY_REQUIRED"
+    state["fail"]=None
+    result=recover(reverse=reverse)
+    assert result["status"]==("ROLLED_BACK" if reverse else "COMMITTED")
+    assert tx.current_target(tmp_path)==("releases/1.0.0" if reverse else "releases/1.1.0")
+    assert state["running"]
+    assert upgrade.terminal_source(original,result)["version"]==("1.0.0" if reverse else "1.1.0")
+    if not reverse and point=="start-after":
+        assert calls==["stop","start"]
+    if not reverse and point=="stop":
+        assert calls==["stop","start"]
+
+
+def test_mcp_switch_grant_drift_refuses_recovery(switch_fixture,tmp_path):
+    original,prepared,state,calls,execute,recover=switch_fixture
+    state["fail"]="start-before"
+    with pytest.raises(OSError):
+        execute()
+    row=upgrade.read(tmp_path,original)
+    state["fail"]=None
+    state["grant"]="8"*64
+    before=list(calls)
+    for reverse in (False,True):
+        with pytest.raises(tx.RecoveryRequired):
+            recover(reverse=reverse)
+    assert calls==before
+    assert upgrade.read(tmp_path,original)==row
