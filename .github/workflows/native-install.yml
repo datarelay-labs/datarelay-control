@@ -20,6 +20,11 @@ on:
           - browser-preflight
           - native-soak
           - mcp-product
+      mcp_handoff_observation:
+        description: Optional fixed public fixture observation (wire SHA256:canonical JSON SHA256)
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -127,6 +132,8 @@ jobs:
         run: bash scripts/native-install/build/build-frontend-dist.sh --out "$RUNNER_TEMP/native-qualification/frontend"
       - name: Qualify exact MCP product runtime and private SDK journeys
         if: inputs.scenario == 'mcp-product'
+        env:
+          DRC_MCP_HANDOFF_OBSERVATION: ${{ inputs.mcp_handoff_observation }}
         run: bash e2e/native-install/qualify-mcp-product.sh "$RUNNER_TEMP/native-qualification"
       - name: Record sanitized MCP product evidence
         if: always() && inputs.scenario == 'mcp-product'

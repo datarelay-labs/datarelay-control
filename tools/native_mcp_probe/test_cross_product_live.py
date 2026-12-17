@@ -7,6 +7,7 @@ A fixed, independently selected public fixture is allowed only in this
 disposable signed-login test. No recurring external network profile.
 """
 import asyncio
+import hashlib
 import ipaddress
 import json
 import os
@@ -98,6 +99,16 @@ def test_real_public_handoff_run_once(login,monkeypatch):
             discovery=await review_effect("review_http_source_discovery","discover_http_source",
                 {"draft":{"reference":created,"endpoint":"/posts"}})
             assert any(a["path"]=="$" and a["count"]==100 for a in discovery["record_paths"])
+            # Compare semantic JSON content to an independent Link GET, not
+            # the preview's reformatted raw_body or its claimed wire hash.
+            content_sha256=os.environ.get("GDC_MCP_HANDOFF_CONTENT_SHA256")
+            if content_sha256 is not None:
+                from app.native_mcp.discovery_analysis import _bounded_payload
+                records=_bounded_payload(host.session._sample._result)
+                canonical=json.dumps(records,sort_keys=True,separators=(",",":"),
+                    ensure_ascii=True,allow_nan=False).encode("ascii")
+                assert hashlib.sha256(canonical).hexdigest()==content_sha256
+
             selection=RecordSelection(event_array_path="$",event_root_path="$")
             selected=await call("select_discovered_records",{"reference":created,
                 "selection":selection.model_dump(mode="json")})

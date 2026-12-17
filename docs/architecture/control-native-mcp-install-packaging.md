@@ -381,3 +381,17 @@ no installed host or public write effect is enabled, and neither external
 AI-client acceptance nor the formal browser/user gates are inferred.
 Keep existing strict artifact admission and original owner-designated
 browser verification lane unchanged.
+
+The optional manual `mcp_handoff_observation` input accepts only the two
+SHA-256 values from an independently observed GET of the fixed public
+JSONPlaceholder `/posts` fixture: wire bytes and canonical JSON (sorted
+keys, compact separators, ASCII). The AI client must independently
+observe the public documentation and Link response; the input is metadata,
+not attestation or egress authority. The hosted fixture uses the existing
+private restricted catalog and adds the exact live handoff case (14 cases
+required). Control independently resolves and fetches the fixed target,
+compares the canonical content, executes the existing reviewed one-shot
+journey and observes 100 distinct events and a durable checkpoint. Default
+runs remain offline for product requests. No arbitrary URL, token, remote
+command, external receiver or recurring policy may be supplied. A live
+fixture PASS does not qualify external AI clients or signed installation.

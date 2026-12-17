@@ -788,3 +788,49 @@ def test_mcp_product_diagnostic_categories_never_emit_raw_content(tmp_path, mess
     assert result["diagnostic_categories"] == {name: category}
     assert result["status"] == "FAIL" and result["passed"] == 0
     assert "private" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("value", ["a"*64, "a"*64+":"+"B"*64, "https://example.invalid/", "a"*64+":"+"b"*64+"\n"])
+def test_mcp_handoff_observation_rejects_non_digest(value):
+    from mcp_product_evidence import handoff_receipt
+    with pytest.raises(ValueError, match="invalid fixed public fixture observation"):
+        handoff_receipt(value)
+
+
+def test_mcp_handoff_observation_is_optional_and_fixed():
+    from mcp_product_evidence import handoff_receipt, HANDOFF_TARGET
+    assert handoff_receipt("") is None
+    receipt, canonical = handoff_receipt("a"*64+":"+"b"*64)
+    assert canonical=="b"*64
+    assert receipt["documentation"]["request_url"]==receipt["connectivity"]["target_url"]==HANDOFF_TARGET
+    assert receipt["connectivity"]["response_sha256"]=="a"*64
+    assert receipt["connectivity"]["records"]==100
+    assert receipt["documentation"]["auth_type"]=="no_auth"
+    doc=yaml.load((ROOT/".github/workflows/native-install.yml").read_text(),Loader=yaml.BaseLoader)
+    assert doc["on"]["workflow_dispatch"]["inputs"]["mcp_handoff_observation"]["default"]==""
+    steps=[s for job in doc["jobs"].values() for s in job["steps"] if "DRC_MCP_HANDOFF_OBSERVATION" in s.get("env",{})]
+    assert len(steps)==1 and steps[0]["if"]=="inputs.scenario == 'mcp-product'"
+
+
+@pytest.mark.parametrize("case",["complete","missing","skipped","unexpected"])
+def test_mcp_handoff_qualification_requires_exact_live_case(tmp_path, case):
+    from mcp_product_evidence import CASES,HANDOFF_CASE,summarize
+    import xml.etree.ElementTree as ET
+    suite=ET.Element("testsuite")
+    for name in sorted(CASES):
+        ET.SubElement(suite,"testcase",name=name)
+    if case!="missing":
+        node=ET.SubElement(suite,"testcase",name=HANDOFF_CASE)
+        if case=="skipped":
+            ET.SubElement(node,"skipped")
+    path=tmp_path/"junit.xml"
+    ET.ElementTree(suite).write(path)
+    if case=="unexpected":
+        with pytest.raises(ValueError):
+            summarize(path,0)
+        return
+    report=summarize(path,0,handoff=True)
+    assert report["expected"]==14
+    assert report["status"]==("PASS" if case=="complete" else "FAIL")
+    assert report["public_handoff_fixture_qualified"]==(case=="complete")
+    assert not report["external_ai_client_qualified"] and not report["signed_install_qualified"]
