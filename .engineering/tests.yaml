@@ -902,6 +902,9 @@ scenarios:
   - id: BACKEND-NATIVE-FOCUSED-CI
     name: Native focused backend CI and fixture isolation
     level: integration
+    # This command runs bounded contracts and a private loopback SFTP probe,
+    # not the full hosted backend qualification.
+    cost: cheap
     domains: [backend, persistence]
     triggers: [affected, pr]
     platforms: [linux]
