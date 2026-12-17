@@ -61,7 +61,8 @@ def report_failure(stage, exc):
     if observer is None:
         return
     try:
-        if stage not in ("bundle-verification", "lifecycle-admission", *(
+        if stage not in ("bundle-verification", "lifecycle-admission",
+                "purge.cluster", "purge.directory", "purge.user", "purge.group", "purge.nginx-default", *(
                 kind+"."+phase for kind in ("apply", "compensate") for phase in PHASES), *(
                 kind+"."+phase for kind in ("upgrade", "upgrade-compensation", "rollback")
                 for phase in ("STAGING", "STAGED", "QUIESCING", "BACKING_UP", "BACKED_UP",

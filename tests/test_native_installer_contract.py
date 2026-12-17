@@ -2203,6 +2203,8 @@ def test_purge_tree_snapshot_private_fixture(tmp_path,case):
     "archive","archive-stale","archive-foreign","archive-collision","archive-reappeared",
     "legacy-log","legacy-log-unsafe","legacy-log-foreign-current","ambiguous-log",
     "legacy-log-parent-drift","current-log-foreign-legacy",
+    "dedicated-residue","dedicated-foreign-residue","dedicated-drift","dedicated-foreign-dropin",
+    "dedicated-residue-drift","dedicated-data-remains",
 ])
 def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     """Private fixture only: every OS and database effect is a controlled adapter."""
@@ -2212,7 +2214,7 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     from types import SimpleNamespace
     import install_host as host
     import install_purge as purge
-    dedicated=case in ("dedicated","foreign-cluster","active-client","unknown-cluster-effect","completed-cluster-effect")
+    dedicated=case.startswith("dedicated-") or case in ("dedicated","foreign-cluster","active-client","unknown-cluster-effect","completed-cluster-effect")
     for name in ("ROOT","ETC","STATE","LOG","RUNTIME","PGDATA","PGCONF"):
         monkeypatch.setattr(host,name,tmp_path/name.lower())
     legacy_parent=tmp_path/"shared-log"
@@ -2227,12 +2229,25 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     if dedicated:
         for path in (host.PGDATA,host.PGCONF):
             path.mkdir()
+        dropin=host.PGCONF/"conf.d/datarelay-control.conf"
+        dropin.parent.mkdir()
+        dropin.write_text("signed fixture")
+        dropin.chmod(0o644)
     evidence=host.uninstall_evidence_dir(host.ROOT)
     evidence.mkdir(mode=0o700)
     moved=evidence/"retained-root"
     moved.mkdir()
     payload=tmp_path/"payload"
     payload.mkdir()
+    if dedicated:
+        source=payload/"release/packaging/native/postgres/drcontrol.conf"
+        source.parent.mkdir(parents=True)
+        source.write_text("signed fixture")
+        if case=="dedicated-drift":
+            dropin.write_text("changed")
+        if case=="dedicated-foreign-dropin":
+            (dropin.parent/"foreign.conf").write_text("foreign")
+
     uid,gid=10001,10002
     expected={"user":{"uid":uid,"gid":gid,"home":str(host.STATE),"shell":"/usr/sbin/nologin"},"group":gid}
     observed={**expected}
@@ -2285,8 +2300,17 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
             assert args[1:]==("--stop","16","drcontrol")
             if case=="unknown-cluster-effect":
                 raise OSError("fixture interruption")
-            host.PGDATA.rmdir()
-            host.PGCONF.rmdir()
+            if case!="dedicated-data-remains":
+                host.PGDATA.rmdir()
+            if case in ("dedicated-residue","dedicated-foreign-residue","dedicated-residue-drift","dedicated-data-remains"):
+                if case=="dedicated-foreign-residue":
+                    (host.PGCONF/"foreign").write_text("preserve")
+                if case=="dedicated-residue-drift":
+                    dropin.write_text("changed")
+            else:
+                dropin.unlink()
+                dropin.parent.rmdir()
+                host.PGCONF.rmdir()
             cluster_active=False
             if case=="completed-cluster-effect":
                 raise OSError("fixture interruption")
@@ -2316,7 +2340,7 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     engine=purge.Purge(Backend())
     if case=="external-config-drift":
         (host.ETC/"fixture").write_text("changed retained config")
-    if case in ("foreign-cluster","active-client","external-config-drift"):
+    if case in ("foreign-cluster","active-client","external-config-drift","dedicated-drift","dedicated-foreign-dropin"):
         with pytest.raises(tx.RecoveryRequired):
             engine.plan()
         assert not calls and not (evidence/purge.RECEIPT).exists()
@@ -2343,6 +2367,22 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
         with pytest.raises((ValueError,tx.RecoveryRequired)):
             engine.execute(**opts)
         assert not calls and not (evidence/purge.RECEIPT).exists()
+        return
+    if case in ("dedicated-foreign-residue","dedicated-residue-drift","dedicated-data-remains"):
+        seen=[]
+        with tx.observe_failures(seen.append), pytest.raises(tx.RecoveryRequired):
+            engine.execute(**opts)
+        assert [item["stage"] for item in seen]==["purge.cluster"]
+        assert dropin.exists() and host.STATE.exists()
+        if case=="dedicated-foreign-residue":
+            assert (host.PGCONF/"foreign").read_text()=="preserve"
+        status=engine.status()
+        assert status["intent"]=="cluster" and status["status"]=="RECOVERY_REQUIRED"
+        before=list(calls)
+        with pytest.raises(tx.RecoveryRequired,match="uncertain effect"):
+            engine.reconcile(expected_receipt_sha256=status["receipt_sha256"],
+                             confirm_purge=socket.gethostname(),writers_quiesced=True)
+        assert calls==before
         return
     # Real filesystem effects are restricted to the pytest temporary tree.
     if case=="tree-effect":

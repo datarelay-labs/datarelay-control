@@ -104,6 +104,97 @@ def tree_snapshot(path,allowed_uids,allowed_gids):
     return {"entries":count,"metadata_sha256":digest.hexdigest()}
 
 
+def cluster_config_parent(expected):
+    parent=host.PGCONF.parent
+    if any(p.is_symlink() for p in (parent,*parent.parents)):
+        raise tx.RecoveryRequired("purge cluster configuration parent linked")
+    ident=host.identity(parent)
+    if (not parent.is_dir() or ident["uid"] not in (os.geteuid(),expected["uid"])
+            or ident["mode"] & 0o022):
+        raise tx.RecoveryRequired("purge cluster configuration parent not protected")
+    return ident
+
+
+def cluster_dropin_snapshot(backend,state):
+    """Bind only the product's signed additional PostgreSQL config."""
+    directory=host.PGCONF/"conf.d"
+    expected=state["pgconf_identity"]
+    if not host.same_identity(host.PGCONF,expected):
+        raise tx.RecoveryRequired("purge cluster configuration identity differs")
+    ident=host.identity(directory)
+    if (directory.is_symlink() or not directory.is_dir() or ident["uid"]!=expected["uid"]
+            or ident["mode"] & 0o022 or {p.name for p in directory.iterdir()}!={"datarelay-control.conf"}):
+        raise tx.RecoveryRequired("purge cluster drop-in inventory differs")
+    path=directory/"datarelay-control.conf"
+    file=host.identity(path)
+    if (file["uid"]!=expected["uid"] or file["mode"]!=0o644):
+        raise tx.RecoveryRequired("purge cluster drop-in ownership differs")
+    source=backend.payload/"release/packaging/native/postgres/drcontrol.conf"
+    digest=host.packages.digest(source)
+    fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        if upgrade.file_identity(os.fstat(fd))!=ident:
+            raise tx.RecoveryRequired("purge cluster drop-in directory changed")
+        upgrade.read_owned_at(fd,path.name,file,digest,limit=262144)
+    finally:
+        os.close(fd)
+    return {"directory":ident,"file":file,"sha256":digest}
+
+
+def remove_cluster_dropin_residue(binding):
+    """pg_dropcluster may leave our added file and its nonempty parents.
+
+    Only after the admitted cluster drop command succeeds, check data
+    absence and the exact residual inventory. No recursive removal.
+    All names are fixed and directory descriptors are pinned.
+    """
+    if host.exists(host.PGDATA):
+        raise tx.RecoveryRequired("purge cluster data remains")
+    if not host.exists(host.PGCONF):
+        return
+    if not host.same_identity(host.PGCONF,binding["pgconf_identity"]):
+        raise tx.RecoveryRequired("purge cluster residual identity differs")
+    host.require_unmounted_tree(host.PGCONF)
+    parent=host.PGCONF.parent
+    parent_ident=cluster_config_parent(binding["pgconf_identity"])
+    if parent_ident!=binding["pgconf_parent_identity"]:
+        raise tx.RecoveryRequired("purge cluster residual parent changed")
+    pfd=os.open(parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        if upgrade.file_identity(os.fstat(pfd))!=parent_ident:
+            raise tx.RecoveryRequired("purge cluster residual parent changed")
+        fd=os.open(host.PGCONF.name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=pfd)
+        try:
+            if upgrade.file_identity(os.fstat(fd))!=binding["pgconf_identity"]:
+                raise tx.RecoveryRequired("purge cluster residual directory changed")
+            names=set(os.listdir(fd))
+            if names-{"conf.d"}:
+                raise tx.RecoveryRequired("purge cluster foreign residual configuration")
+            if names:
+                dfd=os.open("conf.d",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+                try:
+                    item=binding["dropin"]
+                    if upgrade.file_identity(os.fstat(dfd))!=item["directory"]:
+                        raise tx.RecoveryRequired("purge cluster residual drop-in directory changed")
+                    files=set(os.listdir(dfd))
+                    if files-{"datarelay-control.conf"}:
+                        raise tx.RecoveryRequired("purge cluster foreign residual drop-in")
+                    if files:
+                        upgrade.read_owned_at(dfd,"datarelay-control.conf",item["file"],item["sha256"],limit=262144)
+                        os.unlink("datarelay-control.conf",dir_fd=dfd)
+                        os.fsync(dfd)
+                finally:
+                    os.close(dfd)
+                os.rmdir("conf.d",dir_fd=fd)
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rmdir(host.PGCONF.name,dir_fd=pfd)
+        os.fsync(pfd)
+    finally:
+        os.close(pfd)
+
+
 def cluster_snapshot(backend,state):
     if state.get("cluster")!="BOOTSTRAPPED":
         raise tx.RecoveryRequired("purge dedicated cluster not owned")
@@ -141,7 +232,9 @@ def cluster_snapshot(backend,state):
     if db["sessions"]!=0 or inventory!=expected:
         raise tx.RecoveryRequired("purge cluster contains additional resources or active clients")
     return {"database":db,"inventory":inventory,"pgdata_identity":state["pgdata_identity"],
-            "pgconf_identity":state["pgconf_identity"]}
+            "pgconf_identity":state["pgconf_identity"],
+            "pgconf_parent_identity":cluster_config_parent(state["pgconf_identity"]),
+            "dropin":cluster_dropin_snapshot(backend,state)}
 
 
 def external_handoff(url):
@@ -370,6 +463,10 @@ class Purge:
         gids={os.getegid(),gid}
         log_path=host.recorded_log_path(state)
         directory_steps={"directory:"+item["path"]:item for item in plan["directories"]}
+        def purge_stage(step):
+            if step in directory_steps:
+                return "purge.directory"
+            return "purge."+step
         def directory_paths(item):
             path=Path(item["path"])
             if path not in (host.ETC,host.STATE,log_path,host.RUNTIME):
@@ -404,6 +501,7 @@ class Purge:
                 if cluster_snapshot(backend,state)!=plan["cluster"]:
                     raise tx.RecoveryRequired("purge cluster changed")
                 backend.checked("/usr/bin/pg_dropcluster","--stop","16","drcontrol",timeout=180)
+                remove_cluster_dropin_residue(plan["cluster"])
             elif step in directory_steps:
                 item=directory_steps[step]
                 path,quarantine=directory_paths(item)
@@ -477,9 +575,17 @@ class Purge:
                 row["intent"]=step
                 tx.atomic_json(evidence/RECEIPT,row)
                 if not absent:
-                    apply(step)
-            if not done(step):
-                raise tx.RecoveryRequired("purge effect not verified")
+                    try:
+                        apply(step)
+                    except Exception as exc:
+                        tx.report_failure(purge_stage(step),exc)
+                        raise
+            try:
+                if not done(step):
+                    raise tx.RecoveryRequired("purge effect not verified")
+            except Exception as exc:
+                tx.report_failure(purge_stage(step),exc)
+                raise
             if step=="nginx-default":
                 reload_default()
             row["completed"].append(step)

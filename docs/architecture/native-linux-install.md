@@ -2042,7 +2042,15 @@ Foreign owners, links, hardlinks, mounted trees, changed inventories and
 shared accounts are refused. Dedicated mode checks the fixed PostgreSQL
 16/drcontrol paths and cluster identity, exact database/role/tablespace
 inventory and absence of additional clients and prepared transactions
-before its single cluster-removal operation. External mode never
+before its single cluster-removal operation. The plan also binds the
+original PostgreSQL configuration parent, the exact signed
+datarelay-control.conf drop-in and its directory identity. On Noble,
+pg_dropcluster removes its own generated files but can leave additional
+configuration. After the successful drop and confirmed data-path absence,
+only the verified product drop-in and its empty directories may be removed,
+through pinned directory descriptors. Unexpected residual entries, changed
+identity/content or an uncertain effect block completion and are never
+recursively deleted or automatically replayed. External mode never
 executes database deletion; it emits a credential-free SQL review
 handoff for the DBA and does not generate automatic role deletion.
 The external handoff also requires the retained configuration inode and
