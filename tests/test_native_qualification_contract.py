@@ -655,9 +655,17 @@ def test_hosted_parent_preparation_is_narrow_and_never_changes_owner(tmp_path,mo
         real_fchmod(fd,value)
     monkeypatch.setattr(q,"identity",lambda:CONTEXT)
     monkeypatch.setattr(q,"Path",fixed_path)
-    monkeypatch.setattr(q.os,"geteuid",lambda:0)
-    monkeypatch.setattr(q.os,"fstat",fixture_fstat)
-    monkeypatch.setattr(q.os,"fchmod",chmod)
+    # Isolate the simulated host OS to the module under test. Patching
+    # the shared os module also changes pytest's capture-file fstat.
+    class HostOS:
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        geteuid = staticmethod(lambda: 0)
+        fstat = staticmethod(fixture_fstat)
+        fchmod = staticmethod(chmod)
+
+    monkeypatch.setattr(q, "os", HostOS())
     admitted=[]
     op=SimpleNamespace(tx=SimpleNamespace(protected_dir=lambda p:admitted.append(p)))
     if case in ("foreign-owner","symlink"):
