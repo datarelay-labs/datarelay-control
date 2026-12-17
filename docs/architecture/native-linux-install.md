@@ -2672,3 +2672,39 @@ evidence parents 0700, and scopes 022 only to pytest. No product mode,
 seed guard, package admission or runtime permissions are relaxed. Full
 CI must still demonstrate the correction; the 19 failures are not
 closed by targeted reproduction alone.
+
+
+### Native installed performance evidence (2026-12-17)
+
+[Hosted native soak 50069553671](https://github.com/datarelay-labs/datarelay-control/actions/runs/50069553671)
+completed successfully in all three jobs (installer contracts: 1,098
+passed with one warning; restricted PostgreSQL migration; actual installed
+BASE scenario). Exact measured commit:
+`5a3bc8f6b0e6a1d6ddc31afb9135d0cc77e56f0d`; test-only signed bundle
+SHA-256 `81828b80575bec3a2aceb1550d4c84d0af0f2af2e10abf72b0ed803ce40893cb`.
+The sanitized installed-host result records:
+
+| Measure | Observed |
+|---|---:|
+| Source events / routes / deliveries | 21,000 / 5 / 105,000 |
+| Missing / duplicate / failed deliveries | 0 / 0 / 0 |
+| Burst source EPS | 29.513670703390684 |
+| Sustained offered EPS / duration (s) | 10 / 1800.920895707 |
+| Delivery latency p50 / p95 / p99 (ms) | 167.888397 / 320.308924 / 420.205068 |
+| CPU ns per burst source event | 2896912.3333333335 |
+| Summed service peak bytes | 428490752 |
+| RSS growth fraction | 0.01048752206441702 |
+| Resource samples | 941 |
+| Final checkpoint / same services | verified / true |
+
+The observation SHA-256 values are retained in the linked sanitized
+CI result. Section 13.4's exactly-once and RSS-growth conditions passed
+on that installed test candidate. The measured burst rate is not a
+capacity ceiling or a comparative performance claim. The result explicitly
+retains `complete_lifecycle_qualified=false`; it is not a strict release
+artifact, formal Browser/FUE result, or qualification of optional MCP.
+Subsequent integration changes through `e06eaa16` touch only test harness,
+contract, documentation and engineering test metadata; the observed
+product code is unchanged. The final common-HEAD qualification and
+owner release authorization remain distinct. Browser reconciliation and
+Full User E2E must pass at the same exact HEAD before candidate freeze.
