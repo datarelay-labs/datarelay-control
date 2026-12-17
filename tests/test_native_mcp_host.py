@@ -244,3 +244,139 @@ def test_pending_release_profile_adapter_is_observation_only(fixture):
         with pytest.raises(tx.RecoveryRequired,match="observation only"):
             call()
     assert not commands and not target.exists()
+
+
+@pytest.mark.parametrize("prior_transitions", [False, True])
+@pytest.mark.parametrize("reverse_switch", [False, True])
+def test_cross_release_profile_bridge_preserves_owned_resources(fixture, prior_transitions, reverse_switch):
+    import install_mcp_release as lifecycle
+    import install_mcp_switch as switch
+    adapter, state, commands, target, context = fixture
+    root = adapter.root
+    previous = None
+    if prior_transitions:
+        _, first = begin(adapter)
+        _, previous = begin(adapter, "mcp", "base", upgrade.digest(first))
+    original = dict(version="1.0.0", artifact_sha256=context["admission"]["artifact_sha256"],
+        mode="external", plan_sha256="b"*64, revision=context["admission"]["revision"])
+    tx.atomic_json(root / ".install-transaction.json", original)
+    old_config = (root / resources.RECEIPT).read_bytes()
+    old_identity = (adapter.directory / resources.CONFIG).stat().st_ino
+    old_units = (root / ".install-units.json").read_bytes()
+    old_rows = transition.read_chain(root)
+    candidate = root / "releases/1.1.0"
+    shutil.copytree(adapter.release / "packaging", candidate / "packaging")
+    doc = dict(version="1.1.0", artifact_sha256="1"*64, runtime_profile="mcp",
+        runtime_profile_lock_sha256="2"*64, manifest_sha256="3"*64)
+    evidence = {**context["admission"], "artifact_sha256":"1"*64,
+        "runtime_profile_lock_sha256":"2"*64, "release_tree_sha256":"5"*64,
+        "payload_inventory_sha256":"4"*64, "plan_sha256":"6"*64}
+    with tx.exclusive(root):
+        snapshot = lifecycle.source_snapshot(adapter)
+        plan = lifecycle.request(snapshot, doc, candidate_payload_sha256="4"*64)
+        preparation = {**doc, "status":"PREPARED", "phase":"complete", "installation_authorized":False,
+            "release_tree_sha256":"5"*64, "payload_inventory_sha256":"4"*64,
+            "release_path":str(candidate), "installed_distributions":68,
+            "canonical":dict(version="1.1.0", artifact_sha256="1"*64, manifest_sha256="3"*64,
+                signature_verified=True, artifact_integrity_verified=True,
+                publisher_trust_pin_verified=True, installation_authorized=False)}
+        inputs = dict(identity={"device":1,"inode":2}, tree_sha256="5"*64,
+            revision=evidence["revision"], head=evidence["revision"],
+            configuration=dict(before_sha256="7"*64, after_sha256="7"*64, added_keys=[]),
+            units=[], package_actions=[], payload_sha256="4"*64)
+        proof = lifecycle.compatibility(plan,evidence,preparation,inputs,
+            source_schema="8"*64,candidate_schema="8"*64)
+        prepared = lifecycle.stage(root,original,doc,plan,
+            confirm="PREPARE_MCP_RELEASE",expected_plan_sha256=upgrade.digest(plan),
+            observe_source=lambda row:snapshot,prepare_candidate=lambda:(inputs,proof))
+        running = [True]
+        def observe():
+            return dict(version=tx.current_target(root).split("/")[-1],running=running[0],
+                health=running[0],source_admission=snapshot["admission"],candidate_admission=evidence,
+                configuration_receipt_sha256=snapshot["configuration_receipt_sha256"],
+                profile_history_sha256=snapshot["profile_history_sha256"],
+                owned_resources_sha256="9"*64,grant_state_sha256="0"*64)
+        def stop():
+            running[0]=False
+            return True
+        def start():
+            if reverse_switch and tx.current_target(root)=="releases/1.1.0":
+                raise OSError("fixture failed target start")
+            running[0]=True
+            return True
+        args=dict(admit=lambda:prepared,observe=observe,quiesce=stop,activate=start)
+        if reverse_switch:
+            with pytest.raises(OSError):
+                switch.execute(root,original,prepared,confirm="SWITCH_MCP_RELEASE",
+                    expected_receipt_sha256=upgrade.digest(prepared),**args)
+            interrupted=upgrade.read(root,original)
+            event=switch.reverse(root,original,confirm="REVERSE_INTERRUPTED_MCP_RELEASE",
+                expected_receipt_sha256=upgrade.digest(interrupted),admit=lambda row:True,
+                observe=observe,quiesce=stop,activate=start)
+        else:
+            event=switch.execute(root,original,prepared,confirm="SWITCH_MCP_RELEASE",
+                expected_receipt_sha256=upgrade.digest(prepared),**args)
+    bridge=switch.terminal_binding(event)
+    effective=bridge["effective_admission"]
+    history=transition.history_binding(original,[event],current=tx.current_target(root),
+        release_tree_sha256=effective["release_tree_sha256"],revision=effective["revision"])
+    new_context={**context,"history":history,"admission":effective,
+        "ownership_admission":bridge["ownership_admission"],
+        "release_bridge_sha256":bridge["upgrade_receipt_sha256"]}
+    new_adapter=host.ProfileHost(root/"releases"/bridge["active"]["version"],
+        adapter.directory,root,dedicated=False,context=lambda:new_context,
+        health=adapter.health,run=adapter.adapters["base"].run)
+    before=upgrade.digest(previous) if previous else None
+    next_plan=new_adapter.plan(source="base",target="mcp")
+    assert next_plan["source_resources_sha256"]==snapshot["resources_sha256"]
+    with tx.exclusive(root):
+        new_snapshot=lifecycle.source_snapshot(new_adapter)
+    assert new_snapshot["admission"]==effective
+    assert new_snapshot["ownership_admission"]==snapshot["admission"]
+    assert new_snapshot["configuration_receipt_sha256"]==snapshot["configuration_receipt_sha256"]
+    # Exact persisted terminal event is required even when prior history is empty.
+    for forged in ({**next_plan,"release_bridge_sha256":"f"*64},
+                   {**next_plan,"history":{**history,"history_sha256":"f"*64}}):
+        with pytest.raises(tx.RecoveryRequired):
+            transition.verify_lineage(root,old_rows,forged)
+    _, enabled=begin(new_adapter,previous=before)
+    assert enabled["plan"]["admission"]==effective
+    assert target.is_file()
+    _, disabled=begin(new_adapter,"mcp","base",upgrade.digest(enabled))
+    assert not target.exists()
+    assert transition.read_chain(root)==old_rows+[enabled,disabled]
+    with tx.exclusive(root):
+        ready=lifecycle.source_snapshot(new_adapter)
+    assert ready["profile_history_sha256"]==upgrade.digest(old_rows+[enabled,disabled])
+    assert ready["ownership_admission"]==snapshot["admission"]
+    assert (root/resources.RECEIPT).read_bytes()==old_config
+    assert (adapter.directory/resources.CONFIG).stat().st_ino==old_identity
+    assert (root/".install-units.json").read_bytes()==old_units
+    assert upgrade.read(root,original)==event
+    with pytest.raises(tx.RecoveryRequired,match="retain original"):
+        new_adapter.stage_configuration(adapter.directory/resources.CONFIG,
+            confirm="MCP_PROFILE_STAGE_CONFIGURATION",expected_admission_sha256=resources.binding(effective))
+    # No bridge can be used once its canonical history has changed.
+    altered={**event,"execution":{**event["execution"],
+        "baseline":{**event["execution"]["baseline"],"grant_state_sha256":"a"*64},
+        "terminal":{**event["execution"]["terminal"],"grant_state_sha256":"a"*64}}}
+    tx.atomic_json(root/upgrade.RECEIPT,altered)
+    with pytest.raises(tx.RecoveryRequired,match="bridge missing"):
+        transition.read_chain(root)
+
+
+def test_optional_overlay_change_rejected_before_version_switch(fixture):
+    import install_host
+    adapter,state,commands,target,context=fixture
+    backend=object.__new__(install_host.McpCapableFreshHost)
+    backend.release=adapter.release
+    backend.dedicated=False
+    candidate=adapter.root/"releases/1.1.0"
+    shutil.copytree(adapter.release/"packaging",candidate/"packaging")
+    backend._verify_mcp_overlay_compatibility(candidate)
+    path=candidate/services.expected_file_paths(dedicated=False,with_mcp=True)[
+        ("unit",services.API+".d/"+services.MCP_DROPIN)]
+    path.write_text(path.read_text()+"\n# changed optional overlay\n")
+    with pytest.raises(tx.RecoveryRequired,match="optional unit bytes"):
+        backend._verify_mcp_overlay_compatibility(candidate)
+    assert not commands

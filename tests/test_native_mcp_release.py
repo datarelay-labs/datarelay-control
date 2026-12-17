@@ -175,6 +175,7 @@ def test_private_host_stage_and_readback_refuses_seal_drift(tmp_path, inputs, mo
     monkeypatch.setattr(backend,"verify_directory",lambda path:host.identity(path))
     monkeypatch.setattr(host,"verified_payload_digest",lambda path:plan["candidate_payload_sha256"])
     monkeypatch.setattr(backend,"_upgrade_candidate_inputs",lambda *a,**kw:dict(candidate_inputs))
+    monkeypatch.setattr(backend,"_verify_mcp_overlay_compatibility",lambda candidate:None)
     monkeypatch.setattr(host,"admit_prepared_mcp",lambda *a,**kw:dict(evidence))
     def prepare(candidate,*args,**kw):
         candidate.mkdir()

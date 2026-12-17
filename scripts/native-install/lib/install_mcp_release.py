@@ -28,19 +28,24 @@ def source_snapshot(adapter):
     if observed["history"] != context["history"] or observed["admission_sha256"] != resources.binding(context["admission"]):
         raise tx.RecoveryRequired("source admission changed")
     rows = profile.read_chain(adapter.root)
-    if rows:
-        selected, digest = profile.terminal_profile(rows[-1])
-        if (selected != "base" or digest != observed["resources_sha256"]
-                or rows[-1]["plan"]["history"] != context["history"]
-                or rows[-1]["plan"]["admission_sha256"] != observed["admission_sha256"]):
-            raise tx.RecoveryRequired("source MCP history is not settled")
+    # Validate the same canonical lineage as the next profile plan, including
+    # a terminal release bridge with no profile effects in the new epoch.
+    next_plan = adapter._plan_locked(source="base", target="mcp")
+    if (next_plan["history"] != context["history"]
+            or next_plan["admission"] != context["admission"]
+            or next_plan["source_resources_sha256"] != observed["resources_sha256"]):
+        raise tx.RecoveryRequired("source MCP history is not settled")
     options = context["options"]
-    config = resources.inspect(adapter.directory, adapter.root, context["admission"],
+    owner = adapter._ownership(context)
+    config = resources.inspect(adapter.directory, adapter.root, owner,
         directory_identity=options["directory_identity"], service_gid=options["service_gid"])
-    return {"history": context["history"], "admission": context["admission"],
+    snapshot = {"history": context["history"], "admission": context["admission"],
             "resources_sha256": observed["resources_sha256"],
             "configuration_receipt_sha256": upgrade.digest(config),
             "profile_history_sha256": upgrade.digest(rows), "scheduler": observed["scheduler"]}
+    if "ownership_admission" in context:
+        snapshot["ownership_admission"] = owner
+    return snapshot
 
 
 def request(source, candidate, *, candidate_payload_sha256):
@@ -62,8 +67,12 @@ def compatibility(plan, candidate_admission, preparation, inputs, *, source_sche
     history = snapshot["history"]
     resources.binding(source)
     resources.binding(candidate_admission)
-    if (set(snapshot) != {"history", "admission", "resources_sha256",
-                          "configuration_receipt_sha256", "profile_history_sha256", "scheduler"}
+    owner = snapshot.get("ownership_admission", source)
+    resources.binding(owner)
+    required = {"history", "admission", "resources_sha256",
+                "configuration_receipt_sha256", "profile_history_sha256", "scheduler"}
+    if (set(snapshot) not in (required, required | {"ownership_admission"})
+            or any(owner[k] != source[k] for k in STABLE)
             or any(not isinstance(snapshot.get(k), str) or not tx.DIGEST.fullmatch(snapshot[k])
                    for k in ("resources_sha256", "configuration_receipt_sha256", "profile_history_sha256"))
             or not profile.scheduler_identity(snapshot["scheduler"])

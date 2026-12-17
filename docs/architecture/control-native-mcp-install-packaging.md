@@ -312,8 +312,41 @@ connection recreation and detection of a fixture grant-generation change.
 A terminal projection distinguishes the current release admission from
 the original ownership admission and preserves the immutable source
 configuration and profile-history receipts. It provides no optional
-activation authority. Profile history/admission re-binding after a
-committed switch, subsequent upgrades, explicit post-commit rollback
-and retained reinstall remain to be connected. The public installer
+activation authority. The first terminal release bridge is connected to profile admission and
+ownership below. Subsequent upgrades, explicit post-commit rollback and
+retained reinstall remain to be connected. The public installer
 gate remains closed; isolated pointer/service-model tests do not prove
 real signed optional systemd switching.
+
+
+### First cross-release profile lineage
+
+The concrete host adapter now derives effective admission from the first
+canonical terminal MCP release event (committed switch or verified
+interrupted reversal). The original protected configuration receipt and
+file inode remain bound to their original ownership admission. The
+effective release must independently pass signed preparation, catalog,
+configuration, and original resource checks. Both BASE and optional
+unit bytes must be identical; a changed optional drop-in is refused
+during preparation, readback, switch and effective profile admission.
+
+The first profile plan in the new release epoch carries the exact
+terminal upgrade receipt digest. The profile history reader resolves
+that digest through the canonical upgrade history and compares the
+complete preceding profile chain, terminal disabled profile and resource
+projection, and source/effective admissions. It does not relabel or
+rewrite archived profile or original installation records. Subsequent
+same-epoch API-only transitions keep the bridge reference and enforce
+the existing Scheduler continuity checks. The source snapshot can
+project the new release admission separately from the original owner for
+future compatible-release preparation, including when no profile
+transition has yet occurred in the new epoch.
+
+Private tests exercise enable/disable after a committed switch and an
+interrupted switch restored to source, with and without prior profile
+history, using real owned files and a simulated systemd manager. Missing
+or changed release lineage, changed optional unit bytes, and replacement
+configuration publication refuse. The public operator gate remains
+closed. This is not real optional service qualification, a multiple
+release host adapter, post-commit rollback execution or retained
+reinstall admission.

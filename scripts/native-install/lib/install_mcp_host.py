@@ -37,7 +37,8 @@ class ProfileHost:
 
     def _context(self):
         result = deepcopy(self.context())
-        if set(result) != {"history", "admission", "options"}:
+        if set(result) not in ({"history", "admission", "options"},
+                {"history", "admission", "options", "ownership_admission", "release_bridge_sha256"}):
             raise tx.RecoveryRequired("incomplete authenticated profile host context")
         options = result["options"]
         if (options.get("dedicated") is not self.dedicated
@@ -45,7 +46,18 @@ class ProfileHost:
                 or tx.current_target(self.root) != "releases/" + self.release.name):
             raise tx.RecoveryRequired("profile host context differs")
         resources.binding(result["admission"])
+        if "ownership_admission" in result:
+            from install_mcp_release import STABLE
+            owner = result["ownership_admission"]
+            resources.binding(owner)
+            if (any(owner[k] != result["admission"][k] for k in STABLE)
+                    or not tx.DIGEST.fullmatch(result["release_bridge_sha256"])):
+                raise tx.RecoveryRequired("profile ownership admission differs")
         return result
+
+    @staticmethod
+    def _ownership(context):
+        return context.get("ownership_admission", context["admission"])
 
     def stage_configuration(self, operator_config, *, confirm, expected_admission_sha256):
         """Explicitly stage config for an already committed MCP-capable base.
@@ -58,6 +70,8 @@ class ProfileHost:
             raise ValueError("explicit MCP configuration staging required")
         with tx.exclusive(self.root):
             context = self._context()
+            if "release_bridge_sha256" in context:
+                raise tx.RecoveryRequired("cross-release configuration must retain original ownership")
             evidence, options = context["admission"], context["options"]
             if resources.binding(evidence) != expected_admission_sha256:
                 raise tx.RecoveryRequired("MCP staging admission differs")
@@ -89,7 +103,7 @@ class ProfileHost:
 
     def _project(self, context, profile):
         return resources.dropin_projection(self.release, self.directory, self.root,
-            context["admission"], enabled=profile == "mcp", **context["options"])
+            self._ownership(context), enabled=profile == "mcp", **context["options"])
 
     def _resource_profile(self, context):
         receipt = self.root / resources.DROPIN_RECEIPT
@@ -122,12 +136,16 @@ class ProfileHost:
                     admission=context["admission"], admission_sha256=resources.binding(context["admission"]),
                     source_resources_sha256=upgrade.digest(projection),
                     target_resources_sha256=upgrade.digest(candidate))
+        if "release_bridge_sha256" in context:
+            plan["release_bridge_sha256"] = context["release_bridge_sha256"]
         transition.validate_plan(plan)
+        transition.verify_lineage(self.root, transition.read_chain(self.root), plan)
         return plan
 
     def _admit_existing(self, plan):
         context = self._context()
-        if (context["history"] != plan["history"] or context["admission"] != plan["admission"]):
+        if (context["history"] != plan["history"] or context["admission"] != plan["admission"]
+                or context.get("release_bridge_sha256") != plan.get("release_bridge_sha256")):
             raise tx.RecoveryRequired("authenticated profile inputs changed")
         profile, projection = self._resource_profile(context)
         if upgrade.digest(projection) != plan[("source" if profile == plan["source"] else "target") + "_resources_sha256"]:
@@ -171,7 +189,7 @@ class ProfileHost:
             source.verify_profile_runtime_continuity(baseline, api_active=False)
             context = self._context()
             self._admit_existing(plan)
-            changed = resources.change_dropin(self.release, self.directory, self.root, context["admission"],
+            changed = resources.change_dropin(self.release, self.directory, self.root, self._ownership(context),
                 enable=plan["target"] == "mcp", **context["options"])
             return upgrade.digest(changed) == plan["target_resources_sha256"]
         if phase == "RELOAD_UNITS":
@@ -204,12 +222,13 @@ class ProfileHost:
                     or row["phase"] != "CHANGE_RESOURCES"):
                 raise tx.RecoveryRequired("profile file recovery intent differs")
             context = self._context()
-            if context["history"] != plan["history"] or context["admission"] != plan["admission"]:
+            if (context["history"] != plan["history"] or context["admission"] != plan["admission"]
+                    or context.get("release_bridge_sha256") != plan.get("release_bridge_sha256")):
                 raise tx.RecoveryRequired("profile file recovery inputs differ")
             self.adapters[plan["source"]].verify_profile_runtime_continuity(
                 row["scheduler"], api_active=False, allow_reload=True)
             projection = resources.reconcile_dropin(self.release, self.directory, self.root,
-                context["admission"], **context["options"])
+                self._ownership(context), **context["options"])
             digest = upgrade.digest(projection)
             if digest not in (plan["source_resources_sha256"], plan["target_resources_sha256"]):
                 raise tx.RecoveryRequired("reconciled profile files differ")

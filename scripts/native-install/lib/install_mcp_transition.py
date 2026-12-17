@@ -50,7 +50,10 @@ def history_binding(original, chain, *, current, release_tree_sha256, revision):
 def validate_plan(plan):
     keys = {"source", "target", "history", "admission", "admission_sha256",
             "source_resources_sha256", "target_resources_sha256"}
-    if not isinstance(plan, dict) or set(plan) != keys:
+    if (not isinstance(plan, dict) or set(plan) not in (keys, keys | {"release_bridge_sha256"})
+            or ("release_bridge_sha256" in plan and
+                (not isinstance(plan["release_bridge_sha256"], str)
+                 or not tx.DIGEST.fullmatch(plan["release_bridge_sha256"])))):
         raise ValueError("invalid profile transition plan")
     source, target = plan["source"], plan["target"]
     if source not in PROFILES or target not in PROFILES or source == target:
@@ -145,12 +148,57 @@ def terminal_profile(row):
     raise tx.RecoveryRequired("profile predecessor is not terminal")
 
 
-def verify_successor(prior, plan):
-    profile, digest = terminal_profile(prior)
-    if (plan["source"] != profile or plan["source_resources_sha256"] != digest
-            or plan["history"] != prior["plan"]["history"]
-            or plan["admission_sha256"] != prior["plan"]["admission_sha256"]):
+def verify_successor(prior, plan, *, bridge=False):
+    selected, digest = terminal_profile(prior)
+    if (plan["source"] != selected or plan["source_resources_sha256"] != digest
+            or not bridge and (plan["history"] != prior["plan"]["history"]
+                or plan["admission_sha256"] != prior["plan"]["admission_sha256"]
+                or plan.get("release_bridge_sha256") != prior["plan"].get("release_bridge_sha256"))):
         raise tx.RecoveryRequired("profile history lineage differs")
+
+
+def verify_release_bridge(root, prefix, plan):
+    """Cross an authenticated release event without rewriting profile history.
+
+    The bridge refers to the canonical upgrade receipt, never a caller
+    supplied admission. The entire previous profile prefix must match
+    the exact disabled source observed by that event.
+    """
+    from install_mcp_switch import terminal_binding
+    original = tx.read_json(root / ".install-transaction.json")
+    chain = upgrade.read_chain(root, original)
+    matches = [(i, row) for i, row in enumerate(chain)
+               if upgrade.digest(row) == plan.get("release_bridge_sha256")]
+    if len(matches) != 1:
+        raise tx.RecoveryRequired("profile release bridge missing")
+    index, event = matches[0]
+    terminal = terminal_binding(event)
+    snapshot = event["mcp_request"]["source"]
+    history = snapshot["history"]
+    expected = {**history, **terminal["active"], "history_sha256": upgrade.digest(chain[:index+1]),
+                "release_tree_sha256": terminal["effective_admission"]["release_tree_sha256"],
+                "revision": terminal["revision"]}
+    if (plan["source"] != "base" or plan["history"] != expected
+            or plan["admission"] != terminal["effective_admission"]
+            or plan["source_resources_sha256"] != snapshot["resources_sha256"]
+            or upgrade.digest(prefix) != terminal["profile_history_sha256"]):
+        raise tx.RecoveryRequired("profile release bridge lineage differs")
+    if prefix:
+        prior = prefix[-1]
+        if (prior["plan"]["history"] != history
+                or prior["plan"]["admission"] != snapshot["admission"]):
+            raise tx.RecoveryRequired("profile release bridge source differs")
+        verify_successor(prior, plan, bridge=True)
+    return terminal
+
+
+def verify_lineage(root, prefix, plan):
+    prior = prefix[-1] if prefix else None
+    ref = plan.get("release_bridge_sha256")
+    if ref is not None and (prior is None or ref != prior["plan"].get("release_bridge_sha256")):
+        verify_release_bridge(root, prefix, plan)
+    elif prior is not None:
+        verify_successor(prior, plan)
 
 
 def read_chain(root):
@@ -172,8 +220,8 @@ def read_chain(root):
             raise tx.RecoveryRequired("profile history digest differs")
         rows.append(validate_receipt(prior, prior["plan"]))
     rows.reverse()
-    for prior, current in zip(rows, rows[1:]):
-        verify_successor(prior, current["plan"])
+    for i, current in enumerate(rows):
+        verify_lineage(root, rows[:i], current["plan"])
     return rows
 
 
@@ -199,9 +247,9 @@ def execute(root, plan, *, confirm, expected_plan_sha256, admit, observe, effect
             prior = chain[-1]
             if (expected_previous_sha256 != upgrade.digest(prior) or len(chain) >= MAX_HISTORY):
                 raise tx.RecoveryRequired("existing profile transition requires reconciliation")
-            verify_successor(prior, plan)
         elif expected_previous_sha256 is not None:
             raise tx.RecoveryRequired("profile predecessor missing")
+        verify_lineage(root, chain, plan)
         if admit() != plan:
             raise tx.RecoveryRequired("fresh profile transition admission differs")
         before = validate_observation(observe(), plan, "BEFORE")

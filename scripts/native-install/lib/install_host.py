@@ -478,23 +478,42 @@ def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, ex
         # the existing lifecycle lock. Never accept a different active release.
         history = committed_mcp_history(ROOT, STATE, revision=expected_revision, pending_stage=pending_stage)
         if (history["version"] != doc["version"] or history["artifact_sha256"] != doc["artifact_sha256"]
-                or history["mode"] != plan["mode"] or history["history_sha256"] != upgrade.digest([])):
-            raise tx.RecoveryRequired("same-release first-install profile history required")
+                or history["mode"] != plan["mode"]):
+            raise tx.RecoveryRequired("effective profile release differs")
         state = tx.read_json(ROOT / ".install-host.json")
         original_plan = state["install_plan"]
-        original_record = _committed_install_record_locked(ROOT, STATE)
-        stored_preparation = committed_mcp_preparation(original_record, state)
-        if (stored_preparation is None
-                or (preparation is not None and stored_preparation != preparation)
-                or stored_preparation["release_path"] != str(release)
-                or original_plan != plan
+        original_record = _committed_install_record_locked(ROOT, STATE, allow_upgrade=True)
+        original_preparation = committed_mcp_preparation(original_record, state)
+        if (original_preparation is None
                 or plan_digest(original_plan) != history["original_plan_sha256"]
                 or state.get("migration_verified") is not True or state.get("health_verified") is not True
                 or state.get("nginx_activation") != "ACTIVE"):
             raise tx.RecoveryRequired("original profile host plan differs")
+        chain = upgrade.read_chain(ROOT, original_record)
+        if pending_stage is not None:
+            chain = chain[:-1]
+        bridge = None
+        stored_preparation = original_preparation
+        expected_plan = original_plan
+        if chain:
+            from install_mcp_switch import terminal_binding
+            if len(chain) != 1:
+                raise tx.RecoveryRequired("multiple release profile bridges not qualified")
+            event = chain[-1]
+            bridge = terminal_binding(event)
+            if bridge["active"] != upgrade.release_identity(doc["version"], doc["artifact_sha256"]):
+                raise tx.RecoveryRequired("profile bridge effective release differs")
+            if event["status"] == "COMMITTED":
+                stored_preparation = event["mcp_compatibility"]["candidate_preparation"]
+                expected_plan = {**original_plan, **prepare.verifier.profile_evidence(doc)}
+        if ((preparation is not None and stored_preparation != preparation)
+                or stored_preparation["release_path"] != str(release) or expected_plan != plan):
+            raise tx.RecoveryRequired("effective profile preparation differs")
         verify_mcp_original_resources(state, config=config, dedicated=dedicated)
         evidence = admit_prepared_mcp(release, payload, doc, plan, stored_preparation, config=config,
             operator_config=operator_config, expected_revision=expected_revision)
+        if bridge is not None and evidence != bridge["effective_admission"]:
+            raise tx.RecoveryRequired("effective profile admission differs from release bridge")
         options = dict(directory_identity=state["directories"][str(ETC)]["identity"],
             service_gid=state["service_gid"], dedicated=dedicated,
             systemd=services.SYSTEMD, tmpfiles=services.TMPFILES_DIR,
@@ -502,7 +521,23 @@ def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, ex
         # Resource observation/staging independently validates the optional
         # config receipt. The shared context must also support its first
         # explicit publication, before an optional receipt exists.
-        return dict(history=history, admission=evidence, options=options)
+        result = dict(history=history, admission=evidence, options=options)
+        if bridge is not None:
+            import install_mcp_resources as resources
+            owner = bridge["ownership_admission"]
+            receipt = resources.inspect(ETC, ROOT, owner,
+                directory_identity=options["directory_identity"], service_gid=options["service_gid"])
+            if upgrade.digest(receipt) != bridge["configuration_receipt_sha256"]:
+                raise tx.RecoveryRequired("profile bridge configuration receipt differs")
+            # Existing ownership remains bound to the original admission.
+            # Identical optional unit bytes are mandatory across releases.
+            original_release = ROOT / "releases" / original_record["version"]
+            if (not same_identity(original_release, state["release_identity"])
+                    or prepare.sealed_tree_digest(original_release) != state["release_tree_sha256"]
+                    or upgrade.unit_transition(original_release, release, dedicated=dedicated, with_mcp=True)):
+                raise tx.RecoveryRequired("profile bridge original unit ownership differs")
+            result.update(ownership_admission=owner, release_bridge_sha256=bridge["upgrade_receipt_sha256"])
+        return result
 
     def health(selected):
         return nginx.verify_profile_https(port=plan["https_port"], server_name=plan["server_name"],
@@ -4823,6 +4858,7 @@ class McpCapableFreshHost(FreshHost):
                     release=candidate, tree=prepare.sealed_tree_digest(candidate),
                     payload_digest=verified_payload_digest(candidate_payload))
                 inputs = self._upgrade_candidate_inputs(candidate, candidate_doc, candidate_payload, workspace)
+                self._verify_mcp_overlay_compatibility(candidate)
                 evidence = admit_prepared_mcp(candidate, candidate_payload, candidate_doc, candidate_plan, preparation,
                     config=self.config, operator_config=operator_config, expected_revision=expected_revision)
                 proof = lifecycle.compatibility(plan, evidence, preparation, inputs,
@@ -4865,6 +4901,7 @@ class McpCapableFreshHost(FreshHost):
             release=candidate, tree=row["candidate_tree_sha256"],
             payload_digest=verified_payload_digest(candidate_payload))
         inputs = self._upgrade_candidate_inputs(candidate, candidate_doc, candidate_payload, workspace)
+        self._verify_mcp_overlay_compatibility(candidate)
         evidence = admit_prepared_mcp(candidate, candidate_payload, candidate_doc, candidate_plan, preparation,
             config=self.config, operator_config=operator_config, expected_revision=expected_revision)
         observed = lifecycle.compatibility(plan, evidence, preparation, inputs,
@@ -4874,6 +4911,10 @@ class McpCapableFreshHost(FreshHost):
                 operator_config=operator_config, expected_revision=expected_revision, pending_stage=row)[1] != plan):
             raise tx.RecoveryRequired("MCP candidate compatibility evidence changed")
         return upgrade.verify_prepared(root, original, candidate=row["candidate"], **inputs)
+
+    def _verify_mcp_overlay_compatibility(self, candidate):
+        if upgrade.unit_transition(self.release, candidate, dedicated=self.dedicated, with_mcp=True):
+            raise tx.RecoveryRequired("MCP release optional unit bytes differ")
 
     def _mcp_switch_observation_locked(self, row, candidate_payload, candidate_doc, *, operator_config, expected_revision):
         """Re-admit both sealed runtimes without trusting the current pointer."""
@@ -4905,8 +4946,7 @@ class McpCapableFreshHost(FreshHost):
                 or packages.digest(self.release / lifecycle.SCHEMA) != proof["schema_sql_sha256"]
                 or packages.digest(candidate / lifecycle.SCHEMA) != proof["schema_sql_sha256"]):
             raise tx.RecoveryRequired("MCP switch admission differs")
-        if upgrade.unit_transition(self.release, candidate, dedicated=self.dedicated):
-            raise tx.RecoveryRequired("MCP switch base units changed")
+        self._verify_mcp_overlay_compatibility(candidate)
         options = dict(directory_identity=state["directories"][str(ETC)]["identity"],
             service_gid=state["service_gid"], dedicated=self.dedicated, systemd=services.SYSTEMD,
             tmpfiles=services.TMPFILES_DIR, replacements=state.get("unit_repair", {}).get("files", []))

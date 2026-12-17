@@ -87,7 +87,8 @@ def terminal_binding(row):
             "revision": row["candidate_head"] if forward else row["source_revision"],
             "initial_api_profile": "base",
             "effective_admission": deepcopy(terminal["candidate_admission"] if forward else terminal["source_admission"]),
-            "ownership_admission": deepcopy(terminal["source_admission"]),
+            "ownership_admission": deepcopy(row["mcp_request"]["source"].get(
+                "ownership_admission", terminal["source_admission"])),
             "configuration_receipt_sha256": terminal["configuration_receipt_sha256"],
             "profile_history_sha256": terminal["profile_history_sha256"],
             "owned_resources_sha256": terminal["owned_resources_sha256"],
