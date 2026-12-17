@@ -386,7 +386,8 @@ def _run(argv=None, *, effect_contract=False):
             target = verify_bundle(args.target_bundle, workspace / "target", args) if args.target_bundle else None
             candidate_path = getattr(args,"candidate_bundle",None)
             candidate = verify_bundle(candidate_path, workspace / "candidate", args) if candidate_path else None
-        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+            tx.report_failure("bundle-verification", exc)
             p.exit(4, "NATIVE_OPERATOR=FAIL: bundle verification failed\n")
         try:
             if args.operation in EFFECTS:
@@ -395,7 +396,8 @@ def _run(argv=None, *, effect_contract=False):
                 code,result=dispatch_effect(args,original,active,target,candidate)
             else:
                 code,result=dispatch(args,original,active,target)
-        except (tx.RecoveryRequired, OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
+        except (tx.RecoveryRequired, OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            tx.report_failure("lifecycle-admission", exc)
             p.exit(6, "NATIVE_OPERATOR=RECOVERY_REQUIRED: lifecycle admission failed\n")
         print(json.dumps(result, sort_keys=True))
         return code

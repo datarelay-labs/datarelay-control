@@ -981,8 +981,9 @@ OWNER-DIRECTED NATIVE LINUX INSTALL PROGRAM — 2026-12-12
 C-NATIVE
 ==================================================
 
-Status: DESIGNED / PENDING IMPLEMENTATION.
-NOT MERGED, NOT DEPLOYED, NOT RELEASED.
+Status: INTERNAL LIFECYCLE IMPLEMENTATION COMPLETE; ACTUAL NATIVE
+HOST QUALIFICATION IN PROGRESS. NOT MERGED, NOT DEPLOYED, NOT RELEASED.
+Implementation progress is not product or release qualification.
 
 Amendment 2026-12-17 (owner scope correction): Native Linux, managed
 by systemd, is the sole active deployment roadmap. Remove comparative

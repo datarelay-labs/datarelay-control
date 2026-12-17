@@ -2330,3 +2330,46 @@ def test_operator_purge_confirmation_refused_before_bundle(monkeypatch,extra):
     with pytest.raises(SystemExit) as e:
         module._run(opts,effect_contract=True)
     assert e.value.code==10
+
+@pytest.mark.parametrize("observer_fails",[False,True])
+def test_scoped_failure_observation_preserves_transaction_and_redacts(tmp_path,observer_fails,capsys):
+    seen=[]
+    def observer(row):
+        seen.append(row)
+        if observer_fails:
+            raise RuntimeError("private observer failure")
+    steps,events=fixture_steps(tmp_path,fail="configuration",compensation_fail="release")
+    with tx.observe_failures(observer):
+        assert tx.execute(tmp_path,**IDENTITY,steps=steps)==6
+    assert [r["stage"] for r in seen]==["apply.configuration","compensate.release"]
+    for row in seen:
+        assert set(row)=={"stage","error_type","sites"}
+        assert row["error_type"] in ("RuntimeError","RecoveryRequired")
+        assert "injected partial effect" not in json.dumps(row)
+        assert "private observer failure" not in json.dumps(row)
+        assert str(tmp_path) not in json.dumps(row)
+        assert all(set(site)=={"file","function","line"} for site in row["sites"])
+    journal=tx.read_json(tmp_path/".install-transaction.json")
+    assert journal["status"]=="RECOVERY_REQUIRED"
+    assert journal["phases"][2]["status"]=="RECOVERY_REQUIRED"
+    tx.report_failure("lifecycle-admission",ValueError("private"))
+    assert len(seen)==2
+    assert capsys.readouterr()==("","")
+
+
+def test_internal_observer_reports_exact_operator_refusal_without_exception_text(monkeypatch,capsys):
+    module=load_operator()
+    monkeypatch.setattr(module.os,"geteuid",lambda:0)
+    monkeypatch.setattr(module,"verify_bundle",lambda *a: (_ for _ in ()).throw(ValueError("private url")))
+    args=["status","--bundle","original","--trusted-public-key","key",
+          "--expected-public-key-sha256","a"*64,"--expected-publisher","fixture"]
+    seen=[]
+    with module.tx.observe_failures(seen.append):
+        with pytest.raises(SystemExit) as e:
+            module.main(args)
+    assert e.value.code==4 and len(seen)==1
+    row=seen[0]
+    assert row["stage"]=="bundle-verification" and row["error_type"]=="ValueError"
+    assert any(x["file"]=="operator-cli.py" and x["function"]=="_run" for x in row["sites"])
+    assert "private url" not in json.dumps(seen)
+    assert "private url" not in capsys.readouterr().err

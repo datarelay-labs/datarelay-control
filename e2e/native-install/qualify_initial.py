@@ -243,14 +243,13 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
     record("signed-dry-run", plan_sha256=plan_sha)
     # Internal parser/dispatcher only; the public executable remains
     # read-only until full host qualification and release authorization.
-    require(operator._run(["install", *base, "--confirm", "INSTALL",
-                           "--expected-plan-sha256", plan_sha], effect_contract=True) == 0,
-            "initial host installation failed")
+    operator_call(operator,base,"install","--confirm","INSTALL",
+                  "--expected-plan-sha256",plan_sha,effect=True)
     require(fixture_snapshot() == before, "installation changed independent fixture")
     record("alongside-install", unchanged_independent_fixture=True)
     binding = root_binding()
     for _ in range(2):
-        require(operator.main(["status", *base]) == 0, "same-version live admission failed")
+        operator_call(operator,base,"status",expected="ALREADY_INSTALLED")
         require(root_binding() == binding, "same-version admission changed receipts or secrets")
     record("same-version-readonly-admission", unchanged_receipts=True)
     # Real HTTPS and database restriction checks, not mocked callbacks.
@@ -276,7 +275,13 @@ def main():
     p.add_argument("--expected-pin", required=True)
     p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight","native-soak"), default="alongside")
     args = p.parse_args()
-    qualify(args.bundles.absolute(), args.evidence.absolute(), args.expected_proof, args.expected_pin,args.scenario)
+    identity()
+    operator = load_operator()
+    sink = sys.stderr  # survive operator_call's private stdout/stderr capture
+    def emit(row):
+        print("NATIVE_QUALIFICATION_FAILURE="+json.dumps(row, sort_keys=True), file=sink, flush=True)
+    with operator.tx.observe_failures(emit):
+        qualify(args.bundles.absolute(), args.evidence.absolute(), args.expected_proof, args.expected_pin,args.scenario)
 
 
 if __name__ == "__main__":

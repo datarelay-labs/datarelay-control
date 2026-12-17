@@ -9,12 +9,14 @@ reported as rolled back. This module does not itself authorize host effects.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from enum import Enum
@@ -29,6 +31,56 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 
 class RecoveryRequired(RuntimeError):
     """A transaction cannot safely continue without explicit reconciliation."""
+
+
+# Qualification-only failure observation. The default is inert. Never
+# retain exception text, command output, paths, arguments or frame locals.
+_FAILURE_OBSERVER = ContextVar("native_failure_observer", default=None)
+_DIAGNOSTIC_SOURCES = frozenset({
+    "operator-cli.py", "install-plan.py", "apt-plan.py", "native_apt.py",
+    "install_host.py", "install_transaction.py", "install_packages.py",
+    "install_database.py", "install_service.py", "install_nginx.py",
+    "install_backup.py", "install_upgrade.py", "install_purge.py",
+    "install_reinstall.py", "prepare-release.py", "verify-bundle.py",
+})
+_DIAGNOSTIC_DIR = Path(__file__).resolve().parent
+
+
+@contextmanager
+def observe_failures(observer):
+    """Internal scoped observer, not an admission or effect switch."""
+    token = _FAILURE_OBSERVER.set(observer)
+    try:
+        yield
+    finally:
+        _FAILURE_OBSERVER.reset(token)
+
+
+def report_failure(stage, exc):
+    observer = _FAILURE_OBSERVER.get()
+    if observer is None:
+        return
+    try:
+        if stage not in ("bundle-verification", "lifecycle-admission", *(
+                kind+"."+phase for kind in ("apply", "compensate") for phase in PHASES)):
+            return
+        kind = next((cls.__name__ for cls in (RecoveryRequired, ValueError, KeyError,
+                    TypeError, OSError, subprocess.SubprocessError, RuntimeError)
+                     if isinstance(exc, cls)), "Exception")
+        sites = []
+        tb = exc.__traceback__
+        while tb is not None:
+            code = tb.tb_frame.f_code
+            path = Path(code.co_filename)
+            if (path.parent.resolve() == _DIAGNOSTIC_DIR and path.name in _DIAGNOSTIC_SOURCES
+                    and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", code.co_name)):
+                sites.append({"file":path.name,"function":code.co_name,"line":tb.tb_lineno})
+            tb = tb.tb_next
+        observer({"stage":stage,"error_type":kind,"sites":sites[-8:]})
+    except Exception:
+        # Diagnostics must never replace the original failure or prevent
+        # the journal/compensation from completing.
+        pass
 
 
 class Compensation(Enum):
@@ -170,7 +222,8 @@ def compensate(path, state, steps):
                 retained = True
             elif outcome is not True:
                 raise RecoveryRequired("compensation not independently confirmed")
-        except Exception:
+        except Exception as exc:
+            report_failure("compensate."+name, exc)
             row["status"] = "RECOVERY_REQUIRED"
             state["status"] = "RECOVERY_REQUIRED"
             atomic_json(path, state)
@@ -209,7 +262,8 @@ def execute(root, *, version, digest, mode, plan_digest, steps):
             try:
                 if step.apply() is not True:
                     raise RuntimeError("effect not independently confirmed")
-            except Exception:
+            except Exception as exc:
+                report_failure("apply."+step.name, exc)
                 return compensate(journal, state, steps)
             row["status"] = "APPLIED"
             atomic_json(journal, state)

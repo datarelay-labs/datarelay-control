@@ -2516,3 +2516,33 @@ native functional attach and native soak; then actual Browser
 Reconciliation and Full User E2E, positive operator evidence, and
 public effect activation only after qualification and separate release
 approval. Do not reopen the removed cross-project metadata task.
+
+
+### First actual host admission failure — 2026-12-17
+
+Exact candidate 989c4448, hosted run 49937964078: contract and actual
+restricted PostgreSQL jobs passed. Both ephemeral signed test bundles
+were built and the independent PostgreSQL/nginx fixtures were prepared.
+The installed-host job then failed at the initial internal install
+dispatch with exit 6, NATIVE_OPERATOR=RECOVERY_REQUIRED
+(lifecycle admission failed). No installed-host success or subsequent
+lifecycle result is inferred. The previous test artifact admission
+restriction is no longer the execution blocker. The original error
+detail is intentionally redacted; the root cause is not established
+by these logs.
+
+The internal qualification entrypoint now observes scoped failure
+events at bundle verification, lifecycle admission and fresh
+transaction apply/compensation boundaries. It emits only fixed
+phase names, a bounded exception category and allowlisted installer
+source file/function/line coordinates. It never records exception
+strings, subprocess output, arguments, paths, credentials or locals.
+The default public CLI observer is inert. Observer failures cannot
+interfere with compensation or change exit codes. Alongside install
+and same-version admission use the same evidence-checking dispatcher
+as the other scenarios, without exposing result bodies. This is
+diagnostic instrumentation, not a fix to the as-yet unconfirmed
+host failure or relaxation of host safety. Re-run the exact hosted
+candidate and resolve the observed first failed boundary before
+starting later lifecycle scenarios. No change to the public effect
+gate or product release scope.
