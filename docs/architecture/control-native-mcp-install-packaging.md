@@ -215,3 +215,34 @@ Scheduler process identity and original ownership receipts, rechecks HTTPS
 and the independent alongside fixture, and explicitly records that optional
 MCP was not activated. This avoids granting a test-only optional bundle
 exception.
+
+### MCP-capable initial BASE installation
+
+A separate internal fresh-host backend accepts only a strictly authenticated
+MCP-capable artifact and an explicitly confirmed fresh plan with canonical
+HTTPS authority. It independently re-extracts the signed archive and compares
+the full verified payload inventory, then re-runs the existing fresh-host
+planner before any installation effect. It reuses the existing transaction
+and service unit inventory with BASE selected; it does not stage the MCP
+drop-in, publish the operator MCP configuration, provision the optional
+schema, or enroll a client. The ordinary public and base lifecycle dispatch
+remain unchanged and refuse optional bundles.
+
+Preparation at the final versioned path records the exact runtime profile,
+manifest and artifact identity, canonical verification evidence, sealed
+release digest and payload inventory digest. The immutable original
+install-state projection records initial API profile BASE and the digest
+of that preparation. The committed reader rejects missing, inconsistent
+or changed evidence. The same-release profile host takes preparation from
+that original receipt, rather than trusting a caller-supplied preparation.
+Planning acquires the existing lifecycle lock; effect admission reuses
+the already-held lock to avoid nested locking. Recovery of an interrupted
+first install requires the exact signed artifact and original confirmed
+plan and uses existing compensation, not automatic replay.
+
+The signed synthetic fixtures validate actual signature reauthentication,
+private preparation and committed receipt binding, and simulated ordered
+transaction execution. They do not install an MCP-capable signed bundle on
+an actual OS host. A strict qualified optional artifact, real initial
+installation, optional activation/disable qualification and cross-release
+or retained-reinstall support remain separate gates.

@@ -300,6 +300,61 @@ def verified_payload_digest(payload):
     return before
 
 
+def validate_mcp_initial_preparation(preparation, doc, plan, *, release, tree, payload_digest):
+    """Exact prepared optional artifact, not activation authority."""
+    profile = prepare.verifier.profile_evidence(doc)
+    if (set(profile) != set(prepare.verifier.RUNTIME_PROFILE_FIELDS)
+            or profile.get("runtime_profile") != "mcp"
+            or not isinstance(profile["runtime_profile_lock_sha256"], str)
+            or not tx.DIGEST.fullmatch(profile["runtime_profile_lock_sha256"])):
+        raise tx.RecoveryRequired("MCP initial artifact profile differs")
+    prepare.verifier.require_profile_binding(preparation, doc)
+    prepare.verifier.require_profile_binding(plan, doc)
+    canonical = preparation.get("canonical", {})
+    if (preparation.get("status") != "PREPARED" or preparation.get("phase") != "complete"
+            or preparation.get("installation_authorized") is not False
+            or canonical.get("installation_authorized") is not False
+            or not all(canonical.get(field) is True for field in
+                       ("signature_verified", "artifact_integrity_verified", "publisher_trust_pin_verified"))
+            or preparation.get("release_path") != str(release)
+            or any(preparation.get(k) != doc[k] or canonical.get(k) != doc[k]
+                   for k in ("version", "artifact_sha256", "manifest_sha256"))
+            or preparation.get("release_tree_sha256") != tree
+            or preparation.get("payload_inventory_sha256") != payload_digest
+            or not all(isinstance(v, str) and tx.DIGEST.fullmatch(v)
+                       for v in (tree, payload_digest, doc["manifest_sha256"]))
+            or type(preparation.get("installed_distributions")) is not int
+            or preparation["installed_distributions"] <= 0):
+        raise tx.RecoveryRequired("MCP initial preparation evidence differs")
+    return profile
+
+
+def committed_mcp_preparation(record, state, *, root=None):
+    """Immutable original initial-base projection binds exact preparation."""
+    profile = prepare.verifier.profile_evidence(record)
+    plan = state.get("install_plan", {})
+    preparation = state.get("runtime_preparation")
+    if not (profile or prepare.verifier.profile_evidence(plan) or preparation is not None
+            or "initial_api_profile" in record or "runtime_preparation_sha256" in record):
+        return None
+    if (not isinstance(preparation, dict) or not isinstance(plan, dict)
+            or record.get("initial_api_profile") != "base"
+            or record.get("runtime_preparation_sha256") != projection_digest(preparation)
+            or plan_digest(plan) != record["plan_sha256"]):
+        raise tx.RecoveryRequired("committed MCP initial preparation binding differs")
+    doc = {"version": record["version"], "artifact_sha256": record["artifact_sha256"],
+           "manifest_sha256": preparation.get("manifest_sha256"), **profile}
+    validate_mcp_initial_preparation(preparation, doc, plan,
+        release=Path(preparation.get("release_path", "")), tree=state.get("release_tree_sha256"),
+        payload_digest=preparation.get("payload_inventory_sha256"))
+    release_path = Path(preparation["release_path"])
+    root = ROOT if root is None else Path(root)
+    if (release_path != root / "releases" / record["version"]
+            or prepare.verifier.profile_evidence(plan) != profile):
+        raise tx.RecoveryRequired("committed MCP release identity differs")
+    return preparation
+
+
 def admit_prepared_mcp(release, payload, doc, plan, preparation, *,
                        config, operator_config, expected_revision):
     """Internal pre-effect admission of an authenticated inactive candidate.
@@ -363,18 +418,21 @@ def owned_directories_confirmed(state):
     return True
 
 
-def native_mcp_host(payload, doc, plan, preparation, *, operator_config, expected_revision):
+def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, expected_revision):
     """Build the private same-release adapter from authenticated input.
 
-    The caller supplies the output of existing signed-bundle verification
-    and preparation, not a new trust source. No public dispatcher invokes
+    The caller supplies the output of existing signed-bundle verification.
+    The immutable committed install supplies preparation evidence; a
+    caller-supplied copy, if any, must match. No public dispatcher invokes
     this adapter. Initial qualification is deliberately limited to an
     already committed first-release MCP-capable base runtime, with an
     explicitly provisioned optional schema. Configuration staging and
     activation are distinct confirmed operations.
     """
+    from copy import deepcopy
     import install_mcp_admission as admission
     import install_mcp_host as profile
+    doc, plan, preparation = deepcopy((doc, plan, preparation))
     if os.geteuid() != 0 or prepare.verifier.profile_evidence(doc).get("runtime_profile") != "mcp":
         raise tx.RecoveryRequired("authenticated MCP-capable host required")
     release = ROOT / "releases" / doc["version"]
@@ -391,9 +449,13 @@ def native_mcp_host(payload, doc, plan, preparation, *, operator_config, expecte
             raise tx.RecoveryRequired("same-release first-install profile history required")
         state = tx.read_json(ROOT / ".install-host.json")
         original_plan = state["install_plan"]
-        if (plan_digest(original_plan) != history["original_plan_sha256"]
-                or any(original_plan[key] != plan[key] for key in
-                       ("mode", "server_name", "http_port", "https_port", "api_port", "pg_port"))
+        original_record = _committed_install_record_locked(ROOT, STATE)
+        stored_preparation = committed_mcp_preparation(original_record, state)
+        if (stored_preparation is None
+                or (preparation is not None and stored_preparation != preparation)
+                or stored_preparation["release_path"] != str(release)
+                or original_plan != plan
+                or plan_digest(original_plan) != history["original_plan_sha256"]
                 or state.get("migration_verified") is not True or state.get("health_verified") is not True
                 or state.get("nginx_activation") != "ACTIVE"):
             raise tx.RecoveryRequired("original profile host plan differs")
@@ -421,7 +483,7 @@ def native_mcp_host(payload, doc, plan, preparation, *, operator_config, expecte
             row = state[key]
             if not same_identity(path, row["identity"]) or packages.digest(path) != row["sha256"]:
                 raise tx.RecoveryRequired("original TLS ownership differs")
-        evidence = admit_prepared_mcp(release, payload, doc, plan, preparation, config=config,
+        evidence = admit_prepared_mcp(release, payload, doc, plan, stored_preparation, config=config,
             operator_config=operator_config, expected_revision=expected_revision)
         options = dict(directory_identity=state["directories"][str(ETC)]["identity"],
             service_gid=state["service_gid"], dedicated=dedicated,
@@ -534,6 +596,7 @@ def _committed_install_record_locked(root, state_dir, *, allow_current_repair=Fa
                 or record.get("result") != "success"
                 or any(record.get(k) != journal.get(k) for k in ("version", "artifact_sha256", "plan_sha256", "mode"))):
             raise tx.RecoveryRequired("install-state transaction binding mismatch")
+        committed_mcp_preparation(record, host, root=root)
         return record
     finally:
         os.close(directory)
@@ -618,6 +681,9 @@ class FreshHost:
         from install_mcp_transition import RECEIPT as TRANSITION
         if any(exists(path) for path in (ROOT / RECEIPT, ETC / CONFIG, ROOT / TRANSITION, ROOT / DROPIN_RECEIPT)):
             raise tx.RecoveryRequired("optional MCP configuration requires profile lifecycle reconciliation")
+        self._initialize(payload, workspace, doc, plan, trust, database_url=database_url)
+
+    def _initialize(self, payload, workspace, doc, plan, trust, *, database_url):
         if plan["mode"] not in ("dedicated", "external") or (database_url is None) != (plan["mode"] == "dedicated"):
             raise ValueError("database mode mismatch")
         tx.validate_identity(doc["version"], doc["artifact_sha256"], plan["mode"], plan_digest(plan))
@@ -647,11 +713,15 @@ class FreshHost:
         state.update(values)
         self.save(state)
 
+    def initial_runtime_profile(self):
+        return {}
+
     def begin(self):
         """Record admission and create the protected journal root, no reuse."""
         allowed = {"mode", "http_port", "https_port", "pg_port", "api_port", "server_name",
                    "shared_nginx_ports", "packages", "installation_authorized", "requires_activation_checks"}
-        if set(self.plan) != allowed or any(set(row) != {"package", "previous", "candidate"}
+        profile = self.initial_runtime_profile()
+        if set(self.plan) != allowed | set(profile) or any(set(row) != {"package", "previous", "candidate"}
                                              for row in self.plan["packages"]):
             raise ValueError("unrecognized original install plan fields")
         if exists(uninstall_evidence_dir(ROOT)):
@@ -754,9 +824,19 @@ class FreshHost:
         self.verify_directory(ROOT / "releases")
         self.update(release_status="PREPARING")
         result = prepare.prepare_candidate(self.release, self.payload, self.doc, **self.trust)
+        tree = prepare.sealed_tree_digest(self.release)
+        extra = {}
+        if self.initial_runtime_profile():
+            preparation = {"status": "PREPARED", "phase": "complete",
+                "installation_authorized": False,
+                **{key: self.doc[key] for key in ("version", "artifact_sha256", "manifest_sha256")},
+                **result}
+            validate_mcp_initial_preparation(preparation, self.doc, self.plan,
+                release=self.release, tree=tree, payload_digest=verified_payload_digest(self.payload))
+            extra["runtime_preparation"] = preparation
         self.update(release_status="PREPARED", release_identity=identity(self.release),
                     installed_distributions=result["installed_distributions"],
-                    release_tree_sha256=prepare.sealed_tree_digest(self.release))
+                    release_tree_sha256=tree, **extra)
         return result["canonical"]["signature_verified"] is True
 
     def compensate_release(self):
@@ -1292,6 +1372,14 @@ class FreshHost:
                   "cluster_created": self.dedicated, "nginx_default_removed": state.get("default_site") == "REMOVED",
                   "files": files, "directories": sorted(state["directories"]),
                   "last_operation": last_operation, "result": "success"}
+        if self.initial_runtime_profile():
+            preparation = state["runtime_preparation"]
+            validate_mcp_initial_preparation(preparation, self.doc, self.plan,
+                release=self.release, tree=prepare.sealed_tree_digest(self.release),
+                payload_digest=verified_payload_digest(self.payload))
+            record.update(initial_api_profile="base",
+                **self.initial_runtime_profile(),
+                runtime_preparation_sha256=projection_digest(preparation))
         if not self.write_install_state(record):
             return False
         # Bind the exact projection to the protected host receipt before
@@ -4573,3 +4661,77 @@ class FreshHost:
                     or self.reinstall_health() is not True):
                 raise tx.RecoveryRequired("active upgrade health differs")
             return row["execution"]["active"]
+
+
+class McpCapableFreshHost(FreshHost):
+    """Internal strict signed first-install backend, initially BASE only.
+
+    Not used by the public operator or base lifecycle dispatch. Explicit
+    confirmation binds the fresh plan; optional schema/configuration and
+    activation remain separate operations. Recovery is compensation only.
+    """
+    def __init__(self, payload, workspace, doc, plan, trust, *, database_url=None):
+        from copy import deepcopy
+        if os.geteuid() != 0:
+            raise ValueError("host backend requires root")
+        from install_mcp_admission import https_issuer
+        self.profile = prepare.verifier.runtime_profile(payload)
+        if self.profile.get("runtime_profile") != "mcp":
+            raise tx.RecoveryRequired("strict MCP-capable artifact required")
+        prepare.verifier.require_profile_binding(self.profile, doc)
+        prepare.verifier.require_profile_binding(self.profile, plan)
+        https_issuer(plan)
+        self._initialize(payload, workspace, deepcopy(doc), deepcopy(plan), dict(trust),
+                         database_url=database_url)
+        if any(exists(path) for path in (ROOT / ".install-mcp-config.json",
+                   ROOT / ".install-mcp-dropin.json", ROOT / ".install-mcp-transition.json",
+                   ETC / "native-mcp.json")):
+            raise tx.RecoveryRequired("existing MCP operation requires reconciliation")
+
+    def initial_runtime_profile(self):
+        return dict(self.profile)
+
+    def _reauthenticate(self):
+        # Independently re-extract the signed artifact before any host
+        # effect; matching mutable inventory files alone are insufficient.
+        tx.protected_dir(self.workspace)
+        with tempfile.TemporaryDirectory(prefix=".mcp-initial-verify-", dir=self.workspace) as tmp:
+            verified = Path(tmp) / "payload"
+            try:
+                doc = prepare.verifier.verify(out=verified, **self.trust)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                raise tx.RecoveryRequired("MCP initial signature or artifact verification refused") from None
+            if (doc != self.doc or verified_payload_digest(verified) != verified_payload_digest(self.payload)
+                    or prepare.verifier.runtime_profile(self.payload) != self.profile):
+                raise tx.RecoveryRequired("MCP initial authenticated payload differs")
+
+    def _fresh_plan(self):
+        spec = importlib.util.spec_from_file_location("mcp_initial_plan", HERE / "install-plan.py")
+        planner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(planner)
+        return planner.fresh_host_plan(self.payload, self.workspace, http=self.plan["http_port"],
+            https=self.plan["https_port"], pg=self.plan["pg_port"], server_name=self.plan["server_name"],
+            mode=self.plan["mode"])
+
+    def execute(self, *, confirm, expected_plan_sha256):
+        if confirm != "INSTALL_MCP_CAPABLE_BASE" or expected_plan_sha256 != plan_digest(self.plan):
+            raise ValueError("explicit MCP-capable base installation confirmation required")
+        self._reauthenticate()
+        if self._fresh_plan() != self.plan:
+            raise tx.RecoveryRequired("MCP-capable fresh host plan changed")
+        return super().execute()
+
+    def recover(self, *, confirm, expected_plan_sha256):
+        if confirm != "RECOVER_MCP_CAPABLE_BASE" or expected_plan_sha256 != plan_digest(self.plan):
+            raise ValueError("explicit MCP-capable base recovery confirmation required")
+        self._reauthenticate()
+        if interrupted_install_plan(ROOT, self.doc) != self.plan:
+            raise tx.RecoveryRequired("MCP-capable interrupted install plan differs")
+        return super().recover()
+
+    def health(self):
+        if super().health() is not True:
+            return False
+        from install_mcp_admission import https_issuer
+        return nginx.verify_profile_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
+            cert=ROOT / ".install-tls.crt", issuer=https_issuer(self.plan), enabled=False)

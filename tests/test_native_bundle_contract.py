@@ -1232,3 +1232,154 @@ def test_runtime_profile_exact_artifact_and_strict_inventory_boundary(tmp_path, 
     else:
         with pytest.raises((ValueError, OSError)):
             module.runtime_profile(tmp_path)
+
+
+@pytest.fixture
+def mcp_initial_backend(tmp_path, monkeypatch):
+    """Real signed synthetic archive; no host package/service/schema effects."""
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/native-install/lib"))
+    import install_host as host
+    fixture = _signed_native_fixture(tmp_path, with_mcp=True)
+    _, archive, manifest, signature, key, pin, *_ = fixture
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    payload = workspace / "verified"
+    trust = dict(archive=archive, manifest=manifest, signature=signature, key=key,
+                 pin=pin, publisher="datarelay.fixture")
+    doc = host.prepare.verifier.verify(out=payload, **trust)
+    plan = dict(mode="dedicated", http_port=18080, https_port=18443, pg_port=55433,
+                api_port=18000, server_name="control.example.invalid", shared_nginx_ports=[],
+                packages=[], installation_authorized=False, requires_activation_checks=["fixture"],
+                **host.prepare.verifier.profile_evidence(doc))
+    root, state, etc = (tmp_path / name for name in ("host", "state", "etc"))
+    monkeypatch.setattr(host, "ROOT", root)
+    monkeypatch.setattr(host.services, "ROOT", root)
+    monkeypatch.setattr(host, "STATE", state)
+    monkeypatch.setattr(host, "ETC", etc)
+    for keyname in ("RUNTIME", "LOG", "LEGACY_LOG", "PGDATA", "PGCONF"):
+        monkeypatch.setattr(host, keyname, tmp_path / keyname.lower())
+    monkeypatch.setattr(host, "account_absent", lambda: None)
+    # The product backend requires root; all effects below use private
+    # fixture paths. Avoid altering euid checks in shared file primitives.
+    real_geteuid = host.os.geteuid
+    with monkeypatch.context() as scoped:
+        scoped.setattr(host.os, "geteuid", lambda: 0)
+        backend = host.McpCapableFreshHost(payload, workspace, doc, plan, trust)
+    assert host.os.geteuid() == real_geteuid()
+    assert not backend.units.with_mcp
+    return host, backend, root, state, etc, doc, plan, trust
+
+
+def test_mcp_initial_reauthentication_and_confirmation(mcp_initial_backend, monkeypatch):
+    host, backend, root, state, etc, doc, plan, trust = mcp_initial_backend
+    with pytest.raises(ValueError, match="confirmation"):
+        backend.execute(confirm="INSTALL", expected_plan_sha256=host.plan_digest(plan))
+    with pytest.raises(ValueError, match="confirmation"):
+        backend.execute(confirm="INSTALL_MCP_CAPABLE_BASE", expected_plan_sha256="0"*64)
+    assert not root.exists()
+    backend._reauthenticate()
+    signature = trust["signature"]
+    original = signature.read_bytes()
+    signature.write_bytes(b"0"*64)
+    with pytest.raises((ValueError, RuntimeError, OSError)):
+        backend._reauthenticate()
+    signature.write_bytes(original)
+    assert not root.exists()
+    assert not etc.exists()
+
+
+def test_mcp_initial_receipt_commit_and_readback(mcp_initial_backend, monkeypatch):
+    host, backend, root, state, etc, doc, plan, trust = mcp_initial_backend
+    import install_transaction as tx
+    backend._reauthenticate()
+    backend.begin()
+    (root / "releases").mkdir()
+    state.mkdir()
+    monkeypatch.setattr(backend, "verify_directory", lambda path: host.identity(path))
+    monkeypatch.setattr(host.prepare, "install_runtime", lambda *a: 4)
+    canonical = {key:doc[key] for key in ("version", "artifact_sha256", "manifest_sha256")}
+    canonical.update(signature_verified=True, artifact_integrity_verified=True,
+                     publisher_trust_pin_verified=True, installation_authorized=False)
+    monkeypatch.setattr(host.prepare, "verify_canonical", lambda *a, **kw: canonical)
+    assert backend.prepare_release()
+    prepared = backend.read()["runtime_preparation"]
+    assert prepared["release_path"] == str(backend.release)
+    assert prepared["installation_authorized"] is False
+    assert prepared["release_tree_sha256"] == host.prepare.sealed_tree_digest(backend.release)
+    assert not (root / "current").exists()
+    owned = host.exclusive_file(state, "install-state.json", b'{"status":"INSTALLING"}',
+        uid=host.os.geteuid(), gid=host.os.getegid(), mode=0o600)
+    backend.update(state_file=owned,
+        directories={str(state): {"status":"CREATED", "identity":host.identity(state)}})
+    for name in (".install-packages.json", ".install-units.json", ".install-nginx.json"):
+        tx.atomic_json(root / name, {"fixture": name})
+    monkeypatch.setattr(backend, "collect_install_evidence", lambda: ["fixture"])
+    # Exercise the real install-state projection and transaction commit,
+    # with the other host effects deliberately substituted.
+    steps = [tx.Step(name, lambda: True, lambda: True) for name in tx.PHASES[:-1]]
+    steps.append(tx.Step("install-state", backend.install_state, lambda: True))
+    assert tx.execute(root, version=doc["version"], digest=doc["artifact_sha256"],
+        mode=plan["mode"], plan_digest=host.plan_digest(plan), steps=steps) == 0
+    record = host.committed_install_record(root, state)
+    assert record["initial_api_profile"] == "base"
+    assert record["runtime_profile"] == "mcp"
+    assert record["runtime_preparation_sha256"] == host.projection_digest(prepared)
+    assert host.committed_mcp_preparation(record, backend.read()) == prepared
+    assert not etc.exists()
+    for field, value in (("release_tree_sha256", "0"*64),
+                         ("installation_authorized", True),
+                         ("runtime_profile_lock_sha256", "0"*64)):
+        original = backend.read()
+        tampered = {**prepared, field:value}
+        backend.update(runtime_preparation=tampered)
+        with pytest.raises(tx.RecoveryRequired):
+            host.committed_install_record(root, state)
+        backend.save(original)
+    assert host.committed_install_record(root, state) == record
+
+
+def test_mcp_initial_plan_and_receipt_require_strict_identity(mcp_initial_backend):
+    host, backend, root, state, etc, doc, plan, trust = mcp_initial_backend
+    import install_transaction as tx
+    tree, inventory = "a"*64, "b"*64
+    canonical = {key:doc[key] for key in ("version", "artifact_sha256", "manifest_sha256")}
+    canonical.update(signature_verified=True, artifact_integrity_verified=True,
+                     publisher_trust_pin_verified=True, installation_authorized=False)
+    prepared = {**canonical, **host.prepare.verifier.profile_evidence(doc),
+                "canonical":canonical, "status":"PREPARED", "phase":"complete",
+                "release_path":str(backend.release), "release_tree_sha256":tree,
+                "payload_inventory_sha256":inventory, "installed_distributions":4}
+    assert host.validate_mcp_initial_preparation(prepared, doc, plan, release=backend.release,
+        tree=tree, payload_digest=inventory) == host.prepare.verifier.profile_evidence(doc)
+    for changes in ({"signature_verified":False}, {"artifact_integrity_verified":False},
+                    {"publisher_trust_pin_verified":False}, {"installation_authorized":True},
+                    {"artifact_sha256":"0"*64}):
+        with pytest.raises(tx.RecoveryRequired):
+            host.validate_mcp_initial_preparation({**prepared,"canonical":{**canonical,**changes}},
+                doc, plan, release=backend.release, tree=tree, payload_digest=inventory)
+
+
+def test_mcp_initial_execute_rechecks_fresh_plan_and_never_activates_optional(mcp_initial_backend, monkeypatch):
+    host, backend, root, state, etc, doc, plan, trust = mcp_initial_backend
+    import install_transaction as tx
+    monkeypatch.setattr(backend, "_fresh_plan", lambda: {**plan, "https_port": 19443})
+    with pytest.raises(tx.RecoveryRequired, match="plan changed"):
+        backend.execute(confirm="INSTALL_MCP_CAPABLE_BASE", expected_plan_sha256=host.plan_digest(plan))
+    assert not root.exists()
+    monkeypatch.setattr(backend, "_fresh_plan", lambda: plan)
+    calls = []
+    def phases():
+        return [tx.Step(name, lambda name=name: calls.append(name) or True, lambda: True)
+                for name in tx.PHASES]
+    monkeypatch.setattr(backend, "steps", phases)
+    assert backend.execute(confirm="INSTALL_MCP_CAPABLE_BASE",
+                           expected_plan_sha256=host.plan_digest(plan)) == 0
+    assert calls == list(tx.PHASES)
+    assert backend.read()["install_plan"] == plan
+    assert not backend.units.with_mcp
+    assert not etc.exists()
+    with pytest.raises(ValueError, match="confirmation"):
+        backend.recover(confirm="RECOVER", expected_plan_sha256=host.plan_digest(plan))
+    with pytest.raises(tx.RecoveryRequired):
+        backend.recover(confirm="RECOVER_MCP_CAPABLE_BASE", expected_plan_sha256=host.plan_digest(plan))
+    assert calls == list(tx.PHASES)

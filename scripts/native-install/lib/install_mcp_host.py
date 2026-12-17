@@ -96,6 +96,10 @@ class ProfileHost:
         return profile, self._project(context, profile)
 
     def plan(self, *, source, target):
+        with tx.exclusive(self.root):
+            return self._plan_locked(source=source, target=target)
+
+    def _plan_locked(self, *, source, target):
         context = self._context()
         observed, projection = self._resource_profile(context)
         if observed != source or target not in transition.PROFILES or source == target:
@@ -176,7 +180,7 @@ class ProfileHost:
         plan = deepcopy(plan)
         return transition.execute(self.root, plan, confirm=confirm, expected_plan_sha256=expected_plan_sha256,
             expected_previous_sha256=expected_previous_sha256,
-            admit=lambda: self.plan(source=plan["source"], target=plan["target"]),
+            admit=lambda: self._plan_locked(source=plan["source"], target=plan["target"]),
             observe=self.observe, effects=self._effects(plan))
 
     def reconcile_files(self, plan, *, confirm, expected_receipt_sha256):
