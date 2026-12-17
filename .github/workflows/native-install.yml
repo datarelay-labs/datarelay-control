@@ -31,7 +31,13 @@ jobs:
   contract:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    if: github.repository == 'datarelay-labs/datarelay-control' && github.ref == 'refs/heads/feat/control-native-install-20261212'
+    # Explicitly admit the integrated candidate for manually dispatched native
+    # qualification; preserve the existing installer push and repository gates.
+    if: >-
+      github.repository == 'datarelay-labs/datarelay-control' &&
+      (github.ref == 'refs/heads/feat/control-native-install-20261212' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/integration/control-native-mcp-rust-20261217'))
     steps:
       - uses: actions/checkout@v4
         with:

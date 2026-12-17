@@ -95,6 +95,12 @@ def test_workflow_is_private_hosted_qualification_not_release():
     assert set(doc["on"])=={"push","workflow_dispatch"}
     assert doc["on"]["push"]["branches"]==["feat/control-native-install-20261212"]
     assert set(doc["jobs"])=={"contract","pg-nonsuperuser","alongside-initial"}
+    assert " ".join(doc["jobs"]["contract"]["if"].split()) == (
+        "github.repository == 'datarelay-labs/datarelay-control' && "
+        "(github.ref == 'refs/heads/feat/control-native-install-20261212' || "
+        "(github.event_name == 'workflow_dispatch' && "
+        "github.ref == 'refs/heads/integration/control-native-mcp-rust-20261217'))"
+    )
     assert doc["jobs"]["pg-nonsuperuser"]["needs"]=="contract"
     assert "build-test-bundles" not in json.dumps(doc["jobs"]["pg-nonsuperuser"])
     assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight","native-soak"]
