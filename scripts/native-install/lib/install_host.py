@@ -637,9 +637,21 @@ class FreshHost:
 
     def cluster_state(self):
         result = json.loads(self.checked("/usr/bin/pg_lsclusters", "--json"))
-        if not isinstance(result, list):
+        if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
             raise tx.RecoveryRequired("unrecognized cluster inventory")
-        return [row for row in result if str(row.get("version")) == "16" and row.get("cluster") == "drcontrol"]
+        rows = []
+        for row in result:
+            if str(row.get("version")) != "16" or row.get("cluster") != "drcontrol":
+                continue
+            # postgresql-common's Perl cluster_info emits integer 0/1.
+            # Normalize at the observation boundary, not at lifecycle gates.
+            running = row.get("running")
+            if type(running) is int and running in (0, 1):
+                running = bool(running)
+            if type(running) is not bool:
+                raise tx.RecoveryRequired("unrecognized cluster running state")
+            rows.append({**row, "running": running})
+        return rows
 
     def verify_external_config(self):
         state = self.read()

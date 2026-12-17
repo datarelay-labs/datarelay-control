@@ -675,6 +675,38 @@ def test_concrete_host_bindings_execute_and_reverse_in_dependency_order(tmp_path
     assert tx.read_json(tmp_path/".install-transaction.json")["status"]=="ROLLED_BACK"
 
 
+@pytest.mark.parametrize("value,expected", [(0, False), (1, True), (False, False), (True, True)])
+def test_cluster_inventory_normalizes_postgresql_common_running(value, expected):
+    import install_host as host
+    h = object.__new__(host.FreshHost)
+    rows = [{"version": "16", "cluster": "main", "running": 1},
+            {"version": "16", "cluster": "drcontrol", "port": "55433",
+             "pgdata": "/var/lib/postgresql/16/drcontrol", "running": value}]
+    h.checked = lambda *args: json.dumps(rows)
+    observed = h.cluster_state()
+    assert len(observed) == 1
+    assert observed[0]["running"] is expected
+    assert observed[0]["port"] == "55433"
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "1", 2, -1, 1.0, [], {}])
+def test_cluster_inventory_rejects_unrecognized_running(value):
+    import install_host as host
+    h = object.__new__(host.FreshHost)
+    h.checked = lambda *args: json.dumps([{"version": "16", "cluster": "drcontrol", "running": value}])
+    with pytest.raises(tx.RecoveryRequired, match="running"):
+        h.cluster_state()
+
+
+@pytest.mark.parametrize("payload", [{}, [None], ["invalid"], [1]])
+def test_cluster_inventory_rejects_malformed_rows(payload):
+    import install_host as host
+    h = object.__new__(host.FreshHost)
+    h.checked = lambda *args: json.dumps(payload)
+    with pytest.raises(tx.RecoveryRequired, match="inventory"):
+        h.cluster_state()
+
+
 def test_concrete_host_never_drops_database_on_compensation(tmp_path, monkeypatch):
     import install_host as host
     data, conf = tmp_path/"data",tmp_path/"conf"
@@ -689,12 +721,13 @@ def test_concrete_host_never_drops_database_on_compensation(tmp_path, monkeypatc
     h.read=lambda:receipt
     h.update=lambda **values:receipt.update(values)
     calls=[]
-    row={"port":5433,"pgdata":str(data),"running":True}
-    h.cluster_state=lambda:[row.copy()]
+    row={"version":"16","cluster":"drcontrol","port":5433,"pgdata":str(data),"running":1}
     def checked(*args, **kwargs):
+        if args == ("/usr/bin/pg_lsclusters", "--json"):
+            return json.dumps([row])
         calls.append(args)
         assert receipt["cluster"]=="STOPPING_RETAINED"
-        row["running"]=False
+        row["running"]=0
     h.checked=checked
     assert h.compensate_database() is tx.Compensation.RETAINED
     assert calls==[("/usr/bin/systemctl","stop",host.PGUNIT)]
