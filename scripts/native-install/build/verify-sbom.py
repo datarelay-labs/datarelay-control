@@ -38,9 +38,15 @@ FIXTURE_NPM = {"@datarelay-labs/"+name: "0.1.0-rc.50" for name in (
 
 def hosted_fixture_context(commit=None):
     sha=os.environ.get("GITHUB_SHA","")
+    ref=os.environ.get("GITHUB_REF","")
+    # Match the exact private native qualification workflow lanes. The
+    # integrated candidate is admitted only by explicit manual dispatch.
+    lane=(ref=="refs/heads/feat/control-native-install-20261212"
+          or (ref=="refs/heads/integration/control-native-mcp-rust-20261217"
+              and os.environ.get("GITHUB_EVENT_NAME")=="workflow_dispatch"))
     return (os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.environ.get("GITHUB_REPOSITORY")=="datarelay-labs/datarelay-control"
-            and os.environ.get("GITHUB_REF")=="refs/heads/feat/control-native-install-20261212"
+            and lane
             and re.fullmatch(r"[0-9a-f]{40}",sha) is not None
             and (commit is None or commit==sha)
             and os.environ.get("GITHUB_RUN_ID","").isdecimal()

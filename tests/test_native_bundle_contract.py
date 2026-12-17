@@ -1108,6 +1108,29 @@ def test_private_fixture_inventory_is_separate_from_strict_release(tmp_path,monk
     assert report["unknown_npm_licenses"]==[npm[0]["name"]]
 
 
+@pytest.mark.parametrize("ref,event,runner,repository,commit,expected", [
+    ("feat/control-native-install-20261212","push","github-hosted","datarelay-labs/datarelay-control","a",True),
+    ("integration/control-native-mcp-rust-20261217","workflow_dispatch","github-hosted","datarelay-labs/datarelay-control","a",True),
+    ("integration/control-native-mcp-rust-20261217","push","github-hosted","datarelay-labs/datarelay-control","a",False),
+    ("integration/control-native-mcp-rust-20261217","pull_request","github-hosted","datarelay-labs/datarelay-control","a",False),
+    ("integration/control-native-mcp-rust-20261217","workflow_dispatch","self-hosted","datarelay-labs/datarelay-control","a",False),
+    ("integration/control-native-mcp-rust-20261217","workflow_dispatch","github-hosted","other/repo","a",False),
+    ("integration/control-native-mcp-rust-20261217","workflow_dispatch","github-hosted","datarelay-labs/datarelay-control","b",False),
+    ("integration/other","workflow_dispatch","github-hosted","datarelay-labs/datarelay-control","a",False),
+])
+def test_private_fixture_context_matches_explicit_native_lanes(monkeypatch,ref,event,runner,repository,commit,expected):
+    import importlib.util
+    spec=importlib.util.spec_from_file_location("fixture_sbom_lane",ROOT/"scripts/native-install/build/verify-sbom.py")
+    m=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    for key,value in {"GITHUB_SHA":"a"*40,"GITHUB_REF":"refs/heads/"+ref,
+                      "GITHUB_EVENT_NAME":event,"RUNNER_ENVIRONMENT":runner,
+                      "GITHUB_REPOSITORY":repository,"GITHUB_RUN_ID":"1",
+                      "GITHUB_RUN_ATTEMPT":"1"}.items():
+        monkeypatch.setenv(key,value)
+    assert m.hosted_fixture_context(commit*40) is expected
+
+
 @pytest.mark.parametrize("case",["fixture","production","wrong-reference","wrong-version","unadmitted"])
 def test_test_only_inventory_scope_cannot_be_relabeled(tmp_path,case):
     import importlib.util,json
