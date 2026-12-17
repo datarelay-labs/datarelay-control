@@ -210,7 +210,7 @@ jobs:
         run: |
           result="$RUNNER_TEMP/native-qualification-evidence/result.json"
           if test -f "$result"; then
-            python -m json.tool "$result" >> "$GITHUB_STEP_SUMMARY"
+            python -m json.tool "$result" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "No installed-host evidence was produced; scenario not qualified." >> "$GITHUB_STEP_SUMMARY"
           fi

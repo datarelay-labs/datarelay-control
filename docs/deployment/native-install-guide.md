@@ -1,6 +1,6 @@
 # Native Linux installation guide
 
-**Status: qualification candidate — read-only admission only.** Actual host installation and public effectful commands are not qualified or released. The public installer refuses a request without `--dry-run`. Do not invoke internal qualification dispatchers on an operator host.
+**Status: qualification candidate — read-only admission only.** Actual BASE installation has passed on disposable signed CI fixtures; public effectful commands and strict production release artifacts remain unqualified and unreleased. The public installer refuses a request without `--dry-run`. Do not invoke internal qualification dispatchers on an operator host.
 
 This guide describes the active Ubuntu 24.04 LTS x86_64 deployment. See the [implementation contract](../architecture/native-linux-install.md) and [offline guide](native-offline-install.md).
 

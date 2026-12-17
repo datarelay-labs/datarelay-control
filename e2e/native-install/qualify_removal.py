@@ -104,6 +104,10 @@ def qualify_removal(operator, base, before, record):
                 "--expected-plan-sha256",plan["reinstall_plan_sha256"],effect=True,expected="STAGED")
     require(not os.path.lexists(ROOT/"current") and staged["activation_authorized"] is False,
             "retained preparation activated runtime")
+    stage_status=call("retained-reinstall-status",expected="STAGED")
+    require(stage_status["receipt_sha256"]==staged["receipt_sha256"]
+            and stage_status["activation_authorized"] is False and stage_status["phase"]=="STAGED",
+            "public retained reinstall status differs")
     require(marker_without_runtime(operator)=="initial" and cluster_binding(operator)==database,
             "retained preparation changed database")
     result=call("retained-reinstall-activate","--confirm","REINSTALL","--writers-quiesced",
@@ -142,6 +146,10 @@ def qualify_removal(operator, base, before, record):
             raise RuntimeError("product account or group remains")
     require(package_binding()==packages,"purge changed OS packages")
     independent()
+    status=call("purge-status",expected="PURGED")
+    require(status["receipt_sha256"]==result["receipt_sha256"] and status["historical"] is True
+            and status["os_packages_retained"] is True and status["external_database_retained"] is False,
+            "public historical purge status differs")
     archived=call("archive-purge","--confirm","ARCHIVE","--expected-receipt-sha256",
         result["receipt_sha256"],effect=True,expected="EVIDENCE_ARCHIVED")
     expected=ROOT.parent/(EVIDENCE.name+"-purged-"+result["receipt_sha256"])

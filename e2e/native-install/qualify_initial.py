@@ -107,13 +107,31 @@ def root_binding():
     return result
 
 
+def public_cli(script, args, *, expected, expected_code=0):
+    """Execute the documented shell wrapper; never relay raw CLI output."""
+    require(script in {"install.sh", "operator.sh"}, "unknown public wrapper")
+    result = subprocess.run(["bash", str(LIB.parent / script), *args],
+                            cwd=ROOT, capture_output=True, text=True, timeout=180)
+    require(result.returncode == expected_code, f"{script} failed (exit {result.returncode})")
+    try:
+        value = json.loads(result.stdout)
+    except ValueError:
+        raise RuntimeError(f"{script} returned invalid evidence") from None
+    require(type(value) is dict and value.get("status") == expected,
+            f"{script} terminal status differs")
+    return value
+
+
 def operator_call(operator, base, operation, *options, effect=False, expected="SUCCESS", expected_code=0):
     """Only known statuses and phase names may reach the public CI log."""
+    if not effect:
+        require(operation in operator.READ_OPERATIONS, "unknown public operation")
+        return public_cli("operator.sh", [operation, *base, *options],
+                          expected=expected, expected_code=expected_code)
     stdout, stderr = io.StringIO(), io.StringIO()
     try:
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            code = (operator._run([operation, *base, *options], effect_contract=True)
-                    if effect else operator.main([operation, *base, *options]))
+            code = operator._run([operation, *base, *options], effect_contract=True)
     except SystemExit as exc:
         raise RuntimeError(f"{operation} refused (exit {exc.code})") from None
     if code != expected_code:
@@ -299,12 +317,15 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
     require(scenario=="alongside","unknown qualification scenario")
     before = fixture_snapshot()
     record("alongside-baseline", fingerprint=hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest())
-    with tempfile.TemporaryDirectory(prefix="native-qualification-plan-") as tmp:
-        args = operator.parser().parse_args(["status", *base])
-        payload, doc, workspace, trust = operator.verify_bundle(args.bundle, Path(tmp)/"bundle", args)
-        plan = operator.install_plan.fresh_host_plan(payload, workspace, http=18080, https=18443,
-                                                     pg=55433, server_name="_", mode="dedicated")
-        plan_sha = operator.host.plan_digest(plan)
+    # Exercise the documented read-only executable rather than substituting
+    # its Python planning helper. The internal effect still independently
+    # reconstructs the plan and requires the exact digest before installation.
+    preview = public_cli("install.sh", [*base, "--dry-run"], expected="DRY_RUN")
+    plan_sha = preview["plan_sha256"]
+    require(preview["version"] == VERSIONS[0]
+            and preview["artifact_sha256"] == row["bundles"][VERSIONS[0]]["artifact_sha256"]
+            and preview["mode"] == "dedicated" and operator.tx.DIGEST.fullmatch(plan_sha),
+            "public dry-run identity differs")
     require(fixture_snapshot() == before, "preflight changed independent fixture")
     record("signed-dry-run", plan_sha256=plan_sha)
     # Internal parser/dispatcher only; the public executable remains
@@ -317,7 +338,12 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
     for _ in range(2):
         operator_call(operator,base,"status",expected="ALREADY_INSTALLED")
         require(root_binding() == binding, "same-version admission changed receipts or secrets")
-    record("same-version-readonly-admission", unchanged_receipts=True)
+    history = operator_call(operator,base,"history",expected="HISTORY")
+    require(history["receipt_count"] == 0 and history["latest_status"] is None
+            and [v["version"] for v in history["versions"]] == [VERSIONS[0]]
+            and root_binding() == binding, "initial public history differs")
+    record("same-version-readonly-admission", unchanged_receipts=True,
+           public_cli=True, initial_history_verified=True)
     # Real HTTPS and database restriction checks, not mocked callbacks.
     require(operator.host.nginx.verify_https(port=18443, server_name="_",
             cert=Path("/opt/datarelay-control/.install-tls.crt"), password=None), "HTTPS health failed")

@@ -124,7 +124,8 @@ def test_workflow_is_private_hosted_qualification_not_release():
     script=(ROOT/"e2e/native-install/qualify_initial.py").read_text()
     assert '"complete_lifecycle_qualified": False' in script
     assert "expected_proof=expected_proof, expected_pin=expected_pin" in script
-    assert "operator.main" in script
+    assert 'public_cli("operator.sh"' in script
+    assert 'public_cli("install.sh"' in script
     assert "effect_contract=True" in script
     # The actual public effect gate must remain closed.
     assert "return _run(argv, effect_contract=False)" in (ROOT/"scripts/native-install/lib/operator-cli.py").read_text()
@@ -285,6 +286,8 @@ def test_removal_harness_requires_independent_postconditions(tmp_path,monkeypatc
         if op=="retained-reinstall-stage":
             root.mkdir()
             return {"receipt_sha256":stage_hash,"activation_authorized":False}
+        if op=="retained-reinstall-status":
+            return {"receipt_sha256":stage_hash,"activation_authorized":False,"phase":"STAGED"}
         if op=="retained-reinstall-activate":
             assert stage_hash in options
             evidence.rename(old_archive)
@@ -301,6 +304,9 @@ def test_removal_harness_requires_independent_postconditions(tmp_path,monkeypatc
             if failure=="uninstall-purge":
                 independent["value"]="changed"
             return {"receipt_sha256":purge_hash,"os_packages_retained":True,"external_database_retained":False}
+        if op=="purge-status":
+            return {"receipt_sha256":purge_hash,"historical":True,"os_packages_retained":True,
+                    "external_database_retained":False}
         if op=="archive-purge":
             assert purge_hash in options
             evidence.rename(purge_archive)
@@ -318,6 +324,8 @@ def test_removal_harness_requires_independent_postconditions(tmp_path,monkeypatc
         execute()
         assert recorded==expected and old_archive.is_dir() and purge_archive.is_dir()
         assert calls.count("uninstall")==2 and calls.count("purge")==1
+        assert calls.index("retained-reinstall-stage") < calls.index("retained-reinstall-status") < calls.index("retained-reinstall-activate")
+        assert calls.index("purge") < calls.index("purge-status") < calls.index("archive-purge")
 
 def test_dataplane_metadata_binds_existing_control_license():
     import tomllib
@@ -834,3 +842,34 @@ def test_mcp_handoff_qualification_requires_exact_live_case(tmp_path, case):
     assert report["status"]==("PASS" if case=="complete" else "FAIL")
     assert report["public_handoff_fixture_qualified"]==(case=="complete")
     assert not report["external_ai_client_qualified"] and not report["signed_install_qualified"]
+
+
+@pytest.mark.parametrize("case", ["success", "nonzero", "invalid-json", "wrong-status", "non-object"])
+def test_public_cli_observation_checks_exit_and_status_without_raw_output(monkeypatch, capsys, case):
+    from types import SimpleNamespace
+    import qualify_initial as q
+    def run(argv, **kwargs):
+        assert argv == ["bash", str(q.LIB.parent / "operator.sh"), "status", "--bundle", "fixture"]
+        assert kwargs == {"cwd": q.ROOT, "capture_output": True, "text": True, "timeout": 180}
+        output = {"success": '{"status":"ALREADY_INSTALLED"}', "invalid-json": "private diagnostic",
+                  "wrong-status": '{"status":"WRONG"}', "non-object": "[]"}.get(case, "private diagnostic")
+        return SimpleNamespace(returncode=6 if case=="nonzero" else 0, stdout=output, stderr="private diagnostic")
+    monkeypatch.setattr(q.subprocess,"run",run)
+    operator=SimpleNamespace(READ_OPERATIONS=("status",))
+    if case=="success":
+        assert q.operator_call(operator,["--bundle","fixture"],"status",expected="ALREADY_INSTALLED")=={"status":"ALREADY_INSTALLED"}
+    else:
+        with pytest.raises(RuntimeError) as exc:
+            q.operator_call(operator,["--bundle","fixture"],"status",expected="ALREADY_INSTALLED")
+        assert "private diagnostic" not in str(exc.value)
+    assert capsys.readouterr()==("", "")
+
+
+def test_public_wrapper_does_not_admit_internal_effect(monkeypatch):
+    from types import SimpleNamespace
+    import qualify_initial as q
+    def unexpected(*args,**kwargs):
+        pytest.fail("effect reached public subprocess")
+    monkeypatch.setattr(q.subprocess,"run",unexpected)
+    with pytest.raises(RuntimeError,match="unknown public operation"):
+        q.operator_call(SimpleNamespace(READ_OPERATIONS=("status",)),[],"install")

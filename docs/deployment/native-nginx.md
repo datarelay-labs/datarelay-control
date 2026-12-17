@@ -1,6 +1,6 @@
 # Native HTTPS and nginx operations
 
-**Status: qualification candidate.** The installed HTTPS path is implemented internally; actual host and browser acceptance remain pending. This guide does not grant authority to change system networking.
+**Status: qualification candidate.** The installed HTTPS path is implemented internally; actual HTTPS and independent nginx coexistence passed in prior disposable BASE installed-host qualification. Current exact-candidate and formal browser acceptance remain pending. This guide does not grant authority to change system networking.
 
 Native admission reserves the configured ports (HTTP 18080, HTTPS 18443 by default) and uses loopback API port 18000. The product manages only /etc/nginx/conf.d/datarelay-control.conf, not unrelated sites. Existing occupied nginx ports require a specific nonconflicting server name and admission. The default certificate is bootstrap trust, not a publicly trusted certificate. Obtain the exact admitted public certificate through a trusted channel; never disable certificate verification.
 

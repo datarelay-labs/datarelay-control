@@ -2590,3 +2590,22 @@ fixture preparation is not a host repair instruction. Test contracts
 exercise protected, group-writable and world-writable temporary
 parents and refusal of a foreign-owned or linked parent. Real hosted
 preparation and installed lifecycle success remain to be observed.
+
+
+### Native operator evidence closure (2026-12-17)
+
+Prior signed disposable BASE lifecycle, functional attach and integrated
+native soak succeeded on their recorded predecessor candidates. The
+current alongside qualification uses the documented public install dry
+run and shell operator read-only commands, not internal substitutes for
+those observations. The exact returned plan digest is revalidated by the
+existing internal qualification effect, and the initial public history
+is independently checked without changing installed ownership receipts.
+The retained staging and completed purge receipt are checked through the
+public status commands before activation or evidence archival.
+The existing sanitized installed-host result is written both to the
+GitHub step summary and log, so the measured native-only performance
+values and individual lifecycle observations can be recovered by the
+operator without uploading private artifacts or raw CLI output. The
+public mutation gate, production signing and owner acceptance remain
+unchanged. MCP-specific E2E is deferred per the latest owner roadmap.
