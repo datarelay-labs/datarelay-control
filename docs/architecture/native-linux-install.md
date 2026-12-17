@@ -2720,3 +2720,56 @@ records its actual admitted checkout SHA and tree in bounded reports;
 PR run metadata alone is not exact-checkout evidence. Tree equality
 proves source-content parity, not equality of commit-bound provenance.
 The final same-HEAD browser and release gates remain distinct.
+
+
+### Native release-profile validation path (2026-12-17)
+
+The existing reusable Engineering System release profile now points to
+`run-native-release-validation.sh` for setup, full backend qualification,
+smoke and operational regression. The existing two operational passes
+remain required and each invocation owns a fresh native fixture/evidence
+root. The ordinary CI runner continues to admit its actual `GITHUB_SHA`;
+the explicit reusable release lane instead binds the already-authorized
+`EXPECTED_SHA` to the separate clean `candidate` checkout, exact repository,
+workflow, phase and hosted context. Neither path authorizes a release.
+The setup command is for the disposable hosted Ubuntu 24.04 x86_64 runner
+only and requires existing PostgreSQL 16 and Java; no developer-host
+provisioning, container fallback or shared database is selected. Rust
+checks, license policy, frontend validation, artifact/provenance and both
+mandatory exact-head user gates remain.
+
+Post-release public smoke no longer falls through to historical container
+build/start/cleanup. `scripts/native-install/public-smoke.py` is a read-only
+observer for an independently authorized installed strict BASE release.
+It reuses the existing signed bundle verifier and read-only `status`
+admission (original bundle plus active upgrade bundle when applicable),
+independently pinned active artifact digest and publisher key, strict
+component inventory, exact signed build identity, and the recorded local
+TLS authority. It checks the actual public `/health/live`, `/health/ready`
+and `/health` responses, including live source digest, with unchanged
+installed status before and after. No login, installation, repair, service
+activation, arbitrary remote endpoint or privilege escalation is performed.
+The caller must already have the privileges required by existing native
+status admission. The generic hosted post-release workflow currently does
+not provide the installed strict artifact, trust inputs or privileged
+installed-host context. It therefore fails closed unless these are
+independently supplied in a separately authorized context; the private
+signed test-only BASE bundle cannot be used as release smoke evidence.
+The actual installed-host post-release invocation, strict artifact
+qualification and owner release approval remain outstanding.
+
+The command accepts explicit `--expected-sha`, `--expected-artifact-sha256`,
+`--bundle`, `--trusted-public-key`, `--expected-public-key-sha256`,
+`--expected-publisher`, optional `--active-bundle` for an upgraded
+installation, and the existing optional protected
+`--database-url-file` for external mode. The release wrapper forwards only
+explicit independently provided `GDC_NATIVE_SMOKE_*` inputs and does not
+obtain trust material or elevate itself. Contract tests do not exercise a
+live release.
+
+The source archive hash in the reusable qualification profile is source
+provenance, not the strict native distribution hash. Neither that hash
+nor these contract tests close the separately required signed bundle and
+component inventory gate. The actual installed-host smoke is not runnable
+with only a source checkout. No signing, release dispatch or installation
+was performed for this implementation.

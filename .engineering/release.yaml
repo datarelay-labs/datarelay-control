@@ -63,16 +63,16 @@ blockers:
   p0: true
   p1: true
   user_blocking_p2: true
-setup_command: sudo apt-get update -qq && sudo apt-get install -y postgresql-client
-  && python -m pip install -r requirements.txt && (cd frontend && npm ci)
-qualification_command: python3 -m pytest -q tests/test_exhaustive_user_test_release_contract.py
+setup_command: bash scripts/test/run-native-release-validation.sh setup
+qualification_command: python3 -m pytest --noconftest -q tests/test_exhaustive_user_test_release_contract.py
   tests/test_browser_feature_scenario_reconciliation_contract.py tests/test_full_user_e2e_contract.py
-  tests/test_native_dataplane_build_contract.py && bash scripts/native/check-workspace.sh
+  tests/test_native_dataplane_build_contract.py tests/test_native_release_validation_contract.py
+  && bash scripts/native/check-workspace.sh
   && python3 scripts/native/license-inventory.py --check --output native/dist/THIRD_PARTY_RUST_CRATES.json
-  && ./scripts/test/run-backend-full.sh && (cd frontend && npm run validate)
+  && bash scripts/test/run-native-release-validation.sh full && (cd frontend && npm run validate)
 artifact_hash_command: git archive --format=tar HEAD | sha256sum
 provenance_command: git rev-parse HEAD && git status --porcelain=v1
 sbom_command: ''
-operational_e2e_command: ./scripts/testing/run-full-regression.sh
-public_smoke_command: bash scripts/release/public-smoke.sh
+operational_e2e_command: bash scripts/test/run-native-release-validation.sh regression
+public_smoke_command: bash scripts/test/run-native-release-validation.sh public-smoke
 execution_context: github-hosted

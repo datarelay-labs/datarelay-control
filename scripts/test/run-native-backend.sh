@@ -4,16 +4,28 @@ set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-[[ $# == 3 || $# == 4 ]] || { echo "Usage: $0 PYTHON PG_BIN NEW_EVIDENCE [focused|smoke|regression|source|runtime|full]" >&2; exit 2; }
+[[ $# == 3 || $# == 4 || $# == 5 ]] || { echo "Usage: $0 PYTHON PG_BIN NEW_EVIDENCE [focused|smoke|regression|source|runtime|full] [release-contract]" >&2; exit 2; }
 PY="$1" PG_BIN="$2" EVIDENCE="$3" MODE="${4:-focused}"
 case "$MODE" in focused|smoke|regression|source|runtime|full) ;; *) exit 2;; esac
-[[ "$(id -u)" != 0 && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REPOSITORY:-}" == datarelay-labs/datarelay-control && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain)" ]] || { echo "Requires clean exact-commit unprivileged hosted qualification" >&2; exit 2; }
+# Normal PR/manual CI still binds GITHUB_SHA. The canonical reusable release
+# workflow checks out EXPECTED_SHA separately from its dispatch source.
+# Accept that exact SHA only in the explicit, already-authorized hosted lane.
+AUTHORITY="${5:-ci}"
+source "$ROOT/scripts/test/native-release-context.sh"
+case "$AUTHORITY" in
+    ci) ADMITTED_SHA="${GITHUB_SHA:-}";;
+    release-contract)
+        [[ "$MODE" == full || "$MODE" == smoke || "$MODE" == regression ]] && native_release_context qualify || exit 2
+        ADMITTED_SHA="$EXPECTED_SHA";;
+    *) exit 2;;
+esac
+[[ "$(id -u)" != 0 && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REPOSITORY:-}" == datarelay-labs/datarelay-control && "$ADMITTED_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$ADMITTED_SHA" && -z "$(git status --porcelain)" ]] || { echo "Requires clean exact-commit unprivileged hosted qualification" >&2; exit 2; }
 # The hosted pull_request checkout may be a synthetic merge commit. Record
 # the actual admitted commit and tree, not the run's displayed PR head.
 CHECKOUT_SHA="$(git rev-parse HEAD)"
 CHECKOUT_TREE="$(git rev-parse 'HEAD^{tree}')"
 readonly CHECKOUT_SHA CHECKOUT_TREE
-[[ "$CHECKOUT_SHA" == "$GITHUB_SHA" && "$CHECKOUT_TREE" =~ ^[0-9a-f]{40}$ ]] || exit 2
+[[ "$CHECKOUT_SHA" == "$ADMITTED_SHA" && "$CHECKOUT_TREE" =~ ^[0-9a-f]{40}$ ]] || exit 2
 printf 'NATIVE_BACKEND_CHECKOUT=%s\nNATIVE_BACKEND_TREE=%s\n' "$CHECKOUT_SHA" "$CHECKOUT_TREE"
 [[ -x "$PY" && -x "$PG_BIN/initdb" && -x "$PG_BIN/pg_ctl" && -x "$PG_BIN/psql" && "$("$PG_BIN/initdb" --version)" == *" 16."* ]] || { echo "Native CPython and PostgreSQL 16 required" >&2; exit 2; }
 # Use the existing pytest-only catalog port admitted by visible seed safety.

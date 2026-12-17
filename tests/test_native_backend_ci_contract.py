@@ -190,5 +190,6 @@ def test_native_report_records_actual_checkout_not_displayed_pr_head(tmp_path):
     text = SCRIPT.read_text()
     assert 'CHECKOUT_SHA="$(git rev-parse HEAD)"' in text
     assert "git rev-parse 'HEAD^{tree}'" in text
-    assert '"$CHECKOUT_SHA" == "$GITHUB_SHA"' in text
+    assert '"$CHECKOUT_SHA" == "$ADMITTED_SHA"' in text
+    assert 'ci) ADMITTED_SHA="${GITHUB_SHA:-}"' in text
     assert '"$MODE" "$CHECKOUT_SHA" "$CHECKOUT_TREE"' in text

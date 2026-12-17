@@ -1065,8 +1065,8 @@ scenarios:
     level: e2e
     domains: [runtime, e2e]
     triggers: [rc, release]
-    platforms: [linux, docker]
-    command: "./scripts/testing/start-test-stack.sh && ./scripts/testing/run-smoke-tests.sh"
+    platforms: [linux]
+    command: "bash scripts/test/run-native-release-validation.sh smoke"
     invariants:
       - "Runtime/auth/mapping/delivery/checkpoint changes pass isolated smoke E2E."
       - "TEST_DATABASE_URL never targets production or shared operator databases."
@@ -1079,7 +1079,7 @@ scenarios:
     domains: [backend, persistence]
     triggers: [rc, release]
     platforms: [linux]
-    command: "./scripts/test/run-backend-full.sh"
+    command: "bash scripts/test/run-native-release-validation.sh full"
     invariants:
       - "Backend and migration behavior passes on the exact candidate source."
     origin: "README.md"
@@ -1102,8 +1102,8 @@ scenarios:
     level: e2e
     domains: [runtime, e2e]
     triggers: [rc, release]
-    platforms: [linux, docker]
-    command: "./scripts/testing/run-full-regression.sh"
+    platforms: [linux]
+    command: "bash scripts/test/run-native-release-validation.sh regression"
     invariants:
       - "Full regression runs only after cheaper blocking checks pass."
     origin: "docs/testing/cursor-development-workflow.md"
@@ -1176,6 +1176,21 @@ scenarios:
       - "Virtual-clock evidence and isolated loopback fixture tests are not installed-host performance qualification; installed measurement requires the admitted native runtime, actual systemd accounting and read-only database evidence."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: false
+  - id: NATIVE-RELEASE-VALIDATION-CONTRACT
+    name: Native release profile and signed installed public smoke admission
+    level: unit
+    cost: cheap
+    domains: [release, e2e, backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_release_validation_contract.py"
+    invariants:
+      - "The canonical hosted release profile uses native full, smoke and two regression passes without legacy container startup; the separately checked out EXPECTED_SHA is admitted only in the exact reusable release context."
+      - "Ordinary PR and workflow-dispatch backend runners still bind GITHUB_SHA; dirty, non-hosted or mismatched checkouts fail closed."
+      - "Native public smoke requires independently pinned strict signed BASE artifact, actual installed status and pinned loopback TLS identity readback; test-only artifacts, missing metadata, dirty or mismatched live source and unhealthy status fail closed."
+      - "No implicit privilege escalation, installation, release authorization or substitution of formal user acceptance; the generic post-release job without independently authorized installed-host inputs fails rather than starting containers."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
   - id: NATIVE-OPERATOR-DOCS-CONTRACT
     name: Native operator documentation and public CLI admission
     level: unit
