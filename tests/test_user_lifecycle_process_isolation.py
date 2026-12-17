@@ -276,7 +276,7 @@ def test_runner_fails_closed_on_unowned_api_port(tmp_path: Path) -> None:
             }
         )
         result = subprocess.run(
-            [str(RUNNER), "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-port-guard"],
+            [str(RUNNER), "--skip-up", "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-port-guard"],
             cwd=ROOT,
             env=env,
             text=True,
@@ -313,7 +313,7 @@ def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
             }
         )
         result = subprocess.run(
-            [str(RUNNER), "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-ui-port-guard"],
+            [str(RUNNER), "--skip-up", "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-ui-port-guard"],
             cwd=ROOT,
             env=env,
             text=True,
@@ -328,3 +328,25 @@ def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
     assert f"UI port 127.0.0.1:{ui_port} is already in use" in result.stdout
     assert "Refusing to reuse or terminate an unowned listener" in result.stdout
     assert "WARN: missing fixture container" not in result.stdout
+
+
+def test_default_lifecycle_start_and_cleanup_refuse_implicit_container_provisioning(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "container-called"
+    stub = bin_dir / "docker"
+    stub.write_text('#!/bin/sh\nprintf called > "$ULC_TEST_CONTAINER_MARKER"\nexit 99\n')
+    stub.chmod(0o700)
+    env = os.environ.copy()
+    env.update(PATH=str(bin_dir) + os.pathsep + env["PATH"],
+               ULC_TEST_CONTAINER_MARKER=str(marker),
+               GDC_E2E_PID_DIR=str(tmp_path / "pids"),
+               GDC_E2E_LOG_DIR=str(tmp_path / "logs"),
+               ULC_ARTIFACT_DIR=str(tmp_path / "artifacts"))
+    for args in (["--smoke"], ["--cleanup-only", "ulc-refusal-test"]):
+        result = subprocess.run(["bash", str(RUNNER), *args], cwd=ROOT, env=env,
+                                text=True, capture_output=True, timeout=5)
+        assert result.returncode == 3
+        assert "legacy container fixture startup requires explicit owner approval" in result.stderr
+        assert not marker.exists()
+        assert not any((tmp_path / name).exists() for name in ("pids", "logs", "artifacts"))
