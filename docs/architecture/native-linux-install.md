@@ -2281,18 +2281,14 @@ inventory contained no license/notice file. Foundation Work Packet
 #22 separately requires owner approval for license/distribution
 metadata. The consumer's private
 handoff permission does not itself establish license metadata.
-Resolve this with authoritative Foundation package license evidence
-and updated pinned input artifacts, not fabricated SPDX entries,
-repacked unapproved dependencies or relaxed SBOM validation.
-The current validator must keep the build blocked until the
-component inventory is complete. Actual installed-host qualification,
+Historical finding only; superseded for the private hosted test lane by the owner scope correction below. Strict release inventory is unchanged. Actual installed-host qualification,
 fresh/external/offline, failure injection, functional/performance
 and the existing product acceptance gates remain pending.
 
 
 ### WP-I-D independent PostgreSQL and additional hosted scenarios
 
-The blocked Foundation license metadata remains unchanged. Hosted run
+Historical build observation: Hosted run
 49925664911 on 7663db41 passed the contract job, but the Wheel build
 failed before SBOM qualification because Maturin rejects a license file
 outside the native metadata root. The crate now contains a byte-identical
@@ -2442,9 +2438,7 @@ relative performance criteria and pending baseline orchestration.
 Do not recreate it on continuation. The remaining work is native
 lifecycle execution, installed functional attach, actual Browser
 Reconciliation and Full User E2E, native-only performance measurements
-under section 13.4, and native operator documentation. The previously
-deferred Foundation metadata dependency and public effect gate remain
-unchanged. No installed-host qualification is claimed from contract
+under section 13.4, and native operator documentation. The public effect gate remains unchanged. No installed-host qualification is claimed from contract
 tests alone.
 
 
@@ -2464,7 +2458,7 @@ real fail-closed missing-bundle path, not successful host installation.
 Positive installed-host command observations and the final public
 operator procedures must be qualified before release. Native-only
 performance measurements, actual Browser Reconciliation and Full User
-E2E are still outstanding. Foundation metadata remains owner-deferred.
+E2E are still outstanding.
 
 
 ### Native-only performance fixture checkpoint (2026-12-17)
@@ -2488,13 +2482,37 @@ growth must not exceed 10 percent.
 The private contract tests use actual loopback HTTP with synthetic
 payloads and virtual timestamps for the 30-minute evidence calculation.
 They do not measure a product instance or constitute a wall-clock soak.
-The requested installed-host resource collector and runtime attach
-orchestration did not get saved because the remote development tool
-request was platform-blocked. They remain pending, as does binding the
-raw observations to the exact installed candidate and publishing only
-sanitized aggregate evidence. The new test registration is a fixture
-contract, not the installed performance release gate. No alternative
-deployment comparison is introduced. Actual lifecycle, browser,
-functional and performance qualification remain pending the deferred
-Foundation dependency and completion of the remaining native-only
-harness. Do not enable public effects from these contracts.
+The earlier platform refusal was resolved on a normal retry. The
+native-soak hosted choice uses the existing exact installed-candidate
+admission, pinned HTTPS API, actual API/scheduler systemd CPU/peak
+memory and process RSS observations, and read-only checkpoint and
+delivery-log evidence. It preserves the original service and receipt
+identities. No actual wall-clock product result is claimed until the
+hosted scenario succeeds.
+
+### Owner scope correction: private test admission, not release approval
+
+The 2026-12-17 owner instruction removes Foundation license metadata
+remediation from the active Control roadmap and its runtime test
+prerequisites. Existing pinned components remain unchanged. The
+private, ephemeral hosted fixture build now separately evaluates
+inventory admission: exact Python lock coverage, the existing
+package checksums and all other artifact checks remain required.
+Only the known missing metadata for the pinned security wheel
+0.10.0.dev0 and ten named RC50 npm components is admitted; new
+missing entries or changed versions fail. All missing declarations
+remain visible in the SBOM and the strict component qualification
+verdict remains false until the real metadata is complete. The
+test-only artifact has an explicit non-release marker and is accepted
+only under the test publisher and fixture release identity. No
+production signing, publication, license assignment, public effect
+activation or release approval is performed. The regular bundle
+builder and strict release inventory remain unchanged in default
+behavior. This is a test execution scope decision, not a declaration
+of redistribution rights.
+
+Next native roadmap work: run exact signed private lifecycle scenarios,
+native functional attach and native soak; then actual Browser
+Reconciliation and Full User E2E, positive operator evidence, and
+public effect activation only after qualification and separate release
+approval. Do not reopen the removed cross-project metadata task.

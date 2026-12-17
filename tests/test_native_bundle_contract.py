@@ -1073,3 +1073,54 @@ def test_historical_release_manifest_proves_files_after_tree_absence(tmp_path):
             module.verify_sealed_manifest(io.BytesIO(damaged), seal, required_files=["unit.service"])
     with pytest.raises(ValueError):
         module.verify_sealed_manifest(io.BytesIO(manifest), seal, required_files=["missing.service"])
+
+@pytest.mark.parametrize("case",["known","unknown-python","unknown-npm","changed-version","lock-mismatch","non-hosted","duplicate"])
+def test_private_fixture_inventory_is_separate_from_strict_release(tmp_path,monkeypatch,case):
+    import importlib.util,json
+    spec=importlib.util.spec_from_file_location("fixture_sbom",ROOT/"scripts/native-install/build/verify-sbom.py")
+    m=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    for k,v in {"GITHUB_SHA":"a"*40,"GITHUB_REF":"refs/heads/feat/control-native-install-20261212",
+                "GITHUB_REPOSITORY":"datarelay-labs/datarelay-control","RUNNER_ENVIRONMENT":"github-hosted",
+                "GITHUB_RUN_ID":"1","GITHUB_RUN_ATTEMPT":"1"}.items(): monkeypatch.setenv(k,v)
+    if case=="non-hosted": monkeypatch.setenv("RUNNER_ENVIRONMENT","self-hosted")
+    name="unknown" if case=="unknown-python" else "datarelay-onprem-security"
+    version="0.10.0.dev1" if case=="changed-version" else "0.10.0.dev0"
+    lock=tmp_path/"runtime.lock.txt"
+    lock.write_text(f"{name}=={version} --hash=sha256:"+"a"*64+"\n")
+    py=[{"name":name,"version":version}]
+    if case=="duplicate": py+=py
+    npm=[{"name":"other" if case=="unknown-npm" else "@datarelay-labs/ui","version":"0.1.0-rc.50"}]
+    for filename,data in (
+        ("python.cdx.json",{"components":py}),
+        ("python-licenses.json",[{"name":name,"version":"9.9.9" if case=="lock-mismatch" else version,"license":None}]),
+        ("npm.cdx.json",{"components":npm})):
+        (tmp_path/filename).write_text(json.dumps(data))
+    strict=m.validate(lock,tmp_path)
+    assert strict["component_inventory_qualified"] is False and strict["private_fixture_admitted"] is False
+    if case=="non-hosted":
+        with pytest.raises(ValueError,match="hosted"): m.validate(lock,tmp_path,test_only=True)
+        return
+    report=m.validate(lock,tmp_path,test_only=True)
+    assert report["private_fixture_admitted"] is (case=="known")
+    assert report["component_inventory_qualified"] is False and report["release_eligible"] is False
+    assert report["unknown_python_licenses"]==[name]
+    assert report["unknown_npm_licenses"]==[npm[0]["name"]]
+
+
+@pytest.mark.parametrize("case",["fixture","production","wrong-reference","wrong-version","unadmitted"])
+def test_test_only_inventory_scope_cannot_be_relabeled(tmp_path,case):
+    import importlib.util,json
+    spec=importlib.util.spec_from_file_location("scope_verify",ROOT/"scripts/native-install/lib/verify-bundle.py")
+    m=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    (tmp_path/"sbom").mkdir()
+    (tmp_path/"sbom/component-inventory-validation.json").write_text(json.dumps({
+        "test_only":True,"private_fixture_admitted":case!="unadmitted","release_eligible":False,
+        "python_lock_coverage":True,"component_inventory_qualified":False}))
+    doc={"publisher_key_ref":"production.publisher" if case=="production" else "datarelay.fixture",
+         "release_ref":"production.release" if case=="wrong-reference" else "control.fixture.noble.snapshot",
+         "version":"1.0.0" if case=="wrong-version" else "0.0.1"}
+    if case=="fixture": m.verify_inventory_scope(tmp_path,doc)
+    else:
+        with pytest.raises(ValueError,match="test-only"): m.verify_inventory_scope(tmp_path,doc)

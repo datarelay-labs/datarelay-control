@@ -161,7 +161,7 @@ def write_archive(payload, target):
 
 
 def assemble(repo, commit, version, frontend, wheel_dirs, first_party, dataplane_receipt,
-             debs, sbom, out, *, with_mcp=False):
+             debs, sbom, out, *, with_mcp=False, test_only=False):
     if not re.fullmatch(r"(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})", version):
         raise ValueError("invalid bundle version")
     sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "--verify",
@@ -178,6 +178,8 @@ def assemble(repo, commit, version, frontend, wheel_dirs, first_party, dataplane
     identity = load_module("native_build_identity", HERE / "stage-build-identity.py")
     runtime = load_module("native_runtime_profile", HERE / "stage-runtime-profile.py")
     inventory = load_module("native_verify_sbom", HERE / "verify-sbom.py")
+    if test_only and (not inventory.hosted_fixture_context(sha) or version not in ("0.0.1","0.0.2") or with_mcp):
+        raise ValueError("test-only bundle is restricted to the hosted fixture lane and versions")
     # Private temporary workspace; only a completed unsigned artifact is
     # moved into the new output directory. Failed builds cannot be installed.
     with tempfile.TemporaryDirectory(prefix=".native-build-", dir=out.parent) as directory:
@@ -226,8 +228,8 @@ def assemble(repo, commit, version, frontend, wheel_dirs, first_party, dataplane
         copy_tree(sbom, payload / "sbom")
         if not (payload / "sbom/THIRD_PARTY_RUST_CRATES.json").is_file():
             raise ValueError("Rust inventory missing")
-        verdict = inventory.validate(payload / "runtime.lock.txt", payload / "sbom")
-        if not verdict["component_inventory_qualified"]:
+        verdict = inventory.validate(payload / "runtime.lock.txt", payload / "sbom",test_only=test_only)
+        if not (verdict["private_fixture_admitted"] if test_only else verdict["component_inventory_qualified"]):
             raise ValueError("component inventory is not qualified")
         validate_debs(payload / "debs", payload / "sbom/debs.txt")
         (payload / "VERSION").write_text(version + "\n")
@@ -256,11 +258,12 @@ def main():
     parser.add_argument("--sbom-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--with-mcp", action="store_true")
+    parser.add_argument("--test-only", action="store_true")
     args = parser.parse_args()
     try:
         artifact = assemble(ROOT, args.commit, args.version, args.frontend_archive, args.wheel_dir,
                             args.first_party_dir, args.dataplane_checksum, args.debs_dir,
-                            args.sbom_dir, args.out, with_mcp=args.with_mcp)
+                            args.sbom_dir, args.out, with_mcp=args.with_mcp,test_only=args.test_only)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError) as exc:
         parser.exit(2, f"Native bundle assembly refused: {exc}\n")
     print("NATIVE_UNSIGNED_ARTIFACT=" + str(artifact))

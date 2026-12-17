@@ -327,7 +327,7 @@ scenarios:
     invariants:
       - "Local synthetic HTTP fixture offers unique event IDs and records actual receiver payload and route observations without suppressing duplicates."
       - "Thirty-minute continuous source offer schedule, complete per-route receipt set, bounded observation gaps, stable service identities, monotonic counters, CPU/event, peak memory, latency percentiles and RSS growth at most 10 percent are required."
-      - "Virtual-clock evidence and isolated loopback fixture tests are not installed-host performance qualification; the actual resource collector and installed runtime execution remain pending."
+      - "Virtual-clock evidence and isolated loopback fixture tests are not installed-host performance qualification; installed measurement requires the admitted native runtime, actual systemd accounting and read-only database evidence."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: false
   - id: NATIVE-OPERATOR-DOCS-CONTRACT
@@ -357,14 +357,14 @@ scenarios:
       - "Actual initial qualification builds and installs in one dedicated GitHub-hosted Ubuntu 24.04 VM without uploaded bundles or private package caches, verifies both signed payloads and embedded commit, exercises internal installer only, and compares independent cluster, configuration and unrelated nginx site evidence."
       - "Same-version admission, HTTPS and restricted database role, online backup and unchanged alongside fixture are independently recorded; this initial batch does not qualify the complete lifecycle or open public effects."
       - "Dedicated alongside lifecycle harness independently checks probe contents at backup, staging, upgrade, rollback, restore and retained reinstall boundaries; purge checks canonical product absence, preserved shared packages, unchanged pre-existing database/proxy snapshot and protected historical evidence."
-      - "First-party Rust wheel metadata points to the existing Control license; missing Foundation license metadata stays fail-closed without invented declarations or exceptions."
+      - "Control wheel license remains exact; strict release inventory remains fail-closed. Only the exact pinned first-party missing metadata set is admitted by the separate private hosted test-only policy, retaining the missing entries and non-release verdict."
       - "Fresh hosted fixture admits only the exact empty preinstalled runner cluster and an allowlisted APT removal simulation; fresh install must actually install nginx/PostgreSQL server packages, produce only 16/drcontrol and pass HTTPS and same-version admission."
       - "External hosted scenario uses a fixture-only restricted database role, compares database/role identity and contents around keep-data uninstall and purge, and requires DBA-only handoff without executing it."
       - "Offline hosted scope counts and drops non-loopback installer socket output with a dedicated nftables table and named counter, verifies positive control and zero post-reset packets, refuses rule drift and records PASS only after install/upgrade/uninstall readbacks."
       - "Independent pg-nonsuperuser hosted job needs contracts but not the full signed bundle or SBOM gate; it verifies real private PostgreSQL 16 migration and extension/reuse refusal controls."
       - "Separate signed test-only migration-failure candidate is derived from a fully qualified unsigned bundle by adding one failing revision, regenerating both inventories and using variant-bound test trust; normal scenarios reject it."
       - "Hosted pre-migration switch fault requires independently verified exit 5 reversal and unchanged physical DB identity; actual failing migration must retain exit 6 uncertainty, not replay, and verify explicit safety capture, DB restore and resource completion."
-      - "Control wheel uses the existing exact license text and explicit PEP 639 LicenseRef; installed metadata and bundled license bytes must match without waiving the Foundation inventory requirement."
+      - "Control wheel uses the existing exact license text and explicit PEP 639 LicenseRef; installed metadata and bundled license bytes must match without weakening the strict release inventory verdict."
       - "Installed Chromium machine preflight uses the admitted public TLS certificate in private runner trust, observes the rendered login form and live exact-head readiness, and never records BFS/FUE persona PASS."
       - "Fixture and workflow contracts do not count as execution of any installed host scenario."
     origin: "docs/architecture/native-linux-install.md"

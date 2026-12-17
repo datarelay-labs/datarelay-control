@@ -108,6 +108,9 @@ class Fixture:
     def handler(self):
         fixture=self
         class Handler(BaseHTTPRequestHandler):
+            def setup(self):
+                self.request.settimeout(10)
+                super().setup()
             def log_message(self,*args): pass
             def reply(self,status,value):
                 raw=json.dumps(value).encode()
@@ -143,7 +146,7 @@ class Fixture:
 @contextmanager
 def serve(fixture):
     server=ThreadingHTTPServer(("127.0.0.1",0),fixture.handler())
-    server.daemon_threads=True
+    server.daemon_threads=False
     worker=threading.Thread(target=server.serve_forever,daemon=True)
     worker.start()
     try:

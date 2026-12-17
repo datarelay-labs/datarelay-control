@@ -164,6 +164,23 @@ def verify_inventory(root):
             raise ValueError("payload hash mismatch")
 
 
+def verify_inventory_scope(payload,doc):
+    report=payload/"sbom/component-inventory-validation.json"
+    if not report.exists():
+        return  # older signed layout; existing compatibility preserved
+    evidence=json.loads(limited(report,65536),object_pairs_hook=unique)
+    if evidence.get("test_only") is True:
+        if (doc["publisher_key_ref"]!="datarelay.fixture" or
+                not doc["release_ref"].startswith("control.fixture.noble.") or
+                doc["version"] not in ("0.0.1","0.0.2") or
+                evidence.get("private_fixture_admitted") is not True or
+                evidence.get("release_eligible") is not False or
+                evidence.get("python_lock_coverage") is not True):
+            raise ValueError("test-only inventory cannot be admitted as a release")
+    elif evidence.get("component_inventory_qualified") is not True:
+        raise ValueError("component inventory not qualified")
+
+
 def verify(archive, manifest, signature, key, pin, publisher, out):
     for path in (archive, manifest, signature, key, out):
         reject_links(path)
@@ -209,6 +226,7 @@ def verify(archive, manifest, signature, key, pin, publisher, out):
                 raise ValueError("incomplete native layout")
         verify_inventory(payload)
         verify_inventory(payload / "release")
+        verify_inventory_scope(payload,doc)
         if (payload / "VERSION").read_text().strip() != doc["version"] or (
                 payload / "release/VERSION").read_bytes() != (payload / "VERSION").read_bytes():
             raise ValueError("payload version mismatch")

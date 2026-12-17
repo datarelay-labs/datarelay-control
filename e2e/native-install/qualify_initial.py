@@ -158,6 +158,10 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
             payload, doc, workspace, trust = operator.verify_bundle(args.bundle, Path(tmp)/"bundle", args)
             require(doc["artifact_sha256"] == row["bundles"][version]["artifact_sha256"],
                     "verified bundle hash differs")
+            inventory=json.loads((payload/"sbom/component-inventory-validation.json").read_text())
+            require(inventory["test_only"] is True and inventory["private_fixture_admitted"] is True
+                    and inventory["python_lock_coverage"] is True and inventory["release_eligible"] is False,
+                    "private fixture inventory admission differs")
             build = json.loads((payload/"BUILD_IDENTITY.json").read_text())
             require(build.get("git_sha") == ctx["commit"] and build.get("git_dirty") is False,
                     "embedded commit identity differs")
@@ -195,6 +199,23 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
                 and report["failed"]==0 and report["routes"]==5 and report["same_service_processes"]
                 and report["checks"]>0 and fixture_snapshot()==before,"installed functional evidence differs")
         record("native-runtime-functional-attach",checks=report["checks"],routes=5,same_service_processes=True)
+        return
+    if scenario=="native-soak":
+        from qualify_modes import plan_install,install_and_admit
+        before=fixture_snapshot()
+        _,sha=plan_install(operator,base,"dedicated")
+        install_and_admit(operator,base,sha,"dedicated")
+        py=Path("/opt/datarelay-control/current/venv/bin/python")
+        with (out/"native-soak-private.log").open("xb") as log:
+            (out/"native-soak-private.log").chmod(0o600)
+            result=subprocess.run([str(py),"-B",str(ROOT/"e2e/native-install/qualify_native_soak.py"),
+                "--evidence",str(out/"native-soak")],stdout=log,stderr=subprocess.STDOUT,timeout=2700)
+        require(result.returncode==0,"installed native soak failed")
+        report=json.loads((out/"native-soak/result.json").read_text())
+        require(all(report[k]==v for k,v in ctx.items()) and report["status"]=="PASS"
+                and report["scope"]=="installed-native-soak" and report["same_services"]
+                and report["checkpoint_verified"] and fixture_snapshot()==before,"native soak evidence differs")
+        record("native-runtime-soak",**{k:v for k,v in report.items() if k not in (*ctx,"status","scope")})
         return
     if scenario=="browser-preflight":
         from qualify_modes import plan_install,install_and_admit
@@ -253,7 +274,7 @@ def main():
     p.add_argument("--evidence", type=Path, required=True)
     p.add_argument("--expected-proof", required=True)
     p.add_argument("--expected-pin", required=True)
-    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight"), default="alongside")
+    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight","native-soak"), default="alongside")
     args = p.parse_args()
     qualify(args.bundles.absolute(), args.evidence.absolute(), args.expected_proof, args.expected_pin,args.scenario)
 

@@ -27,7 +27,7 @@ python3.12 -m venv "$WORK/runtime"
 "$WORK/runtime/bin/python" -c 'import datarelay_dataplane; from pathlib import Path; assert Path(datarelay_dataplane._native.__file__).suffix == ".so" and datarelay_dataplane.__version__'
 "$WORK/runtime/bin/python" e2e/native-install/verify_control_wheel.py "$ROOT/LICENSE"
 DRC_SBOM_TOOLS="$DRC_SBOM_TOOLS" bash scripts/native-install/build/build-sbom.sh \
-    "$WORK/profile/runtime.lock.txt" "$WORK/runtime/bin/python" "$WORK/sbom"
+    "$WORK/profile/runtime.lock.txt" "$WORK/runtime/bin/python" "$WORK/sbom" --test-only
 bash scripts/native-install/build/collect-noble-debs.sh --snapshot "$SNAPSHOT" --out "$WORK/os"
 cp "$WORK/os/sbom/"* "$WORK/sbom/"
 for version in 0.0.1 0.0.2; do
@@ -35,7 +35,7 @@ for version in 0.0.1 0.0.2; do
         --frontend-archive "$WORK/frontend/datarelay-control-frontend-$GITHUB_SHA.tar.gz" \
         --wheel-dir "$WORK/wheels" --first-party-dir "$WORK/first-party" \
         --dataplane-checksum "$WORK/dataplane/SHA256SUMS" --debs-dir "$WORK/os/debs" \
-        --sbom-dir "$WORK/sbom" --out "$WORK/unsigned/$version"
+        --sbom-dir "$WORK/sbom" --out "$WORK/unsigned/$version" --test-only
 done
 variant=normal
 input="$WORK/unsigned"

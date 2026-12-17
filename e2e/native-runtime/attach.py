@@ -64,7 +64,7 @@ def private_run(args,env,log,*,timeout):
     require(p.returncode==0,"native attach subprocess failed")
 
 
-def attach(url,config,evidence):
+def admit(url,config):
     ctx=identity()
     require(os.geteuid()==0,"hosted attach requires root")
     endpoint(url,config)
@@ -103,8 +103,11 @@ with psycopg2.connect(os.environ["DATABASE_URL"]) as c:
 """],env=env,capture_output=True,timeout=30)
     require(catalog.returncode==0,"attach fixture catalog is not empty")
     require(h.nginx.verify_https(port=18443,server_name="_",cert=CA,password=None),"attach HTTPS health differs")
-    process=installed_processes()
-    binding=root_binding()
+    return ctx,env,py,installed_processes(),root_binding()
+
+
+def attach(url,config,evidence):
+    ctx,env,py,process,binding=admit(url,config)
     evidence.mkdir(mode=0o700,exist_ok=False)
     capture=evidence/"capture"
     capture.mkdir(mode=0o700)

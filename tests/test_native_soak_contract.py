@@ -113,3 +113,18 @@ def test_real_loopback_fixture_with_private_synthetic_data(tmp_path,small):
         assert len(s.rows(fixture.folder,"source"))==4
         assert len(s.rows(fixture.folder,"receiver"))==7
         with pytest.raises(ValueError): fixture.source(1000)
+
+@pytest.mark.parametrize("case",["valid","restarted","unavailable"])
+def test_native_sampler_refuses_changed_identity_or_unavailable_accounting(monkeypatch,tmp_path,case):
+    import qualify_native_soak as q
+    state={"InvocationID":"a"*32,"MainPID":"42","ControlGroup":"/system.slice/datarelay-control-api.service",
+           "CPUUsageNSec":"1000","MemoryPeak":str(2**64-1 if case=="unavailable" else 2048)}
+    monkeypatch.setattr(q,"unit_state",lambda _:dict(state))
+    def memory(_):
+        if case=="restarted": state["MainPID"]="43"
+        return 1024
+    monkeypatch.setattr(q,"rss",memory)
+    if case=="valid":
+        assert q.sample_service("api")=={"identity":"a"*32+":42","cpu_ns":1000,"peak_bytes":2048,"rss_bytes":1024}
+    else:
+        with pytest.raises(RuntimeError): q.sample_service("api")
