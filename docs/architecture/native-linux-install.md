@@ -2650,3 +2650,13 @@ services or permissions change. Full pytest retains its existing tests;
 external source, runtime and WireMock case groups must have nonzero
 actual passes and no skipped/error/failure cases before external fixture
 qualification. Historical Compose-specific observations stay distinct.
+
+The current native-only WBS excludes comparative deployment development.
+Legacy Compose configuration and image-build checks remain available only
+for an explicitly owner-approved manual dispatch; ordinary PR/push
+qualification does not launch them. The same automatic shellcheck and
+secret-scan jobs remain in the workflow. The actual main-v2 protection
+check names (pytest-full, migration-validation, test-and-build,
+release-gate-unit) are preserved; no branch protection or authorization
+setting is modified. Skipped legacy container jobs are not qualification
+evidence for those deployment paths.

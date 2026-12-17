@@ -144,3 +144,18 @@ def test_native_sftp_read_only_wire_protocol(tmp_path):
                     sftp.stat("upload/escape")
     finally:
         proc.terminate(); proc.wait(timeout=10)
+
+
+def test_legacy_container_checks_require_explicit_manual_approval():
+    doc = yaml.load((ROOT / ".github/workflows/docker-validate.yml").read_text(), Loader=yaml.BaseLoader)
+    flag = doc["on"]["workflow_dispatch"]["inputs"]["owner_approved_container_validation"]
+    assert flag["type"] == "boolean" and flag["default"] == "false"
+    for name in ("compose-config", "dataplane-image-build"):
+        assert doc["jobs"][name]["if"] == "github.event_name == 'workflow_dispatch' && inputs.owner_approved_container_validation == true"
+    for name in ("shellcheck-release", "lightweight-secret-scan"):
+        assert "if" not in doc["jobs"][name]
+    assert "pull_request" in doc["on"] and "push" in doc["on"]
+    backend = yaml.load((ROOT / ".github/workflows/backend-tests.yml").read_text(), Loader=yaml.BaseLoader)
+    assert {"pytest-full", "migration-validation"} <= set(backend["jobs"])
+    assert "test-and-build" in yaml.load((ROOT / ".github/workflows/frontend-tests.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+    assert "release-gate-unit" in yaml.load((ROOT / ".github/workflows/oss-v1-release-validation.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]

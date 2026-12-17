@@ -14,6 +14,12 @@ on:
   push:
     branches: [main, main-v2]
   workflow_dispatch:
+    inputs:
+      owner_approved_container_validation:
+        description: Explicit owner approval for legacy container validation (outside native qualification)
+        type: boolean
+        required: true
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,6 +27,9 @@ concurrency:
 
 jobs:
   compose-config:
+    # Native-only candidate validation never launches legacy container jobs.
+    # An explicitly approved manual dispatch preserves the historical checks.
+    if: github.event_name == 'workflow_dispatch' && inputs.owner_approved_container_validation == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +51,9 @@ jobs:
         run: docker compose -f deploy/docker-compose.https.yml config -q
 
   dataplane-image-build:
+    # Native-only candidate validation never launches legacy container jobs.
+    # An explicitly approved manual dispatch preserves the historical checks.
+    if: github.event_name == 'workflow_dispatch' && inputs.owner_approved_container_validation == true
     # Builds the Rust data-plane wheel stage of the API image (the frontend stage and
     # its private npm secret are not needed for this target) and the full pytest
     # runner image, then imports the wheel inside the runner image.

@@ -912,6 +912,7 @@ scenarios:
       - "Preserves the existing non-WireMock focused selection, records actual passes/skips/failures/errors; no full external fixture or user acceptance inferred."
       - "Native smoke and WireMock regression use the existing pinned 3.9.1 standalone distribution verified by committed SHA-256, private copied mappings and loopback JVM; retain existing case selection and reject any skipped selected case."
       - "Native source/runtime/full lanes use the existing pinned MinIO binary, independent owned PostgreSQL query cluster, real read-only SFTP protocol with private seed tree, and shared byte-identical fixture data; full reporting requires positive external source/runtime/WireMock outcomes without skips."
+      - "Legacy container validation is explicit owner-approved manual-only; automatic shellcheck and secret scan and the existing required native backend/migration/frontend/release-unit checks are preserved."
     origin: ".github/workflows/backend-focused.yml"
     release_gate: true
 
