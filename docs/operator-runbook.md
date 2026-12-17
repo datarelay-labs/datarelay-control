@@ -4,7 +4,11 @@
 
 This runbook describes how to run the backend and frontend locally as separate processes.
 
-## Docker: platform stack vs development validation lab
+## Active Native installation and operations
+
+The Native qualification roadmap uses Ubuntu 24.04, systemd and PostgreSQL 16. For an independently admitted Native installation, use the [Native install guide](deployment/native-install-guide.md), [Native backup and restore](deployment/native-backup-restore.md), [Native upgrade and rollback](deployment/native-upgrade-rollback.md), and [Native nginx operations](deployment/native-nginx.md). The engineering operations profile invokes the existing signed read-only status admission for health and the real isolated hosted PostgreSQL restore fixture for restore testing. Public backup, upgrade and rollback effects are not yet authorized or released; their profile commands refuse rather than falling back to legacy deployment. The historical Docker and local development procedures below are not the Native deployment path and must not be selected automatically. Container startup requires separate explicit owner approval.
+
+## Historical Docker: platform stack vs development validation lab
 
 These are **different** workflows (different Postgres databases and different seeding):
 
@@ -15,7 +19,7 @@ These are **different** workflows (different Postgres databases and different se
 
 Canonical side-by-side table and troubleshooting: **`docs/local-docker-workflow.md`**.
 
-## Release candidate installs and upgrades
+## Historical Compose release candidate installs and upgrades
 
 English operator guides for scripted installs, upgrades, backups, TLS, and RC verification live under **`docs/deployment/`** (for example `install-guide.md`, `upgrade-guide.md`, `backup-restore.md`, `release-checklist.md`, `https-reverse-proxy.md`, **`uvicorn-gunicorn-production.md`**). Operational retention guidance: **`docs/operations/retention-policies.md`**. Release automation scripts are under `scripts/release/` (see `specs/038-release-candidate-deployment/spec.md`). Non-destructive retention helpers: **`scripts/ops/`**.
 

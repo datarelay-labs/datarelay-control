@@ -13,3 +13,12 @@ The product backup directory is /var/lib/datarelay-control/backups (root-owned, 
 5. Confirm actual restored data and revision, protected configuration, HTTPS, active release and runtime health. Exit 6 means uncertain recovery; preserve the receipt and safety archive instead of replaying a destructive action.
 
 For upgrade-related recovery use the digest-bound plan in the [upgrade and rollback guide](native-upgrade-rollback.md). Use a separate disposable host to prove restoration before accepting an operational backup policy. The previous signed disposable BASE lifecycle run verified backup and restore on an installed host, including the safety backup, restored data and unchanged unrelated services. This is candidate-specific fixture evidence, not a released procedure or current-HEAD acceptance. See the [qualification ledger](https://github.com/datarelay-labs/datarelay-control/issues/354#issuecomment-7799109634).
+
+The active engineering operations profile uses the Native fixture
+restore-test entry point. It requires an independently admitted clean
+GitHub-hosted checkout, unprivileged execution, existing PostgreSQL 16
+binaries and test dependencies; it is not a command to run on the
+operator database. A successful isolated PG test proves archive and
+restore behavior, not the complete installed-host lifecycle. Public
+backup and restore effects remain gated; no legacy container or shared
+catalog reset is an acceptable fallback.

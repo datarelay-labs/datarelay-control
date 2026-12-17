@@ -112,3 +112,6 @@ jobs:
           CI: "true"
         run: |
           bash scripts/test/run-native-backend.sh "$(command -v python3)" /usr/lib/postgresql/16/bin "$RUNNER_TEMP/native-full-evidence" full
+      - name: Verify real isolated PostgreSQL backup and restore
+        if: needs.detect-paths.outputs.backend == 'true'
+        run: bash scripts/test/run-native-restore-test.sh

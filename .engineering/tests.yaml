@@ -1176,6 +1176,21 @@ scenarios:
       - "Virtual-clock evidence and isolated loopback fixture tests are not installed-host performance qualification; installed measurement requires the admitted native runtime, actual systemd accounting and read-only database evidence."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: false
+  - id: NATIVE-OPERATIONS-PROFILE-CONTRACT
+    name: Native operations profile and isolated restore admission
+    level: unit
+    cost: cheap
+    domains: [release, backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_operations_profile_contract.py"
+    invariants:
+      - "Native health uses existing authenticated status admission; no implicit privilege elevation, guessed database endpoint or historical HTTP probe."
+      - "Public backup, upgrade and rollback return explicit unqualified refusal; no legacy fallback or internal effect dispatcher."
+      - "Real restore regression is exact-head, unprivileged hosted-only, uses the existing private PG16 fixture and requires its sole named test to actually pass; skip, failure and mismatched evidence cannot qualify."
+      - "Private PostgreSQL restore is not installed-host lifecycle or release qualification."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
   - id: NATIVE-RELEASE-VALIDATION-CONTRACT
     name: Native release profile and signed installed public smoke admission
     level: unit

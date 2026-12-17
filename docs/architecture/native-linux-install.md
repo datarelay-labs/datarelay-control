@@ -2773,3 +2773,34 @@ nor these contract tests close the separately required signed bundle and
 component inventory gate. The actual installed-host smoke is not runnable
 with only a source checkout. No signing, release dispatch or installation
 was performed for this implementation.
+
+
+### Native operations profile
+
+The active `.engineering/project.yaml` operations commands select the
+Native profile rather than historical Compose startup, shared catalog
+reset or legacy upgrade/restore. `operations-profile.sh health` reuses
+the existing public authenticated `status` operation, requiring the
+already-authorized installed host and explicit original bundle and
+independent publisher trust inputs described in the install guide. The
+optional active bundle and protected external database URL file retain
+the original public contract. No implicit elevation occurs. Only the
+actual `ALREADY_INSTALLED` unchanged result qualifies health.
+
+The profile's backup, upgrade and rollback entries deliberately return
+`NOT_QUALIFIED` with nonzero exit until the existing public lifecycle
+effect gate is independently qualified and authorized. A plan is not
+a backup or upgrade, and a historical private fixture PASS is not an
+operator authorization. The restore-test entry runs the existing real
+PG16 backup/restore test only on a clean exact-commit unprivileged
+disposable hosted runner with native binaries already installed. It
+requires the sole named test to pass without skip, retains raw evidence
+privately, and emits bounded results. This is not a full installed-host
+restore scenario or a release. No production host, shared database,
+new system package or container is required by the implementation.
+
+The isolated real restore test is connected to the existing required
+`pytest-full` job after the native full suite and to the exact-candidate
+release qualification command once, not repeated in the two operational
+regressions. Required check names are unchanged. Local contract tests do
+not establish its hosted execution result.

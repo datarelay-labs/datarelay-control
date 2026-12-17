@@ -69,7 +69,8 @@ qualification_command: python3 -m pytest --noconftest -q tests/test_exhaustive_u
   tests/test_native_dataplane_build_contract.py tests/test_native_release_validation_contract.py
   && bash scripts/native/check-workspace.sh
   && python3 scripts/native/license-inventory.py --check --output native/dist/THIRD_PARTY_RUST_CRATES.json
-  && bash scripts/test/run-native-release-validation.sh full && (cd frontend && npm run validate)
+  && bash scripts/test/run-native-release-validation.sh full
+  && bash scripts/test/run-native-restore-test.sh release-contract && (cd frontend && npm run validate)
 artifact_hash_command: git archive --format=tar HEAD | sha256sum
 provenance_command: git rev-parse HEAD && git status --porcelain=v1
 sbom_command: ''
