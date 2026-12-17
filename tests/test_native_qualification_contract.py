@@ -584,7 +584,14 @@ def test_fault_bundle_derivation_preserves_original_and_verifies_inventory(tmp_p
         release=payload/"release"
         versions=release/"alembic/versions"
         versions.mkdir(parents=True)
-        (versions/"original_head.py").write_text("revision='original_head'\ndown_revision=None\nbranch_labels=None\ndepends_on=None\n")
+        # Real migrations import application modules from their own release.
+        app=release/"app"
+        app.mkdir()
+        (app/"__init__.py").write_text("")
+        (app/"fault_graph_fixture.py").write_text("HEAD='original_head'\n")
+        (versions/"original_head.py").write_text(
+            "from app.fault_graph_fixture import HEAD\n"
+            "revision=HEAD\ndown_revision=None\nbranch_labels=None\ndepends_on=None\n")
         (payload/"VERSION").write_text(version+"\n")
         builder.checksums(release)
         builder.checksums(payload)
