@@ -318,14 +318,38 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
             if incremental:
                 # Upstream ignores the already delivered cursor. Reject
                 # before delivery and leave the durable position unchanged.
+                with factory() as db:
+                    cp=db.scalar(select(Checkpoint).where(Checkpoint.stream_id==ref.stream_id))
+                    before_failure=(cp.id,cp.updated_at,cp.checkpoint_value_json)
                 ignore_cursor=True
                 from app.runtime.numeric_cursor import NumericCursorRejected
                 with pytest.raises(NumericCursorRejected):
                     Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
                 expected_requests.append("/events?after=24")
                 with factory() as db:
-                    assert db.scalar(select(Checkpoint).where(Checkpoint.stream_id==ref.stream_id)).checkpoint_value_json["next_cursor"]==24
+                    cp=db.scalar(select(Checkpoint).where(Checkpoint.stream_id==ref.stream_id))
+                    assert cp.checkpoint_value_json["next_cursor"]==24
+                    assert (cp.id,cp.updated_at,cp.checkpoint_value_json)==before_failure
+                # The rejected batch must not have sent even one packet.
+                receiver.settimeout(0.2)
+                with pytest.raises(socket.timeout):
+                    receiver.recvfrom(16384)
+                # Restore the upstream contract, not the saved checkpoint.
+                # A fresh scheduler resumes from the last delivered cursor.
                 ignore_cursor=False
+                payload_start=25
+                recovered=Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
+                expected_requests.append("/events?after=24")
+                assert recovered["checkpoint_updated"] and recovered["transaction_committed"]
+                packets=[json.loads(packet[packet.index(b"{"):]) for packet in
+                    receive_owned_syslog_packets(binding,receiver,12)]
+                assert {e["event_id"] for e in packets}==set(range(25,37))
+                assert all(e["email"]!="fixture@example.invalid" for e in packets)
+                with factory() as db:
+                    cp=db.scalar(select(Checkpoint).where(Checkpoint.stream_id==ref.stream_id))
+                    assert cp.id==before_failure[0]
+                    assert cp.checkpoint_value_json["next_cursor"]==36
+                assert received==expected_requests
             if credential_tcp:
                 assert credential_matches==[True]*4
                 # Revision drift invalidates the existing credential binding,
@@ -439,7 +463,17 @@ def test_real_sdk_binding_and_topology_update(login, db_session):
     stream=Stream(name="update fixture",connector_id=reference.connector_id,source_id=reference.source_id,
         enabled=False,status="STOPPED",polling_interval=60)
     db_session.add(stream)
+    db_session.flush()
+    # A persisted fixture checkpoint is independent of configuration history.
+    # Configuration rollback must never restore historical delivery position.
+    db_session.add(Checkpoint(stream_id=stream.id,checkpoint_type="CUSTOM_FIELD",
+        checkpoint_value_json={"last_success_event":{"id":99}}))
     db_session.commit()
+    def checkpoint_snapshot():
+        with factory() as db:
+            cp=db.scalar(select(Checkpoint).where(Checkpoint.stream_id==stream.id))
+            return cp.id,cp.updated_at,cp.checkpoint_type,cp.checkpoint_value_json
+    before_checkpoint=checkpoint_snapshot()
     draft=TopologyUpdateDraft(reference=reference,
         stream=StreamEdit(stream_id=stream.id,updated_at=as_utc(stream.updated_at),polling_interval=300))
     request=authenticate()
@@ -472,10 +506,23 @@ def test_real_sdk_binding_and_topology_update(login, db_session):
         restore=RollbackDraft(entity_type="STREAM_CONFIG",entity_id=row.id,stream_id=row.id,
             source_version_row_id=hist.id,expected_version=hist.version,
             expected_updated_at=as_utc(row.updated_at),target="before")
+    assert checkpoint_snapshot()==before_checkpoint
     rollback=apply(session,"revision.scalar_rollback",restore,request)
+    assert rollback.new_version>restore.expected_version
+    assert not rollback.checkpoint_advanced and not rollback.activated
     assert session.read_rollback(restore,rollback.review_fingerprint,request=request)==rollback
+    # Independent session and stale retry prove monotonic history and
+    # unchanged delivery position, not merely a receipt's declared flags.
+    with pytest.raises(TopologyRejected,match="REVISION_STALE"):
+        session.prepare("revision.scalar_rollback",restore,request=request)
     with factory() as db:
-        assert db.get(Stream,draft.stream.stream_id).polling_interval==60
+        row=db.get(Stream,draft.stream.stream_id)
+        assert row.polling_interval==60 and not row.enabled and row.status=="STOPPED"
+        tip=db.scalar(select(PlatformConfigVersion.version).where(
+            PlatformConfigVersion.entity_type=="STREAM_CONFIG",
+            PlatformConfigVersion.entity_id==row.id).order_by(PlatformConfigVersion.version.desc()).limit(1))
+        assert tip==rollback.new_version
+    assert checkpoint_snapshot()==before_checkpoint
 
 def test_local_host_sdk_wire_review_and_discovery(login,monkeypatch):
     """Real SDK client; independent host UI event, no approval or JWT tool."""

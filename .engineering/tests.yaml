@@ -126,8 +126,10 @@ scenarios:
     command: "bash e2e/native-install/qualify-mcp-product.sh $RUNNER_TEMP/native-qualification"
     invariants:
       - "Hosted mcp-product scenario uses the exact source frontend, rebuilt Rust wheel and hash-locked MCP runtime; private PostgreSQL cluster with restricted test owner only."
-      - "All eleven named listener, SDK and product-effect scenarios must pass; missing, skipped, failed, duplicate or unexpected results cannot qualify."
+      - "All thirteen named listener, SDK, OAuth and product-effect scenarios must pass; missing, skipped, failed, duplicate or unexpected results cannot qualify."
       - "Grant fingerprint is unchanged across private listener disable/re-enable; revocation changes the fingerprint and survives restart."
+      - "Actual cursor rejection sends no records and preserves the complete checkpoint; corrected upstream resumes without replay. Signed-login scalar rollback preserves checkpoint identity, timestamp and value and rejects stale revision."
+      - "Both private OAuth wire variants (normal login and MFA) exercise actual SDK resource catalog, read-only diagnostics, refresh and revocation; no real external AI client qualification."
       - "No signed optional installer, real external AI client, public write authority or formal browser/user acceptance is inferred."
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false

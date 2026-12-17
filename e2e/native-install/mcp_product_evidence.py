@@ -22,8 +22,11 @@ CASES = {
     "test_real_sdk_binding_and_topology_update",
     "test_local_host_sdk_wire_review_and_discovery",
     "test_one_stream_raw_normalized_migration",
+    "test_oauth_wire_to_resource_catalog[False]",
+    "test_oauth_wire_to_resource_catalog[True]",
 }
-FILES = ("test_installed_listener.py", "test_configuration_wire.py", "test_product_effects.py")
+FILES = ("test_installed_listener.py", "test_configuration_wire.py", "test_product_effects.py",
+         "test_oauth_wire.py::test_oauth_wire_to_resource_catalog")
 
 
 def summarize(path, exit_code):

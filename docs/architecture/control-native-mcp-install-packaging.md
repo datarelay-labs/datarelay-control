@@ -357,15 +357,20 @@ The required MCP-01 through MCP-10 product outcomes take precedence over
 further speculative multi-release profile-history expansion. The explicit
 hosted `mcp-product` scenario in the existing native qualification workflow
 rebuilds the exact frontend and Rust wheel, stages the complete hash-locked
-optional runtime, and runs the eleven existing listener, SDK configuration
+optional runtime, and runs the eleven listener, SDK configuration
 and reviewed product-effect scenarios in a new isolated PostgreSQL 16
 cluster with a restricted test owner. Real loopback HTTPS uses the native
 nginx renderer and validates the certificate. The listener verifies
 six-table grant fingerprints across disable/re-enable and revocation
 restart. Product journeys cover actual discovery, configuration, selected
 pipeline, test delivery, Run Now, scheduler, cursor, raw/normalized
-receivers and independently reviewed effects. All eleven named tests must
-pass, with no skip or missing case. Only sanitized case outcomes are
+receivers and independently reviewed effects. Two additional actual OAuth
+wire cases cover normal login and MFA, SDK catalog/diagnostics, grant
+refresh and revocation. The cursor case must recover from rejected
+upstream data with no rejected-batch delivery or checkpoint change, and
+prove the next twelve independently received records. The scalar rollback
+case must preserve a real checkpoint and reject stale retry. All thirteen
+named tests must pass, with no skip or missing case. Only sanitized case outcomes are
 reported. No signed optional bundle is built or admitted by this scenario,
 no installed host or public write effect is enabled, and neither external
 AI-client acceptance nor the formal browser/user gates are inferred.

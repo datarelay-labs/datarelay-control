@@ -710,7 +710,7 @@ def test_mcp_product_evidence_rejects_incomplete_qualification(tmp_path, case):
         return
     report = summarize(path, 1 if case == "exit" else 0)
     assert report["status"] == ("PASS" if case == "all" else "FAIL")
-    assert report["expected"] == 11
+    assert report["expected"] == 13
     assert not report["signed_install_qualified"]
     assert not report["public_write_qualified"]
     assert not report["external_ai_client_qualified"]
