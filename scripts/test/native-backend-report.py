@@ -1,4 +1,4 @@
-"""Emit only aggregate native focused test evidence; raw reports stay private."""
+"""Emit bounded native backend test evidence; raw reports stay private."""
 import json
 import re
 import sys
@@ -41,8 +41,14 @@ def summarize(path, code, mode="focused"):
 
 if __name__ == "__main__":
     try:
-        result = summarize(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "focused")
+        if len(sys.argv) != 6:
+            raise ValueError("missing checkout identity")
+        checkout_sha, checkout_tree = sys.argv[4:6]
+        if not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (checkout_sha, checkout_tree)):
+            raise ValueError("invalid checkout identity")
+        result = summarize(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+        result.update(checkout_sha=checkout_sha, checkout_tree=checkout_tree)
     except (OSError, ValueError, ET.ParseError):
-        raise SystemExit("Native focused test evidence unavailable") from None
+        raise SystemExit("Native backend test evidence unavailable") from None
     print(json.dumps(result, sort_keys=True))
     raise SystemExit(0 if result["status"] == "PASS" else 1)

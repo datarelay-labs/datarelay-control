@@ -171,3 +171,24 @@ def test_native_runner_preserves_existing_test_mode_and_visible_seed_admission()
     seed = (ROOT / "app/dev_validation_lab/visible_e2e_seed.py").read_text()
     assert "if port not in (5432, 55432, 55441, 55442):" in seed
     assert "55796" not in text
+
+
+def test_native_report_records_actual_checkout_not_displayed_pr_head(tmp_path):
+    import json
+    path = tmp_path / "report.xml"
+    path.write_text('<testsuite><testcase name="test_ok"/></testsuite>')
+    args = [sys.executable, str(REPORT), str(path), "0", "focused"]
+    checkout, tree = "a" * 40, "b" * 40
+    result = subprocess.run([*args, checkout, tree], capture_output=True, text=True, check=True)
+    report = json.loads(result.stdout)
+    assert report["checkout_sha"] == checkout and report["checkout_tree"] == tree
+    assert report["status"] == "PASS"
+    for identity in ([], [checkout, "invalid"], ["private-value", tree]):
+        result = subprocess.run([*args, *identity], capture_output=True, text=True)
+        assert result.returncode != 0 and not result.stdout
+        assert "private-value" not in result.stderr
+    text = SCRIPT.read_text()
+    assert 'CHECKOUT_SHA="$(git rev-parse HEAD)"' in text
+    assert "git rev-parse 'HEAD^{tree}'" in text
+    assert '"$CHECKOUT_SHA" == "$GITHUB_SHA"' in text
+    assert '"$MODE" "$CHECKOUT_SHA" "$CHECKOUT_TREE"' in text

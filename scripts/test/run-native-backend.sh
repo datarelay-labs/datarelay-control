@@ -8,6 +8,13 @@ cd "$ROOT"
 PY="$1" PG_BIN="$2" EVIDENCE="$3" MODE="${4:-focused}"
 case "$MODE" in focused|smoke|regression|source|runtime|full) ;; *) exit 2;; esac
 [[ "$(id -u)" != 0 && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REPOSITORY:-}" == datarelay-labs/datarelay-control && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain)" ]] || { echo "Requires clean exact-commit unprivileged hosted qualification" >&2; exit 2; }
+# The hosted pull_request checkout may be a synthetic merge commit. Record
+# the actual admitted commit and tree, not the run's displayed PR head.
+CHECKOUT_SHA="$(git rev-parse HEAD)"
+CHECKOUT_TREE="$(git rev-parse 'HEAD^{tree}')"
+readonly CHECKOUT_SHA CHECKOUT_TREE
+[[ "$CHECKOUT_SHA" == "$GITHUB_SHA" && "$CHECKOUT_TREE" =~ ^[0-9a-f]{40}$ ]] || exit 2
+printf 'NATIVE_BACKEND_CHECKOUT=%s\nNATIVE_BACKEND_TREE=%s\n' "$CHECKOUT_SHA" "$CHECKOUT_TREE"
 [[ -x "$PY" && -x "$PG_BIN/initdb" && -x "$PG_BIN/pg_ctl" && -x "$PG_BIN/psql" && "$("$PG_BIN/initdb" --version)" == *" 16."* ]] || { echo "Native CPython and PostgreSQL 16 required" >&2; exit 2; }
 # Use the existing pytest-only catalog port admitted by visible seed safety.
 PORT=55441
@@ -121,5 +128,5 @@ set +e
 (umask 022; "$PY" -m pytest "${selection[@]}" --tb=short -q -p no:cacheprovider --junitxml="$EVIDENCE/junit.xml") > "$EVIDENCE/pytest-private.log" 2>&1
 rc=$?
 set -e
-"$PY" "$ROOT/scripts/test/native-backend-report.py" "$EVIDENCE/junit.xml" "$rc" "$MODE"
+"$PY" "$ROOT/scripts/test/native-backend-report.py" "$EVIDENCE/junit.xml" "$rc" "$MODE" "$CHECKOUT_SHA" "$CHECKOUT_TREE"
 exit "$rc"

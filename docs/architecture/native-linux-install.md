@@ -2708,3 +2708,15 @@ contract, documentation and engineering test metadata; the observed
 product code is unchanged. The final common-HEAD qualification and
 owner release authorization remain distinct. Browser reconciliation and
 Full User E2E must pass at the same exact HEAD before candidate freeze.
+
+
+Native backend PR checks use GitHub's normal synthetic merge checkout.
+For PR #476 at head `4b3fe5987ce7802c56b01056c003800f950b19b2`,
+base `d909b32ae61360bf7a34490cfab0d2803cc2b193`, the observed checkout
+was `3824d030b2df32a7f7213cac6f3d70fcdb6578c2`. Both head and merge
+commit have tree `8e4d17632dc5b1b17607f805a3963f24961e18f0`, as
+verified against the GitHub commit record and local Git. The runner
+records its actual admitted checkout SHA and tree in bounded reports;
+PR run metadata alone is not exact-checkout evidence. Tree equality
+proves source-content parity, not equality of commit-bound provenance.
+The final same-HEAD browser and release gates remain distinct.
