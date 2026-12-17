@@ -2636,3 +2636,17 @@ selected smoke/regression cases must not skip. Failure reports disclose
 only bounded test identifiers without parameter values or exception
 content. External S3/SFTP/query fixtures and the legacy full backend
 entrypoint remain separate; these checks do not replace them.
+
+
+Native external source/runtime and full backend CI now reuse the same
+private runner, with a second owned PostgreSQL 16 query cluster, existing
+pinned MinIO release binary (same digest), and an unprivileged loopback
+Paramiko SFTP read-only test server. The shared existing seed data is
+extracted without content changes; local fixture file seeding replaces
+container copy only in the native lane. SFTP exercises real SSH/SFTP
+protocol list/stat/read and denies writes and escapes; it does not claim
+OpenSSH-server-specific interoperability. No system accounts, live
+services or permissions change. Full pytest retains its existing tests;
+external source, runtime and WireMock case groups must have nonzero
+actual passes and no skipped/error/failure cases before external fixture
+qualification. Historical Compose-specific observations stay distinct.

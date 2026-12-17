@@ -44,7 +44,7 @@ def test_source_adapter_e2e_workflow_uses_shared_test_runner() -> None:
     """Compose postgres-test publishes 55441; GHA services.postgres uses 55432."""
 
     text = (ROOT / ".github/workflows/source-adapter-e2e.yml").read_text(encoding="utf-8")
-    assert "run-source-e2e-tests.sh" in text
+    assert 'run-native-backend.sh' in text and 'native-source-evidence" source' in text
     assert "127.0.0.1:55432" not in text
     runner = (ROOT / "scripts/test/run-source-e2e-tests.sh").read_text(encoding="utf-8")
     assert 'source "$ROOT/scripts/testing/_env.sh"' in runner
@@ -55,7 +55,7 @@ def test_external_runtime_e2e_workflow_uses_shared_test_runner() -> None:
     """Env must stay in one process so gdc-smoke-sftp-test matches pytest helpers."""
 
     text = (ROOT / ".github/workflows/external-runtime-e2e.yml").read_text(encoding="utf-8")
-    assert "run-external-runtime-e2e-tests.sh" in text
+    assert 'run-native-backend.sh' in text and 'native-runtime-evidence" runtime' in text
     assert "127.0.0.1:55432" not in text
     runner = (ROOT / "scripts/test/run-external-runtime-e2e-tests.sh").read_text(encoding="utf-8")
     assert 'source "$ROOT/scripts/testing/_env.sh"' in runner

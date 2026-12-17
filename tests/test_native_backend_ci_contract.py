@@ -79,3 +79,68 @@ def test_failed_case_report_excludes_parameter_values_and_messages(tmp_path):
     result = mod.summarize(path, 1)
     assert result["failed_cases"] == ["tests.test_delivery::test_send"]
     assert "private" not in str(result)
+
+
+@pytest.mark.parametrize("workflow,job,mode", [("source-adapter-e2e","source-adapter-e2e","source"),("external-runtime-e2e","external-runtime-e2e","runtime"),("backend-tests","pytest-full","full")])
+def test_native_external_workflows_use_shared_fixture_runner(workflow, job, mode):
+    doc = yaml.load((ROOT / f".github/workflows/{workflow}.yml").read_text(), Loader=yaml.BaseLoader)
+    row = doc["jobs"][job]
+    assert "services" not in row and row["runs-on"] == "ubuntu-24.04"
+    assert any(step.get("run", "").strip().endswith(" " + mode) and "run-native-backend.sh" in step.get("run", "") for step in row["steps"])
+    text = (ROOT / "scripts/test/native-source-fixtures.sh").read_text()
+    for required in ("SHOW data_directory", "CREATE DATABASE gdc_query_fixture", "53e2a2cb16c5366ea6fbbc479c19ddb4c6a0948273e752f740fb1fbf27bb817c", "--address 127.0.0.1:59000", "native-sftp-fixture.py", "native-source-seed.py"):
+        assert required in text
+    subprocess.run(["bash", "-n", str(ROOT / "scripts/test/native-source-fixtures.sh")], check=True)
+
+
+def test_full_report_requires_actual_external_fixture_cases(tmp_path):
+    spec = importlib.util.spec_from_file_location("native_backend_report", REPORT)
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    path = tmp_path / "report.xml"
+    suite = ET.Element("testsuite")
+    for name in ("test_source_adapter_e2e", "test_external_runtime_e2e", "test_wiremock_integration"):
+        node = ET.SubElement(suite, "testcase", classname="tests." + name, name="test_ok")
+    ET.ElementTree(suite).write(path)
+    assert mod.summarize(path, 0, "full")["full_external_fixture_qualified"]
+    ET.SubElement(node, "skipped")
+    ET.ElementTree(suite).write(path)
+    assert mod.summarize(path, 0, "full")["status"] == "FAIL"
+
+
+def test_native_sftp_read_only_wire_protocol(tmp_path):
+    import socket
+    import time
+    import paramiko
+    root = tmp_path / "sftp"; root.mkdir(mode=0o700)
+    (root / "upload").mkdir(); (root / "upload/example.csv").write_bytes(b"a,b\n1,2\n")
+    (root / "upload/escape").symlink_to(tmp_path)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0)); port = sock.getsockname()[1]
+    proc = subprocess.Popen([sys.executable, str(ROOT / "scripts/test/native-sftp-fixture.py"), str(root), "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            assert proc.poll() is None
+            try:
+                connection = socket.create_connection(("127.0.0.1", port), timeout=1)
+                transport = paramiko.Transport(connection)
+                break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("native SFTP did not bind")
+        with transport:
+            transport.connect(username="gdc",password="devlab123")
+            with paramiko.SFTPClient.from_transport(transport) as sftp:
+                assert sftp.listdir("upload") == ["example.csv"]
+                assert sftp.stat("/upload/example.csv").st_size == 8
+                with sftp.open("upload/example.csv", "rb") as file:
+                    assert file.read() == b"a,b\n1,2\n"
+                for name in ("upload/new.csv", "upload/example.csv"):
+                    with pytest.raises(OSError):
+                        sftp.open(name,"wb")
+                with pytest.raises(OSError):
+                    sftp.stat("../outside")
+                with pytest.raises(OSError):
+                    sftp.stat("upload/escape")
+    finally:
+        proc.terminate(); proc.wait(timeout=10)

@@ -4,14 +4,15 @@ set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-[[ $# == 3 || $# == 4 ]] || { echo "Usage: $0 PYTHON PG_BIN NEW_EVIDENCE [focused|smoke|regression]" >&2; exit 2; }
+[[ $# == 3 || $# == 4 ]] || { echo "Usage: $0 PYTHON PG_BIN NEW_EVIDENCE [focused|smoke|regression|source|runtime|full]" >&2; exit 2; }
 PY="$1" PG_BIN="$2" EVIDENCE="$3" MODE="${4:-focused}"
-case "$MODE" in focused|smoke|regression) ;; *) exit 2;; esac
+case "$MODE" in focused|smoke|regression|source|runtime|full) ;; *) exit 2;; esac
 [[ "$(id -u)" != 0 && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REPOSITORY:-}" == datarelay-labs/datarelay-control && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain)" ]] || { echo "Requires clean exact-commit unprivileged hosted qualification" >&2; exit 2; }
 [[ -x "$PY" && -x "$PG_BIN/initdb" && -x "$PG_BIN/pg_ctl" && -x "$PG_BIN/psql" && "$("$PG_BIN/initdb" --version)" == *" 16."* ]] || { echo "Native CPython and PostgreSQL 16 required" >&2; exit 2; }
 PORT=55796
 WIREMOCK_PORT=28080
 WIREMOCK_PID=""
+MINIO_PID="" SFTP_PID=""
 [[ -z "$(ss -Hltn "sport = :$PORT")" ]] || { echo "Private fixture port occupied" >&2; exit 3; }
 if [[ "$MODE" != focused ]]; then
     command -v java >/dev/null
@@ -23,15 +24,26 @@ WORK="$(mktemp -d /tmp/drc-backend.XXXXXX)"
 cleanup() {
     local rc=$?
     trap - EXIT
+    for pid in "$MINIO_PID" "$SFTP_PID"; do
+        if [[ -n "$pid" ]]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+    done
+    local stop_failed=0
+    if [[ -f "$WORK/query-data/postmaster.pid" ]]; then
+        "$PG_BIN/pg_ctl" -D "$WORK/query-data" -m fast -w stop >> "$EVIDENCE/query-postgres.log" 2>&1 || stop_failed=1
+    fi
     if [[ -n "$WIREMOCK_PID" ]]; then
         kill -TERM "$WIREMOCK_PID" 2>/dev/null || true
         wait "$WIREMOCK_PID" 2>/dev/null || true
     fi
     if [[ -f "$WORK/data/postmaster.pid" ]]; then
         if ! "$PG_BIN/pg_ctl" -D "$WORK/data" -m fast -w stop >> "$EVIDENCE/postgres.log" 2>&1; then
-            echo "Private fixture shutdown failed; owned fixture retained" >&2
-            exit 1
+            stop_failed=1
         fi
+    fi
+    if [[ "$stop_failed" != 0 ]]; then
+        echo "Private fixture shutdown failed; owned fixture retained" >&2
+        printf '1\n' > "$EVIDENCE/exit-status"
+        exit 1
     fi
     rm -r -- "$WORK"
     printf '%s\n' "$rc" > "$EVIDENCE/exit-status"
@@ -87,7 +99,16 @@ if [[ "$MODE" != focused ]]; then
     done
     [[ "$ready" == 1 ]] && kill -0 "$WIREMOCK_PID" 2>/dev/null || { echo "Owned WireMock fixture not ready" >&2; exit 3; }
 fi
+if [[ "$MODE" == source || "$MODE" == runtime || "$MODE" == full ]]; then
+    source "$ROOT/scripts/test/native-source-fixtures.sh"
+    start_native_sources
+    echo "Owned native source fixtures ready"
+    "$PY" -m alembic upgrade head > "$EVIDENCE/migration-private.log" 2>&1 || { echo "Native fixture migration failed" >&2; exit 1; }
+fi
 case "$MODE" in
+    source) selection=(-m source_e2e tests/test_source_adapter_e2e.py);;
+    runtime) selection=(-m e2e_runtime tests/test_external_runtime_e2e.py);;
+    full) selection=(tests/);;
     focused) selection=(-m 'not wiremock_integration');;
     smoke) selection=(-m e2e_smoke -x tests/test_wiremock_template_e2e.py tests/test_e2e_syslog_delivery.py);;
     regression) selection=(-m e2e_regression tests/test_wiremock_template_e2e.py tests/test_e2e_regression_matrix.py tests/test_e2e_syslog_delivery.py tests/test_wiremock_integration.py);;
