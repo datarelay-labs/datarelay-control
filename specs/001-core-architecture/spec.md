@@ -147,3 +147,12 @@ Only the following changes are normally allowed:
 - focused tests
 - UI option addition if required
 ~~~
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned Native MCP management interface
+
+Native MCP shall call existing application services/configuration contracts, preserve Stream/Route identity and runtime, and never create a separate data pipeline or direct database management bypass. [Native MCP Charter](../../docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

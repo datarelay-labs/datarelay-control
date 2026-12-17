@@ -22,7 +22,7 @@ def test_known_orphan_revision_list_includes_reported_drift() -> None:
 
 def test_load_script_directory_heads_match_repo() -> None:
     heads = load_script_directory(project_root()).get_heads()
-    assert heads == ["20261101_0069_route_name"]
+    assert heads == ["20261216_0071_mcp_sched_network"]
 
 
 def test_legacy_dev_schema_revision_remains_on_active_chain() -> None:
@@ -45,6 +45,9 @@ def test_legacy_dev_schema_revision_remains_on_active_chain() -> None:
     route_name = scripts.get_revision("20261101_0069_route_name")
     assert route_name is not None
     assert route_name.down_revision == outbox.revision
+    scheduled = scripts.get_revision("20261216_0071_mcp_sched_network")
+    assert scheduled is not None
+    assert scheduled.down_revision == route_name.revision
 
 
 def test_audit_database_url_platform_compose_mismatch() -> None:
@@ -88,7 +91,7 @@ def test_evaluate_migration_integrity_ok_on_migrated_db(
     assert report.status in ("ok", "warn")
     assert report.ok is True
     assert report.db_revision_is_head is True
-    assert report.repo_heads == ("20261101_0069_route_name",)
+    assert report.repo_heads == tuple(load_script_directory(project_root).get_heads())
 
 
 def test_evaluate_migration_integrity_orphan_revision_errors(db_engine) -> None:

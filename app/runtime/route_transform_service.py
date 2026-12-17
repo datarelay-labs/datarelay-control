@@ -123,7 +123,7 @@ def get_route_enrichment_ui_config(db: Session, route_id: int) -> RouteEnrichmen
     )
 
 
-def save_route_mapping_ui_config(
+def stage_route_mapping_ui_config(
     db: Session,
     route_id: int,
     payload: RouteMappingUISaveRequest,
@@ -136,7 +136,7 @@ def save_route_mapping_ui_config(
     if payload.inherit:
         if route_mapping is not None:
             db.delete(route_mapping)
-        db.commit()
+        db.flush()
         return RouteMappingUISaveResponse(
             route_id=route_id,
             stream_id=stream_id,
@@ -164,7 +164,7 @@ def save_route_mapping_ui_config(
         route_mapping.field_mappings_json = fields
         route_mapping.raw_payload_mode = payload.mapping.raw_payload_mode
 
-    db.commit()
+    db.flush()
     return RouteMappingUISaveResponse(
         route_id=route_id,
         stream_id=stream_id,
@@ -174,7 +174,15 @@ def save_route_mapping_ui_config(
     )
 
 
-def save_route_enrichment_ui_config(
+def save_route_mapping_ui_config(
+    db: Session, route_id: int, payload: RouteMappingUISaveRequest,
+) -> RouteMappingUISaveResponse:
+    result = stage_route_mapping_ui_config(db, route_id, payload)
+    db.commit()
+    return result
+
+
+def stage_route_enrichment_ui_config(
     db: Session,
     route_id: int,
     payload: RouteEnrichmentUISaveRequest,
@@ -186,7 +194,7 @@ def save_route_enrichment_ui_config(
     if payload.inherit:
         if route_enrichment is not None:
             db.delete(route_enrichment)
-        db.commit()
+        db.flush()
         return RouteEnrichmentUISaveResponse(
             route_id=route_id,
             stream_id=stream_id,
@@ -212,7 +220,7 @@ def save_route_enrichment_ui_config(
         route_enrichment.override_policy = payload.enrichment.override_policy
         route_enrichment.enabled = payload.enrichment.enabled
 
-    db.commit()
+    db.flush()
     return RouteEnrichmentUISaveResponse(
         route_id=route_id,
         stream_id=stream_id,
@@ -220,6 +228,14 @@ def save_route_enrichment_ui_config(
         inherit_stream_enrichment=False,
         message="Route enrichment override saved successfully.",
     )
+
+
+def save_route_enrichment_ui_config(
+    db: Session, route_id: int, payload: RouteEnrichmentUISaveRequest,
+) -> RouteEnrichmentUISaveResponse:
+    result = stage_route_enrichment_ui_config(db, route_id, payload)
+    db.commit()
+    return result
 
 
 def build_route_transform_effective(

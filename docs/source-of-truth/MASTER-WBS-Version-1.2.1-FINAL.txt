@@ -1048,3 +1048,21 @@ Product and scheduling boundaries:
 
 Design and acceptance criteria per item:
 docs/architecture/native-linux-install.md
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Native MCP — Required Subsequent Product Workstream (MCP-01 through MCP-10)
+QUEUED_REQUIRED / NOT_STARTED. Preserve current exclusive UX/BFS/FUE and higher-priority approved work. No retroactive v1 completion or release dependency. Phase E/F excluded; M29 deferred.
+MCP-01 P0 Native server, API/Link/Reach reuse audit, transport/auth/security foundation.
+MCP-02 P0 Inventory, schemas, capability and knowledge.
+MCP-03 P0 Connector authoring, credential reference, live API test and discovery.
+MCP-04 P0 Stream, Destination, Route configuration.
+MCP-05 P0 Transform, protection, classification, policy and preview.
+MCP-06 P0 Dry run/diff, validation, deploy, actual delivery and checkpoint.
+MCP-07 P1 Operations, diagnostics, remediation.
+MCP-08 P1 Revision-safe rollback, conflict/idempotency.
+MCP-09 P1 Link/Reach cooperative scenario.
+MCP-10 P0 final gate: real external-client E2E, exact HEAD CI, security/parity/runtime independence.
+Acceptance: docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md; canonical roadmap #354; existing #413 next action unchanged.

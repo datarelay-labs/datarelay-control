@@ -102,3 +102,12 @@ PATH=$HOME/.nvm/versions/node/v22.18.0/bin:$PATH npm run validate
 - Checkpoints are backend runtime-owned and update only after successful destination delivery.
 - `delivery_logs` stores committed runtime outcomes only.
 - `run_failed` is logger-only.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned MCP operations
+
+Native MCP is not a currently qualified service. Future runbook work must document supported client connection/authentication, health, diagnostics, bounded sampling and test send, disable/recovery, audit and verification of independent Stream runtime. Use existing operations procedures until implementation is verified. [Target contract](architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

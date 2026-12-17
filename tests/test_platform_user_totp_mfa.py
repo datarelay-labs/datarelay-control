@@ -456,12 +456,16 @@ def test_mfa_migration_0067_downgrade_upgrade_on_guarded_pytest_db_only(
     cfg.set_main_option("script_location", str(project_root / "alembic"))
     cfg.set_main_option("sqlalchemy.url", test_db_url)
 
+    from alembic.script import ScriptDirectory
+    expected_head = ScriptDirectory.from_config(cfg).get_current_head()
+    assert expected_head is not None
+
     def columns() -> set[str]:
         with db_engine.connect() as conn:
             return {col["name"] for col in inspect(conn).get_columns("platform_user_mfa")}
 
     with db_engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "20261101_0069_route_name"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == expected_head
     assert {"failed_attempts", "failure_window_started_at", "locked_until"} <= columns()
     try:
         command.downgrade(cfg, "20261009_0066_platform_mfa")
@@ -471,7 +475,7 @@ def test_mfa_migration_0067_downgrade_upgrade_on_guarded_pytest_db_only(
         command.upgrade(cfg, "head")
     assert {"failed_attempts", "failure_window_started_at", "locked_until"} <= columns()
     with db_engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "20261101_0069_route_name"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == expected_head
 
 
 @pytest.mark.parametrize("role", ["VIEWER", "CONNECTOR_OPERATOR", "GOVERNANCE_REVIEWER"])

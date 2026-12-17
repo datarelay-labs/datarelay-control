@@ -8,7 +8,9 @@ from typing import Any
 import httpx
 
 from app.http.outbound_httpx_timeout import outbound_httpx_timeout
-from app.http.shared_request_builder import build_outbound_debug_detail, build_shared_http_request
+from app.http.shared_request_builder import (
+    build_outbound_debug_detail, build_shared_http_request, resolve_http_request_timeout,
+)
 from app.http_util.retry_after import parse_retry_after_seconds
 from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
 from app.connectors.auth import apply_auth_to_http_request, normalize_connector_auth
@@ -27,6 +29,14 @@ def _get(data: Any, key: str, default: Any = None) -> Any:
 
 class HttpPoller:
     """HTTP poller with retry/backoff and basic 429 handling."""
+
+    def __init__(self, *, approved_probe_route=None, approved_numeric_query=None):
+        # Internal single-request qualification only. Ordinary Runtime
+        # continues using the established poller transport and retries.
+        self._bounded_client = None
+        if approved_probe_route is not None:
+            from app.http.bounded_probe import BoundedProbeClient
+            self._bounded_client = BoundedProbeClient(approved_probe_route, approved_numeric_query=approved_numeric_query)
 
     def fetch(
         self,
@@ -56,7 +66,7 @@ class HttpPoller:
         if method not in {"GET", "POST"}:
             raise SourceFetchError(f"Unsupported HTTP method: {method}")
 
-        timeout_seconds = float(_get(stream_config, "timeout_seconds", _get(source_config, "timeout_seconds", 30)))
+        timeout_seconds = resolve_http_request_timeout(source_config, stream_config)
         retries = int(_get(stream_config, "retry_count", _get(source_config, "retry_count", 2)))
         initial_backoff = float(_get(stream_config, "retry_backoff_seconds", 1.0))
 
@@ -68,6 +78,31 @@ class HttpPoller:
         params_dict = dict(plan.params)
 
         auth = normalize_connector_auth(source_config)
+        if getattr(self, "_bounded_client", None) is not None:
+            # Reuse the actual Runtime request construction. No login,
+            # token refresh, proxy, body or retries. A numeric query
+            # must exactly match the independent bounded-client approval.
+            if (method != "GET" or plan.normalized_json_body is not None
+                    or proxy_url is not None or verify_ssl is not True):
+                raise SourceFetchError("Bounded runtime source profile rejected")
+            try:
+                from app.http.saved_credential import require_saved_resource_auth, require_resource_headers
+                auth = require_saved_resource_auth(source_config)
+                require_resource_headers(headers,plan.stream_headers,auth)
+                self._bounded_client._reject_credential_echo = auth["auth_type"]!="NO_AUTH"
+                headers, authenticated_params = apply_auth_to_http_request(
+                    auth,headers,dict(params_dict),True,None,timeout_seconds,base_url_raw)
+                if authenticated_params != params_dict:
+                    raise ValueError("credential query override")
+                headers.update(plan.stream_headers)
+                response = self._bounded_client.request(method, url, headers=headers, params=params_dict,
+                                                        follow_redirects=False)
+                if not 200 <= response.status_code < 300:
+                    raise ValueError("source rejected")
+                return json_loads(response.content)
+            except Exception:
+                raise SourceFetchError("Bounded runtime source probe failed") from None
+
         try:
             headers, params_dict = apply_auth_to_http_request(
                 auth,

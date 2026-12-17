@@ -218,3 +218,12 @@ If behavior differs from this document, check:
 ---
 
 *Data Relay OSS v1.0 GA — Known limitations reference.*
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Native MCP (planned, not implemented or release-qualified)
+
+The approved roadmap covers natural-language setup and operations via external MCP clients. Do not claim a native endpoint, supported client, automatic connector authoring or deploy feature until exact candidate evidence exists. This subsequent workstream does not change current v1 release gates. [Target scope](../architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

@@ -43,3 +43,10 @@ The Master WBS Native Linux Install Program was introduced on 2026-12-12 and cor
 ## Staging
 
 `docs/source-of-truth/_incoming/` is transient local staging only and must not be committed. Imported documents must be compared, promoted deliberately, and then removed or archived.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+Owner-approved Native MCP addenda (2026-12-12) are registered by the authority map; see [Native MCP Charter](../architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md). Existing versions and historical decisions preserved. Planned, not implemented.

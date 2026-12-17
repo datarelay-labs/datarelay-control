@@ -250,3 +250,12 @@ Stream mapping, enrichment, protection, classification, and policy rules are inh
 ---
 
 *Data Relay OSS v1.0 — Architecture overview for GA.*
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned Native MCP management surface
+
+The [Native MCP Charter](DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md) defines a future management interface sharing existing backend services and deterministic Stream/Route runtime. No second pipeline, configuration store or required LLM at runtime. Not a feature claim for OSS v1.

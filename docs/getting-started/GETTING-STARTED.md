@@ -230,3 +230,12 @@ Configuration revisions and audit records may remain under their retention rules
 ---
 
 *Data Relay OSS v1.0 — Getting Started guide.*
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned AI-driven onboarding
+
+Native MCP is on the product roadmap. When qualified, external MCP clients will configure and test existing flows on behalf of authorized users. Until then use the documented supported onboarding workflow. No MCP connection endpoint is advertised here. [Target design](../architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).
