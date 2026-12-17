@@ -2609,3 +2609,21 @@ values and individual lifecycle observations can be recovered by the
 operator without uploading private artifacts or raw CLI output. The
 public mutation gate, production signing and owner acceptance remain
 unchanged. MCP-specific E2E is deferred per the latest owner roadmap.
+
+
+### Native-focused backend CI migration (2026-12-17)
+
+The existing backend-focused workflow now provisions a private native
+PostgreSQL 16 cluster on the disposable hosted runner instead of a
+container service. The same non-WireMock selection is retained. The
+new runner refuses non-hosted or dirty/mismatched checkouts and occupied
+ports, binds an owned empty catalog through a private socket, uses
+random SCRAM credentials, isolates stream locks, and stops only its
+own cluster. Its test-only superuser is necessary for existing schema
+reset/extension tests; product migration remains independently tested
+with a restricted role. Historical live Compose-only observations are
+skipped explicitly in this lane; static contracts remain. External
+fixture skips and the separate full regression remain visible, not
+qualified by focused PASS. No production service, permission or
+public operator gate changes. The remaining legacy workflows are
+not activated as a substitute for native acceptance.

@@ -899,6 +899,20 @@ scenarios:
     origin: "docs/testing/cursor-development-workflow.md"
     release_gate: true
 
+  - id: BACKEND-NATIVE-FOCUSED-CI
+    name: Native focused backend CI and fixture isolation
+    level: integration
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_backend_ci_contract.py"
+    invariants:
+      - "Hosted focused CI uses its own clean, exact-commit native PostgreSQL 16 cluster, SCRAM, private socket and fixed pytest-only catalog; refuses occupied ports or non-hosted execution."
+      - "Test-only superuser supports existing schema reset and extension tests without changing product restricted-role requirements."
+      - "Preserves the existing non-WireMock focused selection, records actual passes/skips/failures/errors; no full external fixture or user acceptance inferred."
+    origin: ".github/workflows/backend-focused.yml"
+    release_gate: true
+
   - id: RUST-NATIVE-WORKSPACE
     name: Rust data-plane workspace fmt, clippy and tests
     level: unit
