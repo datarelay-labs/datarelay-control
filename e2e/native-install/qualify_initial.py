@@ -177,7 +177,8 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
     # Guard against accidental use on an existing Control host. The
     # workflow also uses only GitHub-managed ephemeral virtual machines.
     for path in ("/opt/datarelay-control", "/opt/.datarelay-control-uninstall",
-                 "/etc/datarelay-control", "/var/lib/datarelay-control"):
+                 "/etc/datarelay-control", "/var/lib/datarelay-control",
+                 "/var/lib/datarelay-control-logs", "/var/log/datarelay-control"):
         require(not os.path.lexists(path), "existing Control installation")
     try:
         pwd.getpwnam("datarelay-control")

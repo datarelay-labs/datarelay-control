@@ -38,7 +38,8 @@ ROOT = Path("/opt/datarelay-control")
 ETC = Path("/etc/datarelay-control")
 STATE = Path("/var/lib/datarelay-control")
 RUNTIME = Path("/run/datarelay-control")
-LOG = Path("/var/log/datarelay-control")
+LOG = Path("/var/lib/datarelay-control-logs")
+LEGACY_LOG = Path("/var/log/datarelay-control")
 PGDATA = Path("/var/lib/postgresql/16/drcontrol")
 PGCONF = Path("/etc/postgresql/16/drcontrol")
 PGUNIT = "postgresql@16-drcontrol.service"
@@ -48,6 +49,15 @@ NGINX_DEFAULT_TARGET = "/etc/nginx/sites-available/default"
 
 def exists(path):
     return path.exists() or path.is_symlink()
+
+
+def recorded_log_path(state):
+    """Select the exact original log namespace; never implicitly migrate it."""
+    rows = state.get("directories", {})
+    paths = [path for path in (LOG, LEGACY_LOG) if str(path) in rows]
+    if len(paths) != 1 or rows[str(paths[0])].get("status") != "CREATED":
+        raise tx.RecoveryRequired("original operator log directory not uniquely recorded")
+    return paths[0]
 
 
 def account_absent():
@@ -501,12 +511,13 @@ class FreshHost:
         account_absent()
         tx.protected_dir(self.payload)
         prepare.verifier.verify_inventory(self.payload)
-        for path in (ROOT, ETC, STATE, RUNTIME, LOG):
+        for path in (ROOT, ETC, STATE, RUNTIME, LOG, LEGACY_LOG):
             if exists(path):
                 raise ValueError("existing product path requires repair or reconciliation")
         if self.dedicated and any(exists(p) for p in (PGDATA, PGCONF)):
             raise ValueError("existing dedicated cluster requires reconciliation")
         tx.protected_dir(ROOT.parent)
+        tx.protected_dir(LOG.parent)
         ROOT.mkdir(mode=0o755)
         tx.sync_dir(ROOT.parent)
         self.save({"schema_version": 1, "version": self.doc["version"],
@@ -563,6 +574,8 @@ class FreshHost:
             (STATE / "tls", user.pw_uid, gid, 0o700),
             (STATE / "backups", 0, 0, 0o700),
         ):
+            if path == LOG:
+                tx.protected_dir(path.parent)
             self.add_directory(path, uid, group, mode)
         # InaccessiblePaths in the units must exist before migration.
         state_identity = self.verify_directory(STATE)
@@ -3956,7 +3969,7 @@ class FreshHost:
                 root_rows.append({"name":name,"identity":identity(path),"sha256":packages.digest(path)})
             else:
                 root_rows.append({"name":name,"identity":identity(path),"receipt_sha256":upgrade.digest(tx.read_json(path))})
-        keep=[str(ETC),str(STATE),str(LOG),str(RUNTIME)]
+        keep=[str(ETC),str(STATE),str(recorded_log_path(base)),str(RUNTIME)]
         if self.dedicated:
             keep.extend((str(PGDATA),str(PGCONF)))
         plan={"schema_version":1,"operation":"uninstall_plan","status":"PLANNED","mode":original["mode"],
@@ -4317,11 +4330,12 @@ class FreshHost:
         if (base["account"]!="CREATED" or uid<=0 or gid<=0 or account_state()!=expected):
             raise tx.RecoveryRequired("retained service account differs")
         require_idle_account(uid,gid)
+        log_path=recorded_log_path(base)
         for name,item in base["directories"].items():
             path=Path(name)
             if path==ROOT/"releases":
                 continue
-            if (not any(path==parent or parent in path.parents for parent in (ETC,STATE,LOG))
+            if (not any(path==parent or parent in path.parents for parent in (ETC,STATE,log_path))
                     or item["status"]!="CREATED" or not same_identity(path,item["identity"])):
                 raise tx.RecoveryRequired("retained directory identity differs")
         config=prior["retained_config"]

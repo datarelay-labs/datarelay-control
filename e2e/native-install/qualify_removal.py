@@ -18,7 +18,7 @@ EVIDENCE = Path("/opt/.datarelay-control-uninstall")
 PGDATA = Path("/var/lib/postgresql/16/drcontrol")
 PGCONF = Path("/etc/postgresql/16/drcontrol")
 ETC = CONFIG.parent
-LOG = Path("/var/log/datarelay-control")
+LOG = Path("/var/lib/datarelay-control-logs")
 RUNTIME = Path("/run/datarelay-control")
 BACKUPS = STATE/"backups"
 

@@ -1587,6 +1587,9 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     monkeypatch.setattr(host,"STATE",state_dir)
     monkeypatch.setattr(host,"ETC",etc)
     monkeypatch.setattr(host,"RUNTIME",tmp_path/"runtime")
+    log_dir=tmp_path/"operator-logs"
+    log_dir.mkdir()
+    monkeypatch.setattr(host,"LOG",log_dir)
     monkeypatch.setattr(host.nginx,"NGINX_DIR",nginx_dir)
     monkeypatch.setattr(svc,"SYSTEMD",systemd)
     monkeypatch.setattr(svc,"TMPFILES_DIR",tmpfiles)
@@ -1655,7 +1658,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
     initial.update(schema_version=1,final_state="VERIFIED",version=original["version"],
         artifact_sha256=original["artifact_sha256"],plan_sha256=original["plan_sha256"],
         state_file=host.identity(state_file),projection_sha256=hashlib.sha256(state_bytes).hexdigest(),
-        directories={str(state_dir):{"status":"CREATED","identity":host.identity(state_dir)}},
+        directories={str(path):{"status":"CREATED","identity":host.identity(path)} for path in (state_dir,log_dir)},
         resource_receipts=host.resource_receipt_digests(root))
     h.save(initial)
     assert host.committed_install_record(root,state_dir)==original

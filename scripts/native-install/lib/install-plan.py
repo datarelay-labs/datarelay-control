@@ -106,10 +106,11 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name, mode="d
     # Do not change host ownership or permissions to make a plan pass.
     import install_transaction as tx
     tx.protected_dir(Path("/opt"))
+    tx.protected_dir(Path("/var/lib"))
     for path in (Path("/opt/datarelay-control"), Path("/opt/.datarelay-control-uninstall"),
                  Path("/etc/datarelay-control"),
                  Path("/var/lib/datarelay-control"), Path("/run/datarelay-control"),
-                 Path("/var/log/datarelay-control"),
+                 Path("/var/lib/datarelay-control-logs"), Path("/var/log/datarelay-control"),
                  Path("/etc/nginx/conf.d/datarelay-control.conf"),
                  Path("/etc/tmpfiles.d/datarelay-control.conf")):
         if path.exists() or path.is_symlink():

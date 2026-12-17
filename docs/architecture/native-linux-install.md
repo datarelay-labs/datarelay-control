@@ -258,7 +258,7 @@ Names are product-specific to avoid any clash with other software on the host.
 | `/var/lib/datarelay-control/backups/` | root:root | 0700 | Database dumps (service user cannot read) |
 | `/var/lib/datarelay-control/install-state.json` | root:root | 0600 | Install state (section 10.4) |
 | `/run/datarelay-control/{locks,runtime,tmp}` | datarelay-control | 0750 | tmpfiles.d; shared by api and scheduler |
-| `/var/log/datarelay-control/` | root:root | 0750 | Installer and lifecycle logs (services log to journald) |
+| `/var/lib/datarelay-control-logs/` | root:root | 0750 | Installer and lifecycle logs (services log to journald) |
 | `/etc/nginx/conf.d/datarelay-control.conf` | root:root | 0644 | The only nginx file the product writes |
 | `/etc/systemd/system/datarelay-control-*` | root:root | 0644 | Units, copied from the release |
 | `/etc/tmpfiles.d/datarelay-control.conf` | root:root | 0644 | Runtime directories |
@@ -513,7 +513,7 @@ packaging/native/
   systemd/  tmpfiles/  env/  postgres/  libexec/
 ```
 
-They are copied into each release (`native-install/`, `packaging/native/`) and into the bundle root. All scripts are bash with `set -Eeuo pipefail`, shellcheck-clean, run as root, and log to `/var/log/datarelay-control/<command>-<timestamp>.log` and stdout. They never print secrets.
+They are copied into each release (`native-install/`, `packaging/native/`) and into the bundle root. All scripts are bash with `set -Eeuo pipefail`, shellcheck-clean, run as root, and log to `/var/lib/datarelay-control-logs/<command>-<timestamp>.log` and stdout. They never print secrets.
 
 Current public `install.sh` accepts `--bundle DIR`, `--trusted-public-key PATH`, `--expected-public-key-sha256 HEX`, `--expected-publisher REF`, `--database-mode dedicated|external`, the port/server-name options, `--non-interactive` and mandatory `--dry-run`. The external dry run does not connect to the database. The public `operator.sh` exposes authenticated read-only lifecycle observation and planning; external observations use a protected `--database-url-file`, never credentials on argv. See the candidate operator guides. The following effectful lifecycle descriptions are internal design/qualification contracts, not currently available public commands.
 
@@ -2049,6 +2049,16 @@ The external handoff also requires the retained configuration inode and
 digest from the uninstall plan; older evidence without this binding
 cannot authorize purge. The result explicitly reports external DB
 retention. Shared OS packages remain installed.
+
+New native installs place the root-owned operator log directory under the
+protected /var/lib parent, not under /var/log (which may be group-writable
+on stock Noble). The existing log-directory ownership, mode and purge
+snapshot checks remain unchanged. Fresh admission refuses both the current
+and legacy /var/log/datarelay-control paths if present. Installed legacy
+epochs retain the exact log path recorded in the original host receipt;
+there is no implicit migration or permission change. Legacy purge still
+requires a protected parent and fails closed otherwise. Runtime services
+continue logging to journald.
 
 The protected sibling uninstall evidence contains the purge plan and
 durable ordered effect intents. A pending destructive effect may be

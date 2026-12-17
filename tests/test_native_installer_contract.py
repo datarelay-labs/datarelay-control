@@ -2201,6 +2201,8 @@ def test_purge_tree_snapshot_private_fixture(tmp_path,case):
     "foreign-cluster","active-client","unknown-cluster-effect",
     "completed-cluster-effect","account-effect","tree-effect","final-check","external-config-drift",
     "archive","archive-stale","archive-foreign","archive-collision","archive-reappeared",
+    "legacy-log","legacy-log-unsafe","legacy-log-foreign-current","ambiguous-log",
+    "legacy-log-parent-drift","current-log-foreign-legacy",
 ])
 def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     """Private fixture only: every OS and database effect is a controlled adapter."""
@@ -2213,7 +2215,13 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     dedicated=case in ("dedicated","foreign-cluster","active-client","unknown-cluster-effect","completed-cluster-effect")
     for name in ("ROOT","ETC","STATE","LOG","RUNTIME","PGDATA","PGCONF"):
         monkeypatch.setattr(host,name,tmp_path/name.lower())
-    for path in (host.ETC,host.STATE,host.LOG):
+    legacy_parent=tmp_path/"shared-log"
+    legacy_parent.mkdir(mode=0o750)
+    monkeypatch.setattr(host,"LEGACY_LOG",legacy_parent/"datarelay-control")
+    log_path=host.LEGACY_LOG if case.startswith("legacy-log") else host.LOG
+    if case=="legacy-log-unsafe":
+        legacy_parent.chmod(0o775)
+    for path in (host.ETC,host.STATE,log_path):
         path.mkdir()
         (path/"fixture").write_text("test-only")
     if dedicated:
@@ -2230,10 +2238,20 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
     observed={**expected}
     state={"account":"CREATED","service_uid":uid,"service_gid":gid,
            "directories":{str(path):{"status":"CREATED","identity":host.identity(path)}
-                          for path in (host.ETC,host.STATE,host.LOG)}}
+                          for path in (host.ETC,host.STATE,log_path)}}
     if dedicated:
         state.update(cluster="BOOTSTRAPPED",pgdata_identity=host.identity(host.PGDATA),
                      pgconf_identity=host.identity(host.PGCONF))
+    if case=="legacy-log-foreign-current":
+        host.LOG.mkdir()
+        (host.LOG/"foreign").write_text("preserve")
+    if case=="current-log-foreign-legacy":
+        legacy_parent.chmod(0o775)
+        host.LEGACY_LOG.mkdir()
+        (host.LEGACY_LOG/"foreign").write_text("preserve")
+    if case=="ambiguous-log":
+        host.LEGACY_LOG.mkdir()
+        state["directories"][str(host.LEGACY_LOG)]={"status":"CREATED","identity":host.identity(host.LEGACY_LOG)}
     tx.atomic_json(moved/".install-host.json",state)
     original={"version":"1.0.0","artifact_sha256":"a"*64}
     uninstall={"phase":"COMPLETE","plan":{"original":original,"root_parent_identity":host.identity(host.ROOT.parent),
@@ -2303,14 +2321,25 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
             engine.plan()
         assert not calls and not (evidence/purge.RECEIPT).exists()
         return
+    if case in ("legacy-log-unsafe","ambiguous-log"):
+        with pytest.raises((ValueError,tx.RecoveryRequired)):
+            engine.plan()
+        assert (log_path/"fixture").read_text()=="test-only"
+        assert not calls and not (evidence/purge.RECEIPT).exists()
+        if case=="legacy-log-unsafe":
+            assert legacy_parent.stat().st_mode&0o777==0o775
+        return
     plan=engine.plan()
+    assert str(log_path) in [row["path"] for row in plan["directories"]]
     assert plan==engine.plan() and "fixture-secret" not in json.dumps(plan)
     opts={"expected_plan_sha256":plan["purge_plan_sha256"],"confirm_purge":socket.gethostname(),
           "writers_quiesced":True}
     if case=="wrong-host":opts["confirm_purge"]="wrong-host"
     if case=="missing-writers":opts["writers_quiesced"]=False
     if case=="stale-plan":(host.STATE/"late").write_text("fixture change")
-    if case in ("wrong-host","missing-writers","stale-plan"):
+    if case=="legacy-log-parent-drift":
+        legacy_parent.chmod(0o775)
+    if case in ("wrong-host","missing-writers","stale-plan","legacy-log-parent-drift"):
         with pytest.raises((ValueError,tx.RecoveryRequired)):
             engine.execute(**opts)
         assert not calls and not (evidence/purge.RECEIPT).exists()
@@ -2353,7 +2382,12 @@ def test_purge_state_machine_private(tmp_path,monkeypatch,case):
         result=engine.execute(**opts)
     assert result["status"]=="PURGED" and result["os_packages_retained"]
     assert result["external_database_retained"] is not dedicated
-    assert all(not path.exists() for path in (host.ETC,host.STATE,host.LOG,host.RUNTIME))
+    assert all(not path.exists() for path in (host.ETC,host.STATE,log_path,host.RUNTIME))
+    if case=="legacy-log-foreign-current":
+        assert (host.LOG/"foreign").read_text()=="preserve"
+    if case=="current-log-foreign-legacy":
+        assert (host.LEGACY_LOG/"foreign").read_text()=="preserve"
+        assert legacy_parent.stat().st_mode&0o777==0o775
     assert observed=={"user":None,"group":None}
     assert calls.count("/usr/bin/pg_dropcluster")==int(dedicated)
     assert calls.count("/usr/sbin/userdel")==1
@@ -2451,3 +2485,19 @@ def test_fresh_plan_refuses_unprotected_install_parent_before_package_plan(monke
         module.install_plan.fresh_host_plan(tmp_path,tmp_path,http=18080,https=18443,
             pg=55433,server_name="_",mode="dedicated")
     assert observed==[Path("/opt")]
+
+
+@pytest.mark.parametrize("target", ["/var/lib/datarelay-control-logs", "/var/log/datarelay-control"])
+def test_fresh_log_namespace_refuses_existing_current_or_legacy_path(monkeypatch,tmp_path,target):
+    module=load_operator()
+    monkeypatch.setattr(module.install_plan.os,"geteuid",lambda:0)
+    monkeypatch.setattr(module.install_plan.subprocess,"run",lambda *a,**kw:None)
+    observed=[]
+    monkeypatch.setattr(tx,"protected_dir",lambda p:observed.append(p) or p)
+    monkeypatch.setattr(Path,"exists",lambda p:str(p)==target)
+    monkeypatch.setattr(Path,"is_symlink",lambda p:False)
+    monkeypatch.setattr(module.install_plan.apt_plan,"plan",lambda *a,**kw:pytest.fail("unexpected package plan"))
+    with pytest.raises(ValueError,match="existing product state"):
+        module.install_plan.fresh_host_plan(tmp_path,tmp_path,http=18080,https=18443,
+            pg=55433,server_name="_",mode="dedicated")
+    assert observed==[Path("/opt"),Path("/var/lib")]

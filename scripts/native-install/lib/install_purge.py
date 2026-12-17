@@ -184,7 +184,7 @@ class Purge:
         uids={os.geteuid(),uid}
         gids={os.getegid(),gid}
         directories=[]
-        for path in (host.ETC,host.STATE,host.LOG,host.RUNTIME):
+        for path in (host.ETC,host.STATE,host.recorded_log_path(state),host.RUNTIME):
             if not host.exists(path):
                 if path==host.RUNTIME:
                     continue
@@ -368,10 +368,11 @@ class Purge:
         gid=plan["account"]["group"]
         uids={os.geteuid(),uid}
         gids={os.getegid(),gid}
+        log_path=host.recorded_log_path(state)
         directory_steps={"directory:"+item["path"]:item for item in plan["directories"]}
         def directory_paths(item):
             path=Path(item["path"])
-            if path not in (host.ETC,host.STATE,host.LOG,host.RUNTIME):
+            if path not in (host.ETC,host.STATE,log_path,host.RUNTIME):
                 raise tx.RecoveryRequired("purge directory outside canonical scope")
             parent=tx.protected_dir(path.parent)
             if not host.same_identity(parent,item["parent_identity"]):
@@ -485,7 +486,7 @@ class Purge:
             row["intent"]=None
             tx.atomic_json(evidence/RECEIPT,row)
         if (any(not done(step) for step in self._steps(plan)) or
-                any(host.exists(path) for path in (host.ROOT,host.ETC,host.STATE,host.LOG,host.RUNTIME))
+                any(host.exists(path) for path in (host.ROOT,host.ETC,host.STATE,log_path,host.RUNTIME))
                 or not backend.units.uninstall_unloaded()):
             raise tx.RecoveryRequired("purge final resource absence differs")
         if not row["verified"]:
