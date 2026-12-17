@@ -536,17 +536,36 @@ class NativeServices:
             raise ValueError("unexpected runtime repair unit")
         keys = ("Wants", "Requires", "Requisite", "BindsTo", "Upholds",
                 "Conflicts", "OnFailure", "OnSuccess")
-        out = self.ctl("show", "--all", "--property=" + ",".join(keys), unit)
+        out = self.ctl("show", "--all", "--property=" + ",".join((*keys, "PrivateTmp")), unit)
         row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
         wants = {"network-online.target"}
         if self.dedicated:
             wants.add("postgresql@16-drcontrol.service")
-        if (not set(keys) <= row.keys() or set(row["Wants"].split()) != wants
-                or any(row[name] for name in ("BindsTo", "Upholds", "OnFailure", "OnSuccess"))
-                or set(row["Conflicts"].split()) - {"shutdown.target", "soft-reboot.target"}):
-            raise RecoveryRequired("unexpected runtime dependency or conflict")
-        needed = wants | set(row["Requires"].split()) | set(row["Requisite"].split())
+        if not set(keys) <= row.keys():
+            raise RecoveryRequired("incomplete runtime dependency properties")
+        # systemd 255 adds a weak tmp.mount dependency for PrivateTmp=yes,
+        # including on hosts with no separate /tmp mount. Do not treat it
+        # as an operator-added service or start a dormant mount.
+        observed_wants = set(row["Wants"].split())
+        implicit_tmp = observed_wants - wants == {"tmp.mount"} and row.get("PrivateTmp") == "yes"
+        if observed_wants != wants and not (implicit_tmp and wants <= observed_wants):
+            raise RecoveryRequired("unexpected runtime wants")
+        if any(row[name] for name in ("BindsTo", "Upholds", "OnFailure", "OnSuccess")):
+            raise RecoveryRequired("unexpected runtime dependency hook")
         conflicts = set(row["Conflicts"].split())
+        if conflicts - {"shutdown.target", "soft-reboot.target"}:
+            raise RecoveryRequired("unexpected runtime conflict")
+        hard = set(row["Requires"].split()) | set(row["Requisite"].split())
+        if implicit_tmp:
+            out = self.ctl("show", "--all", "--property=LoadState,ActiveState,Job", "--", "tmp.mount")
+            state = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+            pair = (state.get("LoadState"), state.get("ActiveState"))
+            allowed = {("loaded", "active")}
+            if "tmp.mount" not in hard:
+                allowed.add(("not-found", "inactive"))
+            if pair not in allowed or state.get("Job") != "":
+                raise RecoveryRequired("implicit private tmp mount not settled")
+        needed = wants | hard
         if needed & conflicts:
             raise RecoveryRequired("conflicting runtime dependency")
         for name in sorted(needed | conflicts):

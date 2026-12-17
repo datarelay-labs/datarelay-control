@@ -1584,11 +1584,13 @@ def test_missing_unit_repair_is_no_replace_and_reconciles_durable_intent(tmp_pat
 @pytest.mark.parametrize("case", ["start-api", "start-scheduler", "healthy", "failed", "job",
     "reload", "foreign-fragment", "foreign-dropin", "target-inactive", "migration-active",
     "unexpected-state", "missing-property", "dedicated", "foreign-wants",
-    "inactive-dependency", "active-conflict", "failure-hook", "dependency-job"])
+    "inactive-dependency", "active-conflict", "failure-hook", "dependency-job", "private-tmp-absent", "private-tmp-active",
+    "private-tmp-dedicated", "private-tmp-loaded-inactive", "private-tmp-job",
+    "private-tmp-required", "private-tmp-masked", "private-tmp-not-enabled", "private-tmp-conflict"])
 def test_runtime_repair_requires_exact_loaded_definitions_and_clean_inactive(case):
     import install_service as svc
     import subprocess
-    dedicated = case == "dedicated"
+    dedicated = case in ("dedicated", "private-tmp-dedicated")
     rows = {}
     for name in svc.UNITS:
         rows[name] = {
@@ -1624,15 +1626,34 @@ def test_runtime_repair_requires_exact_loaded_definitions_and_clean_inactive(cas
     effects = []
     deps = {"Wants":"network-online.target" + (" postgresql@16-drcontrol.service" if dedicated else ""),
             "Requires":"system.slice sysinit.target -.mount", "Requisite":"",
-            "BindsTo":"", "Upholds":"", "Conflicts":"shutdown.target", "OnFailure":"", "OnSuccess":""}
+            "BindsTo":"", "Upholds":"", "Conflicts":"shutdown.target", "OnFailure":"", "OnSuccess":"", "PrivateTmp":"yes"}
     if case == "foreign-wants":
         deps["Wants"] += " unrelated.service"
     if case == "failure-hook":
         deps["OnFailure"] = "unrelated.service"
+    if case.startswith("private-tmp-"):
+        deps["Wants"] += " tmp.mount"
+        if case == "private-tmp-required":
+            deps["Requires"] += " tmp.mount"
+        if case == "private-tmp-not-enabled":
+            deps["PrivateTmp"] = "no"
+        if case == "private-tmp-conflict":
+            deps["Conflicts"] += " tmp.mount"
     def run(*args, timeout=30):
         if args[1] == "show":
             if any(arg.startswith("--property=Wants,") for arg in args):
                 row = deps
+            elif "--property=LoadState,ActiveState,Job" in args:
+                assert args[-1] == "tmp.mount"
+                row = {"LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
+                if case == "private-tmp-active":
+                    row.update(LoadState="loaded", ActiveState="active")
+                if case == "private-tmp-loaded-inactive":
+                    row["LoadState"] = "loaded"
+                if case == "private-tmp-masked":
+                    row["LoadState"] = "masked"
+                if case == "private-tmp-job":
+                    row["Job"] = "123"
             elif "--property=ActiveState,Job" in args:
                 active = "inactive" if args[-1] == "shutdown.target" else "active"
                 if case == "inactive-dependency" and args[-1] == "network-online.target":
@@ -1653,12 +1674,14 @@ def test_runtime_repair_requires_exact_loaded_definitions_and_clean_inactive(cas
         assert host.runtime_repair_candidates() == []
         assert not host.start_repair_unit(unit)
         assert effects == []
-    elif case in ("start-api","start-scheduler","dedicated"):
+    elif case in ("start-api","start-scheduler","dedicated","private-tmp-absent","private-tmp-active","private-tmp-dedicated"):
         assert host.runtime_repair_candidates() == [unit]
         assert host.start_repair_unit(unit)
         assert effects == [unit]
         assert not host.start_repair_unit(unit)
-    elif case in ("foreign-wants","inactive-dependency","active-conflict","failure-hook","dependency-job"):
+    elif case in ("foreign-wants","inactive-dependency","active-conflict","failure-hook","dependency-job",
+                  "private-tmp-loaded-inactive","private-tmp-job","private-tmp-required","private-tmp-masked",
+                  "private-tmp-not-enabled","private-tmp-conflict"):
         assert host.runtime_repair_candidates() == [unit]
         with pytest.raises(tx.RecoveryRequired):
             host.start_repair_unit(unit)
@@ -1723,7 +1746,7 @@ def test_host_runtime_repair_records_intent_and_never_restarts_active(tmp_path, 
             assert calls == [svc.API]
 
 
-@pytest.mark.parametrize("case", ["normal","stop-failure","foreign-definition","activation-drift"])
+@pytest.mark.parametrize("case", ["normal","stop-failure","foreign-definition","activation-drift", "private-tmp-absent", "private-tmp-loaded-inactive"])
 def test_maintenance_service_sequence_preserves_enabled_target(case):
     import install_service as svc
     import subprocess
@@ -1742,8 +1765,14 @@ def test_maintenance_service_sequence_preserves_enabled_target(case):
                 row = {"Wants":f"{svc.API} {svc.SCHEDULER}" if unit == svc.TARGET else "network-online.target",
                        "Requires":"","Requisite":"","BindsTo":"","Upholds":"","Conflicts":"",
                        "OnFailure":"","OnSuccess":""}
+                if case.startswith("private-tmp-") and unit != svc.TARGET:
+                    row.update(Wants="network-online.target tmp.mount", PrivateTmp="yes")
                 if case == "activation-drift" and unit == svc.TARGET:
                     row["Wants"] += " operator.service"
+            elif "--property=LoadState,ActiveState,Job" in args:
+                assert unit == "tmp.mount"
+                row = {"LoadState":"not-found" if case=="private-tmp-absent" else "loaded",
+                       "ActiveState":"inactive","Job":""}
             elif "--property=ActiveState,Job" in args:
                 row = {"ActiveState":"active","Job":""}
             else:
@@ -1770,9 +1799,10 @@ def test_maintenance_service_sequence_preserves_enabled_target(case):
     else:
         assert h.quiesce_for_restore()
         assert calls == [("stop",svc.SCHEDULER),("stop",svc.API),("stop",svc.TARGET)]
-        if case == "activation-drift":
+        if case in ("activation-drift", "private-tmp-loaded-inactive"):
             with pytest.raises(tx.RecoveryRequired):
                 h.resume_after_restore()
+            assert len(calls)==3
         else:
             assert h.resume_after_restore()
             assert calls[-1] == ("start",svc.TARGET)
