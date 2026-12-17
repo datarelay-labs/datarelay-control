@@ -93,3 +93,34 @@ transport failures up to three times per APT acquisition. Offline local
 planning remains non-retrying. No snapshot substitution, mutable mirror,
 unverified package, relaxed signature policy, or host package installation
 is introduced.
+
+### Prepared candidate configuration and schema admission
+
+An optional inactive preparation receipt records the canonical sealed
+release digest and extracted payload inventory digest, in addition to the
+authenticated profile lock digest. The internal host admission adapter
+requires a completed preparation and the same signed artifact/manifest,
+release path, payload inventory and plan. It runs the candidate's
+existing configuration parser with the exact protected operator JSON bytes
+on stdin (not credentials or configuration in command arguments).
+The canonical HTTPS authority derives from the explicitly named nginx
+site and HTTPS port; default 443 is omitted, non-default ports are
+preserved, and wildcard/implicit names and ambiguous authorities refuse.
+The ordinary authenticated product environment and database URL must
+remain unchanged; host/test database overrides are refused.
+
+The schema check uses a single bounded PostgreSQL 16 repeatable-read,
+read-only transaction, confirming exact catalog, role, database OID,
+single current product Alembic revision, unshadowed tables and the
+existing six-table v1 validation. The receipt binds the operator
+configuration SHA-256, product environment digest, plan, artifact,
+payload and sealed release to the returned catalog evidence. Re-read
+inputs after the check and refuse any change. This evidence is not an
+authorization, and must be re-admitted under the lifecycle lock before
+any future effect. The normal base installer and existing startup
+remain unchanged. A future profile transition must integrate this
+admission with durable ownership history, explicit configuration
+publication and API-only restart, preserving scheduler and grants.
+The existing disposable restricted-role PostgreSQL CI fixture explicitly
+provisions only its own test schema, tests refusal before provisioning
+and exact readiness afterward, and never provisions a live catalog.

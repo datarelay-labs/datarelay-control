@@ -300,6 +300,29 @@ def verified_payload_digest(payload):
     return before
 
 
+def admit_prepared_mcp(release, payload, doc, plan, preparation, *,
+                       config, operator_config, expected_revision):
+    """Internal pre-effect admission of an authenticated inactive candidate.
+
+    The caller must hold the appropriate lifecycle lock and re-admit the
+    result before any future transition. No host action is authorized here.
+    """
+    import install_mcp_admission as mcp
+    prepare.verifier.require_profile_binding(preparation, doc)
+    if (preparation.get("status") != "PREPARED" or preparation.get("phase") != "complete"
+            or preparation.get("installation_authorized") is not False
+            or preparation.get("canonical", {}).get("signature_verified") is not True
+            or preparation.get("release_path") != str(release)
+            or any(preparation.get(key) != doc[key] for key in
+                   ("version", "artifact_sha256", "manifest_sha256"))
+            or preparation.get("payload_inventory_sha256") != verified_payload_digest(payload)):
+        raise tx.RecoveryRequired("MCP preparation receipt differs")
+    return mcp.admit(release, payload, doc, plan,
+        expected_tree_sha256=preparation["release_tree_sha256"], config=config,
+        operator_config=operator_config, expected_revision=expected_revision,
+        verifier=prepare.verifier, sealed_tree_digest=prepare.sealed_tree_digest)
+
+
 def resource_receipt_digests(root):
     return {name: projection_digest(tx.read_json(root / name)) for name in
             (".install-packages.json", ".install-units.json", ".install-nginx.json")}

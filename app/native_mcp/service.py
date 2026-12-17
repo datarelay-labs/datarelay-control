@@ -41,11 +41,9 @@ def _unique(pairs):
     return result
 
 
-def load_install_config(path):
+def parse_install_config(raw):
     try:
-        with Path(path).open("rb") as handle:
-            raw = handle.read(8193)
-        if len(raw) > 8192:
+        if type(raw) is not bytes or not 0 < len(raw) <= 8192:
             raise ValueError()
         config = InstallConfig.model_validate(json.loads(raw, object_pairs_hook=_unique))
         if type(config.enabled) is not bool or not config.enabled:
@@ -62,6 +60,14 @@ def load_install_config(path):
             raise ValueError()
         return config, lifetime, admission
     except (OSError, TypeError, ValueError):
+        raise ValueError("invalid explicit Control MCP installation configuration") from None
+
+
+def load_install_config(path):
+    try:
+        with Path(path).open("rb") as handle:
+            return parse_install_config(handle.read(8193))
+    except OSError:
         raise ValueError("invalid explicit Control MCP installation configuration") from None
 
 

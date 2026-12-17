@@ -1173,6 +1173,8 @@ def test_signed_optional_runtime_profile_binds_inactive_preparation(tmp_path, mo
     result = module.prepare(**_prepare_inputs(fixture, tmp_path / "prepare"))
     assert all(result[k] == v for k, v in expected.items())
     assert result["status"] == "PREPARED" and result["installation_authorized"] is False
+    assert result["release_tree_sha256"] == module.sealed_tree_digest(Path(result["release_path"]))
+    assert result["payload_inventory_sha256"] == hashlib.sha256((payload / "SHA256SUMS").read_bytes()).hexdigest()
     assert not (tmp_path / "prepare/current").exists()
     parent = tmp_path / "other"
     parent.mkdir(mode=0o700)

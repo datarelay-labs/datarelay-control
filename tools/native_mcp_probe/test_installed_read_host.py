@@ -175,3 +175,42 @@ def test_native_api_dropin_replaces_only_existing_api_entry():
         "--port", "${GDC_UPSTREAM_API_PORT}", "--workers", "${GDC_UVICORN_WORKERS}",
         "--no-proxy-headers",
     ]
+
+
+@pytest.mark.parametrize("case", ["ready", "issuer", "auth", "database", "missing-consent"])
+def test_candidate_admission_reuses_exact_config_parser(tmp_path, monkeypatch, case):
+    import json
+    from types import SimpleNamespace
+    from sqlalchemy.engine import make_url
+    from app.native_mcp import install_admission
+    from app.config import settings
+    from app import database
+    app_path = tmp_path / "app/native_mcp/install_admission.py"
+    monkeypatch.setattr(install_admission, "__file__", str(app_path))
+    frontend = tmp_path / "frontend/dist"
+    frontend.mkdir(parents=True)
+    if case != "missing-consent":
+        (frontend / "mcp-consent.html").write_text("fixture")
+    url = "postgresql://fixture:password@127.0.0.1:55433/fixture"
+    monkeypatch.setattr(settings, "DATABASE_URL", url)
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "REQUIRE_AUTH", case != "auth")
+    monkeypatch.setattr(settings, "AUTH_DEV_HEADER_TRUST", False)
+    monkeypatch.setattr(database, "engine", SimpleNamespace(url=make_url(
+        url if case != "database" else url.replace("55433", "55434"))))
+    seen = []
+    def read(engine, **kw):
+        seen.append(kw)
+        return {**kw, "database_oid": 1, "server_version": 160016, "schema_version": 1}
+    monkeypatch.setattr(install_admission, "check_installation", read)
+    raw = json.dumps(install_values()).encode()
+    args = dict(issuer=ISSUER if case != "issuer" else ISSUER+":18443",
+                catalog="fixture", role="fixture", revision="fixture_head")
+    if case == "ready":
+        result = install_admission.check(raw, **args)
+        assert result["issuer"] == ISSUER
+        assert seen == [dict(catalog="fixture", role="fixture", revision="fixture_head")]
+    else:
+        with pytest.raises(ValueError):
+            install_admission.check(raw, **args)
+        assert not seen

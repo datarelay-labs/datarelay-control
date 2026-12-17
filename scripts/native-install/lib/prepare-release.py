@@ -278,8 +278,11 @@ def prepare_candidate(release, payload, doc, *, archive, manifest, signature,
         raise ValueError("runtime profile changed during preparation")
     phase_changed("seal")
     seal_release(release)
+    evidence = ({"release_tree_sha256": sealed_tree_digest(release),
+                 "payload_inventory_sha256": verifier.hash_file(payload / "SHA256SUMS")}
+                if profile else {})
     return {"installed_distributions": count, "release_path": str(release),
-            "canonical": canonical, **profile}
+            "canonical": canonical, **profile, **evidence}
 
 
 def prepare(*, archive, manifest, signature, key, pin, publisher, out):

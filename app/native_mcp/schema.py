@@ -86,6 +86,34 @@ def require_grant_schema(engine):
         raise RuntimeError("Control MCP grant schema is not ready") from None
 
 
+def check_installation(engine, *, catalog, role, revision):
+    """One bounded read-only snapshot of the exact native catalog and schema."""
+    from app.db.migration_integrity import load_script_directory
+    if engine.dialect.name != "postgresql" or load_script_directory().get_heads() != [revision]:
+        raise ValueError("MCP candidate migration head differs")
+    with engine.connect() as connection:
+        connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        connection.execute(text("SET LOCAL statement_timeout = '8s'"))
+        connection.execute(text("SET LOCAL lock_timeout = '2s'"))
+        target = connection.execute(text("""
+            SELECT current_database(), current_user, d.oid::bigint,
+                   current_setting('server_version_num')::int,
+                   pg_is_in_recovery(),
+                   to_regclass('alembic_version') = to_regclass('public.alembic_version')
+            FROM pg_database d WHERE d.datname = current_database()
+        """)).one()
+        if (target[0] != catalog or target[1] != role or type(target[2]) is not int
+                or target[2] <= 0 or not 160000 <= target[3] < 170000
+                or target[4] is not False or target[5] is not True):
+            raise ValueError("MCP catalog identity differs")
+        revisions = connection.execute(text("SELECT version_num FROM public.alembic_version")).scalars().all()
+        if revisions != [revision]:
+            raise ValueError("MCP product migration revision differs")
+        _validate(connection)
+        return {"catalog": catalog, "role": role, "database_oid": target[2],
+                "server_version": target[3], "revision": revision, "schema_version": 1}
+
+
 def provision_v1(engine):
     """Explicit operator migration. All-or-nothing; never repairs partial state.
 

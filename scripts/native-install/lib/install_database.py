@@ -220,8 +220,10 @@ def bootstrap_cluster(release, config, *, socket_dir, data_directory, port, admi
     return check
 
 
-def app_command(release, config, args, *, timeout=180):
+def app_command(release, config, args, *, timeout=180, data=None, expected_values=None):
     values = read_config(release, config)
+    if expected_values is not None and values != expected_values:
+        raise ValueError("native command configuration changed")
     env = {**clean_env(), **values, "HOME": str(release)}
     # Do not allow configuration to override the unit-owned runtime settings
     # or to inject Python/loader environment variables into lifecycle commands.
@@ -233,6 +235,8 @@ def app_command(release, config, args, *, timeout=180):
     command = [str(python), "-B", *args]
     if os.geteuid() == 0:
         command = ["/usr/sbin/runuser", "-u", "datarelay-control", "--", *command]
+    if data is not None:
+        return process(command, cwd=release, env=env, data=data, timeout=timeout)
     return process(command, cwd=release, env=env, timeout=timeout)
 
 

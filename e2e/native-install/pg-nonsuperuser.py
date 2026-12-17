@@ -111,7 +111,53 @@ def main():
     assert used_rc == 3 and not used["ok"]
     assert reuse_rc == 0 and reuse["ok"]
     assert wrong_rc == 3 and not wrong["ok"]
-    report = {"external_preflight": {"fresh": fresh, "missing_extension": missing, "nonempty": used, "reuse": reuse, "wrong_revision": wrong},
+    # Reuse only this newly created positive test catalog. The optional
+    # schema is explicitly provisioned by its existing restricted owner,
+    # never by the product migration or read-only admission.
+    optional_probe = """
+import json, os, sys
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.exc import NoSuchTableError
+from app.native_mcp.schema import NAMES, check_installation, provision_v1
+engine = create_engine(os.environ['DATABASE_URL'])
+catalog, role, revision = sys.argv[1:]
+def check(**overrides):
+    return check_installation(engine, **(dict(catalog=catalog, role=role, revision=revision) | overrides))
+def refuse(**overrides):
+    try:
+        check(**overrides)
+    except (ValueError, RuntimeError, NoSuchTableError):
+        pass
+    else:
+        raise AssertionError('unexpected schema admission')
+try:
+    assert not NAMES & set(inspect(engine).get_table_names(schema='public'))
+    refuse()
+    assert not NAMES & set(inspect(engine).get_table_names(schema='public'))
+    assert provision_v1(engine) is True
+    ready = check()
+    assert ready['schema_version'] == 1 and ready['revision'] == revision
+    assert ready['database_oid'] > 0
+    refuse(catalog='wrong-fixture')
+    refuse(role='wrong-fixture')
+    refuse(revision='wrong-fixture')
+    assert provision_v1(engine) is False
+    assert check() == ready
+    print(json.dumps({'missing_refused': True, 'ready': True,
+                      'wrong_identity_refused': True, 'idempotent': True}))
+finally:
+    engine.dispose()
+"""
+    optional = subprocess.run([sys.executable, "-B", "-c", optional_probe, POS, ROLE, revisions[0]],
+                              cwd=ROOT, env=environment(POS), capture_output=True, text=True, timeout=60)
+    if optional.returncode:
+        # The subprocess output is private; redact the fixture secret.
+        (a.evidence / "optional-schema.log").write_text((optional.stdout + optional.stderr).replace(pw, "[redacted]"))
+        raise RuntimeError("optional schema admission fixture failed")
+    optional_report = json.loads(optional.stdout)
+    assert optional_report == {"missing_refused": True, "ready": True,
+                               "wrong_identity_refused": True, "idempotent": True}
+    report = {"optional_schema_admission": optional_report, "external_preflight": {"fresh": fresh, "missing_extension": missing, "nonempty": used, "reuse": reuse, "wrong_revision": wrong},
               "postgres_version_num": version, "role": ROLE, "privileged_flags": list(flags),
               "positive_full_migration": "PASS", "negative_missing_extension": "PASS",
               "alembic_revisions": revisions, "public_tables": tables,
