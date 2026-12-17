@@ -1516,7 +1516,8 @@ def run_rollback(root,original,plan,*,expected_plan,confirm,writers_quiesced,
             return {"status":"AWAITING_DBA","receipt_sha256":digest(e.row),
                     "handoff":handoff}
         e.advance("BACKED_UP",backup_receipt=safety)
-    except Exception:
+    except Exception as exc:
+        tx.report_failure("rollback."+e.row["phase"], exc)
         e.fail()
         return 6
     return continue_rollback(e,configure=configure,update_units=update_units,switch=switch,
@@ -1561,7 +1562,8 @@ def continue_rollback(e,*,configure,update_units,switch,restore,activate,verify,
             raise tx.RecoveryRequired("rollback commit proof changed")
         e.complete(proof)
         return 0
-    except Exception:
+    except Exception as exc:
+        tx.report_failure("rollback."+e.row["phase"], exc)
         e.fail()
         return 6
 
@@ -1834,7 +1836,8 @@ def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units
             raise tx.RecoveryRequired("active release commit evidence missing")
         execution.save("COMPLETE",status="COMMITTED",active=active,active_sha256=digest(active))
         return 0
-    except Exception:
+    except Exception as exc:
+        tx.report_failure("upgrade."+execution.row["phase"], exc)
         # No automatic rollback once candidate runtime may have accepted
         # writes or commit might have changed active authority. The
         # concrete rollback adapter must also decline unknown DB effects.
@@ -1848,6 +1851,7 @@ def run_transition(root,record,prepared,*,quiesce,capture,configure,update_units
             checked(rollback,execution)
             execution.save(status="ROLLED_BACK",rollback_verified=True)
             return 5
-        except Exception:
+        except Exception as exc:
+            tx.report_failure("upgrade-compensation."+execution.row["phase"], exc)
             execution.fail()
             return 6

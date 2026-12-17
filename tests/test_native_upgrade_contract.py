@@ -732,8 +732,22 @@ def test_ordered_upgrade_engine_requires_backup_and_explicit_rollback_evidence(t
             with pytest.raises(tx.RecoveryRequired,match="not prepared"):
                 upgrade.run_transition(root,SOURCE,row,rollback=rollback,**args)
         else:
-            code=upgrade.run_transition(root,SOURCE,row,rollback=rollback,**args)
+            observed=[]
+            with tx.observe_failures(observed.append):
+                code=upgrade.run_transition(root,SOURCE,row,rollback=rollback,**args)
             result=upgrade.read(root,SOURCE)
+            phase_by_case={"quiesce":"QUIESCING","capture":"BACKING_UP","configure":"CONFIGURING",
+                           "units":"UPDATING_UNITS","switch":"SWITCHING","migration":"MIGRATING",
+                           "activate":"ACTIVATING","verify":"VERIFYING","commit":"COMMITTING",
+                           "rollback-failure":"SWITCHING"}
+            expected=[] if case=="success" else ["upgrade."+phase_by_case[case]]
+            if case=="rollback-failure":
+                expected.append("upgrade-compensation.ROLLING_BACK")
+            assert [item["stage"] for item in observed]==expected
+            for item in observed:
+                assert set(item)=={"stage","error_type","sites"}
+                assert "injected" not in json.dumps(item) and str(tmp_path) not in json.dumps(item)
+                assert any(site["file"]=="install_upgrade.py" for site in item["sites"])
             if case=="success":
                 assert code==0 and result["status"]=="COMMITTED"
                 assert result["execution"]["active_sha256"]==upgrade.digest(result["execution"]["active"])
@@ -748,6 +762,38 @@ def test_ordered_upgrade_engine_requires_backup_and_explicit_rollback_evidence(t
                 upgrade.run_transition(root,SOURCE,row,rollback=rollback,**args)
         if case=="capture": assert "configure" not in events
         assert upgrade.prepared_view(result)==row
+
+
+@pytest.mark.parametrize("phase", ["QUIESCING", "CONFIGURING"])
+@pytest.mark.parametrize("observer_fails", [False, True])
+def test_rollback_failure_observer_preserves_recovery_and_redacts(monkeypatch, phase, observer_fails):
+    class Execution:
+        row = {"status": "RUNNING", "phase": "QUIESCING", "rollback_plan": {}}
+        def advance(self, phase, **evidence):
+            self.row["phase"] = phase
+        def fail(self):
+            self.row["status"] = "RECOVERY_REQUIRED"
+    e=Execution()
+    monkeypatch.setattr(upgrade.RollbackExecution, "begin", lambda *a, **kw: e)
+    def fail(_):
+        raise RuntimeError("private database URL")
+    seen=[]
+    def observe(item):
+        seen.append(item)
+        if observer_fails:
+            raise RuntimeError("private observer detail")
+    ok=lambda _: True
+    with tx.observe_failures(observe):
+        code=upgrade.run_rollback(None, {}, {}, expected_plan={}, confirm="ROLLBACK",
+            writers_quiesced=True, quiesce=fail if phase=="QUIESCING" else ok,
+            capture=lambda _: {}, configure=fail, update_units=ok, switch=ok,
+            restore=ok, activate=ok, verify=ok)
+    assert code==6 and e.row["status"]=="RECOVERY_REQUIRED"
+    assert e.row["phase"]==phase
+    assert [item["stage"] for item in seen]==["rollback."+phase]
+    assert seen[0]["error_type"]=="RuntimeError"
+    assert "private" not in json.dumps(seen)
+    assert any(site["file"]=="install_upgrade.py" for site in seen[0]["sites"])
 
 
 def test_upgrade_unit_transition_keeps_original_and_repair_receipts(tmp_path):

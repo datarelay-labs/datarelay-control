@@ -62,7 +62,13 @@ def report_failure(stage, exc):
         return
     try:
         if stage not in ("bundle-verification", "lifecycle-admission", *(
-                kind+"."+phase for kind in ("apply", "compensate") for phase in PHASES)):
+                kind+"."+phase for kind in ("apply", "compensate") for phase in PHASES), *(
+                kind+"."+phase for kind in ("upgrade", "upgrade-compensation", "rollback")
+                for phase in ("STAGING", "STAGED", "QUIESCING", "BACKING_UP", "BACKED_UP",
+                              "CONFIGURING", "CONFIGURED", "UPDATING_UNITS", "UNITS_UPDATED",
+                              "SWITCHING", "SWITCHED", "MIGRATING", "MIGRATED", "RESTORING",
+                              "RESTORED", "ACTIVATING", "VERIFYING", "COMMITTING", "COMPLETE",
+                              "ROLLING_BACK"))):
             return
         kind = next((cls.__name__ for cls in (RecoveryRequired, ValueError, KeyError,
                     TypeError, OSError, subprocess.SubprocessError, RuntimeError)
