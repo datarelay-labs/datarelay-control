@@ -370,7 +370,12 @@ refresh and revocation. The cursor case must recover from rejected
 upstream data with no rejected-batch delivery or checkpoint change, and
 prove the next twelve independently received records. The scalar rollback
 case must preserve a real checkpoint and reject stale retry. All thirteen
-named tests must pass, with no skip or missing case. Only sanitized case outcomes are
+named tests must pass, with no skip or missing case. The credential TCP
+journey additionally exercises actual HTTP 503 and a refused TCP
+connection on the same privately owned port, checks redacted runtime
+logs through a fresh authenticated local MCP host, preserves the complete
+checkpoint on failure, and independently observes all recovery records.
+No production egress or credential change is involved. Only sanitized case outcomes are
 reported. No signed optional bundle is built or admitted by this scenario,
 no installed host or public write effect is enabled, and neither external
 AI-client acceptance nor the formal browser/user gates are inferred.

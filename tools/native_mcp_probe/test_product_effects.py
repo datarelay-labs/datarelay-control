@@ -87,6 +87,7 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
     received = []
     payload_start = 1 if incremental else 0
     ignore_cursor = False
+    source_unavailable = False
     credential="fixture-test-only-bearer-20261216"
     credential_matches=[]
     class Fixture(BaseHTTPRequestHandler):
@@ -102,6 +103,11 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
                     self.send_header("Content-Length","0")
                     self.end_headers()
                     return
+            if source_unavailable:
+                self.send_response(503)
+                self.send_header("Content-Length","0")
+                self.end_headers()
+                return
             from urllib.parse import urlsplit,parse_qs
             after=int(parse_qs(urlsplit(self.path).query).get("after",["0"])[0])
             body = json.dumps({"items":[{"id":i, "email":"fixture@example.invalid"} for i in range(payload_start,payload_start+12)
@@ -115,6 +121,8 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     receiver=socket.socket(socket.AF_INET,socket.SOCK_STREAM if credential_tcp else socket.SOCK_DGRAM)
+    if credential_tcp:
+        receiver.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
     receiver.bind(("127.0.0.1",0))
     if credential_tcp:
         receiver.listen(4)
@@ -352,6 +360,83 @@ def test_real_login_provider_connector_discovery_topology(login, monkeypatch, sc
                 assert received==expected_requests
             if credential_tcp:
                 assert credential_matches==[True]*4
+                # Independent authenticated MCP read host; no effect providers,
+                # no original deployment session or new network authority.
+                from app.native_mcp.effect_host import LocalEffectHost
+                from app.runtime.errors import SourceFetchError
+                async def current_request():
+                    return request
+                def diagnostics():
+                    host=LocalEffectHost(ProductAuthority(factory),request,request_provider=current_request)
+                    async def read():
+                        result=await host.server.call_tool("get_stream_runtime_logs",{"query":{
+                            "stream_id":ref.stream_id,"window":"1h","limit":50}})
+                        assert not result.is_error
+                        data=result.structured_content
+                        assert credential not in json.dumps(data)
+                        assert "fixture@example.invalid" not in json.dumps(data)
+                        assert all("message" not in row and "payload_sample" not in row for row in data["logs"])
+                        return data["logs"]
+                    try:
+                        return asyncio.run(read())
+                    finally:
+                        host.close()
+                def position():
+                    with factory() as db:
+                        cp=db.scalar(select(Checkpoint).where(Checkpoint.stream_id==ref.stream_id))
+                        return cp.id,cp.updated_at,cp.checkpoint_type,cp.checkpoint_value_json
+                before_failure=position()
+                previous_ids={r["id"] for r in diagnostics()}
+                payload_start=24
+                source_unavailable=True
+                with pytest.raises(SourceFetchError):
+                    Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
+                expected_requests.append("/events")
+                assert position()==before_failure
+                receiver.settimeout(0.2)
+                with pytest.raises(socket.timeout):
+                    receiver.accept()
+                source_errors=[r for r in diagnostics() if r["id"] not in previous_ids]
+                assert any(r["stage"]=="run_failed" and r["status"]=="FAILED"
+                    and r["error_code"]=="SOURCE_FETCH_FAILED" for r in source_errors)
+                source_unavailable=False
+                recovered=Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
+                expected_requests.append("/events")
+                assert recovered["checkpoint_updated"] and recovered["transaction_committed"]
+                packets=[json.loads(packet[packet.index(b"{"):]) for packet in
+                    receive_owned_syslog_packets(binding,receiver,12)]
+                assert {e["event_id"] for e in packets}==set(range(24,36))
+                assert all(e["email"]!="fixture@example.invalid" for e in packets)
+                # Actual refused TCP connect: reserve the same owned port but
+                # do not listen. Restore the listener at the same address;
+                # no topology, credential or egress-policy edit is needed.
+                before_failure=position()
+                previous_ids={r["id"] for r in diagnostics()}
+                port=receiver.getsockname()[1]
+                receiver.close()
+                receiver=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+                receiver.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                receiver.bind(("127.0.0.1",port))
+                payload_start=36
+                failed=Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
+                expected_requests.append("/events")
+                assert failed["transaction_committed"] and not failed["checkpoint_updated"]
+                assert failed["route_delivery_failure_count"]>0 and failed["delivered_batch_event_count"]==0
+                assert position()==before_failure
+                dest_errors=[r for r in diagnostics() if r["id"] not in previous_ids]
+                assert any(r["stage"]=="route_send_failed" and r["status"]=="FAILED"
+                    and r["route_id"]==route.route_id and r["destination_id"]==route.destination_id
+                    for r in dest_errors)
+                receiver.listen(4)
+                recovered=Scheduler(streams_provider=lambda: []).run_stream_by_id(ref.stream_id)
+                expected_requests.append("/events")
+                assert recovered["checkpoint_updated"] and recovered["transaction_committed"]
+                packets=[json.loads(packet[packet.index(b"{"):]) for packet in
+                    receive_owned_syslog_packets(binding,receiver,12)]
+                assert {e["event_id"] for e in packets}==set(range(36,48))
+                assert all(e["email"]!="fixture@example.invalid" for e in packets)
+                assert credential_matches==[True]*8 and received==expected_requests
+                assert position()[0]==before_failure[0] and position()!=before_failure
                 # Revision drift invalidates the existing credential binding,
                 # without mutating the credential itself or issuing a request.
                 from app.sources.models import Source

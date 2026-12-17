@@ -130,6 +130,7 @@ scenarios:
       - "Grant fingerprint is unchanged across private listener disable/re-enable; revocation changes the fingerprint and survives restart."
       - "Actual cursor rejection sends no records and preserves the complete checkpoint; corrected upstream resumes without replay. Signed-login scalar rollback preserves checkpoint identity, timestamp and value and rejects stale revision."
       - "Both private OAuth wire variants (normal login and MFA) exercise actual SDK resource catalog, read-only diagnostics, refresh and revocation; no real external AI client qualification."
+      - "Credential TCP journey injects HTTP 503 and a refused connection on the same private receiver port; authenticated MCP log projections diagnose both, checkpoint stays unchanged, and independent receiver verifies recovery without changing egress policy or credential."
       - "No signed optional installer, real external AI client, public write authority or formal browser/user acceptance is inferred."
     origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
     release_gate: false
