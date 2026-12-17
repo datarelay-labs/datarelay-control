@@ -470,6 +470,8 @@ class FreshHost:
     def __init__(self, payload, workspace, doc, plan, trust, *, database_url=None):
         if os.geteuid() != 0:
             raise ValueError("host backend requires root")
+        if any(prepare.verifier.profile_evidence(source) for source in (doc, plan)):
+            raise tx.RecoveryRequired("optional MCP host lifecycle not qualified")
         if plan["mode"] not in ("dedicated", "external") or (database_url is None) != (plan["mode"] == "dedicated"):
             raise ValueError("database mode mismatch")
         tx.validate_identity(doc["version"], doc["artifact_sha256"], plan["mode"], plan_digest(plan))
@@ -2564,6 +2566,8 @@ class FreshHost:
         prepare.verifier.verify_inventory(self.payload)
         tx.protected_dir(candidate_payload)
         prepare.verifier.verify_inventory(candidate_payload)
+        if prepare.verifier.profile_evidence(candidate_doc):
+            raise tx.RecoveryRequired("optional MCP host lifecycle not qualified")
         with tx.exclusive(ROOT) as root:
             successor=exists(root/upgrade.RECEIPT)
             source_options=dict(active_payload=active_payload,active_doc=active_doc,active_workspace=active_workspace)

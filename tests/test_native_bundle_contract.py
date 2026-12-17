@@ -387,14 +387,14 @@ def test_unsigned_bundle_rejects_links_and_path_traversal(tmp_path):
 
 
 
-def _signed_native_fixture(tmp_path):
+def _signed_native_fixture(tmp_path, *, with_mcp=False):
     """Ephemeral test key only, never a production or publisher signing key."""
     import hashlib
     import json
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    builder, args = _bundle_assembly_fixture(tmp_path, with_mcp=False)
-    archive = builder.assemble(*args, tmp_path / "package")
+    builder, args = _bundle_assembly_fixture(tmp_path, with_mcp=with_mcp)
+    archive = builder.assemble(*args, tmp_path / "package", with_mcp=with_mcp)
     trust = tmp_path / "trust"
     trust.mkdir()
     private = Ed25519PrivateKey.generate()
@@ -555,7 +555,15 @@ def test_noble_snapshot_sources_and_state_isolated(tmp_path):
     assert f'Dir::Etc::sourceparts "{root}/etc/sources";' in result.stdout
     assert f'Dir::Cache::archives "{root}/archives";' in result.stdout
     assert 'Acquire::AllowInsecureRepositories "false";' in result.stdout
+    assert 'Acquire::Retries "3";' in result.stdout
     assert "Post-Invoke" not in result.stdout
+    local = tmp_path / "debs"
+    local.mkdir()
+    (local / "Packages").touch()
+    offline = module.prepare(tmp_path / "offline", local=local)
+    result = subprocess.run(["apt-config", "dump"], env=offline, capture_output=True, text=True, check=True)
+    assert 'Acquire::Retries "0";' in result.stdout
+    assert "snapshot.ubuntu.com" not in (tmp_path / "offline/etc/sources.list").read_text()
 
 
 def test_noble_deb_real_index_inventory_and_offline_solver(tmp_path):
@@ -1147,3 +1155,78 @@ def test_test_only_inventory_scope_cannot_be_relabeled(tmp_path,case):
     if case=="fixture": m.verify_inventory_scope(tmp_path,doc)
     else:
         with pytest.raises(ValueError,match="test-only"): m.verify_inventory_scope(tmp_path,doc)
+
+
+def test_signed_optional_runtime_profile_binds_inactive_preparation(tmp_path, monkeypatch):
+    import hashlib
+    fixture = _signed_native_fixture(tmp_path, with_mcp=True)
+    module = _release_preparation()
+    _, archive, manifest, signature, key, pin, *_ = fixture
+    payload = tmp_path / "verified"
+    doc = module.verifier.verify(archive, manifest, signature, key, pin, "datarelay.fixture", payload)
+    expected = {"runtime_profile": "mcp", "runtime_profile_lock_sha256":
+                hashlib.sha256((payload / "runtime.lock.txt").read_bytes()).hexdigest()}
+    assert module.verifier.runtime_profile(payload) == expected
+    assert all(doc[k] == v for k, v in expected.items())
+    monkeypatch.setattr(module, "install_runtime", lambda *a: 4)
+    monkeypatch.setattr(module, "verify_canonical", lambda *a, **k: {"installation_authorized": False})
+    result = module.prepare(**_prepare_inputs(fixture, tmp_path / "prepare"))
+    assert all(result[k] == v for k, v in expected.items())
+    assert result["status"] == "PREPARED" and result["installation_authorized"] is False
+    assert not (tmp_path / "prepare/current").exists()
+    parent = tmp_path / "other"
+    parent.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="profile differs"):
+        module.prepare_candidate(parent / doc["version"], payload,
+            {k: v for k, v in doc.items() if k not in expected},
+            archive=archive, manifest=manifest, signature=signature, key=key, pin=pin,
+            publisher="datarelay.fixture")
+    assert not list(parent.iterdir())
+
+
+@pytest.mark.parametrize("case", ["base", "mcp", "partial", "mismatch", "no-lock-mcp", "consent",
+    "fixture-only", "strict-fail", "no-report", "extra-artifact", "duplicate-pin", "symlink"])
+def test_runtime_profile_exact_artifact_and_strict_inventory_boundary(tmp_path, case):
+    import json
+    module = _release_preparation().verifier
+    lock = tmp_path / "runtime.lock.txt"
+    line = "demo==1.0 --hash=sha256:" + "a" * 64 + "\n"
+    sdk = "mcp==2.3.0 --hash=sha256:" + "b" * 64 + "\n"
+    lock.write_text(line + (sdk if case not in ("base", "no-lock-mcp") else ""))
+    for rel in ("frontend-dist/mcp-consent.html", "release/frontend/dist/mcp-consent.html"):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("consent")
+    if case == "base":
+        assert module.runtime_profile(tmp_path) == {}
+        return
+    for prefix in ("release", "scripts"):
+        for rel in module.MCP_ARTIFACTS:
+            p = tmp_path / prefix / "packaging/native/mcp" / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("fixture")
+    report = tmp_path / "sbom/component-inventory-validation.json"
+    report.parent.mkdir()
+    if case != "no-report":
+        report.write_text(json.dumps({"test_only": case == "fixture-only",
+            "component_inventory_qualified": case != "strict-fail", "python_lock_coverage": True}))
+    directory = tmp_path / "scripts/packaging/native/mcp"
+    schema = directory / "schema-v1.sql"
+    if case == "partial":
+        schema.unlink()
+    elif case == "mismatch":
+        schema.write_text("other")
+    elif case == "consent":
+        (tmp_path / "frontend-dist/mcp-consent.html").write_text("other")
+    elif case == "extra-artifact":
+        (directory / "extra").write_text("other")
+    elif case == "duplicate-pin":
+        lock.write_text(line + sdk + sdk)
+    elif case == "symlink":
+        schema.unlink()
+        schema.symlink_to(tmp_path / "release/packaging/native/mcp/schema-v1.sql")
+    if case == "mcp":
+        assert module.runtime_profile(tmp_path)["runtime_profile"] == "mcp"
+    else:
+        with pytest.raises((ValueError, OSError)):
+            module.runtime_profile(tmp_path)

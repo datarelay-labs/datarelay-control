@@ -72,3 +72,24 @@ independent scheduler continuity must be implemented and qualified
 before the optional profile can be activated by the installer. No
 existing installation is migrated by this change. Strict signed-bundle
 inventory and explicit authority checks remain unchanged.
+
+### Authenticated profile admission
+
+The pre-venv verifier now derives optional MCP identity from the signed
+payload's exact hashed runtime lock, identical installer/release schema
+and drop-in files, identical consent entry points, and strict component
+inventory verdict. Consent HTML by itself does not select MCP. The
+optional identity and lock digest are included in the private preparation
+receipt and read-only host plan digest; legacy base plans remain
+unchanged. Neither the identity nor the dry-run digest is service
+activation authority. All existing host lifecycle entry points refuse
+optional bundles until configuration/schema admission and complete
+profile-aware host resource projection are qualified. Standalone inactive
+preparation remains available. This prevents an optional artifact from
+being silently activated or admitted as an ordinary base installation.
+
+The authenticated immutable Ubuntu snapshot collection may retry transient
+transport failures up to three times per APT acquisition. Offline local
+planning remains non-retrying. No snapshot substitution, mutable mirror,
+unverified package, relaxed signature policy, or host package installation
+is introduced.

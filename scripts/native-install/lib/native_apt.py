@@ -56,7 +56,10 @@ def prepare(root, snapshot=None, *, local=None, installed_status=None):
         "Dir::State::lists": root / "lists", "Dir::Cache": root / "archives",
         "Dir::Cache::archives": root / "archives",
         "APT::Architecture": "amd64", "APT::Install-Recommends": "false",
-        "APT::Install-Suggests": "false", "Acquire::Retries": "0",
+        "APT::Install-Suggests": "false",
+        # Retry transient transport failures only against the same authenticated
+        # immutable snapshot. Local-only planning remains non-retrying.
+        "Acquire::Retries": "3" if snapshot is not None else "0",
         "Acquire::Languages": "none", "APT::Update::Error-Mode": "any",
         "APT::Get::AllowUnauthenticated": "false",
         "Acquire::AllowInsecureRepositories": "false",

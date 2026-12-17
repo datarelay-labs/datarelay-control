@@ -183,7 +183,16 @@ def database_url(path, mode):
     return url
 
 
+def require_base_lifecycle(*bundles):
+    # Inactive optional release preparation is separate from the current
+    # qualified base host lifecycle. Reject every bundle role before effects.
+    for bundle in bundles:
+        if bundle is not None and install_plan.verifier.profile_evidence(bundle[1]):
+            raise tx.RecoveryRequired("optional MCP host lifecycle not qualified")
+
+
 def dispatch(args, original, active, target):
+    require_base_lifecycle(original, active, target)
     payload, doc, workspace, trust = original
     if args.operation=="retained-reinstall-status":
         plan=host.uninstall_original_plan(host.ROOT,doc,retained_stage=True)
@@ -252,6 +261,7 @@ def result_code(result):
 
 def dispatch_effect(args, original, active, target, candidate):
     """Internal qualification contract; never invoked by the public executable."""
+    require_base_lifecycle(original, active, target, candidate)
     payload,doc,workspace,trust=original
     op=args.operation
     if op not in EFFECTS:
@@ -267,6 +277,7 @@ def dispatch_effect(args, original, active, target, candidate):
             https=args.https_port if args.https_port is not None else 18443,
             pg=args.pg_port if args.pg_port is not None else 55433,
             server_name=args.server_name if args.server_name is not None else "_",mode=mode)
+        install_plan.verifier.require_profile_binding(plan, doc)
         if host.plan_digest(plan)!=args.expected_plan_sha256:
             raise tx.RecoveryRequired("approved install plan changed")
     elif op=="recover-install":

@@ -164,6 +164,76 @@ def verify_inventory(root):
             raise ValueError("payload hash mismatch")
 
 
+MCP_ARTIFACTS = {"schema-v1.sql", "datarelay-control-api.service.d/50-native-mcp.conf"}
+RUNTIME_PROFILE_FIELDS = ("runtime_profile", "runtime_profile_lock_sha256")
+RUNTIME_PIN = re.compile(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?: --hash=sha256:[0-9a-f]{64})+")
+
+
+def profile_evidence(document):
+    return {key: document[key] for key in RUNTIME_PROFILE_FIELDS if key in document}
+
+
+def require_profile_binding(observed, verified):
+    if profile_evidence(observed) != profile_evidence(verified):
+        raise ValueError("verified runtime profile differs")
+
+
+def runtime_profile(payload):
+    """Classify the authenticated runtime payload, never select host activation.
+
+    A consent HTML file alone is not an MCP profile (the base frontend can
+    contain it). The exact lock and both copies of optional artifacts must
+    agree. No bundle Python code is imported by the pre-venv verifier.
+    """
+    lock = limited(payload / "runtime.lock.txt", 4 * 1024**2)
+    pins = {}
+    for line in lock.decode("utf-8").splitlines():
+        match = RUNTIME_PIN.fullmatch(line)
+        if match is None:
+            raise ValueError("invalid runtime profile lock")
+        name = re.sub(r"[-_.]+", "-", match[1]).lower()
+        if name in pins:
+            raise ValueError("duplicate runtime profile pin")
+        pins[name] = match[2]
+    release = payload / "release/packaging/native/mcp"
+    installer = payload / "scripts/packaging/native/mcp"
+    optional = "mcp" in pins
+    if not optional:
+        if any(p.exists() or p.is_symlink() for p in (release, installer)):
+            raise ValueError("MCP artifacts without runtime profile")
+        return {}
+    for root in (release, installer):
+        reject_links(root)
+        if not root.is_dir():
+            raise ValueError("incomplete MCP runtime profile")
+        files = set()
+        for entry in root.rglob("*"):
+            reject_links(entry)
+            if entry.is_file():
+                files.add(entry.relative_to(root).as_posix())
+            elif not entry.is_dir():
+                raise ValueError("invalid MCP runtime artifact")
+        if files != MCP_ARTIFACTS:
+            raise ValueError("incomplete or unexpected MCP runtime artifacts")
+    def profile_hash(path):
+        with open_regular(path) as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    for name in MCP_ARTIFACTS:
+        if profile_hash(release / name) != profile_hash(installer / name):
+            raise ValueError("MCP installer and release artifacts differ")
+    consent = payload / "frontend-dist/mcp-consent.html"
+    if profile_hash(consent) != profile_hash(payload / "release/frontend/dist/mcp-consent.html"):
+        raise ValueError("MCP consent artifact differs")
+    report = json.loads(limited(payload / "sbom/component-inventory-validation.json", 65536),
+                        object_pairs_hook=unique)
+    if (report.get("test_only") is not False
+            or report.get("component_inventory_qualified") is not True
+            or report.get("python_lock_coverage") is not True):
+        raise ValueError("MCP profile requires strict component inventory")
+    return {"runtime_profile": "mcp",
+            "runtime_profile_lock_sha256": hashlib.sha256(lock).hexdigest()}
+
+
 def verify_inventory_scope(payload,doc):
     report=payload/"sbom/component-inventory-validation.json"
     if not report.exists():
@@ -227,6 +297,7 @@ def verify(archive, manifest, signature, key, pin, publisher, out):
         verify_inventory(payload)
         verify_inventory(payload / "release")
         verify_inventory_scope(payload,doc)
+        profile = runtime_profile(payload)
         if (payload / "VERSION").read_text().strip() != doc["version"] or (
                 payload / "release/VERSION").read_bytes() != (payload / "VERSION").read_bytes():
             raise ValueError("payload version mismatch")
@@ -238,7 +309,7 @@ def verify(archive, manifest, signature, key, pin, publisher, out):
         # Caller owns a private staging parent. No system path is selected by
         # the archive; a successful extraction is not installation authority.
         payload.rename(out)
-    return {**doc, "manifest_sha256": hashlib.sha256(signed).hexdigest()}
+    return {**doc, "manifest_sha256": hashlib.sha256(signed).hexdigest(), **profile}
 
 
 def main():

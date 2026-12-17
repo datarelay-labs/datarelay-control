@@ -155,12 +155,23 @@ def fresh_host_plan(payload, workspace, *, http, https, pg, server_name, mode="d
     policy = Path("/usr/sbin/policy-rc.d")
     if packages["install_actions"] and (policy.exists() or policy.is_symlink()):
         raise ValueError("existing package-service policy requires operator reconciliation")
-    return {"mode": mode, "http_port": http, "https_port": https,
+    plan = {"mode": mode, "http_port": http, "https_port": https,
             "pg_port": pg, "api_port": API_PORT, "server_name": server_name,
             "shared_nginx_ports": shared, "packages": packages["install_actions"],
             "installation_authorized": False,
             "requires_activation_checks": ["nginx config collision test", "database and service health"]
                 + (["external database read-only admission using operator-supplied URL"] if mode == "external" else [])}
+    return bind_runtime_profile(plan, payload)
+
+
+def bind_runtime_profile(plan, payload):
+    """Include authenticated profile evidence in the read-only plan digest."""
+    profile = verifier.runtime_profile(payload)
+    if not profile:
+        return plan
+    return {**plan, **profile, "requires_activation_checks":
+            [*plan["requires_activation_checks"],
+             "optional MCP host lifecycle admission not qualified; inactive preparation only"]}
 
 
 def package_files(bundle):
@@ -204,6 +215,7 @@ def main():
         try:
             plan = fresh_host_plan(payload, workspace, http=args.http_port, https=args.https_port,
                                    pg=args.pg_port, server_name=args.server_name, mode=args.database_mode)
+            verifier.require_profile_binding(plan, doc)
         except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
             # Never print command output or a potentially sensitive host path.
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__

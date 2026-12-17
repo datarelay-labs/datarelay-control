@@ -2541,3 +2541,44 @@ def test_fresh_log_namespace_refuses_existing_current_or_legacy_path(monkeypatch
         module.install_plan.fresh_host_plan(tmp_path,tmp_path,http=18080,https=18443,
             pg=55433,server_name="_",mode="dedicated")
     assert observed==[Path("/opt"),Path("/var/lib")]
+
+
+@pytest.mark.parametrize("role", ["original", "active", "target", "candidate"])
+def test_optional_runtime_profile_refused_before_host_dispatch(monkeypatch, tmp_path, role):
+    module = load_operator()
+    base = (tmp_path, {"version": "1.0.0", "artifact_sha256": "a"*64}, tmp_path, {})
+    optional = (tmp_path, {**base[1], "runtime_profile": "mcp",
+                         "runtime_profile_lock_sha256": "b"*64}, tmp_path, {})
+    bundles = {key: base if key == "original" else None
+               for key in ("original", "active", "target", "candidate")}
+    bundles[role] = optional
+    monkeypatch.setattr(module.host, "FreshHost", lambda *a, **kw: pytest.fail("host dispatch must not run"))
+    monkeypatch.setattr(module.host, "original_install_plan", lambda *a, **kw: pytest.fail("host read must not run"))
+    with pytest.raises(tx.RecoveryRequired, match="optional MCP"):
+        module.dispatch_effect(None, **bundles)
+    if role != "candidate":
+        with pytest.raises(tx.RecoveryRequired, match="optional MCP"):
+            module.dispatch(None, bundles["original"], bundles["active"], bundles["target"])
+
+
+def test_optional_runtime_profile_plan_digest_and_host_constructor_gate(monkeypatch, tmp_path):
+    module = load_operator()
+    plan = {"mode": "dedicated", "requires_activation_checks": ["original"]}
+    profile = {"runtime_profile": "mcp", "runtime_profile_lock_sha256": "b"*64}
+    monkeypatch.setattr(module.install_plan.verifier, "runtime_profile", lambda p: {})
+    assert module.install_plan.bind_runtime_profile(plan, tmp_path) is plan
+    monkeypatch.setattr(module.install_plan.verifier, "runtime_profile", lambda p: profile)
+    bound = module.install_plan.bind_runtime_profile(plan, tmp_path)
+    assert all(bound[k] == v for k, v in profile.items())
+    assert module.host.plan_digest(bound) != module.host.plan_digest(plan)
+    module.install_plan.verifier.require_profile_binding(bound, profile)
+    with pytest.raises(ValueError, match="profile differs"):
+        module.install_plan.verifier.require_profile_binding(bound, {})
+    with pytest.raises(ValueError, match="profile differs"):
+        module.install_plan.verifier.require_profile_binding(bound, {**profile, "runtime_profile_lock_sha256": "c"*64})
+    assert plan == {"mode": "dedicated", "requires_activation_checks": ["original"]}
+    monkeypatch.setattr(module.host.os, "geteuid", lambda: 0)
+    doc = {"version": "1.0.0", "artifact_sha256": "a"*64}
+    for selected_doc, selected_plan in ((doc, bound), ({**doc, **profile}, plan)):
+        with pytest.raises(tx.RecoveryRequired, match="optional MCP"):
+            module.host.FreshHost(tmp_path, tmp_path, selected_doc, selected_plan, {})

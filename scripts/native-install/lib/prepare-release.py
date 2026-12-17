@@ -265,6 +265,8 @@ def prepare_candidate(release, payload, doc, *, archive, manifest, signature,
     if release.name != doc["version"] or release.exists():
         raise ValueError("invalid or existing release candidate")
     verifier.verify_inventory(payload / "release")
+    profile = verifier.runtime_profile(payload)
+    verifier.require_profile_binding(profile, doc)
     phase_changed("runtime")
     shutil.copytree(payload / "release", release)
     verifier.verify_inventory(release)
@@ -272,10 +274,12 @@ def prepare_candidate(release, payload, doc, *, archive, manifest, signature,
     phase_changed("canonical-verification")
     canonical = verify_canonical(release, doc, archive=archive, manifest=manifest,
                                  signature=signature, key=key, pin=pin, publisher=publisher)
+    if verifier.runtime_profile(payload) != profile:
+        raise ValueError("runtime profile changed during preparation")
     phase_changed("seal")
     seal_release(release)
     return {"installed_distributions": count, "release_path": str(release),
-            "canonical": canonical}
+            "canonical": canonical, **profile}
 
 
 def prepare(*, archive, manifest, signature, key, pin, publisher, out):
