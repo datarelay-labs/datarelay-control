@@ -48,3 +48,34 @@ def test_native_report_does_not_count_skips_or_errors_as_pass(tmp_path, states, 
     assert report["skipped"] == states.count("skipped")
     assert not report["full_external_fixture_qualified"] and not report["formal_user_e2e_qualified"]
     assert "private text" not in str(report)
+
+
+@pytest.mark.parametrize("workflow,mode", [("e2e-smoke","smoke"),("e2e-regression","regression")])
+def test_wiremock_native_ci_preserves_selection(workflow, mode):
+    doc = yaml.load((ROOT / f".github/workflows/{workflow}.yml").read_text(), Loader=yaml.BaseLoader)
+    job = doc["jobs"][workflow]
+    assert "services" not in job and job["runs-on"] == "ubuntu-24.04"
+    assert any(step.get("run", "").endswith(" " + mode) and "run-native-backend.sh" in step.get("run", "") for step in job["steps"])
+    text = SCRIPT.read_text()
+    for required in ("wiremock-standalone/3.9.1/", "723a880d50d3b0a145af0df07e578c2cb85e77feb2231e6991c9a1366926912c", "sha256sum -c", "--bind-address 127.0.0.1", "tests/wiremock/mappings tests/wiremock/__files", "-m e2e_smoke -x", "-m e2e_regression", "tests/test_e2e_regression_matrix.py", "tests/test_wiremock_integration.py"):
+        assert required in text
+    assert "docker " not in text
+
+
+@pytest.mark.parametrize("mode", ["smoke","regression"])
+def test_wiremock_skips_fail_qualification(tmp_path, mode):
+    spec = importlib.util.spec_from_file_location("native_backend_report", REPORT)
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    path = tmp_path / "report.xml"
+    path.write_text('<testsuite><testcase name="test_ok"/><testcase name="test_skip"><skipped/></testcase></testsuite>')
+    assert mod.summarize(path, 0, mode)["status"] == "FAIL"
+
+
+def test_failed_case_report_excludes_parameter_values_and_messages(tmp_path):
+    spec = importlib.util.spec_from_file_location("native_backend_report", REPORT)
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    path = tmp_path / "report.xml"
+    path.write_text('<testsuite><testcase classname="tests.test_delivery" name="test_send[private-value]"><failure>private detail</failure></testcase></testsuite>')
+    result = mod.summarize(path, 1)
+    assert result["failed_cases"] == ["tests.test_delivery::test_send"]
+    assert "private" not in str(result)

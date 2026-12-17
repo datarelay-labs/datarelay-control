@@ -2627,3 +2627,12 @@ fixture skips and the separate full regression remain visible, not
 qualified by focused PASS. No production service, permission or
 public operator gate changes. The remaining legacy workflows are
 not activated as a substitute for native acceptance.
+
+Native WireMock smoke and regression use the same existing 3.9.1
+fixture and case selection, with the Maven Central standalone JAR
+verified against a committed SHA-256, private copied mapping root and
+loopback-only JVM process, sharing the owned PostgreSQL runner. The
+selected smoke/regression cases must not skip. Failure reports disclose
+only bounded test identifiers without parameter values or exception
+content. External S3/SFTP/query fixtures and the legacy full backend
+entrypoint remain separate; these checks do not replace them.

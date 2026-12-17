@@ -910,6 +910,7 @@ scenarios:
       - "Hosted focused CI uses its own clean, exact-commit native PostgreSQL 16 cluster, SCRAM, private socket and fixed pytest-only catalog; refuses occupied ports or non-hosted execution."
       - "Test-only superuser supports existing schema reset and extension tests without changing product restricted-role requirements."
       - "Preserves the existing non-WireMock focused selection, records actual passes/skips/failures/errors; no full external fixture or user acceptance inferred."
+      - "Native smoke and WireMock regression use the existing pinned 3.9.1 standalone distribution verified by committed SHA-256, private copied mappings and loopback JVM; retain existing case selection and reject any skipped selected case."
     origin: ".github/workflows/backend-focused.yml"
     release_gate: true
 

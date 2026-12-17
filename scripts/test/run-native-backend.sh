@@ -4,18 +4,29 @@ set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-[[ $# == 3 ]] || { echo "Usage: $0 PYTHON PG_BIN NEW_EVIDENCE" >&2; exit 2; }
-PY="$1" PG_BIN="$2" EVIDENCE="$3"
+[[ $# == 3 || $# == 4 ]] || { echo "Usage: $0 PYTHON PG_BIN NEW_EVIDENCE [focused|smoke|regression]" >&2; exit 2; }
+PY="$1" PG_BIN="$2" EVIDENCE="$3" MODE="${4:-focused}"
+case "$MODE" in focused|smoke|regression) ;; *) exit 2;; esac
 [[ "$(id -u)" != 0 && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REPOSITORY:-}" == datarelay-labs/datarelay-control && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain)" ]] || { echo "Requires clean exact-commit unprivileged hosted qualification" >&2; exit 2; }
 [[ -x "$PY" && -x "$PG_BIN/initdb" && -x "$PG_BIN/pg_ctl" && -x "$PG_BIN/psql" && "$("$PG_BIN/initdb" --version)" == *" 16."* ]] || { echo "Native CPython and PostgreSQL 16 required" >&2; exit 2; }
 PORT=55796
+WIREMOCK_PORT=28080
+WIREMOCK_PID=""
 [[ -z "$(ss -Hltn "sport = :$PORT")" ]] || { echo "Private fixture port occupied" >&2; exit 3; }
+if [[ "$MODE" != focused ]]; then
+    command -v java >/dev/null
+    [[ -z "$(ss -Hltn "sport = :$WIREMOCK_PORT")" ]] || { echo "HTTP fixture port occupied" >&2; exit 3; }
+fi
 mkdir -m 700 -- "$EVIDENCE"
 EVIDENCE="$(realpath "$EVIDENCE")"
 WORK="$(mktemp -d /tmp/drc-backend.XXXXXX)"
 cleanup() {
     local rc=$?
     trap - EXIT
+    if [[ -n "$WIREMOCK_PID" ]]; then
+        kill -TERM "$WIREMOCK_PID" 2>/dev/null || true
+        wait "$WIREMOCK_PID" 2>/dev/null || true
+    fi
     if [[ -f "$WORK/data/postmaster.pid" ]]; then
         if ! "$PG_BIN/pg_ctl" -D "$WORK/data" -m fast -w stop >> "$EVIDENCE/postgres.log" 2>&1; then
             echo "Private fixture shutdown failed; owned fixture retained" >&2
@@ -54,11 +65,36 @@ unset PGPASSWORD
 export APP_ENV=development ENABLE_DEV_VALIDATION_LAB=false GDC_NATIVE_TEST_ONLY=1
 export GDC_STREAM_RUN_LOCK_DIR="$WORK/stream-locks"
 export PYTHONDONTWRITEBYTECODE=1
-# Existing focused suite selection; optional services are not substituted by
-# mocks. Report skips separately, never as full external-fixture acceptance.
+# Same existing WireMock release and fixtures as the historical CI, with
+# native JVM execution instead of a container. Do not trust a mutable hash.
+if [[ "$MODE" != focused ]]; then
+    WIREMOCK_SHA256=723a880d50d3b0a145af0df07e578c2cb85e77feb2231e6991c9a1366926912c
+    curl --fail --silent --show-error --proto '=https' --max-time 120 \
+        https://repo.maven.apache.org/maven2/org/wiremock/wiremock-standalone/3.9.1/wiremock-standalone-3.9.1.jar \
+        -o "$WORK/wiremock.jar"
+    printf '%s  %s\n' "$WIREMOCK_SHA256" "$WORK/wiremock.jar" | sha256sum -c -
+    mkdir -m 700 "$WORK/wiremock"
+    cp -R tests/wiremock/mappings tests/wiremock/__files "$WORK/wiremock/"
+    java -jar "$WORK/wiremock.jar" --bind-address 127.0.0.1 --port "$WIREMOCK_PORT" \
+        --root-dir "$WORK/wiremock" > "$EVIDENCE/wiremock-private.log" 2>&1 &
+    WIREMOCK_PID=$!
+    export WIREMOCK_BASE_URL="http://127.0.0.1:$WIREMOCK_PORT"
+    ready=0
+    for _ in $(seq 1 40); do
+        kill -0 "$WIREMOCK_PID" 2>/dev/null || break
+        if curl --noproxy '*' -fsS --max-time 2 "$WIREMOCK_BASE_URL/__admin/mappings" >/dev/null; then ready=1; break; fi
+        sleep 1
+    done
+    [[ "$ready" == 1 ]] && kill -0 "$WIREMOCK_PID" 2>/dev/null || { echo "Owned WireMock fixture not ready" >&2; exit 3; }
+fi
+case "$MODE" in
+    focused) selection=(-m 'not wiremock_integration');;
+    smoke) selection=(-m e2e_smoke -x tests/test_wiremock_template_e2e.py tests/test_e2e_syslog_delivery.py);;
+    regression) selection=(-m e2e_regression tests/test_wiremock_template_e2e.py tests/test_e2e_regression_matrix.py tests/test_e2e_syslog_delivery.py tests/test_wiremock_integration.py);;
+esac
 set +e
-"$PY" -m pytest -m 'not wiremock_integration' --tb=short -q -p no:cacheprovider --junitxml="$EVIDENCE/junit.xml" > "$EVIDENCE/pytest-private.log" 2>&1
+"$PY" -m pytest "${selection[@]}" --tb=short -q -p no:cacheprovider --junitxml="$EVIDENCE/junit.xml" > "$EVIDENCE/pytest-private.log" 2>&1
 rc=$?
 set -e
-"$PY" "$ROOT/scripts/test/native-backend-report.py" "$EVIDENCE/junit.xml" "$rc"
+"$PY" "$ROOT/scripts/test/native-backend-report.py" "$EVIDENCE/junit.xml" "$rc" "$MODE"
 exit "$rc"
