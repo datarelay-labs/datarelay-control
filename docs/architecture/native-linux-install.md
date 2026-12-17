@@ -2660,3 +2660,15 @@ check names (pytest-full, migration-validation, test-and-build,
 release-gate-unit) are preserved; no branch protection or authorization
 setting is modified. Skipped legacy container jobs are not qualification
 evidence for those deployment paths.
+
+Native full CI #50068602263 observed all 74 external fixture cases
+passing (source 20, runtime 21, WireMock 33). Its remaining failures
+include the new runner's test environment mismatch: the existing visible
+seed admission permits the established pytest port 55441, not 55796,
+and the APT and sealed release mode contracts require the usual 022
+pytest-process umask. The runner now selects the already admitted port
+with the existing occupied-port refusal, keeps its private state and
+evidence parents 0700, and scopes 022 only to pytest. No product mode,
+seed guard, package admission or runtime permissions are relaxed. Full
+CI must still demonstrate the correction; the 19 failures are not
+closed by targeted reproduction alone.

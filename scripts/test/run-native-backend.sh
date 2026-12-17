@@ -9,7 +9,8 @@ PY="$1" PG_BIN="$2" EVIDENCE="$3" MODE="${4:-focused}"
 case "$MODE" in focused|smoke|regression|source|runtime|full) ;; *) exit 2;; esac
 [[ "$(id -u)" != 0 && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REPOSITORY:-}" == datarelay-labs/datarelay-control && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain)" ]] || { echo "Requires clean exact-commit unprivileged hosted qualification" >&2; exit 2; }
 [[ -x "$PY" && -x "$PG_BIN/initdb" && -x "$PG_BIN/pg_ctl" && -x "$PG_BIN/psql" && "$("$PG_BIN/initdb" --version)" == *" 16."* ]] || { echo "Native CPython and PostgreSQL 16 required" >&2; exit 2; }
-PORT=55796
+# Use the existing pytest-only catalog port admitted by visible seed safety.
+PORT=55441
 WIREMOCK_PORT=28080
 WIREMOCK_PID=""
 MINIO_PID="" SFTP_PID=""
@@ -114,7 +115,10 @@ case "$MODE" in
     regression) selection=(-m e2e_regression tests/test_wiremock_template_e2e.py tests/test_e2e_regression_matrix.py tests/test_e2e_syslog_delivery.py tests/test_wiremock_integration.py);;
 esac
 set +e
-"$PY" -m pytest "${selection[@]}" --tb=short -q -p no:cacheprovider --junitxml="$EVIDENCE/junit.xml" > "$EVIDENCE/pytest-private.log" 2>&1
+# The private fixture/evidence parent directories remain 0700. The existing
+# installer mode and APT contracts require the normal 022 test-process umask.
+# Redirect before changing umask; do not loosen product admission or modes.
+(umask 022; "$PY" -m pytest "${selection[@]}" --tb=short -q -p no:cacheprovider --junitxml="$EVIDENCE/junit.xml") > "$EVIDENCE/pytest-private.log" 2>&1
 rc=$?
 set -e
 "$PY" "$ROOT/scripts/test/native-backend-report.py" "$EVIDENCE/junit.xml" "$rc" "$MODE"

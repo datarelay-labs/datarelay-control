@@ -159,3 +159,15 @@ def test_legacy_container_checks_require_explicit_manual_approval():
     assert {"pytest-full", "migration-validation"} <= set(backend["jobs"])
     assert "test-and-build" in yaml.load((ROOT / ".github/workflows/frontend-tests.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
     assert "release-gate-unit" in yaml.load((ROOT / ".github/workflows/oss-v1-release-validation.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+
+
+def test_native_runner_preserves_existing_test_mode_and_visible_seed_admission():
+    text = SCRIPT.read_text()
+    assert "PORT=55441" in text
+    assert "umask 077" in text and 'mkdir -m 700 -- "$EVIDENCE"' in text
+    assert '(umask 022; "$PY" -m pytest' in text
+    assert 'sport = :$PORT' in text
+    # The seed guard itself is unchanged: use its existing allowed test port.
+    seed = (ROOT / "app/dev_validation_lab/visible_e2e_seed.py").read_text()
+    assert "if port not in (5432, 55432, 55441, 55442):" in seed
+    assert "55796" not in text
