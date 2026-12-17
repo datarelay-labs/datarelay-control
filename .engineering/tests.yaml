@@ -1186,7 +1186,7 @@ scenarios:
     domains: [release, runtime]
     triggers: [affected, pr]
     platforms: [linux]
-    command: "python3 -m pytest --noconftest -q tests/test_native_installer_contract.py"
+    command: "python3 -m pytest --noconftest -q tests/test_native_installer_contract.py tests/test_native_mcp_unit_ownership.py"
     invariants:
       - "The signed-bundle dry run checks platform, disk, product state, port and local APT admission without applying host effects."
       - "A protected lifecycle journal binds release, artifact and immutable install plan digests; durable intent precedes each ordered effect."
@@ -1211,6 +1211,7 @@ scenarios:
       - "Same-version internal reinstall admission binds the original bundle and plan, sealed release including venv content/modes/links, live resources, package closure, DB revision and HTTPS GET health. Healthy admission is a no-op; drift requires reconciliation and never replays fresh install or logs in with the seed password."
       - "Bounded current repair publishes only an absent exact committed pointer after other resource/DB/package checks; no-replace creation preserves racing operator files. Durable intent, HTTPS health and pointer readback distinguish verified repair from interruption; pending repair cannot count as normal committed admission. Exact original non-secret plan recovery is digest-bound."
       - "Bounded unit repair restores only missing original bytes in existing owned directories, preserves original receipt and records replacement inodes before publication; foreign files, interrupted intent and incomplete postconditions cannot count as normal committed admission."
+      - "Explicit MCP unit-file profile extends the same inode/digest receipts and same-profile upgrade projection; base receipts remain unchanged, foreign files are refused, and unit-file tests do not authorize host activation."
       - "Bounded runtime repair admits only cleanly inactive API/scheduler with active enabled target, inactive migration, exact loaded fragments/drop-ins, no pending jobs or manager reload requirement; direct dependencies already active and no unexpected conflict/hook; durable intent precedes start and health verification. Never restart active units or replay fresh installation."
       - "Fixture transaction results and dry-run plans do not qualify actual OS installation, systemd service activation, repair or rollback."
     origin: "docs/architecture/native-linux-install.md"

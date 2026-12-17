@@ -51,3 +51,24 @@ installer bundle or a live service migration. The actual integrated
 native installer, versioned grant schema, explicit client enrollment,
 TLS proxy authority, real service restart and external client acceptance
 remain separate gates.
+
+## Native unit ownership integration
+
+The existing unit receipt and transition engine own optional MCP unit
+files; an operator-created drop-in must never be adopted by filename or
+matching bytes. For the unit-file layer, an explicit immutable
+`with_mcp` selection adds exactly the existing MCP API drop-in to the
+normal inventory. The base receipt format remains unchanged; selected
+MCP receipts record the profile and require the same explicit selection
+on inspection, repair, same-profile upgrade and compensation. Dedicated
+PostgreSQL and MCP share the API drop-in directory without duplicating
+directory ownership. Loaded definitions must match the selected inventory.
+
+This increment is a unit-file ownership primitive, not host activation.
+The existing host installer still selects the base service. Host plan
+binding, explicit schema/configuration admission, profile transitions,
+retained reinstall/history projection, API-only restart/disable and
+independent scheduler continuity must be implemented and qualified
+before the optional profile can be activated by the installer. No
+existing installation is migrated by this change. Strict signed-bundle
+inventory and explicit authority checks remain unchanged.

@@ -659,10 +659,10 @@ def unit_digest_transition(old, new):
             for kind,name in old if old[kind,name] != new[kind,name]]
 
 
-def unit_transition(source_release,candidate_release,*,dedicated):
+def unit_transition(source_release,candidate_release,*,dedicated,with_mcp=False):
     return unit_digest_transition(
-        services.expected_file_digests(source_release,dedicated=dedicated),
-        services.expected_file_digests(candidate_release,dedicated=dedicated))
+        services.expected_file_digests(source_release,dedicated=dedicated,with_mcp=with_mcp),
+        services.expected_file_digests(candidate_release,dedicated=dedicated,with_mcp=with_mcp))
 
 
 def candidate_evidence(record, receipt, *, identity, tree_sha256, revision, head,

@@ -28,26 +28,62 @@ TMPFILES = "datarelay-control.conf"
 SYSTEMD = Path("/etc/systemd/system")
 TMPFILES_DIR = Path("/etc/tmpfiles.d")
 ROOT = Path("/opt/datarelay-control")
+MCP_DROPIN = "50-native-mcp.conf"
+DEDICATED_DROPIN = "50-dedicated-postgres.conf"
 
 
-def expected_file_paths(*, dedicated):
+def expected_file_paths(*, dedicated, with_mcp=False):
     """Canonical mapping from installed unit identity to sealed release path."""
     files = {("unit", name): "packaging/native/systemd/" + name for name in UNITS}
     if dedicated:
         for name in (API, SCHEDULER, MIGRATE):
-            files[("unit", name + ".d/50-dedicated-postgres.conf")] = "packaging/native/systemd/dedicated-postgres.conf"
+            files[("unit", name + ".d/" + DEDICATED_DROPIN)] = "packaging/native/systemd/dedicated-postgres.conf"
+    if with_mcp is True:
+        files[("unit", API + ".d/" + MCP_DROPIN)] = "packaging/native/mcp/" + API + ".d/" + MCP_DROPIN
+    elif with_mcp is not False:
+        raise ValueError("explicit boolean MCP unit profile required")
     files[("tmpfiles", TMPFILES)] = "packaging/native/tmpfiles/" + TMPFILES
     return files
 
 
-def expected_files(release, *, dedicated):
+def expected_files(release, *, dedicated, with_mcp=False):
     return {key: (release / path).read_bytes()
-            for key, path in expected_file_paths(dedicated=dedicated).items()}
+            for key, path in expected_file_paths(dedicated=dedicated, with_mcp=with_mcp).items()}
 
 
-def expected_file_digests(release, *, dedicated):
+def expected_directories(*, dedicated, with_mcp=False):
+    # Preserve ordered, unique directory ownership (API may have two drop-ins).
+    return list(dict.fromkeys((kind, Path(name).parent.as_posix())
+                for kind, name in expected_file_paths(dedicated=dedicated, with_mcp=with_mcp)
+                if Path(name).parent != Path(".")))
+
+
+def expected_dropins(unit, *, dedicated, with_mcp=False):
+    return sorted(str(SYSTEMD / name) for kind, name in
+                  expected_file_paths(dedicated=dedicated, with_mcp=with_mcp)
+                  if kind == "unit" and Path(name).parent.as_posix() == unit + ".d")
+
+
+def receipt_matches_profile(receipt, *, dedicated, with_mcp=False):
+    # Legacy base receipts remain byte-compatible. Unknown profile markers
+    # and an optional receipt passed to a base operation are never admitted.
+    return (receipt.get("schema_version") == 1
+            and receipt.get("dedicated") is dedicated
+            and (receipt.get("runtime_profile") == "mcp" if with_mcp is True
+                 else with_mcp is False and "runtime_profile" not in receipt))
+
+
+def expected_file_digests(release, *, dedicated, with_mcp=False):
     return {key: hashlib.sha256(body).hexdigest()
-            for key, body in expected_files(release, dedicated=dedicated).items()}
+            for key, body in expected_files(release, dedicated=dedicated, with_mcp=with_mcp).items()}
+
+
+def verify_profile_directory(path, kind, name, expected, *, allow_missing=False):
+    children = {child.name for child in path.iterdir()}
+    names = {Path(file).name for file_kind, file in expected
+             if file_kind == kind and Path(file).parent.as_posix() == name}
+    if not children <= names or (not allow_missing and children != names):
+        raise RecoveryRequired("optional unit directory inventory differs")
 
 
 def checked_file(path):
@@ -86,15 +122,15 @@ def publish(path, data, receipt, receipt_path, row, *, persist=None):
         temporary.unlink(missing_ok=True)
 
 
-def stage_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
-    """Publish only absent files and dedicated drop-in directories.
+def stage_files(release, journal_root, *, dedicated, with_mcp=False, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+    """Publish only absent files and explicitly selected drop-in directories.
 
     Directory parameters exist for private filesystem tests, not as public
     root overrides. The host adapter below always uses canonical paths.
     """
     journal_root = protected_dir(journal_root)
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
-    files = expected_files(release, dedicated=dedicated)
+    files = expected_files(release, dedicated=dedicated, with_mcp=with_mcp)
     path = journal_root / ".install-units.json"
     if path.exists() or path.is_symlink():
         raise RecoveryRequired("unit installation receipt already exists")
@@ -105,6 +141,8 @@ def stage_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=T
         if dest.parent != bases[kind] and (dest.parent.exists() or dest.parent.is_symlink()):
             raise FileExistsError("existing product unit drop-in directory")
     receipt = {"schema_version": 1, "dedicated": dedicated, "files": [], "directories": []}
+    if with_mcp:
+        receipt["runtime_profile"] = "mcp"
     atomic_json(path, receipt)
     for (kind, name), data in files.items():
         dest = bases[kind] / name
@@ -126,7 +164,7 @@ def stage_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=T
     return True
 
 
-def inspect_published_files(release, journal_root, *, dedicated, replacements=(),
+def inspect_published_files(release, journal_root, *, dedicated, with_mcp=False, replacements=(),
                             allow_missing=False, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,
                             historical_release=None, historical_digests=None):
     """Inspect the original inventory plus receipt-owned replacement inodes.
@@ -137,20 +175,20 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
     """
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
     receipt = read_json(protected_dir(journal_root) / ".install-units.json")
-    expected = expected_files(release, dedicated=dedicated)
+    expected = expected_files(release, dedicated=dedicated, with_mcp=with_mcp)
     if historical_digests is not None and historical_release is not None:
         raise RecoveryRequired("conflicting historical unit evidence")
     historical = historical_digests if historical_digests is not None else (
-        expected_file_digests(release if historical_release is None else historical_release, dedicated=dedicated))
+        expected_file_digests(release if historical_release is None else historical_release, dedicated=dedicated, with_mcp=with_mcp))
     if set(historical)!=set(expected):
         raise RecoveryRequired("effective unit inventory differs")
-    if receipt.get("schema_version") != 1 or receipt.get("dedicated") is not dedicated:
+    if not receipt_matches_profile(receipt, dedicated=dedicated, with_mcp=with_mcp):
         raise RecoveryRequired("unit receipt identity mismatch")
     rows = receipt["files"]
     if [(r["kind"], r["name"]) for r in rows] != list(expected):
         raise RecoveryRequired("unit receipt inventory incomplete")
     dirs = receipt["directories"]
-    expected_dirs = [("unit", name + ".d") for name in (API, SCHEDULER, MIGRATE)] if dedicated else []
+    expected_dirs = expected_directories(dedicated=dedicated, with_mcp=with_mcp)
     if [(r["kind"], r["name"]) for r in dirs] != expected_dirs:
         raise RecoveryRequired("unit directory receipt inventory incomplete")
     for row in dirs:
@@ -159,6 +197,8 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
         if (row.get("status") != "CREATED" or
                 (info.st_dev, info.st_ino) != (row.get("device"), row.get("inode"))):
             raise RecoveryRequired("unit directory identity changed")
+        if with_mcp:
+            verify_profile_directory(path, row["kind"], row["name"], expected, allow_missing=allow_missing)
     overlay = {}
     for row in replacements:
         key = row["kind"], row["name"]
@@ -189,16 +229,16 @@ def inspect_published_files(release, journal_root, *, dedicated, replacements=()
     return paths, missing
 
 
-def verify_published_files(release, journal_root, *, dedicated, replacements=(),
+def verify_published_files(release, journal_root, *, dedicated, with_mcp=False, replacements=(),
                            systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,historical_release=None, historical_digests=None):
-    paths, _ = inspect_published_files(release, journal_root, dedicated=dedicated,
+    paths, _ = inspect_published_files(release, journal_root, dedicated=dedicated, with_mcp=with_mcp,
                                       replacements=replacements, systemd=systemd, tmpfiles=tmpfiles,
                                       historical_release=historical_release,historical_digests=historical_digests)
     return paths
 
 
 def repair_missing_files(release, journal_root, host_receipt, host_state, *,
-                         dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,
+                         dedicated, with_mcp=False, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR,
                          historical_release=None,persist=None,historical_digests=None):
     """Publish only missing exact unit bytes using existing durable publish.
 
@@ -219,10 +259,10 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
     if repair["status"] != "PUBLISHING":
         raise RecoveryRequired("unit repair intent missing")
     rows = repair["files"]
-    _, missing = inspect_published_files(release, root, dedicated=dedicated,
+    _, missing = inspect_published_files(release, root, dedicated=dedicated, with_mcp=with_mcp,
         replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles,
         historical_release=historical_release,historical_digests=historical_digests)
-    expected = expected_files(release, dedicated=dedicated)
+    expected = expected_files(release, dedicated=dedicated, with_mcp=with_mcp)
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
     # Reconcile a file published before an interrupted receipt update.
     for row in rows:
@@ -234,7 +274,7 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
     for key in missing:
         path = bases[key[0]] / key[1]
         # A fresh complete inventory check before each publication.
-        _, still_missing = inspect_published_files(release, root, dedicated=dedicated,
+        _, still_missing = inspect_published_files(release, root, dedicated=dedicated, with_mcp=with_mcp,
             replacements=rows, allow_missing=True, systemd=systemd, tmpfiles=tmpfiles,
         historical_release=historical_release,historical_digests=historical_digests)
         if key not in still_missing:
@@ -248,12 +288,12 @@ def repair_missing_files(release, journal_root, host_receipt, host_state, *,
             publish(path, expected[key], host_state, host_receipt, row)
         else:
             publish(path, expected[key], host_state, host_receipt, row,persist=save)
-    verify_published_files(release, root, dedicated=dedicated, replacements=rows,
+    verify_published_files(release, root, dedicated=dedicated, with_mcp=with_mcp, replacements=rows,
                            systemd=systemd, tmpfiles=tmpfiles,historical_release=historical_release,historical_digests=historical_digests)
     return len(missing)
 
 
-def verify_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(),
+def verify_upgrade_files(source,candidate,journal_root,*,dedicated,with_mcp=False,replacements=(),
                          transitions,systemd=SYSTEMD,tmpfiles=TMPFILES_DIR):
     """Read back candidate units while original receipt stays historical.
 
@@ -263,14 +303,14 @@ def verify_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=
     import install_upgrade as upgrade
     root = protected_dir(journal_root)
     bases = {"unit":protected_dir(systemd),"tmpfiles":protected_dir(tmpfiles)}
-    old,new = expected_files(source,dedicated=dedicated),expected_files(candidate,dedicated=dedicated)
+    old,new = expected_files(source,dedicated=dedicated, with_mcp=with_mcp),expected_files(candidate,dedicated=dedicated, with_mcp=with_mcp)
     receipt = read_json(root/".install-units.json")
-    if (receipt.get("schema_version")!=1 or receipt.get("dedicated") is not dedicated
+    if (not receipt_matches_profile(receipt, dedicated=dedicated, with_mcp=with_mcp)
             or [(r["kind"],r["name"]) for r in receipt["files"]]!=list(old)
             or set(old)!=set(new)):
         raise RecoveryRequired("upgrade unit inventory differs")
     dirs = receipt["directories"]
-    expected_dirs = [("unit",name+".d") for name in (API,SCHEDULER,MIGRATE)] if dedicated else []
+    expected_dirs = expected_directories(dedicated=dedicated, with_mcp=with_mcp)
     if [(r["kind"],r["name"]) for r in dirs]!=expected_dirs:
         raise RecoveryRequired("upgrade unit directory inventory differs")
     for row in dirs:
@@ -278,6 +318,8 @@ def verify_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=
         info = path.stat()
         if row.get("status")!="CREATED" or (info.st_dev,info.st_ino)!=(row["device"],row["inode"]):
             raise RecoveryRequired("upgrade unit directory identity differs")
+        if with_mcp:
+            verify_profile_directory(path, row["kind"], row["name"], new)
     original = {(r["kind"],r["name"]):r for r in receipt["files"]}
     overlays = {}
     for row in replacements:
@@ -323,7 +365,7 @@ def verify_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=
     return paths
 
 
-def apply_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(),
+def apply_upgrade_files(source,candidate,journal_root,*,dedicated,with_mcp=False,replacements=(),
                         expected_changes,record,systemd=SYSTEMD,tmpfiles=TMPFILES_DIR,historical_release=None, historical_digests=None):
     """Replace only verified original unit/drop-in/tmpfiles bytes.
 
@@ -334,11 +376,11 @@ def apply_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(
     # Local import avoids circular module initialization.
     import install_upgrade as upgrade
     root = protected_dir(journal_root)
-    verify_published_files(source,root,dedicated=dedicated,replacements=replacements,
+    verify_published_files(source,root,dedicated=dedicated,with_mcp=with_mcp,replacements=replacements,
                            systemd=systemd,tmpfiles=tmpfiles,historical_release=historical_release,historical_digests=historical_digests)
-    if upgrade.unit_transition(source,candidate,dedicated=dedicated)!=expected_changes:
+    if upgrade.unit_transition(source,candidate,dedicated=dedicated, with_mcp=with_mcp)!=expected_changes:
         raise RecoveryRequired("upgrade unit plan differs")
-    old,new = expected_files(source,dedicated=dedicated),expected_files(candidate,dedicated=dedicated)
+    old,new = expected_files(source,dedicated=dedicated, with_mcp=with_mcp),expected_files(candidate,dedicated=dedicated, with_mcp=with_mcp)
     bases = {"unit":protected_dir(systemd),"tmpfiles":protected_dir(tmpfiles)}
     original = read_json(root/".install-units.json")
     rows = {(row["kind"],row["name"]):row for row in original["files"]}
@@ -378,7 +420,17 @@ def apply_upgrade_files(source,candidate,journal_root,*,dedicated,replacements=(
     return True
 
 
-def remove_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
+def check_removal(dest, row, body):
+    protected_dir(dest.parent)
+    info, digest = checked_file(dest)
+    if (row.get("status") not in ("PUBLISHING", "PUBLISHED")
+            or (info.st_dev, info.st_ino) != (row.get("device"), row.get("inode"))
+            or digest != row.get("sha256")
+            or digest != hashlib.sha256(body).hexdigest()):
+        raise RecoveryRequired("managed unit changed or not owned by transaction")
+
+
+def remove_files(release, journal_root, *, dedicated, with_mcp=False, systemd=SYSTEMD, tmpfiles=TMPFILES_DIR):
     """Compensate exactly recorded inodes; preserve changed/operator files."""
     journal_root = protected_dir(journal_root)
     path = journal_root / ".install-units.json"
@@ -386,27 +438,41 @@ def remove_files(release, journal_root, *, dedicated, systemd=SYSTEMD, tmpfiles=
         return True
     bases = {"unit": protected_dir(systemd), "tmpfiles": protected_dir(tmpfiles)}
     receipt = read_json(path)
-    expected = expected_files(release, dedicated=dedicated)
-    if receipt.get("schema_version") != 1 or receipt.get("dedicated") is not dedicated:
+    expected = expected_files(release, dedicated=dedicated, with_mcp=with_mcp)
+    if not receipt_matches_profile(receipt, dedicated=dedicated, with_mcp=with_mcp):
         raise RecoveryRequired("unit receipt identity mismatch")
     keys = [(row["kind"], row["name"]) for row in receipt["files"]]
     if keys != list(expected)[:len(keys)]:
         raise RecoveryRequired("unexpected unit receipt inventory")
+    if with_mcp:
+        allowed = expected_directories(dedicated=dedicated, with_mcp=True)
+        directories = [(row["kind"], row["name"]) for row in receipt["directories"]]
+        if directories != allowed[:len(directories)]:
+            raise RecoveryRequired("unexpected drop-in directory inventory")
+        for row in receipt["directories"]:
+            dest = bases[row["kind"]] / row["name"]
+            if not dest.exists() and not dest.is_symlink():
+                continue
+            info = protected_dir(dest).stat()
+            if (row.get("status") != "CREATED"
+                    or (info.st_dev, info.st_ino) != (row.get("device"), row.get("inode"))):
+                raise RecoveryRequired("drop-in directory ownership not confirmed")
+            verify_profile_directory(dest, row["kind"], row["name"], keys, allow_missing=True)
+        for row in receipt["files"]:
+            key = row["kind"], row["name"]
+            dest = bases[key[0]] / key[1]
+            if not dest.exists() and not dest.is_symlink():
+                continue
+            check_removal(dest, row, expected[key])
     for row in reversed(receipt["files"]):
         key = row["kind"], row["name"]
         dest = bases[key[0]] / key[1]
         if not dest.exists() and not dest.is_symlink():
             continue
-        protected_dir(dest.parent)
-        info, digest = checked_file(dest)
-        if (row.get("status") not in ("PUBLISHING", "PUBLISHED")
-                or (info.st_dev, info.st_ino) != (row.get("device"), row.get("inode"))
-                or digest != row.get("sha256")
-                or digest != hashlib.sha256(expected[key]).hexdigest()):
-            raise RecoveryRequired("managed unit changed or not owned by transaction")
+        check_removal(dest, row, expected[key])
         dest.unlink()
         sync_dir(dest.parent)
-    allowed_dirs = {("unit", name + ".d") for name in (API, SCHEDULER, MIGRATE)} if dedicated else set()
+    allowed_dirs = set(expected_directories(dedicated=dedicated, with_mcp=with_mcp))
     for row in reversed(receipt["directories"]):
         key = row["kind"], row["name"]
         if key not in allowed_dirs:
@@ -464,8 +530,7 @@ class NativeServices:
                 "--property=LoadState,ActiveState,SubState,FragmentPath,DropInPaths,NeedDaemonReload,Job,UnitFileState",
                 unit)
             row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
-            dropins = [str(SYSTEMD / (unit + ".d/50-dedicated-postgres.conf"))] if (
-                self.dedicated and unit in (API, SCHEDULER, MIGRATE)) else []
+            dropins = expected_dropins(unit, dedicated=self.dedicated)
             if (row.get("LoadState") != "loaded" or row.get("FragmentPath") != str(SYSTEMD / unit)
                     or row.get("DropInPaths", "").split() != dropins or "DropInPaths" not in row
                     or row.get("NeedDaemonReload") not in (("no","yes") if allow_reload else ("no",))
@@ -637,7 +702,7 @@ class NativeServices:
                 continue
             if unloaded or row.get("LoadState")!="loaded" or row.get("FragmentPath")!=str(SYSTEMD/unit):
                 return False
-            dropins=[str(SYSTEMD/(unit+".d/50-dedicated-postgres.conf"))] if self.dedicated and unit in (API,SCHEDULER,MIGRATE) else []
+            dropins=expected_dropins(unit, dedicated=self.dedicated)
             if ("DropInPaths" not in row or row["DropInPaths"].split()!=dropins
                     or row.get("UnitFileState")!=("disabled" if unit==TARGET else "static")):
                 return False
