@@ -8,6 +8,7 @@ or operator database may be used. Two allowlisted test catalogs provide the
 positive and negative extension controls.
 """
 import argparse
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,25 @@ ROOT = Path(__file__).resolve().parents[2]
 ROLE = "datarelay_control"
 POS = "gdc_e2e_test"
 NEG = "gdc_pytest"
+
+
+def provision_extension(*, host, port, user, catalog):
+    # psycopg2's transaction context commits/rolls back but does not close
+    # the connection. Never leave an administrator backend in a catalog
+    # that restricted-role product tests subsequently reset.
+    with closing(psycopg2.connect(host=host, port=port, user=user, dbname=catalog)) as conn:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute("CREATE EXTENSION pg_stat_statements")
+
+
+def require_quiet_catalog(*, host, port, user, catalog):
+    # Inspect from the maintenance catalog, without terminating any session.
+    with closing(psycopg2.connect(host=host, port=port, user=user, dbname="postgres")) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = %s", (catalog,))
+            if cur.fetchone() != (0,):
+                raise RuntimeError("private MCP fixture catalog has unexpected open connections")
 
 
 def main():
@@ -69,9 +89,7 @@ def main():
             assert flags == (False,) * 5
     finally:
         conn.close()
-    with psycopg2.connect(host=str(a.socket), port=a.port, user=a.admin, dbname=NEG if a.product_frontend else POS) as c:
-        with c.cursor() as cur:
-            cur.execute("CREATE EXTENSION pg_stat_statements")
+    provision_extension(host=str(a.socket), port=a.port, user=a.admin, catalog=NEG if a.product_frontend else POS)
     # Neither the password nor database URL is passed as an argv item or written
     # to evidence. The fixture process receives it in its private environment.
     def environment(db):
@@ -94,6 +112,7 @@ def main():
         status, _ = migrate(NEG)
         if status != 0:
             raise RuntimeError("private MCP product migration failed")
+        require_quiet_catalog(host=str(a.socket), port=a.port, user=a.admin, catalog=NEG)
         run_product(ROOT, a.evidence, a.product_frontend, environment(NEG), password=pw)
         return
     fresh_rc, fresh = preflight(POS)

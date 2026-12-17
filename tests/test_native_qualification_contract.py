@@ -727,3 +727,64 @@ def test_mcp_product_scenario_does_not_run_installer_or_publish_bundle():
         assert steps[name]["if"] == "inputs.scenario != 'mcp-product'"
     assert "inputs.scenario != 'mcp-product'" in steps["Prepare independent hosted VM fixtures"]["if"]
     assert "inputs.scenario != 'mcp-product'" in doc["jobs"]["pg-nonsuperuser"]["if"]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_mcp_fixture_extension_admin_connection_always_closed(monkeypatch, fail):
+    import runpy
+    from unittest.mock import MagicMock
+    import psycopg2
+    conn = MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    if fail:
+        cursor.execute.side_effect = RuntimeError("fixture error")
+    connect = MagicMock(return_value=conn)
+    monkeypatch.setattr(psycopg2, "connect", connect)
+    fixture = runpy.run_path(str(ROOT / "e2e/native-install/pg-nonsuperuser.py"))
+    args = dict(host="fixture-socket", port=55792, user="fixture", catalog="gdc_pytest")
+    if fail:
+        with pytest.raises(RuntimeError, match="fixture error"):
+            fixture["provision_extension"](**args)
+    else:
+        fixture["provision_extension"](**args)
+    cursor.execute.assert_called_once_with("CREATE EXTENSION pg_stat_statements")
+    conn.close.assert_called_once_with()
+    assert [c[0] for c in conn.mock_calls].index("__exit__") < [c[0] for c in conn.mock_calls].index("close")
+
+
+@pytest.mark.parametrize("count", [0, 1])
+def test_mcp_fixture_quiet_catalog_refuses_open_connections(monkeypatch, count):
+    import runpy
+    from unittest.mock import MagicMock
+    import psycopg2
+    conn = MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = (count,)
+    connect = MagicMock(return_value=conn)
+    monkeypatch.setattr(psycopg2, "connect", connect)
+    fixture = runpy.run_path(str(ROOT / "e2e/native-install/pg-nonsuperuser.py"))
+    args = dict(host="fixture-socket", port=55792, user="fixture", catalog="gdc_pytest")
+    if count:
+        with pytest.raises(RuntimeError, match="unexpected open connections"):
+            fixture["require_quiet_catalog"](**args)
+    else:
+        fixture["require_quiet_catalog"](**args)
+    connect.assert_called_once_with(host="fixture-socket", port=55792, user="fixture", dbname="postgres")
+    cursor.execute.assert_called_once_with("SELECT count(*) FROM pg_stat_activity WHERE datname = %s", ("gdc_pytest",))
+    conn.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("message,category", [("psycopg2.errors.InsufficientPrivilege: private fixture secret", "DB_PRIVILEGE"), ("OperationalError: private URI", "DB_CONNECTION"), ("UndefinedTable: private name", "DB_SCHEMA"), ("ModuleNotFoundError: private path", "IMPORT_FAILURE"), ("AssertionError: private sample", "ASSERTION"), ("private arbitrary failure", "OTHER")])
+def test_mcp_product_diagnostic_categories_never_emit_raw_content(tmp_path, message, category):
+    import xml.etree.ElementTree as ET
+    from mcp_product_evidence import CASES, summarize
+    suite = ET.Element("testsuite")
+    name = sorted(CASES)[0]
+    entry = ET.SubElement(suite, "testcase", name=name)
+    ET.SubElement(entry, "error", message=message).text = "private payload"
+    path = tmp_path / "junit.xml"
+    ET.ElementTree(suite).write(path)
+    result = summarize(path, 1)
+    assert result["diagnostic_categories"] == {name: category}
+    assert result["status"] == "FAIL" and result["passed"] == 0
+    assert "private" not in json.dumps(result)

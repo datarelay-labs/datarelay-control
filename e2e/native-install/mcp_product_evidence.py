@@ -29,16 +29,30 @@ FILES = ("test_installed_listener.py", "test_configuration_wire.py", "test_produ
 def summarize(path, exit_code):
     entries = ET.parse(path).getroot().iter("testcase")
     cases = {}
+    diagnostics = {}
     for entry in entries:
         name = entry.get("name")
         if name not in CASES or name in cases:
             raise ValueError("unexpected or duplicate MCP product test")
         cases[name] = next((kind.upper() for kind in ("error", "failure", "skipped")
                             if entry.find(kind) is not None), "PASS")
+        if cases[name] != "PASS":
+            node = entry.find(cases[name].lower())
+            diagnostic = ((node.get("message") or "") + "\n" + (node.text or "")).lower()
+            # Fixed categories only: no exception message, URI, traceback,
+            # identifiers, test data or other arbitrary text leaves the runner.
+            rules = (("DB_PRIVILEGE", ("insufficientprivilege", "permission denied", "must be a superuser")),
+                     ("DB_CONNECTION", ("operationalerror", "connection refused")),
+                     ("DB_SCHEMA", ("undefinedtable", "undefinedcolumn")),
+                     ("IMPORT_FAILURE", ("modulenotfounderror", "importerror")),
+                     ("ASSERTION", ("assertionerror",)))
+            diagnostics[name] = next((category for category, markers in rules
+                                      if any(marker in diagnostic for marker in markers)), "OTHER")
     passed = exit_code == 0 and set(cases) == CASES and all(s == "PASS" for s in cases.values())
     return {"status": "PASS" if passed else "FAIL", "expected": len(CASES),
             "passed": sum(s == "PASS" for s in cases.values()),
-            "cases": dict(sorted(cases.items())), "exit_code": exit_code,
+            "cases": dict(sorted(cases.items())), "diagnostic_categories": dict(sorted(diagnostics.items())),
+            "exit_code": exit_code,
             "signed_install_qualified": False, "external_ai_client_qualified": False,
             "public_write_qualified": False, "formal_user_e2e_qualified": False}
 
