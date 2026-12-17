@@ -200,3 +200,71 @@ def test_base_host_refuses_optional_resource_state(private, monkeypatch, name):
     with pytest.raises(tx.RecoveryRequired, match="profile lifecycle reconciliation"):
         host.FreshHost(journal, journal, doc, {"mode": "dedicated"}, {})
     assert target.read_text() == "preserve"
+
+
+@pytest.mark.parametrize("dedicated", [False, True])
+def test_base_receipt_overlay_enable_disable_reenable(private, dedicated):
+    directory, journal, source, evidence, options, paths = private
+    resources.publish(directory, journal, source, evidence, **options)
+    services.stage_files(ROOT, journal, dedicated=dedicated, **paths)
+    base_receipt = (journal / ".install-units.json").read_bytes()
+    kwargs = dict(**options, **paths, dedicated=dedicated)
+    before = resources.dropin_projection(ROOT, directory, journal, evidence, enabled=False, **kwargs)
+    enabled = resources.change_dropin(ROOT, directory, journal, evidence, enable=True, **kwargs)
+    assert enabled["profile"] == "mcp"
+    assert resources.change_dropin(ROOT, directory, journal, evidence, enable=False, **kwargs) == before
+    assert resources.change_dropin(ROOT, directory, journal, evidence, enable=True, **kwargs) == enabled
+    assert (journal / ".install-units.json").read_bytes() == base_receipt
+    assert (directory / resources.CONFIG).read_bytes() == source.read_bytes()
+    target = paths["systemd"] / (services.API + ".d") / services.MCP_DROPIN
+    foreign = target.with_name("foreign")
+    foreign.write_bytes(target.read_bytes())
+    foreign.chmod(0o644)
+    foreign.replace(target)
+    with pytest.raises(tx.RecoveryRequired, match="ownership"):
+        resources.change_dropin(ROOT, directory, journal, evidence, enable=False, **kwargs)
+    assert target.exists()
+
+
+@pytest.mark.parametrize("enable,after", [(True, False), (True, True), (False, False), (False, True)])
+def test_dropin_interrupted_intent_reconciles_without_replay(private, monkeypatch, enable, after):
+    directory, journal, source, evidence, options, paths = private
+    resources.publish(directory, journal, source, evidence, **options)
+    services.stage_files(ROOT, journal, dedicated=True, **paths)
+    kwargs = dict(**options, **paths, dedicated=True)
+    if not enable:
+        resources.change_dropin(ROOT, directory, journal, evidence, enable=True, **kwargs)
+    target = paths["systemd"] / (services.API + ".d") / services.MCP_DROPIN
+    original = tx.atomic_json
+    rename = tx.rename_noreplace
+    unlink = Path.unlink
+    if after:
+        def interrupt(path, row, **kw):
+            if path.name == resources.DROPIN_RECEIPT and row.get("status") == ("ENABLED" if enable else "DISABLED"):
+                if enable or row["file_identity"] is None:
+                    # For initial enable the DISABLED directory checkpoint is not interrupted.
+                    raise OSError("fixture interruption after file effect")
+            return original(path, row, **kw)
+        monkeypatch.setattr(tx, "atomic_json", interrupt)
+    elif enable:
+        def interrupt_rename(a, b):
+            if b == target:
+                raise OSError("fixture interruption before publication")
+            return rename(a, b)
+        monkeypatch.setattr(tx, "rename_noreplace", interrupt_rename)
+    else:
+        def interrupt_unlink(self, *args, **kw):
+            if self == target:
+                raise OSError("fixture interruption before removal")
+            return unlink(self, *args, **kw)
+        monkeypatch.setattr(Path, "unlink", interrupt_unlink)
+    with pytest.raises(OSError):
+        resources.change_dropin(ROOT, directory, journal, evidence, enable=enable, **kwargs)
+    monkeypatch.undo()
+    before = target.lstat() if target.exists() else None
+    projected = resources.reconcile_dropin(ROOT, directory, journal, evidence, **kwargs)
+    expected_enabled = enable if after else not enable
+    assert projected["profile"] == ("mcp" if expected_enabled else "base")
+    assert (target.lstat().st_ino if target.exists() else None) == (before.st_ino if before else None)
+    assert resources.reconcile_dropin(ROOT, directory, journal, evidence, **kwargs) == projected
+    assert (directory / resources.CONFIG).exists()

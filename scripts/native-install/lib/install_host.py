@@ -323,6 +323,32 @@ def admit_prepared_mcp(release, payload, doc, plan, preparation, *,
         verifier=prepare.verifier, sealed_tree_digest=prepare.sealed_tree_digest)
 
 
+def committed_mcp_history(root, state_dir, *, revision):
+    """Read the existing committed history under the caller's lifecycle lock."""
+    import install_mcp_transition as profile
+    original = _committed_install_record_locked(root, state_dir, allow_upgrade=True)
+    chain = upgrade.read_chain(root, original)
+    active = (chain[-1]["candidate"] if chain[-1]["status"] == "COMMITTED"
+              else chain[-1]["source"]) if chain else original
+    current = tx.current_target(root)
+    if current != "releases/" + active["version"]:
+        raise tx.RecoveryRequired("MCP profile current release differs")
+    release = root / current
+    state = tx.read_json(root / ".install-host.json")
+    seals = {original["version"]: (state["release_identity"], state["release_tree_sha256"])}
+    for row in chain:
+        if row["status"] == "COMMITTED":
+            evidence = row["candidate_identity"], row["candidate_tree_sha256"]
+            if row["candidate"]["version"] in seals and seals[row["candidate"]["version"]] != evidence:
+                raise tx.RecoveryRequired("MCP historical release seal differs")
+            seals[row["candidate"]["version"]] = evidence
+    expected_identity, expected_digest = seals[active["version"]]
+    if not same_identity(release, expected_identity) or prepare.sealed_tree_digest(release) != expected_digest:
+        raise tx.RecoveryRequired("MCP effective committed seal differs")
+    return profile.history_binding(original, chain, current=current,
+        release_tree_sha256=expected_digest, revision=revision)
+
+
 def resource_receipt_digests(root):
     return {name: projection_digest(tx.read_json(root / name)) for name in
             (".install-packages.json", ".install-units.json", ".install-nginx.json")}
@@ -498,8 +524,9 @@ class FreshHost:
         # Never allow a base lifecycle to overlook a partial or committed
         # optional configuration operation. Its receipt needs reconciliation
         # through the dedicated profile lifecycle, not ordinary base repair.
-        from install_mcp_resources import CONFIG, RECEIPT
-        if exists(ROOT / RECEIPT) or exists(ETC / CONFIG):
+        from install_mcp_resources import CONFIG, RECEIPT, DROPIN_RECEIPT
+        from install_mcp_transition import RECEIPT as TRANSITION
+        if any(exists(path) for path in (ROOT / RECEIPT, ETC / CONFIG, ROOT / TRANSITION, ROOT / DROPIN_RECEIPT)):
             raise tx.RecoveryRequired("optional MCP configuration requires profile lifecycle reconciliation")
         if plan["mode"] not in ("dedicated", "external") or (database_url is None) != (plan["mode"] == "dedicated"):
             raise ValueError("database mode mismatch")

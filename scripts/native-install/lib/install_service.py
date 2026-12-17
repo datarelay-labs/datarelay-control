@@ -553,7 +553,7 @@ class NativeServices:
             rows[unit] = active
         return rows
 
-    def profile_runtime_snapshot(self, *, api_active):
+    def profile_runtime_snapshot(self, *, api_active, allow_reload=False):
         """Observe the exact loaded API profile and scheduler process identity.
 
         Read-only observation for a future API-only transition. The caller
@@ -563,7 +563,7 @@ class NativeServices:
             raise ValueError("explicit API state required")
         expected = {API: "active" if api_active else "inactive",
                     SCHEDULER: "active", TARGET: "active", MIGRATE: "inactive"}
-        if self.maintenance_snapshot() != expected:
+        if self.maintenance_snapshot(allow_reload=allow_reload) != expected:
             raise RecoveryRequired("profile runtime not settled")
         out = self.ctl("show", "--all",
                        "--property=MainPID,InvocationID,ExecMainStartTimestampMonotonic,ActiveState,SubState,Job",
@@ -573,15 +573,53 @@ class NativeServices:
                 or row.get("Job") != "" or not re.fullmatch(r"[1-9][0-9]*", row.get("MainPID", ""))
                 or not re.fullmatch(r"[1-9][0-9]*", row.get("ExecMainStartTimestampMonotonic", ""))
                 or not re.fullmatch(r"[0-9a-f]{32}", row.get("InvocationID", ""))
-                or row["InvocationID"] == "0"*32 or self.maintenance_snapshot() != expected):
+                or row["InvocationID"] == "0"*32 or self.maintenance_snapshot(allow_reload=allow_reload) != expected):
             raise RecoveryRequired("scheduler continuity evidence unavailable")
         return {key: row[key] for key in ("MainPID", "InvocationID", "ExecMainStartTimestampMonotonic")}
 
-    def verify_profile_runtime_continuity(self, before, *, api_active):
-        observed = self.profile_runtime_snapshot(api_active=api_active)
+    def verify_profile_runtime_continuity(self, before, *, api_active, allow_reload=False):
+        observed = self.profile_runtime_snapshot(api_active=api_active, allow_reload=allow_reload)
         if observed != before:
             raise RecoveryRequired("scheduler process changed during profile transition")
         return observed
+
+    def verify_api_stop_boundary(self):
+        # A stop job must not propagate to another service or target.
+        # Inspect both direct and reverse relationships; Wants/PartOf on
+        # the API itself do not propagate stopping the API to the target.
+        keys = ("ConsistsOf", "BoundBy", "RequiredBy", "RequisiteOf",
+                "PropagatesStopTo", "OnFailure", "OnSuccess", "Conflicts")
+        out = self.ctl("show", "--all", "--property=" + ",".join(keys), API)
+        row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        if (set(row) != set(keys) or any(row[key] for key in keys[:-1])
+                or set(row["Conflicts"].split()) - {"shutdown.target", "soft-reboot.target"}):
+            raise RecoveryRequired("API stop propagation boundary differs")
+
+    def profile_stop_api(self, baseline):
+        self.verify_profile_runtime_continuity(baseline, api_active=True)
+        self.verify_api_stop_boundary()
+        self.verify_profile_runtime_continuity(baseline, api_active=True)
+        self.ctl("stop", "--job-mode=fail", API, timeout=180)
+        self.verify_profile_runtime_continuity(baseline, api_active=False)
+        return True
+
+    def profile_reload_to(self, target, baseline):
+        if (not isinstance(target, NativeServices) or target.release != self.release
+                or target.dedicated != self.dedicated or target.with_mcp is self.with_mcp
+                or target.run is not self.run):
+            raise ValueError("profile reload must preserve the same release and manager")
+        self.verify_profile_runtime_continuity(baseline, api_active=False, allow_reload=True)
+        self.ctl("daemon-reload")
+        target.verify_profile_runtime_continuity(baseline, api_active=False)
+        return True
+
+    def profile_start_api(self, baseline):
+        self.verify_profile_runtime_continuity(baseline, api_active=False)
+        self.verify_repair_dependencies(API)
+        self.verify_profile_runtime_continuity(baseline, api_active=False)
+        self.ctl("start", "--job-mode=fail", API, timeout=180)
+        self.verify_profile_runtime_continuity(baseline, api_active=True)
+        return True
 
     def runtime_repair_candidates(self):
         """Repair individual inactive services only with active target."""

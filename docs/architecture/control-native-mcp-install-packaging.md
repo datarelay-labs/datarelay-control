@@ -148,3 +148,33 @@ or its journal; no incomplete optional operation is silently adopted.
 The legacy base receipt remains unchanged. A host profile transition
 must still integrate resource publication with the existing lifecycle
 history, API-only service actions and recovery before it can be enabled.
+
+### Journaled API-only profile transition contract
+
+The internal transition engine binds the existing committed installation
+and terminal upgrade history to the exact effective release seal,
+revision and optional admission. It permits opposite API profiles on
+the same authenticated MCP-capable release only; no current pointer,
+packages, product migration, grant DDL or scheduler operation is part
+of this transition. The private drop-in overlay records its directory
+and file ownership before publication/removal. The original base
+unit receipt is unchanged, and disabling the overlay retains the
+admitted configuration. Both dedicated and external database layouts
+use the existing unit ownership verification. Independent observations
+verify the logical resource profile, loaded definition, API state,
+health, and scheduler process identity after each phase.
+
+The journal records stop API, change resources, reload units, start API,
+and verify in that order. Only fixed API service stop/start jobs and
+manager reload are used by the service adapter; stop propagation and
+start dependencies are checked. Successive transitions archive the
+exact terminal predecessor and verify content-addressed lineage.
+Uncertain effects are never automatically replayed. An interrupted
+file intent is reconciled only by its owned inode/content or confirmed
+absence in its exact directory. A fully observed target or restored
+source may close the transition; a mixed state requires further
+owned recovery. No public command invokes this internal engine yet.
+Cross-release profile history projection, concrete authenticated host
+adapter composition, service restart qualification, grant persistence
+and external client acceptance are not established by private fixture
+tests. Existing public optional host activation remains refused.
