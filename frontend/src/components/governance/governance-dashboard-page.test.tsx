@@ -108,7 +108,14 @@ describe('GovernanceDashboardPage', () => {
     expect(screen.getByTestId('gov-issue-schema-drift')).toHaveTextContent('17')
   })
 
-  it('renders governance overview layout sections', async () => {
+  it('renders governance overview layout sections after the summary resolves', async () => {
+    // The page shell deliberately renders before the asynchronous summary.
+    // Hold the response to exercise that intermediate state deterministically.
+    let resolveSummary!: (value: gdcGovernanceDashboard.GovernanceDashboardSummaryResponse) => void
+    const pendingSummary = new Promise<gdcGovernanceDashboard.GovernanceDashboardSummaryResponse>((resolve) => {
+      resolveSummary = resolve
+    })
+    vi.spyOn(gdcGovernanceDashboard, 'fetchGovernanceDashboardSummary').mockReturnValue(pendingSummary)
     render(
       <MemoryRouter>
         <GovernanceDashboardPage />
@@ -117,7 +124,11 @@ describe('GovernanceDashboardPage', () => {
 
     expect(await screen.findByTestId('governance-dashboard-page')).toBeInTheDocument()
     expect(screen.getByText('Governance Dashboard')).toBeInTheDocument()
-    expect(screen.getByTestId('governance-posture-overview')).toBeInTheDocument()
+    expect(screen.getByTestId('governance-posture-overview-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('governance-posture-overview')).not.toBeInTheDocument()
+    resolveSummary(sampleSummary)
+    expect(await screen.findByTestId('governance-posture-overview')).toBeInTheDocument()
+    expect(screen.queryByTestId('governance-posture-overview-loading')).not.toBeInTheDocument()
     expect(screen.getByTestId('dashboard-kpi-strip')).toBeInTheDocument()
     expect(screen.getByTestId('governance-what-happened')).toBeInTheDocument()
     expect(screen.getByTestId('dashboard-recent-activity')).toBeInTheDocument()
@@ -187,7 +198,9 @@ describe('GovernanceDashboardPage', () => {
     )
 
     await screen.findByTestId('governance-dashboard-page')
-    await user.click(screen.getByRole('button', { name: 'Refresh governance dashboard' }))
+    const refresh = screen.getByRole('button', { name: 'Refresh governance dashboard' })
+    await waitFor(() => expect(refresh).toBeEnabled())
+    await user.click(refresh)
     await waitFor(() => expect(clearSpy).toHaveBeenCalledTimes(1))
   })
 
