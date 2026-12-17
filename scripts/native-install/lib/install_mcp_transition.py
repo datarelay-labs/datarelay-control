@@ -216,29 +216,78 @@ def execute(root, plan, *, confirm, expected_plan_sha256, admit, observe, effect
             else:
                 tx.atomic_json(archived, prior, replace=False)
         tx.atomic_json(path, row, replace=bool(chain))
-        try:
-            for i, phase in enumerate(PHASES):
-                # Intent is persisted before each effect. Check source/target
-                # identity again, not an unbound prior successful observation.
-                prior = "BEFORE" if i == 0 else PHASES[i-1]
-                validate_observation(observe(), plan, prior, row["scheduler"])
-                if phase != "VERIFY" and effects[phase]() is not True:
-                    raise tx.RecoveryRequired("profile transition effect unconfirmed")
-                validate_observation(observe(), plan, phase, row["scheduler"])
-                row["completed"].append(phase)
-                row["phase"] = PHASES[i+1] if i+1 < len(PHASES) else "COMPLETE"
-                if phase == "VERIFY":
-                    row["status"] = "COMMITTED"
-                tx.atomic_json(path, row)
-        except Exception:
-            # Reload the durable phase; a failed journal write may have
-            # completed the previous effect but never authorizes replay.
-            durable = validate_receipt(tx.read_json(path), plan)
-            if durable["status"] != "COMMITTED":
-                durable["status"] = "RECOVERY_REQUIRED"
-                tx.atomic_json(path, durable)
-            raise
-        return validate_receipt(tx.read_json(path), plan)
+        return _continue(root, row, observe, effects)
+
+
+def _continue(root, row, observe, effects):
+    """Execute from a verified durable prefix, never infer effect success."""
+    path = root / RECEIPT
+    plan = row["plan"]
+    try:
+        for i in range(len(row["completed"]), len(PHASES)):
+            phase = PHASES[i]
+            prior = "BEFORE" if i == 0 else PHASES[i-1]
+            validate_observation(observe(), plan, prior, row["scheduler"])
+            if phase != "VERIFY" and effects[phase]() is not True:
+                raise tx.RecoveryRequired("profile transition effect unconfirmed")
+            validate_observation(observe(), plan, phase, row["scheduler"])
+            row["completed"].append(phase)
+            row["phase"] = PHASES[i+1] if i+1 < len(PHASES) else "COMPLETE"
+            if phase == "VERIFY":
+                row["status"] = "COMMITTED"
+            tx.atomic_json(path, row)
+    except Exception:
+        durable = validate_receipt(tx.read_json(path), plan)
+        if durable["status"] != "COMMITTED":
+            durable["status"] = "RECOVERY_REQUIRED"
+            tx.atomic_json(path, durable)
+        raise
+    return validate_receipt(tx.read_json(path), plan)
+
+
+def complete_interrupted(root, plan, *, confirm, expected_receipt_sha256, admit, observe, effects):
+    """Explicit completion of a mixed but fully observed state.
+
+    No unattended retry. The same authenticated plan, exact journal digest
+    and scheduler identity must still hold. Only the durable prefix or its
+    single outstanding effect can be observed; later/unknown states refuse.
+    If an outstanding effect is already present, skip it. If the exact
+    previous state remains, the operator's explicit completion permits
+    that effect once, after persisting a new RUNNING intent.
+    """
+    plan = deepcopy(plan)
+    validate_plan(plan)
+    if confirm != "MCP_PROFILE_COMPLETE" or set(effects) != set(PHASES[:-1]):
+        raise ValueError("explicit profile completion and fixed callbacks required")
+    with tx.exclusive(root) as root:
+        chain = read_chain(root)
+        if not chain:
+            raise tx.RecoveryRequired("profile transition receipt missing")
+        row = validate_receipt(chain[-1], plan)
+        if (upgrade.digest(row) != expected_receipt_sha256
+                or row["status"] not in ("RUNNING", "RECOVERY_REQUIRED")):
+            raise tx.RecoveryRequired("profile completion receipt differs")
+        if admit() != plan:
+            raise tx.RecoveryRequired("fresh profile completion admission differs")
+        i = len(row["completed"])
+        observed = observe()
+        prior = "BEFORE" if i == 0 else PHASES[i-1]
+        current = PHASES[i]
+        # VERIFY and START_API have identical postconditions. Always run the
+        # final independent verification rather than inferring it as done.
+        if current != "VERIFY":
+            try:
+                validate_observation(observed, plan, current, row["scheduler"])
+            except tx.RecoveryRequired:
+                validate_observation(observed, plan, prior, row["scheduler"])
+            else:
+                row["completed"].append(current)
+                row["phase"] = PHASES[i+1]
+        else:
+            validate_observation(observed, plan, prior, row["scheduler"])
+        row["status"] = "RUNNING"
+        tx.atomic_json(root / RECEIPT, row)
+        return _continue(root, row, observe, effects)
 
 
 def reconcile(root, plan, *, confirm, expected_receipt_sha256, observe):

@@ -178,3 +178,40 @@ Cross-release profile history projection, concrete authenticated host
 adapter composition, service restart qualification, grant persistence
 and external client acceptance are not established by private fixture
 tests. Existing public optional host activation remains refused.
+
+### Concrete same-release host adapter and explicit completion
+
+The internal profile host composes the existing authenticated preparation
+and committed-resource checks with the canonical API systemd adapter and
+the owned drop-in projection. Initial qualification is limited to an
+already committed first-release MCP-capable base runtime: original plan,
+account, directory, product configuration, database identity, nginx and
+TLS receipts must match. The optional schema must be explicitly ready.
+Configuration staging is a separate confirmed operation; it does not
+restart API or scheduler, write grants, or replace operator files.
+
+The host adapter derives source and target logical resource digests from
+verified base units and the sealed MCP drop-in, and independently observes
+the loaded service profile. When the API is active, pinned loopback TLS
+health and exact public OAuth metadata distinguish the enabled profile
+from the base SPA/404 response. No credentials, tokens or client creation
+are involved. Recovery can complete only the exact durable prefix or its
+one outstanding effect, after fresh admission and explicit confirmation
+of the journal digest. A separately confirmed file reconciliation resolves
+an interrupted owned drop-in intent with the API stopped. No completed
+effect is replayed; an unknown or later state and scheduler drift refuse.
+
+The private PostgreSQL qualification also retains a revoked grant and
+client tombstone across engine disposal/reopen and schema re-admission.
+This is database persistence evidence, not a real optional service
+restart. The public optional bundle effect gate remains closed: a strict
+MCP-capable initial install, actual systemd/HTTPS service qualification,
+cross-release profile history and retained reinstall remain separate
+work. No test-only inventory admission has been widened.
+
+The existing hosted functional-attach scenario additionally exercises a real
+API-only stop/start on its signed disposable **base** installation, compares
+Scheduler process identity and original ownership receipts, rechecks HTTPS
+and the independent alongside fixture, and explicitly records that optional
+MCP was not activated. This avoids granting a test-only optional bundle
+exception.

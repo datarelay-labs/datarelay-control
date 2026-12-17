@@ -119,6 +119,7 @@ import json, os, sys
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import NoSuchTableError
 from app.native_mcp.schema import NAMES, check_installation, provision_v1
+from app.native_mcp.grant_store import grants, client_revocations, client_scope_key
 engine = create_engine(os.environ['DATABASE_URL'])
 catalog, role, revision = sys.argv[1:]
 def check(**overrides):
@@ -141,10 +142,30 @@ try:
     refuse(catalog='wrong-fixture')
     refuse(role='wrong-fixture')
     refuse(revision='wrong-fixture')
+    # A disposable catalog only: persist a revoked grant and tombstone,
+    # then reopen an independent engine. No service restart is implied.
+    issuer = "https://fixture.invalid"
+    resource = issuer + "/mcp"
+    client = "fixture-revoked"
+    key = client_scope_key(issuer, resource, client)
+    grant = dict(id="00000000-0000-0000-0000-000000000001", issuer=issuer,
+        resource=resource, client_id=client, subject=1, token_epoch=0, role="viewer",
+        mfa_verified=False, scope="control.read", redirect_uri=issuer+"/callback",
+        challenge="a"*43, expires_at=1, revoked=True, generation=7)
+    tombstone = dict(key=key, issuer=issuer, resource=resource, client_id=client)
+    with engine.begin() as conn:
+        conn.execute(grants.insert().values(**grant))
+        conn.execute(client_revocations.insert().values(**tombstone))
+    engine.dispose()
+    engine = create_engine(os.environ['DATABASE_URL'])
     assert provision_v1(engine) is False
     assert check() == ready
+    with engine.connect() as conn:
+        assert dict(conn.execute(grants.select()).mappings().one()) == grant
+        assert dict(conn.execute(client_revocations.select()).mappings().one()) == tombstone
     print(json.dumps({'missing_refused': True, 'ready': True,
-                      'wrong_identity_refused': True, 'idempotent': True}))
+                      'wrong_identity_refused': True, 'idempotent': True,
+                      'durable_revocation_preserved': True}))
 finally:
     engine.dispose()
 """
@@ -156,7 +177,7 @@ finally:
         raise RuntimeError("optional schema admission fixture failed")
     optional_report = json.loads(optional.stdout)
     assert optional_report == {"missing_refused": True, "ready": True,
-                               "wrong_identity_refused": True, "idempotent": True}
+                               "wrong_identity_refused": True, "idempotent": True, "durable_revocation_preserved": True}
     report = {"optional_schema_admission": optional_report, "external_preflight": {"fresh": fresh, "missing_extension": missing, "nonempty": used, "reuse": reuse, "wrong_revision": wrong},
               "postgres_version_num": version, "role": ROLE, "privileged_flags": list(flags),
               "positive_full_migration": "PASS", "negative_missing_extension": "PASS",

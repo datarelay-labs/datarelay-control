@@ -54,7 +54,7 @@ jobs:
       - name: Native installer contracts
         run: |
           export PYTHONPATH="$PWD/vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl:$PWD"
-          python -m pytest --noconftest -q tests/test_native_qualification_contract.py tests/test_native_soak_contract.py tests/test_native_operator_docs_contract.py tests/test_native_runtime_attach_contract.py tests/test_native_install_preflight_contract.py tests/test_requirements_lock_drift.py tests/test_native_installer_contract.py tests/test_native_upgrade_contract.py tests/test_native_bundle_contract.py tests/test_native_mcp_unit_ownership.py tests/test_native_mcp_install_admission.py tests/test_native_mcp_resources.py tests/test_native_mcp_transition.py
+          python -m pytest --noconftest -q tests/test_native_qualification_contract.py tests/test_native_soak_contract.py tests/test_native_operator_docs_contract.py tests/test_native_runtime_attach_contract.py tests/test_native_install_preflight_contract.py tests/test_requirements_lock_drift.py tests/test_native_installer_contract.py tests/test_native_upgrade_contract.py tests/test_native_bundle_contract.py tests/test_native_mcp_unit_ownership.py tests/test_native_mcp_install_admission.py tests/test_native_mcp_resources.py tests/test_native_mcp_transition.py tests/test_native_mcp_host.py
   pg-nonsuperuser:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -90,7 +90,7 @@ jobs:
           assert r["external_preflight"]["nonempty"]["ok"] is False
           assert r["external_preflight"]["reuse"]["ok"] is True
           assert r["external_preflight"]["wrong_revision"]["ok"] is False
-          assert r["optional_schema_admission"]=={"missing_refused":True,"ready":True,"wrong_identity_refused":True,"idempotent":True}
+          assert r["optional_schema_admission"]=={"missing_refused":True,"ready":True,"wrong_identity_refused":True,"idempotent":True,"durable_revocation_preserved":True}
           print("PG_NONSUPERUSER=PASS (private cluster, not installed-host qualification)")
           PY
   alongside-initial:

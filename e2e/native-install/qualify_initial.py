@@ -244,6 +244,27 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
                 and report["failed"]==0 and report["routes"]==5 and report["same_service_processes"]
                 and report["checks"]>0 and fixture_snapshot()==before,"installed functional evidence differs")
         record("native-runtime-functional-attach",checks=report["checks"],routes=5,same_service_processes=True)
+        # Independent real-systemd evidence on this exact disposable signed
+        # base fixture, not optional MCP activation or production service.
+        from install_service import NativeServices
+        from install_nginx import verify_https
+        root = Path("/opt/datarelay-control")
+        with operator.tx.exclusive(root):
+            committed = operator.host._committed_install_record_locked(root, operator.host.STATE)
+            require(committed["artifact_sha256"] == row["bundles"][VERSIONS[0]]["artifact_sha256"]
+                    and committed["version"] == VERSIONS[0] and committed["mode"] == "dedicated",
+                    "API restart fixture identity differs")
+            receipt_before = root_binding()
+            adapter = NativeServices(root/"releases"/VERSIONS[0], dedicated=True)
+            scheduler = adapter.profile_runtime_snapshot(api_active=True)
+            require(adapter.profile_stop_api(scheduler), "API-only stop failed")
+            require(adapter.profile_start_api(scheduler), "API-only start failed")
+            require(adapter.verify_profile_runtime_continuity(scheduler, api_active=True) == scheduler
+                    and verify_https(port=18443, server_name="_", cert=root/".install-tls.crt", password=None)
+                    and root_binding() == receipt_before and fixture_snapshot() == before,
+                    "API-only restart changed owned or alongside resources")
+        record("native-base-api-only-restart", scheduler_identity_preserved=True,
+               https_verified=True, ownership_preserved=True, optional_mcp_activated=False)
         return
     if scenario=="native-soak":
         from qualify_modes import plan_install,install_and_admit

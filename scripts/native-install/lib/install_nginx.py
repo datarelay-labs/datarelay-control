@@ -126,12 +126,8 @@ def remove_site(directory, journal):
     return True
 
 
-def verify_https(*, port, server_name, cert, password):
-    """Real HTTPS health and login through loopback with certificate verification.
-
-    Use the configured name for HTTP Host and TLS SNI, but connect only to
-    loopback. Never follow redirects or expose credentials in argv/logs.
-    """
+def local_https_connection(*, port, server_name, cert):
+    """Pinned loopback transport shared by native health/profile probes."""
     import socket
     host = "localhost" if server_name == "_" else server_name
     context = ssl.create_default_context(cafile=str(cert))
@@ -143,11 +139,64 @@ def verify_https(*, port, server_name, cert, password):
             except BaseException:
                 raw.close()
                 raise
+    return host, lambda: LocalConnection(host, port, context=context, timeout=10)
+
+
+def verify_profile_https(*, port, server_name, cert, issuer, enabled):
+    """Observe public read-only OAuth metadata on the exact TLS authority.
+
+    The disabled product may return its SPA fallback, but must not expose
+    OAuth metadata or an unexpected response. No client enrollment or
+    token exchange is performed.
+    """
+    if type(enabled) is not bool or server_name == "_":
+        raise ValueError("explicit MCP HTTPS authority required")
+    expected = "https://" + server_name + (":" + str(port) if port != 443 else "")
+    if issuer != expected or not verify_https(port=port, server_name=server_name, cert=cert, password=None):
+        return False
+    _, connect = local_https_connection(port=port, server_name=server_name, cert=cert)
+    for path in ("/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp"):
+        connection = connect()
+        try:
+            connection.request("GET", path, headers={"Host": issuer.removeprefix("https://")})
+            response = connection.getresponse()
+            body = response.read(1048577)
+            content_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
+            if len(body) > 1048576:
+                return False
+            if not enabled:
+                if response.status != 404 and not (response.status == 200 and content_type == "text/html"):
+                    return False
+                continue
+            if response.status != 200 or content_type != "application/json":
+                return False
+            value = json.loads(body)
+            if not isinstance(value, dict):
+                return False
+            if path.endswith("authorization-server"):
+                if (value.get("issuer") != issuer or value.get("authorization_endpoint") != issuer + "/authorize"
+                        or value.get("token_endpoint") != issuer + "/token"
+                        or value.get("registration_endpoint") is not None):
+                    return False
+            elif value.get("resource") != issuer + "/mcp" or value.get("authorization_servers") != [issuer]:
+                return False
+        finally:
+            connection.close()
+    return True
+
+
+def verify_https(*, port, server_name, cert, password):
+    """Real HTTPS health and login through loopback with certificate verification.
+
+    Use the configured name for HTTP Host and TLS SNI, but connect only to
+    loopback. Never follow redirects or expose credentials in argv/logs.
+    """
+    host, connect = local_https_connection(port=port, server_name=server_name, cert=cert)
     paths = ("/health/live", "/health/ready")
     if password is not None:
         paths += ("/api/v1/auth/login",)
     for path in paths:
-        connection = LocalConnection(host, port, context=context, timeout=10)
+        connection = connect()
         try:
             if path.endswith("/login"):
                 connection.request("POST", path,

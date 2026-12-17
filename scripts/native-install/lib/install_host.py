@@ -349,6 +349,96 @@ def committed_mcp_history(root, state_dir, *, revision):
         release_tree_sha256=expected_digest, revision=revision)
 
 
+def owned_directories_confirmed(state):
+    if state["account"] != "CREATED":
+        return False
+    user, group = pwd.getpwnam(ACCOUNT), grp.getgrnam(ACCOUNT)
+    if (user.pw_uid != state.get("service_uid") or user.pw_gid != state.get("service_gid")
+            or group.gr_gid != user.pw_gid or user.pw_dir != str(STATE)
+            or user.pw_shell != "/usr/sbin/nologin"):
+        return False
+    for path, row in state["directories"].items():
+        if row.get("status") != "CREATED" or not same_identity(Path(path), row.get("identity")):
+            return False
+    return True
+
+
+def native_mcp_host(payload, doc, plan, preparation, *, operator_config, expected_revision):
+    """Build the private same-release adapter from authenticated input.
+
+    The caller supplies the output of existing signed-bundle verification
+    and preparation, not a new trust source. No public dispatcher invokes
+    this adapter. Initial qualification is deliberately limited to an
+    already committed first-release MCP-capable base runtime, with an
+    explicitly provisioned optional schema. Configuration staging and
+    activation are distinct confirmed operations.
+    """
+    import install_mcp_admission as admission
+    import install_mcp_host as profile
+    if os.geteuid() != 0 or prepare.verifier.profile_evidence(doc).get("runtime_profile") != "mcp":
+        raise tx.RecoveryRequired("authenticated MCP-capable host required")
+    release = ROOT / "releases" / doc["version"]
+    config = ETC / database.ENV_NAME
+    dedicated = plan["mode"] == "dedicated"
+    issuer = admission.https_issuer(plan)
+
+    def context():
+        # All context/observations within an effect transaction run under
+        # the existing lifecycle lock. Never accept a different active release.
+        history = committed_mcp_history(ROOT, STATE, revision=expected_revision)
+        if (history["version"] != doc["version"] or history["artifact_sha256"] != doc["artifact_sha256"]
+                or history["mode"] != plan["mode"] or history["history_sha256"] != upgrade.digest([])):
+            raise tx.RecoveryRequired("same-release first-install profile history required")
+        state = tx.read_json(ROOT / ".install-host.json")
+        original_plan = state["install_plan"]
+        if (plan_digest(original_plan) != history["original_plan_sha256"]
+                or any(original_plan[key] != plan[key] for key in
+                       ("mode", "server_name", "http_port", "https_port", "api_port", "pg_port"))
+                or state.get("migration_verified") is not True or state.get("health_verified") is not True
+                or state.get("nginx_activation") != "ACTIVE"):
+            raise tx.RecoveryRequired("original profile host plan differs")
+        if not owned_directories_confirmed(state):
+            raise tx.RecoveryRequired("profile host account or directory identity differs")
+        if (not same_identity(config, state["config_identity"])
+                or packages.digest(config) != state["config_sha256"]):
+            raise tx.RecoveryRequired("original product configuration differs")
+        if dedicated:
+            if (state.get("cluster") != "BOOTSTRAPPED"
+                    or not same_identity(PGDATA, state["pgdata_identity"])
+                    or not same_identity(PGCONF, state["pgconf_identity"])):
+                raise tx.RecoveryRequired("original dedicated database identity differs")
+        elif state.get("external_admitted") is not True:
+            raise tx.RecoveryRequired("original external database admission missing")
+        site_receipt = tx.read_json(ROOT / ".install-nginx.json")
+        site_info, site_digest = services.checked_file(nginx.NGINX_DIR / nginx.SITE)
+        if (site_receipt.get("schema_version") != 1
+                or (site_info.st_dev, site_info.st_ino) != (site_receipt.get("device"), site_receipt.get("inode"))
+                or site_digest != site_receipt.get("sha256")):
+            raise tx.RecoveryRequired("original nginx ownership differs")
+        for path, key in ((ROOT / ".install-tls.crt", "tls_trust"),
+                          (STATE / "tls/server.crt", "tls_server_crt"),
+                          (STATE / "tls/server.key", "tls_server_key")):
+            row = state[key]
+            if not same_identity(path, row["identity"]) or packages.digest(path) != row["sha256"]:
+                raise tx.RecoveryRequired("original TLS ownership differs")
+        evidence = admit_prepared_mcp(release, payload, doc, plan, preparation, config=config,
+            operator_config=operator_config, expected_revision=expected_revision)
+        options = dict(directory_identity=state["directories"][str(ETC)]["identity"],
+            service_gid=state["service_gid"], dedicated=dedicated,
+            systemd=services.SYSTEMD, tmpfiles=services.TMPFILES_DIR,
+            replacements=state.get("unit_repair", {}).get("files", []))
+        # Resource observation/staging independently validates the optional
+        # config receipt. The shared context must also support its first
+        # explicit publication, before an optional receipt exists.
+        return dict(history=history, admission=evidence, options=options)
+
+    def health(selected):
+        return nginx.verify_profile_https(port=plan["https_port"], server_name=plan["server_name"],
+            cert=ROOT / ".install-tls.crt", issuer=issuer, enabled=selected == "mcp")
+
+    return profile.ProfileHost(release, ETC, ROOT, dedicated=dedicated, context=context, health=health)
+
+
 def resource_receipt_digests(root):
     return {name: projection_digest(tx.read_json(root / name)) for name in
             (".install-packages.json", ".install-units.json", ".install-nginx.json")}
@@ -644,17 +734,7 @@ class FreshHost:
         return same_identity(STATE / "install-state.json", identity_state)
 
     def owned_directories_confirmed(self, state):
-        if state["account"] != "CREATED":
-            return False
-        user, group = pwd.getpwnam(ACCOUNT), grp.getgrnam(ACCOUNT)
-        if (user.pw_uid != state.get("service_uid") or user.pw_gid != state.get("service_gid")
-                or group.gr_gid != user.pw_gid or user.pw_dir != str(STATE)
-                or user.pw_shell != "/usr/sbin/nologin"):
-            return False
-        for path, row in state["directories"].items():
-            if row.get("status") != "CREATED" or not same_identity(Path(path), row.get("identity")):
-                return False
-        return True
+        return owned_directories_confirmed(state)
 
     def compensate_directories(self):
         # Never recursively erase service-writable data or remove an OS
