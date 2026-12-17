@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-VENV="" PG_BIN="" EVIDENCE="" PORT=55792
+VENV="" PG_BIN="" EVIDENCE="" PORT=55792 PRODUCT_FRONTEND=""
 while (( $# )); do
   [[ $# -ge 2 ]] || exit 2
   case "$1" in
@@ -11,6 +11,7 @@ while (( $# )); do
     --pg-bin) PG_BIN="$2";;
     --evidence) EVIDENCE="$2";;
     --port) PORT="$2";;
+    --product-frontend) PRODUCT_FRONTEND="$2";;
     *) echo "Unknown fixture option" >&2; exit 2;;
   esac
   shift 2
@@ -54,4 +55,8 @@ cat "$ROOT/packaging/native/postgres/drcontrol.conf" >> "$T/data/postgresql.conf
 } > "$T/data/pg_hba.conf"
 "$PG_BIN/pg_ctl" -D "$T/data" -l "$EVIDENCE/postgres.log" -o "-p $PORT -c unix_socket_directories=$T/socket -c unix_socket_permissions=0700" -w start
 cd "$ROOT"
-"$VENV/bin/python" e2e/native-install/pg-nonsuperuser.py --socket "$T/socket" --data "$T/data" --port "$PORT" --admin "$ADMIN" --evidence "$EVIDENCE/result"
+product_args=()
+if [[ -n "$PRODUCT_FRONTEND" ]]; then
+    product_args=(--product-frontend "$PRODUCT_FRONTEND")
+fi
+"$VENV/bin/python" e2e/native-install/pg-nonsuperuser.py "${product_args[@]}" --socket "$T/socket" --data "$T/data" --port "$PORT" --admin "$ADMIN" --evidence "$EVIDENCE/result"

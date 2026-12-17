@@ -1,0 +1,67 @@
+"""Private exact-candidate product qualification; never a release or host install.
+
+Called only after the existing native PostgreSQL fixture has verified its
+private cluster identity, restricted owner and freshly migrated test catalog.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+CASES = {
+    "test_installed_native_listener[http]",
+    "test_installed_native_listener[native-tls]",
+    "test_sdk_operator_creates_and_discovers_disabled_topology",
+    "test_real_login_provider_connector_discovery_topology[run-once]",
+    "test_real_login_provider_connector_discovery_topology[scheduled]",
+    "test_real_login_provider_connector_discovery_topology[cursor]",
+    "test_real_login_provider_connector_discovery_topology[credential-tcp]",
+    "test_approval_and_session_revocation",
+    "test_real_sdk_binding_and_topology_update",
+    "test_local_host_sdk_wire_review_and_discovery",
+    "test_one_stream_raw_normalized_migration",
+}
+FILES = ("test_installed_listener.py", "test_configuration_wire.py", "test_product_effects.py")
+
+
+def summarize(path, exit_code):
+    entries = ET.parse(path).getroot().iter("testcase")
+    cases = {}
+    for entry in entries:
+        name = entry.get("name")
+        if name not in CASES or name in cases:
+            raise ValueError("unexpected or duplicate MCP product test")
+        cases[name] = next((kind.upper() for kind in ("error", "failure", "skipped")
+                            if entry.find(kind) is not None), "PASS")
+    passed = exit_code == 0 and set(cases) == CASES and all(s == "PASS" for s in cases.values())
+    return {"status": "PASS" if passed else "FAIL", "expected": len(CASES),
+            "passed": sum(s == "PASS" for s in cases.values()),
+            "cases": dict(sorted(cases.items())), "exit_code": exit_code,
+            "signed_install_qualified": False, "external_ai_client_qualified": False,
+            "public_write_qualified": False, "formal_user_e2e_qualified": False}
+
+
+def run_product(root, evidence, frontend, environment, *, password):
+    frontend = frontend.resolve(strict=True)
+    if not all((frontend / name).is_file() for name in ("index.html", "mcp-consent.html")):
+        raise ValueError("exact frontend build required")
+    env = dict(environment, CONTROL_MCP_E2E_FRONTEND_DIST=str(frontend),
+               GDC_ENABLE_IN_PROCESS_SCHEDULER="false",
+               TEST_DATABASE_URL=environment["DATABASE_URL"],
+               GDC_STREAM_RUN_LOCK_DIR=str(evidence / "stream-locks"),
+               PYTHONDONTWRITEBYTECODE="1")
+    (evidence / "stream-locks").mkdir(mode=0o700)
+    xml = evidence / "private-junit.xml"
+    result = subprocess.run([sys.executable, "-m", "pytest", "--noconftest", "-q", "-c", "/dev/null",
+        "--junitxml", str(xml), *[str(root / "tools/native_mcp_probe" / f) for f in FILES]],
+        cwd=root, env=env, capture_output=True, text=True, timeout=600)
+    # Keep diagnostic output private within the disposable runner, no artifact upload.
+    (evidence / "private-product.log").write_text((result.stdout + result.stderr).replace(password, "[redacted]"))
+    report = summarize(xml, result.returncode)
+    report["commit"] = os.environ.get("GITHUB_SHA", "")
+    (evidence / "product-report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report))
+    if report["status"] != "PASS":
+        raise RuntimeError("MCP product fixture did not pass every required case")

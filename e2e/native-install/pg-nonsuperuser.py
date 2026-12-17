@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--admin", required=True)
     parser.add_argument("--evidence", required=True, type=Path)
+    parser.add_argument("--product-frontend", type=Path)
     a = parser.parse_args()
     if a.data.resolve().parent != a.socket.resolve().parent:
         raise SystemExit("fixture directories must share a private root")
@@ -41,6 +42,7 @@ def main():
     conn = psycopg2.connect(host=str(a.socket), port=a.port, user=a.admin, dbname="postgres")
     conn.autocommit = True
     pw = secrets.token_urlsafe(32)
+    catalogs = (NEG,) if a.product_frontend else (POS, NEG)
     try:
         with conn.cursor() as cur:
             cur.execute("SHOW data_directory")
@@ -60,14 +62,14 @@ def main():
             if cur.fetchone() is not None:
                 raise RuntimeError("fixture role already exists")
             cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS").format(sql.Identifier(ROLE)), (pw,))
-            for db in (POS, NEG):
+            for db in catalogs:
                 cur.execute(sql.SQL("CREATE DATABASE {} OWNER {} ENCODING 'UTF8' TEMPLATE template0").format(sql.Identifier(db), sql.Identifier(ROLE)))
             cur.execute("SELECT rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=%s", (ROLE,))
             flags = cur.fetchone()
             assert flags == (False,) * 5
     finally:
         conn.close()
-    with psycopg2.connect(host=str(a.socket), port=a.port, user=a.admin, dbname=POS) as c:
+    with psycopg2.connect(host=str(a.socket), port=a.port, user=a.admin, dbname=NEG if a.product_frontend else POS) as c:
         with c.cursor() as cur:
             cur.execute("CREATE EXTENSION pg_stat_statements")
     # Neither the password nor database URL is passed as an argv item or written
@@ -80,10 +82,6 @@ def main():
         result = subprocess.run([sys.executable, str(ROOT / "scripts/native-install/lib/postgres-preflight.py"), *args],
                                 cwd=ROOT, env=environment(db), capture_output=True, text=True, timeout=20)
         return result.returncode, json.loads(result.stdout)
-    fresh_rc, fresh = preflight(POS)
-    missing_rc, missing = preflight(NEG)
-    assert fresh_rc == 0 and fresh["ok"] and fresh["public_table_count"] == 0
-    assert missing_rc == 3 and not missing["extension_present"]
     def migrate(db):
         env = environment(db)
         result = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT,
@@ -91,6 +89,17 @@ def main():
         log = (result.stdout + result.stderr).replace(pw, "[redacted]")
         (a.evidence / f"{db}.log").write_text(log)
         return result.returncode, log
+    if a.product_frontend:
+        from mcp_product_evidence import run_product
+        status, _ = migrate(NEG)
+        if status != 0:
+            raise RuntimeError("private MCP product migration failed")
+        run_product(ROOT, a.evidence, a.product_frontend, environment(NEG), password=pw)
+        return
+    fresh_rc, fresh = preflight(POS)
+    missing_rc, missing = preflight(NEG)
+    assert fresh_rc == 0 and fresh["ok"] and fresh["public_table_count"] == 0
+    assert missing_rc == 3 and not missing["extension_present"]
     ok_rc, _ = migrate(POS)
     fail_rc, fail_log = migrate(NEG)
     assert ok_rc == 0, "positive migration failed; see evidence"

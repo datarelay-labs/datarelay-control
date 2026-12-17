@@ -152,6 +152,17 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
     assert provision_v1(db_engine) is True
     assert provision_v1(db_engine) is False
     require_grant_schema(db_engine)
+    from app.native_mcp.grant_fingerprint import fingerprint
+    from sqlalchemy import text
+    with db_engine.connect() as conn:
+        catalog, role, oid = conn.execute(text(
+            "SELECT current_database(), current_user, oid::bigint FROM pg_database WHERE datname=current_database()"
+        )).one()
+        revision = conn.execute(text("SELECT version_num FROM public.alembic_version")).scalar_one()
+
+    def grant_digest():
+        return fingerprint(db_engine, catalog=catalog, role=role, revision=revision, database_oid=oid)
+
     try:
         with ExitStack() as stack, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -243,6 +254,7 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
                                 assert not result.is_error and result.structured_content["role"] == "VIEWER"
 
                 asyncio.run(exercise())
+            admitted_digest = grant_digest()
             sock.close()
             # Disable the optional entry point, without deleting schema or grants.
             # These are real TCP listener lifecycles on the private test catalog;
@@ -263,18 +275,23 @@ def test_installed_native_listener(db_session, db_engine, test_db_url, tmp_path,
                                 headers={"Authorization": "Bearer " + jwt}).status_code == 200
                 assert http.post("/mcp", headers=request_headers, json=payload).status_code in (401, 403, 404, 405)
             require_grant_schema(db_engine)
+            assert grant_digest() == admitted_digest
             # A fresh factory reopens the same existing grants, using the same
             # exact issuer and previously approved client. No new login or consent.
             with bound_socket() as sock, listener(create_app(), sock), httpx.Client(
                     base_url=issuer, timeout=10, trust_env=False, verify=verify) as http:
                 asyncio.run(exercise())
+                assert grant_digest() == admitted_digest
                 assert http.post("/revoke", data={"token": bearer, "client_id": registered.client_id,
                                                   "resource": resource}).status_code == 200
                 assert http.post("/mcp", headers=request_headers, json=payload).status_code == 401
+            revoked_digest = grant_digest()
+            assert revoked_digest != admitted_digest
             # Revocation remains effective after another listener restart.
             with bound_socket() as sock, listener(create_app(), sock), httpx.Client(
                     base_url=issuer, timeout=10, trust_env=False, verify=verify) as http:
                 assert http.post("/mcp", headers=request_headers, json=payload).status_code == 401
                 assert http.get("/health").status_code == 200
+            assert grant_digest() == revoked_digest
     finally:
         grant_metadata.drop_all(db_engine)

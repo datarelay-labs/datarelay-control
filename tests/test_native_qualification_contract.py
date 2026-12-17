@@ -103,7 +103,7 @@ def test_workflow_is_private_hosted_qualification_not_release():
     )
     assert doc["jobs"]["pg-nonsuperuser"]["needs"]=="contract"
     assert "build-test-bundles" not in json.dumps(doc["jobs"]["pg-nonsuperuser"])
-    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight","native-soak"]
+    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight","native-soak","mcp-product"]
     for job in doc["jobs"].values():
         assert job["runs-on"]=="ubuntu-24.04"
         assert job["steps"][0]["with"]["persist-credentials"]=="false"
@@ -684,3 +684,46 @@ def test_hosted_parent_preparation_is_narrow_and_never_changes_owner(tmp_path,mo
     assert result["write_bits_removed"]==(mode!=0o755)
     assert changes==([0o755] if mode!=0o755 else [])
     assert admitted==[parent] and stat.S_IMODE(target.stat().st_mode)==0o755
+
+
+@pytest.mark.parametrize("case", ["all", "skip", "fail", "error", "missing", "exit", "duplicate", "extra"])
+def test_mcp_product_evidence_rejects_incomplete_qualification(tmp_path, case):
+    from mcp_product_evidence import CASES, summarize
+    import xml.etree.ElementTree as ET
+    suite = ET.Element("testsuite")
+    names = sorted(CASES)
+    if case == "missing":
+        names.pop()
+    if case == "duplicate":
+        names.append(names[0])
+    if case == "extra":
+        names.append("unexpected")
+    for i, name in enumerate(names):
+        node = ET.SubElement(suite, "testcase", name=name)
+        if i == 0 and case in ("skip", "fail", "error"):
+            ET.SubElement(node, {"skip": "skipped", "fail": "failure", "error": "error"}[case]).text = "private"
+    path = tmp_path / "junit.xml"
+    ET.ElementTree(suite).write(path)
+    if case in ("duplicate", "extra"):
+        with pytest.raises(ValueError):
+            summarize(path, 0)
+        return
+    report = summarize(path, 1 if case == "exit" else 0)
+    assert report["status"] == ("PASS" if case == "all" else "FAIL")
+    assert report["expected"] == 11
+    assert not report["signed_install_qualified"]
+    assert not report["public_write_qualified"]
+    assert not report["external_ai_client_qualified"]
+    assert not report["formal_user_e2e_qualified"]
+    assert "private" not in json.dumps(report)
+
+
+def test_mcp_product_scenario_does_not_run_installer_or_publish_bundle():
+    doc = yaml.load((ROOT/".github/workflows/native-install.yml").read_text(), Loader=yaml.BaseLoader)
+    steps = {s.get("name"): s for s in doc["jobs"]["alongside-initial"]["steps"]}
+    assert steps["Qualify exact MCP product runtime and private SDK journeys"]["if"] == "inputs.scenario == 'mcp-product'"
+    for name in ("Build two test-only signed bundles", "Bind artifact proof and key pin to build step outputs",
+                 "Run actual initial installation and alongside observations"):
+        assert steps[name]["if"] == "inputs.scenario != 'mcp-product'"
+    assert "inputs.scenario != 'mcp-product'" in steps["Prepare independent hosted VM fixtures"]["if"]
+    assert "inputs.scenario != 'mcp-product'" in doc["jobs"]["pg-nonsuperuser"]["if"]
