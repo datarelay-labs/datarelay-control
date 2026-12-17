@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -499,9 +500,12 @@ def command(*args, timeout=30):
 class NativeServices:
     """Canonical host adapter; caller must hold the install lifecycle lock."""
 
-    def __init__(self, release, *, dedicated, run=command):
+    def __init__(self, release, *, dedicated, with_mcp=False, run=command):
         self.release = Path(release)
         self.dedicated = dedicated
+        if type(with_mcp) is not bool:
+            raise ValueError("explicit boolean MCP service profile required")
+        self.with_mcp = with_mcp
         self.run = run
         self.target = "releases/" + self.release.name
         if self.release != ROOT / self.target:
@@ -530,7 +534,7 @@ class NativeServices:
                 "--property=LoadState,ActiveState,SubState,FragmentPath,DropInPaths,NeedDaemonReload,Job,UnitFileState",
                 unit)
             row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
-            dropins = expected_dropins(unit, dedicated=self.dedicated)
+            dropins = expected_dropins(unit, dedicated=self.dedicated, with_mcp=self.with_mcp)
             if (row.get("LoadState") != "loaded" or row.get("FragmentPath") != str(SYSTEMD / unit)
                     or row.get("DropInPaths", "").split() != dropins or "DropInPaths" not in row
                     or row.get("NeedDaemonReload") not in (("no","yes") if allow_reload else ("no",))
@@ -548,6 +552,36 @@ class NativeServices:
                 raise RecoveryRequired("runtime unit is not active or cleanly inactive")
             rows[unit] = active
         return rows
+
+    def profile_runtime_snapshot(self, *, api_active):
+        """Observe the exact loaded API profile and scheduler process identity.
+
+        Read-only observation for a future API-only transition. The caller
+        must verify the resource receipts before using this evidence.
+        """
+        if type(api_active) is not bool:
+            raise ValueError("explicit API state required")
+        expected = {API: "active" if api_active else "inactive",
+                    SCHEDULER: "active", TARGET: "active", MIGRATE: "inactive"}
+        if self.maintenance_snapshot() != expected:
+            raise RecoveryRequired("profile runtime not settled")
+        out = self.ctl("show", "--all",
+                       "--property=MainPID,InvocationID,ExecMainStartTimestampMonotonic,ActiveState,SubState,Job",
+                       SCHEDULER)
+        row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        if (row.get("ActiveState") != "active" or row.get("SubState") != "running"
+                or row.get("Job") != "" or not re.fullmatch(r"[1-9][0-9]*", row.get("MainPID", ""))
+                or not re.fullmatch(r"[1-9][0-9]*", row.get("ExecMainStartTimestampMonotonic", ""))
+                or not re.fullmatch(r"[0-9a-f]{32}", row.get("InvocationID", ""))
+                or row["InvocationID"] == "0"*32 or self.maintenance_snapshot() != expected):
+            raise RecoveryRequired("scheduler continuity evidence unavailable")
+        return {key: row[key] for key in ("MainPID", "InvocationID", "ExecMainStartTimestampMonotonic")}
+
+    def verify_profile_runtime_continuity(self, before, *, api_active):
+        observed = self.profile_runtime_snapshot(api_active=api_active)
+        if observed != before:
+            raise RecoveryRequired("scheduler process changed during profile transition")
+        return observed
 
     def runtime_repair_candidates(self):
         """Repair individual inactive services only with active target."""
@@ -652,6 +686,8 @@ class NativeServices:
         return unit not in self.runtime_repair_candidates()
 
     def stage(self):
+        if self.with_mcp:
+            raise RecoveryRequired("optional MCP host staging requires lifecycle admission")
         if current_target(ROOT) is not None:
             raise RecoveryRequired("existing current release requires repair or upgrade")
         stage_files(self.release, ROOT, dedicated=self.dedicated)
@@ -682,6 +718,8 @@ class NativeServices:
         return self.state(MIGRATE)["ActiveState"] == "inactive"
 
     def activate(self):
+        if self.with_mcp:
+            raise RecoveryRequired("optional MCP activation requires profile transition")
         self.ctl("enable", TARGET)
         self.ctl("start", TARGET, timeout=180)
         return (self.state(TARGET).get("UnitFileState") == "enabled"
@@ -702,7 +740,7 @@ class NativeServices:
                 continue
             if unloaded or row.get("LoadState")!="loaded" or row.get("FragmentPath")!=str(SYSTEMD/unit):
                 return False
-            dropins=expected_dropins(unit, dedicated=self.dedicated)
+            dropins=expected_dropins(unit, dedicated=self.dedicated, with_mcp=self.with_mcp)
             if ("DropInPaths" not in row or row["DropInPaths"].split()!=dropins
                     or row.get("UnitFileState")!=("disabled" if unit==TARGET else "static")):
                 return False
@@ -719,6 +757,8 @@ class NativeServices:
         return all(self.state(name)["ActiveState"] == "inactive" for name in UNITS)
 
     def unstage(self):
+        if self.with_mcp:
+            raise RecoveryRequired("optional MCP removal requires profile transition")
         # Stage can fail before the manager loads any units. Do not issue
         # service commands for unowned/unloaded units in this phase.
         for unit in UNITS:

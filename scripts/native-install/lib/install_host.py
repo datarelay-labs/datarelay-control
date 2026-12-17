@@ -495,6 +495,12 @@ class FreshHost:
             raise ValueError("host backend requires root")
         if any(prepare.verifier.profile_evidence(source) for source in (doc, plan)):
             raise tx.RecoveryRequired("optional MCP host lifecycle not qualified")
+        # Never allow a base lifecycle to overlook a partial or committed
+        # optional configuration operation. Its receipt needs reconciliation
+        # through the dedicated profile lifecycle, not ordinary base repair.
+        from install_mcp_resources import CONFIG, RECEIPT
+        if exists(ROOT / RECEIPT) or exists(ETC / CONFIG):
+            raise tx.RecoveryRequired("optional MCP configuration requires profile lifecycle reconciliation")
         if plan["mode"] not in ("dedicated", "external") or (database_url is None) != (plan["mode"] == "dedicated"):
             raise ValueError("database mode mismatch")
         tx.validate_identity(doc["version"], doc["artifact_sha256"], plan["mode"], plan_digest(plan))

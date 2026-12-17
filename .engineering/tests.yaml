@@ -1186,7 +1186,7 @@ scenarios:
     domains: [release, runtime]
     triggers: [affected, pr]
     platforms: [linux]
-    command: "python3 -m pytest --noconftest -q tests/test_native_installer_contract.py tests/test_native_mcp_unit_ownership.py tests/test_native_mcp_install_admission.py"
+    command: "python3 -m pytest --noconftest -q tests/test_native_installer_contract.py tests/test_native_mcp_unit_ownership.py tests/test_native_mcp_install_admission.py tests/test_native_mcp_resources.py"
     invariants:
       - "The signed-bundle dry run checks platform, disk, product state, port and local APT admission without applying host effects."
       - "A protected lifecycle journal binds release, artifact and immutable install plan digests; durable intent precedes each ordered effect."
@@ -1213,6 +1213,7 @@ scenarios:
       - "Bounded unit repair restores only missing original bytes in existing owned directories, preserves original receipt and records replacement inodes before publication; foreign files, interrupted intent and incomplete postconditions cannot count as normal committed admission."
       - "Explicit MCP unit-file profile extends the same inode/digest receipts and same-profile upgrade projection; base receipts remain unchanged, foreign files are refused, and unit-file tests do not authorize host activation."
       - "Optional MCP pre-effect admission binds authenticated artifact, sealed candidate, exact operator configuration, canonical HTTPS authority and read-only PostgreSQL 16 catalog/role/revision/schema evidence; it cannot authorize activation."
+      - "Optional MCP configuration publication and compensation require exact admission, directory, inode, digest and group ownership; loaded unit profile and scheduler process continuity are checked independently, without granting activation."
       - "Bounded runtime repair admits only cleanly inactive API/scheduler with active enabled target, inactive migration, exact loaded fragments/drop-ins, no pending jobs or manager reload requirement; direct dependencies already active and no unexpected conflict/hook; durable intent precedes start and health verification. Never restart active units or replay fresh installation."
       - "Fixture transaction results and dry-run plans do not qualify actual OS installation, systemd service activation, repair or rollback."
     origin: "docs/architecture/native-linux-install.md"

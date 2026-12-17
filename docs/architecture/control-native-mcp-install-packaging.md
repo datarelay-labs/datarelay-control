@@ -124,3 +124,27 @@ publication and API-only restart, preserving scheduler and grants.
 The existing disposable restricted-role PostgreSQL CI fixture explicitly
 provisions only its own test schema, tests refusal before provisioning
 and exact readiness afterward, and never provisions a live catalog.
+
+### Optional configuration ownership and runtime continuity
+
+The configuration publication primitive accepts only the exact admitted
+operator bytes, existing protected configuration directory and existing
+service group. It records admission digest, file digest, directory
+identity and new file inode before no-replace publication. The final file
+is operator-owned and readable by the existing service group (0640);
+the private journal does not contain raw configuration or database
+credentials. Interrupted publication can be confirmed only by matching
+the recorded inode and content. Compensation preserves foreign or changed
+files and retains its terminal removal receipt. This is a private
+filesystem contract, not a public installation command.
+
+Effective optional resource observation combines the existing unit
+ownership receipt and the admitted configuration. The loaded service
+adapter selects the exact expected drop-ins explicitly. Read-only
+scheduler continuity checks compare MainPID, InvocationID and monotonic
+process start across API states, not merely active/inactive labels.
+Ordinary base lifecycle admission rejects either an optional config
+or its journal; no incomplete optional operation is silently adopted.
+The legacy base receipt remains unchanged. A host profile transition
+must still integrate resource publication with the existing lifecycle
+history, API-only service actions and recovery before it can be enabled.
