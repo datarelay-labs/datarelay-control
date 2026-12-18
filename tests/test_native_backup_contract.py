@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 import pytest
 
@@ -119,7 +120,23 @@ def test_backup_receipt_last_and_fail_closed(tmp_path, monkeypatch, case):
                 backup.verify_backup(directory, STAMP)
 
 
-def test_real_postgres_backup_and_empty_restore(tmp_path, monkeypatch):
+@pytest.fixture
+def private_restore_socket():
+    # Linux sockaddr_un permits at most 107 bytes including the socket name.
+    # Hosted RUNNER_TEMP + pytest basetemp + test name can exceed that limit.
+    # Only the socket is relocated; data and logs remain in the owned fixture.
+    with tempfile.TemporaryDirectory(prefix="drc-restore-sock-", dir="/tmp") as directory:
+        yield Path(directory)
+
+
+def test_private_restore_socket_is_short_and_owned(private_restore_socket):
+    sock = private_restore_socket
+    assert len(os.fsencode(sock / ".s.PGSQL.65535")) <= 107
+    assert sock.stat().st_uid == os.geteuid()
+    assert sock.stat().st_mode & 0o777 == 0o700
+
+
+def test_real_postgres_backup_and_empty_restore(tmp_path, monkeypatch, private_restore_socket):
     pgroot = os.environ.get("NATIVE_TEST_PG16_ROOT")
     if not pgroot:
         pytest.skip("isolated PostgreSQL 16 fixture not supplied")
@@ -127,8 +144,7 @@ def test_real_postgres_backup_and_empty_restore(tmp_path, monkeypatch):
     pgroot = Path(pgroot)
     bin = pgroot/"usr/lib/postgresql/16/bin"
     data = tmp_path/"data"
-    sock = tmp_path/"socket"
-    sock.mkdir(mode=0o700)
+    sock = private_restore_socket
     backups = tmp_path/"backups"
     backups.mkdir(mode=0o700)
     with socket.socket() as probe:

@@ -59,12 +59,19 @@ def test_restore_report_requires_actual_named_pass(tmp_path):
     path = tmp_path / "result.xml"
     sha = "a" * 40
     case = '<testcase classname="tests.test_native_backup_contract" name="test_real_postgres_backup_and_empty_restore">{}</testcase>'
-    for body, code, status in ((case.format(""), 0, "PASS"), (case.format("<skipped/>"), 0, "FAIL"),
-                               (case.format("<failure/>"), 1, "FAIL"), (case.format("<error/>"), 1, "FAIL"),
-                               (case.format(""), 1, "FAIL"), (case.format("") * 2, 0, "FAIL"),
-                               ("", 0, "FAIL"), ('<testcase name="other"/>', 0, "FAIL")):
+    for body, code, status, outcome in (
+        (case.format(""), 0, "PASS", "passed"),
+        (case.format("<skipped/>"), 0, "FAIL", "skipped"),
+        (case.format("<failure/>"), 1, "FAIL", "failure"),
+        (case.format("<error/>"), 1, "FAIL", "error"),
+        (case.format(""), 1, "FAIL", "pytest-exit"),
+        (case.format("") * 2, 0, "FAIL", "case-mismatch"),
+        ("", 0, "FAIL", "case-mismatch"),
+        ('<testcase name="other"/>', 0, "FAIL", "case-mismatch"),
+    ):
         path.write_text("<testsuite>" + body + "</testsuite>")
         result = module.summarize(path, code, sha)
         assert result["status"] == status and result["checkout_sha"] == sha
+        assert result["outcome"] == outcome and result["pytest_exit_code"] == code
         assert not result["installed_host_lifecycle_qualified"] and not result["release_authorized"]
     with pytest.raises(ValueError): module.summarize(path, 0, "invalid")

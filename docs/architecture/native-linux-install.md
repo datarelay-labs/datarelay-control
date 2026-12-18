@@ -2804,3 +2804,10 @@ The isolated real restore test is connected to the existing required
 release qualification command once, not repeated in the two operational
 regressions. Required check names are unchanged. Local contract tests do
 not establish its hosted execution result.
+
+The real PostgreSQL restore fixture keeps its Unix socket in a short,
+owner-only temporary directory independent of the hosted runner evidence
+path and pytest test name. This avoids Linux sockaddr_un path-length
+failures without relocating data, weakening admission, or exposing the
+private log. The bounded restore report records the named case outcome
+and pytest exit code without emitting raw fixture output.
