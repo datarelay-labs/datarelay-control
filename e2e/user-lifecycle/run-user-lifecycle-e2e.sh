@@ -15,12 +15,12 @@ set +a
 [[ "${GDC_E2E_PID_DIR}" = /* ]] || GDC_E2E_PID_DIR="$ROOT/${GDC_E2E_PID_DIR}"
 [[ "${GDC_E2E_LOG_DIR}" = /* ]] || GDC_E2E_LOG_DIR="$ROOT/${GDC_E2E_LOG_DIR}"
 export GDC_E2E_PID_DIR GDC_E2E_LOG_DIR
-mkdir -p "$GDC_E2E_PID_DIR" "$GDC_E2E_LOG_DIR"
 
 MODE="all"
 RUN_ID="${ULC_RUN_ID:-}"
 OBSERVE_MINUTES="${ULC_OBSERVE_MINUTES:-30}"
 SKIP_UP=0
+LEGACY_CONTAINER_APPROVED=0
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -36,9 +36,20 @@ while [[ $# -gt 0 ]]; do
     --run-id) RUN_ID="$2"; EXTRA_ARGS+=(--run-id "$2"); shift 2 ;;
     --observe-minutes) OBSERVE_MINUTES="$2"; EXTRA_ARGS+=(--observe-minutes "$2"); shift 2 ;;
     --skip-up) SKIP_UP=1; shift ;;
+    --owner-approved-legacy-containers) LEGACY_CONTAINER_APPROVED=1; shift ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
+
+# This supporting harness's historical bring-up/recovery starts Docker
+# fixtures. Never select that path automatically, even for cleanup-only.
+# The flag records a separately obtained owner approval; it grants none.
+# An independently admitted native lab can use the existing --skip-up path.
+if [[ "$SKIP_UP" != "1" && "$LEGACY_CONTAINER_APPROVED" != "1" ]]; then
+  echo "ERROR: legacy container fixture startup requires explicit owner approval; use --skip-up only with an independently admitted isolated lab" >&2
+  exit 3
+fi
+mkdir -p "$GDC_E2E_PID_DIR" "$GDC_E2E_LOG_DIR"
 
 if [[ -z "$RUN_ID" ]]; then
   RUN_ID="ulc-$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 3)"
@@ -256,7 +267,7 @@ PY2
 
 activate_python_runtime() {
   local runtime_dir="$1"
-  "$runtime_dir/bin/python" -c 'import fastapi, jsonata, psycopg2, sqlalchemy' >/dev/null 2>&1 || return 1
+  "$runtime_dir/bin/python" -c 'import fastapi, datarelay_dataplane, psycopg2, sqlalchemy' >/dev/null 2>&1 || return 1
   export VIRTUAL_ENV="$runtime_dir"
   export PATH="$runtime_dir/bin:$PATH"
   export GDC_E2E_PYTHON_RUNTIME="$runtime_dir"
@@ -319,7 +330,7 @@ ensure_python_runtime() {
   printf '%s\n' "$requirements_hash" >"$marker"
   "$runtime_dir/bin/python" -m pip freeze >"$GDC_E2E_LOG_DIR/python_runtime_${RUN_ID}.freeze.txt"
   if [[ "$(tr -d '[:space:]' <"$marker")" != "$requirements_hash" ]] || \
-     ! "$runtime_dir/bin/python" -c 'import fastapi, jsonata, psycopg2, sqlalchemy' >/dev/null 2>&1; then
+     ! "$runtime_dir/bin/python" -c 'import fastapi, datarelay_dataplane, psycopg2, sqlalchemy' >/dev/null 2>&1; then
     rm -rf -- "$runtime_dir"
     echo "ERROR: staged browser-runtime validation failed; preserved runtime remains available for cleanup" >&2
     flock -u 8

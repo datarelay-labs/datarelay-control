@@ -13,7 +13,7 @@ Automated validation that core product behavior works end-to-end without manual 
 | Layer | Scope | Primary artifacts | Marker / command |
 | --- | --- | --- | --- |
 | **Unit — path normalization** | Persisted vs preview vs runtime extraction paths; checkpoint path from click | `app/parsers/extraction_paths.py`, `frontend/src/utils/eventExtractionPaths.ts`, `tests/test_extraction_path_contract.py`, `frontend/src/utils/eventExtractionPaths.test.ts` | `functional_regression` |
-| **Unit — event extraction** | `extract_events` with `event_array_path` + `event_root_path` | `app/parsers/event_extractor.py`, `tests/test_event_extraction_event_root.py` | `functional_regression` |
+| **Unit — event extraction** | `extract_events` with `event_array_path` + `event_root_path` | `native/crates/drc-plane/src/extract.rs`, `tests/test_event_extraction_event_root.py` | `functional_regression` |
 | **Service — preview / mapping contract** | Mapping draft preview uses extracted event shape; paths relative to extracted event | `app/runtime/preview_service.py`, `tests/test_functional_regression_extraction_e2e.py` (unit cases), `tests/test_runtime_mapping_draft_preview_endpoint.py` | `functional_regression` (focused subset in regression script) |
 | **Runtime E2E — StreamRunner → receiver** | Full pipeline via `POST /runtime/streams/{id}/run-once` | `tests/test_functional_regression_extraction_e2e.py`, `tests/functional_regression_helpers.py` | `functional_regression`, `wiremock_integration` |
 | **API E2E — entities + logs + checkpoints** | CRUD stack creation, mapping/enrichment save, delivery_logs stages, checkpoint advance rules | Same as runtime E2E; helpers query `delivery_logs` / `checkpoints` | `functional_regression` |

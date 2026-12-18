@@ -17,6 +17,9 @@ class Stream(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     stream_type: Mapped[str] = mapped_column(String(64), nullable=False, default="HTTP_API_POLLING")
     config_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Internal restricted runtime binding. Not an editable config_json key
+    # or an OAuth grant. Null preserves existing product runtime behavior.
+    mcp_scheduled_network_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     polling_interval: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     status: Mapped[str] = mapped_column(String(64), nullable=False, default="STOPPED")

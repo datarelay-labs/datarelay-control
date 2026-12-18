@@ -858,3 +858,211 @@ Execution: M0 -> M1 -> M2/M3/M4/M5 HTTP-two-Route slice with M7 basics -> M6 sou
 expansion -> remaining M5/M7 -> M8 full evidence. Keep Main Runtime/Governance/
 Operations milestones in the full product roadmap, paused while this program is
 unfinished; do not recreate, erase or silently reopen already finished base work.
+
+==================================================
+OWNER-REQUESTED CONTROL RUNTIME PERFORMANCE OPTIMIZATION — 2026-11-23
+C-PERF (Roadmap #354, implementation tracker #466)
+OWNER-DIRECTED RUST DATA-PLANE MIGRATION AMENDMENT — 2026-11-27
+==================================================
+
+Status: IMPLEMENTED ON BRANCH / PENDING REVIEW AND CI.
+NOT MERGED, NOT DEPLOYED, NOT RELEASED.
+
+Amendment 2026-11-27 (owner instruction): the CPU-heavy runtime data plane
+is migrated from Python to Rust as an actual migration. This supersedes the
+2026-11-23 framing "conditional fast-anything/Rust optimization" and any
+"Native NOT ADOPTED, Python candidate retained" disposition. A conditional
+proof of concept, a select-1-to-3-functions benchmark gate and a Python
+fallback are no longer part of this work packet.
+
+Binding decisions:
+- Python remains the control plane: API, UI integration, configuration,
+  validation, RBAC, governance, persistence, scheduling and orchestration.
+- Rust is the runtime data plane: every stage that reads or rewrites event
+  payloads. The runtime uses Rust with no dual Python/Rust path and no
+  runtime flag to select an engine.
+- One Stream -> Many Routes -> Many Destinations and Route Processing as
+  the only supported runtime are unchanged.
+- No production deployment or release without separate owner approval.
+
+Priority/scheduling: the owner instruction of 2026-11-27 directed this
+migration to proceed. The integrated UX program #354/#413 and its user
+acceptance gates are otherwise unchanged. This is an
+implementation-technology change of the existing Phase B runtime, not a new
+product phase, engine object, DataFlow entity or competing roadmap, and it
+does not alter current Control v1 completion, UX acceptance or release gates.
+
+Architecture reference: docs/architecture/rust-data-plane.md
+Build/test reference: docs/development/native-dataplane-build.md
+
+C-PERF-0 — Source-bound performance baseline
+- Verify runtime/deployed source and configuration, exact HEAD, worktree,
+  existing validation, per-route fanout and source/destination behaviors.
+- Baseline 1/2/5 routes and representative event payloads; collect EPS,
+  p50/p95/p99, per-stage CPU, memory, failures and delivery receipts.
+- Do not alter the required 5–20 EPS Dev Validation Lab seed behavior.
+- Role after amendment: before/after evidence for the migration, not an
+  adoption gate.
+
+C-PERF-1 — Hot-path inventory
+- Event extraction, Mapping, Enrichment, JSONPath/JSONata/regex,
+  serialization/deep copies, Sensitive Detection, Protection,
+  Classification, Policy payload conditions and delivery formatting.
+- Distinguish CPU-bound payload work (moves to Rust) from database, remote
+  I/O, backpressure, scheduler and UI work (stays in Python).
+
+C-PERF-2 — Python control-plane cleanup
+- Remove the replaced Python implementations instead of keeping them as a
+  fallback; keep orchestration, configuration resolution/validation, key
+  derivation, vault persistence, logging and DB access in Python.
+- Preserve cross-route isolation and invalidation of mutable config.
+
+C-PERF-3 — Rust data-plane migration (replaces the conditional PoC)
+- native/ Cargo workspace with pinned toolchain; one PyO3 abi3 extension
+  (datarelay_dataplane._native) imported only through
+  app/runtime/dataplane.py; one boundary crossing per batch.
+- Crates: drc-core (value model, CPython-identical JSON), drc-jsonpath,
+  drc-jsonata, drc-regex, drc-plane (extraction, mapping, transforms,
+  enrichment, expressions, payload safety), drc-protect (protection,
+  sensitive detection, AI-policy conditions), drc-py (bindings, delivery
+  formatting, route bookkeeping, ingest decoding, schema path walking).
+- Semantic parity with the replaced Python behavior, including vendored
+  JSONata conformance; documented behavior differences only.
+- jsonata-python and jsonpath-ng removed from runtime requirements; Docker
+  images build the wheel in a builder stage and ship no toolchain.
+- Implementation state: implemented on branch, pending review and CI.
+
+C-PERF-4 — Throughput/resource qualification
+- Run baseline-matched before/after for fanout, nested/big payloads,
+  distinct per-route policy, slow destinations, replay, quarantine and
+  failover.
+- Report CPU per event, p50/p95/p99, throughput, memory and failure rates
+  with real receiver/destination receipts. Results are recorded, not used
+  to reverse the migration decision.
+- Current state: NOT RUN on this branch.
+
+C-PERF-5 — Integrity, security, regression and actual user E2E
+- Exact equality of mapped fields and values (including null/large
+  numeric/unicode), error and failure behavior, audit and protection.
+- No changes to checkpoint advancement, route delivery guarantees,
+  replay/quarantine, authorization, policy outcome or source data safety.
+- Protection and AI-policy evaluation fail closed; regex and JSONata
+  evaluation are bounded.
+- Required native workspace gates (RUST-NATIVE-WORKSPACE,
+  RUST-NATIVE-DATAPLANE-PACKAGING), source-bound backend/CI and actual
+  Browser/Full User E2E gates are not replaced by microbenchmarks or
+  synthetic PASS.
+- Current state: PENDING.
+
+C-PERF-6 — Closeout and reproducibility
+- Document measured before/after, changes, behavior differences, failing
+  cases, CI/evidence, rollback (previous release image; no in-process
+  Python fallback) and remaining bottlenecks; no production/deployment/
+  release authority is inferred from this entry.
+
+Product and scheduling boundaries:
+- One Stream -> Many Routes -> Many Destinations remains authoritative.
+- Route Processing remains the only supported runtime; no parallel engine,
+  no dual Python/Rust runtime path, no alternate DataFlow entity, no
+  additional Marketplace/AI Gateway scope.
+- Existing user-defined streams, routes, checkpoints and configurations
+  must be preserved; test fixtures use isolated disposable databases.
+- Preserve active source/worker/worktree evidence of the #354/#413 UX
+  program.
+- Production, destructive, permissions/credentials and release work need
+  their applicable separate authority.
+
+Execution details and acceptance ledger:
+https://github.com/datarelay-labs/datarelay-control/issues/466
+(#354/#466 issue text predating 2026-11-27 is superseded by this amendment.)
+
+==================================================
+OWNER-DIRECTED NATIVE LINUX INSTALL PROGRAM — 2026-12-12
+C-NATIVE
+==================================================
+
+Status: INTERNAL LIFECYCLE IMPLEMENTATION COMPLETE; ACTUAL NATIVE
+HOST QUALIFICATION IN PROGRESS. NOT MERGED, NOT DEPLOYED, NOT RELEASED.
+Implementation progress is not product or release qualification.
+
+Amendment 2026-12-17 (owner scope correction): Native Linux, managed
+by systemd, is the sole active deployment roadmap. Remove comparative
+deployment work, baseline provisioning, and alternative deployment
+qualification from the roadmap. Existing unrelated historical deployment
+and general test assets are outside the current cleanup. This supersedes
+the conflicting scope of the 2026-12-12 amendment. The product feature
+set and Phase D installation validation remain unchanged.
+
+Binding decisions (2026-12-12, scope corrected 2026-12-17):
+- Carry out the 20 active items below, in order (3, 4, 5 and 8 may overlap).
+- First supported target: Ubuntu 24.04 LTS x86_64, Python 3.12,
+  PostgreSQL 16.
+- Native Linux is the sole active deployment and acceptance target.
+- Support native install, upgrade, rollback, backup, restore, uninstall
+  and air-gapped install.
+- Never conflict with a PostgreSQL server or nginx that already exists on
+  the host.
+- Manage every product process with systemd.
+- Native product operations must not depend on container infrastructure.
+- Remove the PostgreSQL superuser dependency and fix the protection-salt
+  defect.
+- Ship an air-gapped bundle that contains every dependency.
+- Verify on real native hosts: full functionality, performance and the
+  whole install lifecycle.
+- RHEL family, Debian, ARM64 and other PostgreSQL majors are decided only
+  after the first native release is stable.
+
+C-NATIVE-1  — Native decision record and documentation
+C-NATIVE-2  — Supported matrix and preflight enforcement
+C-NATIVE-3  — Hashed runtime lock and offline wheelhouse
+C-NATIVE-4  — Release-grade manylinux_2_34 data-plane wheel
+C-NATIVE-5  — Frontend dist artefact (CI-built)
+C-NATIVE-6  — Filesystem layout and absolute path configuration
+C-NATIVE-7  — Native secrets bootstrap and protection-salt fix
+C-NATIVE-8  — PostgreSQL 16 provisioning without an app superuser
+C-NATIVE-9  — systemd units (api, scheduler, migrate, nginx apply)
+C-NATIVE-10 — Native nginx and product operations
+C-NATIVE-11 — Native installer
+C-NATIVE-12 — Native upgrade and rollback
+C-NATIVE-13 — Native backup and restore
+C-NATIVE-14 — Ops and admin scripts in native mode
+C-NATIVE-15 — Build identity in the native release
+C-NATIVE-16 — Signed air-gapped bundle (PF-12C manifest format)
+C-NATIVE-17 — SBOM and licence inventories (Rust, Python, npm, debs)
+C-NATIVE-18 — Uninstall (keep data by default; explicit purge)
+C-NATIVE-19 — CI and real-host lifecycle, functional and performance E2E
+C-NATIVE-20 — Test and documentation migration
+
+Product and scheduling boundaries:
+- One Stream -> Many Routes -> Many Destinations, Route Processing as the
+  only runtime and the Python control plane / Rust data plane split are
+  unchanged. No product feature is added or removed.
+- Native-only qualification; no comparative deployment development or
+  relative performance gate.
+- Out of scope unless separately decided: Docker-to-native migration of
+  existing installs, protection-salt rotation, PostgreSQL major upgrades,
+  more than one instance per host, high availability.
+- Design approval is not implementation, CI, user E2E, merge, deployment
+  or release approval; production deployment and release need separate
+  owner approval.
+
+Design and acceptance criteria per item:
+docs/architecture/native-linux-install.md
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Native MCP — Required Subsequent Product Workstream (MCP-01 through MCP-10)
+QUEUED_REQUIRED / NOT_STARTED. Preserve current exclusive UX/BFS/FUE and higher-priority approved work. No retroactive v1 completion or release dependency. Phase E/F excluded; M29 deferred.
+MCP-01 P0 Native server, API/Link/Reach reuse audit, transport/auth/security foundation.
+MCP-02 P0 Inventory, schemas, capability and knowledge.
+MCP-03 P0 Connector authoring, credential reference, live API test and discovery.
+MCP-04 P0 Stream, Destination, Route configuration.
+MCP-05 P0 Transform, protection, classification, policy and preview.
+MCP-06 P0 Dry run/diff, validation, deploy, actual delivery and checkpoint.
+MCP-07 P1 Operations, diagnostics, remediation.
+MCP-08 P1 Revision-safe rollback, conflict/idempotency.
+MCP-09 P1 Link/Reach cooperative scenario.
+MCP-10 P0 final gate: real external-client E2E, exact HEAD CI, security/parity/runtime independence.
+Acceptance: docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md; canonical roadmap #354; existing #413 next action unchanged.

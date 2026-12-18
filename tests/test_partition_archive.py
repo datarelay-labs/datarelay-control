@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from dataclasses import replace
 
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db.partition_archive import (
+    PartitionArchiveTarget,
     build_delivery_log_archive_targets,
     compress_export_hook,
     detach_delivery_log_partition,
@@ -54,3 +57,16 @@ def test_compress_export_hook_identity() -> None:
 def test_orphan_detection_allows_default(db_session: Session) -> None:
     orphans = detect_orphan_delivery_log_partitions(db_session)
     assert "delivery_logs_default" not in orphans
+
+def test_archive_path_setting_and_invalid_targets(monkeypatch, tmp_path) -> None:
+    target = PartitionArchiveTarget("delivery_logs", "delivery_logs_2026_01",
+                                    date(2026, 1, 1), date(2026, 2, 1), 0, "")
+    monkeypatch.setattr(settings, "GDC_PARTITION_ARCHIVE_DIR", "/var/lib/gdc/archive")
+    assert export_partition_placeholder(None, target).export_path == "/var/lib/gdc/archive/delivery_logs_2026_01.dump"
+    monkeypatch.setattr(settings, "GDC_PARTITION_ARCHIVE_DIR", str(tmp_path))
+    out = export_partition_placeholder(None, target)
+    assert out.export_path == str(tmp_path / "delivery_logs_2026_01.dump")
+    assert list(tmp_path.iterdir()) == []
+    assert export_partition_placeholder(None, replace(target, partition_name="../outside")).status == "error"
+    monkeypatch.setattr(settings, "GDC_PARTITION_ARCHIVE_DIR", "relative")
+    assert export_partition_placeholder(None, target).status == "error"

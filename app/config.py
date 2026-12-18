@@ -2,8 +2,11 @@
 
 from typing import Any
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+API_IMPLEMENTATION_VERSION = "0.1.0"
 
 
 class Settings(BaseSettings):
@@ -11,7 +14,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    APP_NAME: str = "Generic Data Connector Platform API"
+    APP_NAME: str = "Data Relay Control API"
     APP_ENV: str = "development"
     API_PREFIX: str = "/api/v1"
     DATABASE_URL: str = "postgresql://gdc:gdc@postgres:5432/gdc"
@@ -45,6 +48,9 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 60 * 24
     REQUIRE_AUTH: bool = False
     AUTH_DEV_HEADER_TRUST: bool = False
+    # Server-owner configured exact restricted scheduler profiles. No MCP
+    # configuration endpoint. Empty by default; initial profile is dev/test only.
+    GDC_MCP_SCHEDULED_NETWORK: dict[str, Any] = Field(default_factory=dict)
     # When APP_ENV is production, OpenAPI/docs are off unless this is true.
     EXPOSE_OPENAPI: bool = False
     ENCRYPTION_KEY: str = "replace-with-fernet-or-aes-key-placeholder"
@@ -142,6 +148,8 @@ class Settings(BaseSettings):
     GDC_RETENTION_BACKFILL_PROGRESS_EVENTS_DAYS: int | None = None
     GDC_RETENTION_VALIDATION_SNAPSHOTS_DAYS: int | None = None
     # Monthly partition ensure (delivery_logs). Fail-open on errors.
+    # Export path metadata; native installation supplies an absolute state directory.
+    GDC_PARTITION_ARCHIVE_DIR: str = "/var/lib/gdc/archive"
     GDC_PARTITION_MAINTENANCE_ENABLED: bool = True
     GDC_PARTITION_MAINTENANCE_MONTHS_AHEAD: int = 2
     GDC_PARTITION_MAINTENANCE_TICK_SECONDS: float = 3600.0

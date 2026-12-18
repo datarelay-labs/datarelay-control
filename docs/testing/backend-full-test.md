@@ -4,9 +4,22 @@ Use a single entry point so the full suite does not depend on whatever happened 
 
 **Important:** The Docker API and validation lab use catalog **`gdc`** on the same Postgres server. Host `pytest` must use **`gdc_pytest`** (or allow-listed `gdc_e2e_test` only). `tests/conftest.py` **refuses** `gdc` and other non-allow-listed catalogs so TRUNCATE/DROP never hits the running stack DB.
 
-## Command
+## Active Native CI
 
-From the repository root (after `pip install -r requirements.txt`):
+The active Native roadmap uses `scripts/test/run-native-backend.sh` in the
+owned GitHub-hosted runner. Full mode provisions a new private PostgreSQL
+16 catalog and the pinned native external fixtures, runs the complete
+pytest tree, and reports actual external group outcomes and checkout
+commit/tree. The release qualification profile reuses that runner through
+`run-native-release-validation.sh full`; it requires the separately checked
+out exact candidate and does not run on a developer or production host.
+The previous Docker path below is historical and may be used only for
+separately owner-approved legacy container validation. Do not start or stop
+existing containers or shared databases as a Native test fallback.
+
+## Historical Docker command (explicit owner approval required)
+
+From the repository root (after `pip install -r requirements.txt`, which builds the Rust data plane and therefore needs rustup; see `docs/development/native-dataplane-build.md`):
 
 ```bash
 bash scripts/test/run-backend-full.sh
@@ -69,7 +82,7 @@ Do **not** export `TEST_DATABASE_URL` to `gdc` while the API is running on that 
 
 ## CI
 
-GitHub Actions job **Backend tests (CI validation)** runs the same script (see `.github/workflows/backend-tests.yml`) so local runs and CI share bootstrap steps. CI passes `--fresh-schema` with `GDC_BACKEND_FULL_TEST_RESET_CONFIRM=YES_I_RESET_GDC_PYTEST_CATALOG_ONLY` so each job starts from a known schema on the ephemeral Postgres volume. After pytest, CI runs `python3 -m alembic heads` to ensure the revision graph is loadable (no live DB required) and greps core config paths to block accidental SQLite references.
+GitHub Actions job **Backend tests (CI validation)** now runs the Native full runner (`.github/workflows/backend-tests.yml`). Each job starts from a new owned PostgreSQL 16 cluster; no existing schema reset is required for fixture provisioning. Migration graph and PostgreSQL-only configuration checks remain independent required checks. The historical Docker commands above are not the active CI entry point.
 
 ## Troubleshooting
 

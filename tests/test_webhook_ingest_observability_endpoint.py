@@ -174,3 +174,31 @@ def test_webhook_ingest_observability_rejects_http_polling_stream(client: TestCl
     resp = client.get(f"/api/v1/runtime/streams/{stream.id}/webhook-ingest")
     assert resp.status_code == 422
     assert resp.json()["detail"]["error_code"] == "STREAM_NOT_WEBHOOK_RECEIVER"
+
+
+def test_rejected_webhook_requests_are_visible_without_creating_pipeline_runs(client, db_session):
+    ctx = _seed_webhook_stream(db_session)
+    stream_id = ctx["stream"].id
+    db_session.commit()
+    path = "/api/v1/ingest/webhook/obs-key"
+    assert client.post(path, json={"secret": "untrusted-body"}, headers={"X-Test": "wrong-secret"}).status_code == 401
+    assert client.post(path, content=b"invalid-secret-body", headers={"X-Test": "s", "Content-Type": "application/json"}).status_code == 400
+    assert client.post(path, content=b"x" * 65537, headers={"X-Test": "s"}).status_code == 413
+    assert client.post("/api/v1/ingest/webhook/nonexistent", content=b"x" * 1048577).status_code == 413
+    result = client.get(f"/api/v1/runtime/streams/{stream_id}/webhook-ingest?window=1h")
+    assert result.status_code == 200
+    body = result.json()
+    assert body["auth_failures"] == 1
+    assert body["malformed_payload_count"] == 2
+    assert body["ingest_attempts"] == 0
+    assert body["successful_deliveries"] == body["failed_deliveries"] == 0
+    assert body["recent_ingest"]["stage"] == "webhook_payload_too_large"
+    assert body["recent_ingest"]["outcome"] == "failed"
+    assert body["recent_ingest"]["run_id"] is None
+    assert len(body["recent_logs"]) == 3
+    rows = db_session.query(DeliveryLog).filter(DeliveryLog.stream_id == stream_id).all()
+    assert len(rows) == 3
+    assert all(row.payload_sample == {} and row.run_id is None and row.route_id is None for row in rows)
+    assert "wrong-secret" not in result.text
+    assert "untrusted-body" not in result.text
+    assert "invalid-secret-body" not in result.text

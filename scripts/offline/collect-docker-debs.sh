@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# FROZEN (2026-12-12): Docker production path. It keeps working and keeps Docker
+# compatibility, but receives no new development (security fixes only).
+# Production installs move to the native Linux install:
+# docs/architecture/native-linux-install.md (section 14, Docker freeze list).
 # Download Docker Engine + Compose v2 .deb packages (with dependencies) for Ubuntu 24.04.
 # Run on a connected Ubuntu 24.04 build host; output is copied into offline-release/packages/docker/debs/.
 #

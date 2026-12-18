@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -83,6 +84,8 @@ def test_compose_uses_required_reverse_proxy_port_variables() -> None:
 
 
 def test_docker_compose_effective_reverse_proxy_bindings_keep_http_and_https_distinct(tmp_path: Path) -> None:
+    if os.environ.get("GDC_NATIVE_TEST_ONLY") == "1":
+        pytest.skip("Historical Compose observation outside native-only validation")
     if shutil.which("docker") is None:
         pytest.skip("docker CLI is not available")
     env_path = tmp_path / ".env"

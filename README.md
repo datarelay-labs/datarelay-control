@@ -172,7 +172,7 @@ The README, architecture overviews, release notes, and external documentation ar
 
 ## Development
 
-Backend:
+Backend (Python 3.12+ and the Rust toolchain via [rustup](https://rustup.rs); `requirements.txt` builds the Rust data plane `datarelay-dataplane` from `native/` with the toolchain pinned in `native/rust-toolchain.toml`):
 
 ```bash
 python -m venv .venv
@@ -194,8 +194,11 @@ Validation:
 
 ```bash
 ./scripts/test/run-backend-full.sh
+bash scripts/native/check-workspace.sh   # Rust data plane: fmt, clippy, tests
 cd frontend && npm run validate
 ```
+
+Rust data-plane build details: [`docs/development/native-dataplane-build.md`](docs/development/native-dataplane-build.md). Docker-based installs need no host Rust toolchain; the images compile the data plane in a builder stage.
 
 Use the repository's Engineering System metadata and native CI mapping for affected validation.
 
@@ -235,3 +238,12 @@ See [`LICENSE`](LICENSE) for the complete terms.
   <a href="docs/getting-started/GETTING-STARTED.md">Getting Started</a> ·
   <a href="docs/architecture/source-of-truth-index.md">Source of Truth</a>
 </p>
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned: AI-driven configuration via Native MCP
+
+The approved roadmap targets external AI clients configuring, validating and operating data flows through the existing Control runtime. Native MCP is not yet implemented or release-qualified. See the [Native MCP Charter](docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

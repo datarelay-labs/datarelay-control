@@ -212,6 +212,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('StreamRuntimeDetailPage invalid route identity', () => {
+  it.each(['-1', '2%00', '0', '99999999999999999'])('rejects invalid stream id %s before loading runtime data', async (id) => {
+    mockFetchStreamById.mockClear()
+    renderRuntimePage(id)
+    expect(await screen.findByText('Stream unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Streams' })).toBeInTheDocument()
+    expect(mockFetchStreamById).not.toHaveBeenCalled()
+  })
+})
+
 describe('StreamRuntimeDetailPage routes section', () => {
   it('shows connected destination fields for stream routes', async () => {
     vi.stubGlobal(
@@ -375,25 +385,30 @@ describe('StreamRuntimeDetailPage webhook receiver', () => {
 })
 
 describe('StreamRuntimeDetailPage backfill modal', () => {
-  it('opens modal, runs replay, shows delivery summary', async () => {
+  it.each([
+    { status: 'COMPLETED', summary: { status: 'completed', sent: 2, failed: 0, skipped: 0 }, error: null },
+    { status: 'FAILED', summary: null, error: 'Replay source unavailable' },
+    { status: 'RUNNING', summary: null, error: null },
+    { status: 'CANCELLED', summary: null, error: null },
+  ])('shows replay job $status even without a delivery summary', async ({ status, summary, error }) => {
     const user = userEvent.setup()
     vi.mocked(gdcBackfill.replayStreamBackfill).mockResolvedValue({
       id: 99,
       stream_id: 42,
       source_type: 'HTTP_API_POLLING',
-      status: 'COMPLETED',
+      status,
       backfill_mode: 'TIME_RANGE_REPLAY',
       requested_by: 'test',
       created_at: '2026-05-12T12:00:00Z',
       started_at: '2026-05-12T12:00:01Z',
-      completed_at: '2026-05-12T12:00:02Z',
-      failed_at: null,
+      completed_at: status === 'COMPLETED' || status === 'CANCELLED' ? '2026-05-12T12:00:02Z' : null,
+      failed_at: status === 'FAILED' ? '2026-05-12T12:00:02Z' : null,
       source_config_snapshot_json: {},
       checkpoint_snapshot_json: null,
       runtime_options_json: {},
       progress_json: {},
-      error_summary: null,
-      delivery_summary_json: { status: 'completed', sent: 2, failed: 0, skipped: 0 },
+      error_summary: error,
+      delivery_summary_json: summary,
     })
 
     vi.stubGlobal(
@@ -461,8 +476,16 @@ describe('StreamRuntimeDetailPage backfill modal', () => {
     expect(await screen.findByTestId('stream-backfill-live-confirm-dialog')).toBeInTheDocument()
     await user.click(screen.getByTestId('stream-backfill-live-confirm-dialog-confirm'))
     expect(gdcBackfill.replayStreamBackfill).toHaveBeenCalled()
-    expect(await screen.findByTestId('stream-backfill-result')).toBeInTheDocument()
-    expect(screen.getByText('Sent').closest('li')).toHaveTextContent('2')
+    const result = within(await screen.findByTestId('stream-backfill-result'))
+    expect(result.getByText(status, { exact: true })).toBeInTheDocument()
+    if (summary) {
+      expect(result.getByText('Sent').closest('li')).toHaveTextContent('2')
+      expect(result.getByText('Failed').closest('li')).toHaveTextContent('0')
+    } else {
+      expect(result.getByText('Delivery summary unavailable.')).toBeInTheDocument()
+      expect(result.queryByText('Sent', { exact: true })).not.toBeInTheDocument()
+    }
+    if (error) expect(result.getByText(`Error: ${error}`)).toBeInTheDocument()
   })
 })
 
@@ -1606,6 +1629,8 @@ describe('StreamRuntimeDetailPage diagnosis overview', () => {
     const source = await screen.findByTestId('stream-diagnosis-cause-source')
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'inactive'))
     expect(source).toHaveTextContent('Stopped')
+    expect(screen.getByTestId('stream-runtime-manual-run-note')).toHaveTextContent(/advance the live checkpoint/)
+    expect(screen.getByTestId('stream-runtime-manual-run-note')).toHaveTextContent(/scheduler remains stopped/)
     expect(screen.getByTestId('stream-diagnosis-summary')).toHaveTextContent(/stopped or paused/i)
     expect(document.querySelector('[data-testid^="stream-diagnosis-cause-"][data-tone="attention"]')).toBeNull()
   })
@@ -1661,6 +1686,8 @@ describe('StreamRuntimeDetailPage diagnosis overview', () => {
     const user = userEvent.setup()
     await user.click(screen.getByTestId('stream-detail-tab-schema'))
     expect(screen.getByTestId('stream-detail-delivery-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('schema-drift-panel')).toBeInTheDocument()
+    expect(screen.queryByTestId('schema-drift-reset-baseline')).not.toBeInTheDocument()
     const { getSessionCapabilities } = await import('../../lib/rbac')
     const { readSession } = await import('../../auth/session')
     expect(readSession()?.user.role).toBe('VIEWER')

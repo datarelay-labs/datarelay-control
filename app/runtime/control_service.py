@@ -25,6 +25,7 @@ from app.runners.stream_runner import StreamRunner
 from app.scheduler import runtime_state as scheduler_runtime_state
 from app.security.secrets import mask_source_auth_json, mask_source_config_json
 from app.sources.models import Source
+from app.runtime.deploy_commit import DeployCommitAttempt, lock_unused_deploy_attempt, stage_deploy_commit_receipt
 from app.runtime.schemas import (
     ConnectorUISaveRequest,
     ConnectorUISaveResponse,
@@ -142,14 +143,14 @@ class ConnectorNotFoundError(Exception):
         self.connector_id = connector_id
 
 
-def start_stream(db: Session, stream_id: int, request: object | None = None) -> RuntimeStreamControlResponse:
+def stage_stream_start(db: Session, stream_id: int, request: object | None = None) -> Stream:
+    """Stage the existing Start effect and audit; caller owns the transaction."""
     stream = db.query(Stream).filter(Stream.id == stream_id).with_for_update().first()
     if stream is None:
         raise StreamNotFoundError(stream_id)
     # F-176: the old run keeps retrying/delivering while STOPPING. Accepting Start now would
     # overlap two runs and duplicate deliveries, so Start is refused until the stop completes.
     if str(stream.status) == "STOPPING" and not _stream_runtime_is_terminal(stream_id):
-        db.rollback()
         raise StreamStopInProgressError(stream_id)
     stream.enabled = True
     stream.status = "RUNNING"
@@ -161,6 +162,95 @@ def start_stream(db: Session, stream_id: int, request: object | None = None) -> 
         entity_name=str(stream.name),
         request=request,
     )
+    return stream
+
+
+def stage_selected_stream_start(
+    db: Session, stream_id: int, *, expected_updated_at: datetime,
+    route_revisions: dict[int, datetime], selected_route_ids: tuple[int, ...],
+    request: object, attempt: DeployCommitAttempt | None = None,
+    scheduled_network_digest: str | None = None,
+) -> Stream:
+    """Stage one explicit disabled topology activation using product services.
+
+    Trusted caller owns authorization, full catalog review, transaction and
+    rollback. No commit, network I/O or new execution grant here.
+    """
+    from app.config_concurrency import as_utc
+    from app.routes.schemas import RouteUpdate
+    from app.routes.service import stage_route_update
+
+    selected = set(selected_route_ids)
+    if (not selected or len(selected) != len(selected_route_ids)
+            or not selected.issubset(route_revisions)):
+        raise ValueError("explicit route selection required")
+    stream = db.query(Stream).filter(Stream.id == stream_id).with_for_update().first()
+    if stream is None:
+        raise StreamNotFoundError(stream_id)
+    if (stream.enabled or stream.status != "STOPPED"
+            or as_utc(stream.updated_at) != as_utc(expected_updated_at)
+            or not _stream_runtime_is_terminal(stream_id)):
+        raise ValueError("stopped current stream required")
+    # The Stream parent lock protects inserts. Match the established
+    # Stream -> Destination -> Route lock order used by catalog review.
+    routes = db.query(Route).filter(Route.stream_id == stream_id).order_by(Route.id).all()
+    if {r.id for r in routes} != set(route_revisions):
+        raise ValueError("route inventory changed")
+    destination_ids = sorted({r.destination_id for r in routes})
+    destinations = {r.id: r for r in db.query(Destination).filter(
+        Destination.id.in_(destination_ids)).order_by(Destination.id).with_for_update().populate_existing().all()}
+    routes = db.query(Route).filter(Route.stream_id == stream_id).order_by(
+        Route.id).with_for_update().populate_existing().all()
+    if {r.id for r in routes} != set(route_revisions):
+        raise ValueError("route inventory changed")
+    for route in routes:
+        if (route.enabled or route.status != "DISABLED"
+                or as_utc(route.updated_at) != as_utc(route_revisions[route.id])):
+            raise ValueError("disabled current route required")
+        if route.id in selected and (route.disable_reason is not None
+                or route.destination_id not in destinations
+                or not destinations[route.destination_id].enabled):
+            raise ValueError("selected route requires enabled destination and no disable reason")
+    if attempt is not None:
+        lock_unused_deploy_attempt(db, attempt, stream_id, request, selected, route_revisions)
+    if scheduled_network_digest is not None:
+        from app.runtime.scheduled_network import require_current_profile
+        profile = require_current_profile(stream_id, scheduled_network_digest)
+        if (attempt is None or profile.source_id != stream.source_id
+                or profile.connector_id != stream.connector_id
+                or {r[0] for r in profile.routes} != selected):
+            raise ValueError("restricted schedule context mismatch")
+        for route in routes:
+            if route.id in selected:
+                dest = destinations[route.destination_id]
+                profile.require_destination(route.id,dest.destination_type,dest.config_json,
+                                            destination_id=dest.id)
+        source = db.get(Source, stream.source_id)
+        if source is None or source.source_type != "HTTP_API_POLLING" or not source.enabled:
+            raise ValueError("restricted schedule source mismatch")
+        from app.http.shared_request_builder import merge_saved_http_source_config
+        from app.checkpoints.repository import get_checkpoint_by_stream_id
+        checkpoint = get_checkpoint_by_stream_id(db, stream_id)
+        profile.require_source(merge_saved_http_source_config(source.config_json,source.auth_json),
+            stream.config_json,checkpoint.checkpoint_value_json if checkpoint is not None else None,
+            source_updated_at=source.updated_at)
+        stream.mcp_scheduled_network_digest = scheduled_network_digest
+    for route in routes:
+        if route.id in selected:
+            stage_route_update(db, route.id, RouteUpdate(
+                expected_updated_at=route_revisions[route.id], enabled=True), request)
+    stream = stage_stream_start(db, stream_id, request)
+    if attempt is not None:
+        stage_deploy_commit_receipt(db, attempt, stream, routes, selected)
+    return stream
+
+
+def start_stream(db: Session, stream_id: int, request: object | None = None) -> RuntimeStreamControlResponse:
+    try:
+        stream = stage_stream_start(db, stream_id, request)
+    except StreamStopInProgressError:
+        db.rollback()
+        raise
     db.commit()
     db.refresh(stream)
     return RuntimeStreamControlResponse(
@@ -210,7 +300,7 @@ def stop_stream(db: Session, stream_id: int, request: object | None = None) -> R
             action="stop",
             stop_phase="confirmed",
             terminal=True,
-            message="Stream stop was already confirmed.",
+            message="Scheduler is stopped. Previously sent requests may still arrive at destinations.",
         )
 
     try:
@@ -255,7 +345,7 @@ def stop_stream(db: Session, stream_id: int, request: object | None = None) -> R
                 action="stop",
                 stop_phase="confirmed",
                 terminal=True,
-                message="Stream stop confirmed; no local worker or run lock remains.",
+                message="Scheduler stop confirmed locally. Previously sent requests may still arrive at destinations.",
             )
 
         return RuntimeStreamControlResponse(
@@ -346,12 +436,13 @@ def save_runtime_stream_mapping(
     )
 
 
-def save_runtime_mapping_ui_config(
+def stage_runtime_mapping_ui_config(
     db: Session,
     stream_id: int,
     payload: MappingUISaveRequest,
+    request: object | None = None,
 ) -> MappingUISaveResponse:
-    """Save Mapping UI bundle (mapping/enrichment/route formatter) with one commit."""
+    """Stage existing Mapping UI bundle without committing; caller owns transaction."""
 
     stream = db.query(Stream).filter(Stream.id == stream_id).first()
     if stream is None:
@@ -465,7 +556,7 @@ def save_runtime_mapping_ui_config(
         journal.record_audit_event(
             db,
             action="STREAM_EDITED",
-            actor_username="system",
+            request=request,
             entity_type="STREAM",
             entity_id=stream_id,
             entity_name=str(stream.name),
@@ -495,7 +586,7 @@ def save_runtime_mapping_ui_config(
             snapshot_after=serialize_route_config(route),
         )
 
-    db.commit()
+    db.flush()
 
     readiness_out = None
     snapshot_out = None
@@ -525,6 +616,15 @@ def save_runtime_mapping_ui_config(
         route_formatter_route_ids=route_formatter_route_ids,
         message="Mapping UI configuration saved successfully",
     )
+
+
+def save_runtime_mapping_ui_config(
+    db: Session, stream_id: int, payload: MappingUISaveRequest,
+    request: object | None = None,
+) -> MappingUISaveResponse:
+    result = stage_runtime_mapping_ui_config(db, stream_id, payload, request=request)
+    db.commit()
+    return result
 
 
 def save_runtime_stream_enrichment(

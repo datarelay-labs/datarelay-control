@@ -1120,3 +1120,10 @@ Stream
 Processing Unit
 
 Route
+
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Native MCP calls existing governance persistence/validation and effective route evaluation; no competing state model or bypass of RBAC and audit. Validate and read back the same configuration as the UI. Planned only; docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md.

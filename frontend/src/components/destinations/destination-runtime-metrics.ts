@@ -43,6 +43,7 @@ export type DestinationListRuntimeMetrics = {
   health: DestinationUiHealth
   recentIssues: string[]
   metricsWindowLabel: string
+  recoveryNote?: string
 }
 
 const METRICS_WINDOW_SECONDS: Record<StreamsMetricsWindow, number> = {
@@ -96,6 +97,31 @@ export function destinationDeliveryMetricsFromHealthRow(
   }
 }
 
+function hasDeliveryAfterFailedProbe(row: DestinationListItem, healthRow: DestinationHealthRow | null): boolean {
+  if (row.destination_type === 'SYSLOG_UDP' || !healthRow || row.last_connectivity_test_success !== false) return false
+  const successAt = Date.parse(healthRow.metrics.last_success_at ?? '')
+  const probeAt = Date.parse(row.last_connectivity_test_at ?? '')
+  const failureAt = Date.parse(healthRow.metrics.last_failure_at ?? '')
+  return healthRow.metrics.current_runtime_health === 'HEALTHY'
+    && Number.isFinite(successAt) && Number.isFinite(probeAt)
+    && successAt > probeAt && (!Number.isFinite(failureAt) || successAt > failureAt)
+}
+
+function destinationRecoveryNote(row: DestinationListItem, healthRow: DestinationHealthRow | null): string | undefined {
+  if (!healthRow || !row.enabled || row.destination_type === 'SYSLOG_UDP' ||
+      healthRow.metrics.current_runtime_health !== 'HEALTHY') return undefined
+  const successAt = Date.parse(healthRow.metrics.last_success_at ?? '')
+  const failureAt = Date.parse(healthRow.metrics.last_failure_at ?? '')
+  if (hasDeliveryAfterFailedProbe(row, healthRow)) {
+    return 'Delivery recovered after the last failed connection test. Retest to confirm the probe.'
+  }
+  if (Number.isFinite(successAt) && Number.isFinite(failureAt) && successAt > failureAt &&
+      row.last_connectivity_test_success !== false) {
+    return 'Delivery recovered; the selected-window success rate still includes earlier failures.'
+  }
+  return undefined
+}
+
 export function destinationIssuesForListRow(
   row: DestinationListItem,
   healthRow: DestinationHealthRow | null,
@@ -104,14 +130,15 @@ export function destinationIssuesForListRow(
   const issues: string[] = []
   if (row.last_connectivity_test_success === false) {
     const probeMsg = row.last_connectivity_test_message?.trim()
-    issues.push(probeMsg || 'Connectivity test failed')
+    issues.push(hasDeliveryAfterFailedProbe(row, healthRow) ? 'Previous connection test failed: ' + (probeMsg || 'retest to confirm') : probeMsg || 'Connectivity test failed')
   }
-  for (const tag of operationalFactorTags(healthRow?.factors)) {
+  const historicalPrefix = healthRow?.metrics.current_runtime_health === 'HEALTHY' && healthRow.level !== 'HEALTHY' ? 'Historical window: ' : ''
+  for (const tag of operationalFactorTags(healthRow?.factors).map((tag) => historicalPrefix + tag)) {
     if (!issues.includes(tag)) issues.push(tag)
   }
   for (const factor of healthRow?.factors ?? []) {
     const detail = factor.detail?.trim()
-    if (detail && !issues.includes(detail)) issues.push(detail)
+    if (detail && !issues.includes(historicalPrefix + detail)) issues.push(historicalPrefix + detail)
   }
   for (const issue of snapshotIssues) {
     if (issue && !issues.includes(issue)) issues.push(issue)
@@ -126,8 +153,8 @@ export function destinationUiHealthForListRow(
   snapshotLabel: OperationalUiHealthLabel | undefined,
 ): DestinationUiHealth {
   if (!row.enabled) return 'Disabled'
-  if (row.last_connectivity_test_success === false) return 'Critical'
-  if (healthRow) return healthLevelToUiHealth(healthRow.level)
+  if (row.last_connectivity_test_success === false && !hasDeliveryAfterFailedProbe(row, healthRow)) return 'Critical'
+  if (healthRow) return healthLevelToUiHealth(healthRow.metrics.current_runtime_health ?? healthRow.level)
   return resolveDestinationListUiHealth(row, snapshot, snapshotLabel)
 }
 
@@ -259,6 +286,7 @@ export function listRuntimeMetricsForDestination(
     health: destinationUiHealthForListRow(row, healthRow, runtime.snapshot, snapshotLabel),
     recentIssues: destinationIssuesForListRow(row, healthRow, kpi?.issues ?? []),
     metricsWindowLabel: destinationRuntimeWindowLabel(timeRange),
+    recoveryNote: destinationRecoveryNote(row, healthRow),
   }
 }
 

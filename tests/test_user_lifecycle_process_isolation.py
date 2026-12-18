@@ -69,7 +69,8 @@ def test_runner_uses_requirements_hash_keyed_isolated_python_runtime() -> None:
     script = RUNNER.read_text(encoding="utf-8")
     requirements = REQUIREMENTS.read_text(encoding="utf-8")
 
-    assert "jsonata-python>=0.6.0,<1" in requirements
+    assert "./native/crates/drc-py" in requirements
+    assert "jsonata-python" not in requirements
     assert "ensure_python_runtime()" in script
     assert 'readlink -m "${GDC_E2E_PYTHON_CACHE_DIR:-/tmp/datarelay-control-e2e-python}"' in script
     assert "sha256sum \"$ROOT/requirements.txt\"" in script
@@ -80,7 +81,7 @@ def test_runner_uses_requirements_hash_keyed_isolated_python_runtime() -> None:
     assert 'mktemp -d "$run_root/${python_tag}-${requirements_hash:0:16}-gen-XXXXXXXX"' in script
     assert 'python_runtime_${RUN_ID}.freeze.txt' in script
     assert '.requirements-sha256' in script
-    assert "import fastapi, jsonata, psycopg2, sqlalchemy" in script
+    assert "import fastapi, datarelay_dataplane, psycopg2, sqlalchemy" in script
 
     ensure_start = script.index("ensure_python_runtime()")
     stop_scheduler = script.index('terminate_tracked_process_group "$GDC_E2E_PID_DIR/lab-scheduler.pid" "$ROOT"', ensure_start)
@@ -275,7 +276,7 @@ def test_runner_fails_closed_on_unowned_api_port(tmp_path: Path) -> None:
             }
         )
         result = subprocess.run(
-            [str(RUNNER), "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-port-guard"],
+            [str(RUNNER), "--skip-up", "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-port-guard"],
             cwd=ROOT,
             env=env,
             text=True,
@@ -312,7 +313,7 @@ def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
             }
         )
         result = subprocess.run(
-            [str(RUNNER), "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-ui-port-guard"],
+            [str(RUNNER), "--skip-up", "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-ui-port-guard"],
             cwd=ROOT,
             env=env,
             text=True,
@@ -327,3 +328,25 @@ def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
     assert f"UI port 127.0.0.1:{ui_port} is already in use" in result.stdout
     assert "Refusing to reuse or terminate an unowned listener" in result.stdout
     assert "WARN: missing fixture container" not in result.stdout
+
+
+def test_default_lifecycle_start_and_cleanup_refuse_implicit_container_provisioning(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "container-called"
+    stub = bin_dir / "docker"
+    stub.write_text('#!/bin/sh\nprintf called > "$ULC_TEST_CONTAINER_MARKER"\nexit 99\n')
+    stub.chmod(0o700)
+    env = os.environ.copy()
+    env.update(PATH=str(bin_dir) + os.pathsep + env["PATH"],
+               ULC_TEST_CONTAINER_MARKER=str(marker),
+               GDC_E2E_PID_DIR=str(tmp_path / "pids"),
+               GDC_E2E_LOG_DIR=str(tmp_path / "logs"),
+               ULC_ARTIFACT_DIR=str(tmp_path / "artifacts"))
+    for args in (["--smoke"], ["--cleanup-only", "ulc-refusal-test"]):
+        result = subprocess.run(["bash", str(RUNNER), *args], cwd=ROOT, env=env,
+                                text=True, capture_output=True, timeout=5)
+        assert result.returncode == 3
+        assert "legacy container fixture startup requires explicit owner approval" in result.stderr
+        assert not marker.exists()
+        assert not any((tmp_path / name).exists() for name in ("pids", "logs", "artifacts"))

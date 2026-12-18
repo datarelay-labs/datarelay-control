@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "datarelay-dataplane"
+version = "0.1.0"
+description = "Data Relay Control Rust data plane (JSONPath, JSONata, regex, mapping, enrichment, detection, protection)"
+requires-python = ">=3.12"
+# Reuse the existing Control license; do not introduce new distribution terms.
+license = "LicenseRef-DataRelay-Source-Available-1.0"
+license-files = ["LICENSE"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Private :: Do Not Upload",
+]
+
+[tool.maturin]
+module-name = "datarelay_dataplane._native"
+python-source = "python"
+features = ["pyo3/extension-module"]
+strip = true

@@ -12,6 +12,7 @@ import boto3
 from botocore.client import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 
+from app.runtime.dataplane import json_loads, json_loads_many
 from app.runtime.errors import SourceFetchError
 from app.sources.adapters.base import SourceAdapter
 
@@ -87,7 +88,7 @@ def parse_s3_object_records(
     if not stripped:
         return []
     try:
-        parsed = json.loads(text)
+        parsed = json_loads(text)
         if isinstance(parsed, list):
             out: list[dict[str, Any]] = []
             for idx, item in enumerate(parsed):
@@ -102,13 +103,18 @@ def parse_s3_object_records(
     except json.JSONDecodeError:
         pass
     records: list[dict[str, Any]] = []
-    for line_no, line in enumerate(text.splitlines(), start=1):
-        piece = line.strip()
-        if not piece:
-            continue
-        try:
-            obj = json.loads(piece)
-        except json.JSONDecodeError as exc:
+    numbered = [
+        (line_no, piece)
+        for line_no, piece in ((line_no, line.strip()) for line_no, line in enumerate(text.splitlines(), start=1))
+        if piece
+    ]
+    # One Rust data-plane call decodes every line; results are handled in line order.
+    parsed_lines = json_loads_many([piece for _, piece in numbered])
+    for (line_no, _), (ok, obj) in zip(numbered, parsed_lines):
+        if not ok:
+            exc = obj
+            if not isinstance(exc, json.JSONDecodeError):
+                raise exc
             if lenient_ndjson:
                 logger.info(
                     "%s",

@@ -1,0 +1,4 @@
+# Isolated MCP qualification uses the same optional product dependency.
+-r ../../requirements-mcp.txt
+pytest
+uvicorn

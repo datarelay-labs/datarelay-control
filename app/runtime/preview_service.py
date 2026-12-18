@@ -30,7 +30,7 @@ from app.formatters.message_prefix import (
     resolve_message_prefix_template,
 )
 from app.formatters.syslog_formatter import format_syslog
-from app.pollers.http_query_params import httpx_body_kwargs
+from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
 from app.enrichers.rule_executor import execute_enrichment, execute_enrichment_trace
 from app.enrichers.rule_validation import validate_enrichment_json
 from app.mappers.full_event_mapping import (
@@ -43,21 +43,26 @@ from app.mappers.mapper import (
     apply_mappings,
     compile_mappings,
 )
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import BasicMapping, extract_events, find_values
 from app.parsers.extraction_paths import (
     is_preview_only_array_path,
     normalize_event_array_path,
     normalize_event_root_path,
 )
-from app.parsers.jsonpath_parser import find_values
 from app.http.shared_request_builder import (
     build_shared_http_request,
     join_base_url_endpoint,
     merge_shared_header_layers,
+    merge_saved_http_source_config,
+    resolve_http_request_timeout,
 )
 from app.routes.models import Route
 from app.streams.models import Stream
 from app.sources.models import Source
+from app.connectors.source_reference import (
+    ConnectorReferenceRejected, HttpSourceSnapshot, SavedHttpConnectorReference,
+    load_current_http_source_snapshot, valid_discovery_path,
+)
 from app.sources.database_query.discovery import discover_postgres_catalog
 from app.sources.database_query.execute import preview_limited_rows, probe_database_connection
 from app.sources.s3_probe import probe_s3_source
@@ -203,16 +208,21 @@ def _is_s3_connector_auth_config(cfg: dict[str, Any]) -> bool:
     )
 
 
-def _flatten_source_row(source: Source) -> dict[str, Any]:
-    cfg = dict(source.config_json or {})
+def _flatten_source_row(source: Source | HttpSourceSnapshot) -> dict[str, Any]:
     auth = dict(source.auth_json or {})
+    cfg = merge_saved_http_source_config(source.config_json, auth)
+    # Keep the preview projection narrow. Only saved HTTP transport fields
+    # and the existing auth block are carried into the preview service.
     out: dict[str, Any] = {
         "base_url": str(cfg.get("base_url") or "").strip(),
         "verify_ssl": bool(cfg.get("verify_ssl", True)),
         "http_proxy": cfg.get("http_proxy"),
-        "headers": dict(cfg.get("common_headers") or {}),
     }
     out.update(auth)
+    out["headers"] = dict(_lookup(cfg, ["headers", "common_headers"], {}) or {})
+    for key in ("timeout_seconds", "timeout"):
+        if key in cfg:
+            out[key] = cfg[key]
     return out
 
 
@@ -235,6 +245,17 @@ def _flatten_any_source_row(source: Source) -> dict[str, Any]:
         out["auth_type"] = "no_auth"
         return out
     return _flatten_source_row(source)
+
+
+def _load_bound_http_source_config(db: Session | None, connector_id: int | None,
+                                   reference: SavedHttpConnectorReference) -> dict[str, Any]:
+    if (db is None or type(reference) is not SavedHttpConnectorReference
+            or connector_id != reference.connector_id):
+        raise PreviewRequestError(409, {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"})
+    try:
+        return _flatten_source_row(load_current_http_source_snapshot(db, reference))
+    except ConnectorReferenceRejected:
+        raise PreviewRequestError(409, {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"}) from None
 
 
 def _load_source_config_for_connector(db: Session, connector_id: int) -> dict[str, Any] | None:
@@ -1054,7 +1075,7 @@ def _vendor_jwt_connector_auth_test(
                 token_method_u,
                 resolved_token_url,
                 headers=tok_headers,
-                params=tok_query if tok_query else None,
+                params=merge_url_query_params(resolved_token_url, tok_query),
                 follow_redirects=False,
                 **body_kw,
             )
@@ -1163,7 +1184,7 @@ def _vendor_jwt_connector_auth_test(
                     method_u,
                     target_url,
                     headers=final_headers,
-                    params=final_params if final_params else None,
+                    params=merge_url_query_params(target_url, final_params),
                     follow_redirects=False,
                     **resource_json_kw(method_u, json_body, final_headers),
                 )
@@ -1305,13 +1326,23 @@ def _vendor_jwt_connector_auth_test(
         )
 
 
-def run_connector_auth_test(payload: ConnectorAuthTestRequest, db: Session | None) -> ConnectorAuthTestResponse:
+def run_connector_auth_test(payload: ConnectorAuthTestRequest, db: Session | None, *,
+                            expected_source_reference: SavedHttpConnectorReference | None = None
+                            ) -> ConnectorAuthTestResponse:
     """Validate connector authentication with a user-defined HTTP probe (not limited to GET /).
 
     Every user-visible field is masked for query-carried secrets (E-096), whichever code path produced it.
     """
 
-    source_config = _source_config_for_connector_auth_test(payload, db)
+    if expected_source_reference is not None:
+        if (payload.inline_flat_source is not None or payload.method != "GET"
+                or not valid_discovery_path(payload.test_path) or payload.test_url is not None
+                or payload.extra_headers or payload.query_params or payload.json_body is not None
+                or payload.remote_file_stream_config is not None):
+            raise PreviewRequestError(409, {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"})
+        source_config = _load_bound_http_source_config(db, payload.connector_id, expected_source_reference)
+    else:
+        source_config = _source_config_for_connector_auth_test(payload, db)
     echo_mask = _SecretEchoMask().absorb_source_config(source_config)
     try:
         result = _run_connector_auth_test(payload, source_config, echo_mask)
@@ -1336,6 +1367,7 @@ def _run_connector_auth_test(
             "username": str(source_config.get("username") or "").strip(),
             "password": str(source_config.get("password") or ""),
             "ssl_mode": str(source_config.get("ssl_mode") or "PREFER").strip().upper(),
+            "ssl_ca_pem": source_config.get("ssl_ca_pem"),
             "connection_timeout_seconds": int(source_config.get("connection_timeout_seconds") or 15),
         }
         probe = probe_database_connection(flat)
@@ -1466,7 +1498,7 @@ def _run_connector_auth_test(
                         method,
                         target_url,
                         headers=hdrs,
-                        params=query_params if query_params else None,
+                        params=merge_url_query_params(target_url, query_params),
                         follow_redirects=False,
                         **httpx_body_kwargs(json_body, hdrs),
                     )
@@ -1646,7 +1678,7 @@ def _run_connector_auth_test(
                 method,
                 target_url,
                 headers=headers,
-                params=params if params else None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **httpx_body_kwargs(json_body, headers),
             )
@@ -1799,12 +1831,27 @@ def _session_not_acquired(lab: Any) -> bool:
     return False
 
 
-def run_http_api_test(payload: HttpApiTestRequest, db: Session | None = None, *, api_origin: str | None = None) -> HttpApiTestResponse:
+def run_http_api_test(payload: HttpApiTestRequest, db: Session | None = None, *,
+                      api_origin: str | None = None,
+                      expected_source_reference: SavedHttpConnectorReference | None = None,
+                      approved_probe_route: Any = None,
+                      ) -> HttpApiTestResponse:
     """HTTP poll + JSON preview; request-echo fields and error details are masked for query-carried secrets (E-096)."""
 
     echo_mask = _SecretEchoMask()
     try:
-        result = _run_http_api_test(payload, db, api_origin=api_origin, echo_mask=echo_mask)
+        if approved_probe_route is not None:
+            if expected_source_reference is None:
+                raise PreviewRequestError(409, {"error_code": "BOUNDED_PROBE_REJECTED"})
+            result = _run_http_api_test(
+                payload, db, api_origin=api_origin, echo_mask=echo_mask,
+                expected_source_reference=expected_source_reference,
+                approved_probe_route=approved_probe_route)
+        elif expected_source_reference is None:
+            result = _run_http_api_test(payload, db, api_origin=api_origin, echo_mask=echo_mask)
+        else:
+            result = _run_http_api_test(payload, db, api_origin=api_origin, echo_mask=echo_mask,
+                                        expected_source_reference=expected_source_reference)
     except PreviewRequestError as exc:
         raise PreviewRequestError(exc.status_code, echo_mask.sanitize(exc.detail)) from exc
     return _mask_http_api_test_response(result, echo_mask)
@@ -1816,10 +1863,18 @@ def _run_http_api_test(
     *,
     api_origin: str | None,
     echo_mask: _SecretEchoMask,
+    expected_source_reference: SavedHttpConnectorReference | None = None,
+    approved_probe_route: Any = None,
 ) -> HttpApiTestResponse:
     stream_config = dict(payload.stream_config or {})
 
-    if payload.connector_id is not None:
+    if expected_source_reference is not None:
+        if (payload.source_config or payload.checkpoint is not None or payload.fetch_sample is not True
+                or set(stream_config) != {"method", "endpoint"} or stream_config["method"] != "GET"
+                or not valid_discovery_path(stream_config["endpoint"])):
+            raise PreviewRequestError(409, {"error_code": "CONNECTOR_REFERENCE_UNAVAILABLE_OR_STALE"})
+        source_config = _load_bound_http_source_config(db, payload.connector_id, expected_source_reference)
+    elif payload.connector_id is not None:
         if db is None:
             raise PreviewRequestError(
                 400,
@@ -1839,6 +1894,15 @@ def _run_http_api_test(
     else:
         source_config = dict(payload.source_config or {})
     echo_mask.absorb_source_config(source_config)
+
+    if approved_probe_route is not None:
+        from app.http.bounded_probe import ApprovedProbeRoute
+        if (type(approved_probe_route) is not ApprovedProbeRoute
+                or expected_source_reference is None
+                or _is_s3_connector_auth_config(source_config)
+                or _is_database_query_connector_auth_config(source_config)
+                or _is_remote_file_connector_auth_config(source_config)):
+            raise PreviewRequestError(409, {"error_code": "BOUNDED_PROBE_REJECTED"})
 
     if _is_s3_connector_auth_config(source_config):
         from app.sources.adapters.s3_object_polling import S3ObjectPollingAdapter
@@ -2075,9 +2139,7 @@ def _run_http_api_test(
 
     verify_ssl = bool(_lookup(source_config, ["verify_ssl"], True))
     proxy_url = _lookup(source_config, ["http_proxy", "proxy_url"], None)
-    timeout_seconds = float(
-        _lookup(stream_config, ["timeout", "timeout_seconds"], _lookup(source_config, ["timeout", "timeout_seconds"], 30)),
-    )
+    timeout_seconds = resolve_http_request_timeout(source_config, stream_config)
 
     auth_type, auth_cfg = _auth_config_for_lab(source_config)
     origin = (api_origin or "").rstrip("/") or "http://127.0.0.1:8000"
@@ -2110,10 +2172,13 @@ def _run_http_api_test(
             target_headers=merged_headers,
             target_params=params,
             target_body=stream_body,
+            **({"approved_probe_route": approved_probe_route} if approved_probe_route is not None else {}),
         )
     except PreviewRequestError:
         raise
     except Exception as exc:
+        if approved_probe_route is not None:
+            raise PreviewRequestError(400, {"error_code": "BOUNDED_PROBE_FAILED"}) from None
         raise PreviewRequestError(
             400,
             {
@@ -2125,6 +2190,9 @@ def _run_http_api_test(
                 "actual_request_sent": actual_request_sent.model_dump(),
             },
         ) from exc
+
+    if approved_probe_route is not None and not lab.success:
+        raise PreviewRequestError(400, {"error_code": "BOUNDED_PROBE_FAILED"})
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     steps = _stream_api_steps_from_lab(lab.steps)
@@ -2363,7 +2431,7 @@ def _run_mapping_draft_core(
     preview_events = events[:max_events]
     basic_mappings = extract_basic_jsonpath_mappings(field_mappings)
     try:
-        compiled = compile_mappings(basic_mappings)
+        compile_mappings(field_mappings)
         mapped_events: list[dict[str, Any]] = []
         preview_transform_results: list[MappingDraftPreviewTransformResultItem] = []
         for event_index, event in enumerate(preview_events):
@@ -2398,10 +2466,7 @@ def _run_mapping_draft_core(
     missing_fields: list[MappingDraftPreviewMissingFieldItem] = []
     for idx, event in enumerate(preview_events):
         for output_field, json_path in basic_mappings.items():
-            compiled_expr = compiled.get(output_field)
-            if compiled_expr is None:
-                continue
-            if not compiled_expr.find(event):
+            if not find_values(event, json_path):
                 missing_fields.append(
                     MappingDraftPreviewMissingFieldItem(
                         output_field=output_field,
@@ -2497,7 +2562,7 @@ def run_mapping_validate(payload: MappingValidateRequest) -> MappingValidateResp
                 seen_output[key] = out_trim
         if path_trim:
             try:
-                compile_mappings({out_trim or output_field: path_trim})
+                BasicMapping({out_trim or output_field: path_trim})
             except MappingError as exc:
                 warnings.append(
                     MappingValidationWarning(
@@ -3323,6 +3388,8 @@ def run_delivery_format_draft_preview(
 def run_e2e_draft_preview(
     payload: E2EDraftPreviewRequest,
     db: Any | None = None,
+    *,
+    include_disabled_route: bool = False,
 ) -> E2EDraftPreviewResponse:
     try:
         sample_bytes = len(json.dumps(payload.payload, allow_nan=False).encode("utf-8"))
@@ -3331,6 +3398,8 @@ def run_e2e_draft_preview(
     if sample_bytes > 1_048_576:
         raise PreviewRequestError(413, {"error_code": "PREVIEW_SAMPLE_TOO_LARGE", "message": "Preview samples are limited to 1 MiB; select fewer or smaller events."})
 
+    if include_disabled_route and payload.route_id is None:
+        raise PreviewRequestError(400, {"code": "ROUTE_PREVIEW_CONTEXT_REQUIRED", "message": "Explicit saved route required"})
     if payload.route_id is not None:
         if db is None or payload.stream_id is None:
             raise PreviewRequestError(400, {"code": "ROUTE_PREVIEW_CONTEXT_REQUIRED", "message": "route_id preview requires stream_id and database context"})
@@ -3352,7 +3421,8 @@ def run_e2e_draft_preview(
                 {"code": "EVENT_EXTRACTION_FAILED", "message": str(exc)},
             ) from exc
 
-        loaded_stream = load_stream_context(db, int(payload.stream_id), require_enabled_stream=False)
+        loaded_stream = load_stream_context(db, int(payload.stream_id), require_enabled_stream=False,
+            **({"preview_route_id": int(payload.route_id)} if include_disabled_route else {}))
         runtime_stream = loaded_stream.stream
         route_contexts, _ = build_route_runtime_contexts(runtime_stream)
         route_ctx = next((ctx for ctx in route_contexts if int(ctx.route_id) == int(payload.route_id)), None)
@@ -3460,7 +3530,7 @@ def run_e2e_draft_preview(
         final_events = stage_previews.get("policy", [])
         formatted = run_route_delivery_preview(db, RouteDeliveryPreviewRequest(
             route_id=int(payload.route_id), events=final_events if result.delivery_allowed else [],
-        ))
+        ), **({"include_disabled_route": True} if include_disabled_route else {}))
         stage_previews["destination"] = formatted.preview_messages
         if len(json.dumps(stage_previews, allow_nan=False).encode("utf-8")) > 2_097_152:
             raise PreviewRequestError(413, {"error_code": "PREVIEW_RESULT_TOO_LARGE", "message": "Stage evidence exceeds 2 MiB; preview fewer or smaller events."})
@@ -3691,6 +3761,8 @@ def build_route_delivery_preview_messages(
 def run_route_delivery_preview(
     db: Session,
     payload: RouteDeliveryPreviewRequest,
+    *,
+    include_disabled_route: bool = False,
 ) -> RouteDeliveryPreviewResponse:
     route = db.query(Route).filter(Route.id == payload.route_id).first()
     if route is None:
@@ -3699,7 +3771,7 @@ def run_route_delivery_preview(
             {"error_code": "ROUTE_NOT_FOUND", "message": f"route not found: {payload.route_id}"},
         )
 
-    if not bool(route.enabled):
+    if not include_disabled_route and not bool(route.enabled):
         raise PreviewRequestError(
             400,
             {"error_code": "ROUTE_DISABLED", "message": "route is disabled"},
@@ -3715,7 +3787,7 @@ def run_route_delivery_preview(
             },
         )
 
-    if not bool(destination.enabled):
+    if not include_disabled_route and not bool(destination.enabled):
         raise PreviewRequestError(
             400,
             {"error_code": "DESTINATION_DISABLED", "message": "destination is disabled"},

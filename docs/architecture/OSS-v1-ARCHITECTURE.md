@@ -91,6 +91,8 @@ Shared checkpoint decision (after successful delivery)
 **Code entry:** `app/runners/stream_runner.py`  
 **Spec:** `specs/002-runtime-pipeline/spec.md`, `specs/004-delivery-routing/spec.md`, `specs/091-route-processing-architecture/spec.md` (Current contract section only)
 
+**Data plane:** Python orchestrates; every stage that reads or rewrites event payloads (extraction, mapping, enrichment, detection, protection, classification, formatting) runs in the Rust data plane through `app/runtime/dataplane.py`. See [Rust Data Plane](rust-data-plane.md).
+
 ### Supported path (Route Processing)
 
 When `GDC_ROUTE_PROCESSING_ENABLED=true` (product default and the only supported path):
@@ -241,8 +243,19 @@ Stream mapping, enrichment, protection, classification, and policy rules are inh
 | [Route Processing UX Spec](../ux/DATA-RELAY-ROUTE-PROCESSING-UX-SPEC.md) | Inherit/override UX |
 | [Route Persist Roadmap](./route-processing-persist-roadmap.md) | Persist kinds and remaining gaps |
 | [Runtime Capability Matrix](../runtime/runtime-capability-matrix.md) | Feature matrix |
+| [Rust Data Plane](rust-data-plane.md) | Python control plane / Rust data plane split |
+| [Building the Rust data plane](../development/native-dataplane-build.md) | Toolchain, wheel build, CI |
 | [Getting Started](../getting-started/GETTING-STARTED.md) | First pipeline walkthrough |
 
 ---
 
 *Data Relay OSS v1.0 — Architecture overview for GA.*
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned Native MCP management surface
+
+The [Native MCP Charter](DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md) defines a future management interface sharing existing backend services and deterministic Stream/Route runtime. No second pipeline, configuration store or required LLM at runtime. Not a feature claim for OSS v1.

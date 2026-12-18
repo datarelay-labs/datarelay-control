@@ -78,6 +78,8 @@ Version/header inconsistencies are documented in [`docs/source-of-truth/README.m
 | Delivery / routing contract | [`specs/004-delivery-routing/spec.md`](../../specs/004-delivery-routing/spec.md) | Implementation contract |
 | Route Processing architecture | [`specs/091-route-processing-architecture/spec.md`](../../specs/091-route-processing-architecture/spec.md) | Normative authority is only the Current contract section. Sections 1 through the appendices are historical M13.1 foundation design and non-normative, including staged implementation, future, no-op, and pre-split statements |
 | Route Processing UX | [`specs/097-route-processing-ux/spec.md`](../../specs/097-route-processing-ux/spec.md) | Current Route Processing UX contract |
+| Rust data plane | [`rust-data-plane.md`](rust-data-plane.md) | Derived explanation of the Python control plane / Rust data plane split; authority is the Master WBS C-PERF amendment (2026-11-27) |
+| Native Linux install | [`native-linux-install.md`](native-linux-install.md) | Derived design and implementation plan for the native, systemd-managed install; authority is the Master WBS C-NATIVE amendment (2026-12-12) |
 
 Route Processing is the only supported product runtime. An explicit `GDC_ROUTE_PROCESSING_ENABLED=false` is rejected; rollback uses a previous release image rather than a parallel in-process runtime.
 
@@ -104,6 +106,14 @@ The owner has now explicitly approved adding **all previously researched UI outc
 This bounded amendment supersedes prior Data-Flows-read-only/separate-editor-only UI restrictions, the five redundant goal cards and the old blanket NO new backend implementation restriction. Required five **logical** validation stages remain, as do Stream/Route/Destination identity/ownership, canonical processing order, RBAC, preserved URLs/data and Governance #362. Authorized contextual editing uses existing forms/APIs; bounded missing discovery/preview/revision/test-send support belongs to the same product and may be completed. No new DataFlow entity/runtime, auth relaxation, release permission or unrelated repository scope is inferred.
 
 The authoritative delivery inventory has 9 milestones, 61 leaf WBS (4 plan/57 product), 35 promise and 10 comparator crosswalk rows. #354 is still the complete product roadmap; #413 selects the current UX task under UX_EXCLUSIVE_LOCK=ACTIVE. No promised outcome is silently removed or replaced by small widgets. Prior history/source evidence remains preserved, not current instruction or broad completion. Documentary registration and source existence are not installed/browser/receiver acceptance.
+
+### Owner-directed Rust runtime data plane (#354/#466, 2026-11-27)
+
+The owner instructed that the CPU-heavy runtime data plane be migrated from Python to Rust as an actual migration rather than a conditional proof of concept or benchmark. Python remains the control plane (API, UI integration, configuration, RBAC, governance); every runtime stage that reads or rewrites event payloads runs in Rust with no dual Python/Rust path. One Stream → Many Routes → Many Destinations and Route Processing as the only runtime are unchanged. The Master WBS C-PERF entry carries a dated amendment recording this decision; it supersedes the earlier "conditional fast-anything/Rust" and "Native NOT ADOPTED, Python candidate retained" framing in the WBS and in issue text for #354/#466. Explanation: [`rust-data-plane.md`](rust-data-plane.md); build: [`native-dataplane-build.md`](../development/native-dataplane-build.md). Implementation on a branch is not merge, deployment or release approval; production deployment and release need separate owner approval.
+
+### Owner-directed native Linux install (2026-12-12; scope corrected 2026-12-17)
+
+The owner designated native Linux managed by systemd as the sole active deployment roadmap, initially Ubuntu 24.04 LTS x86_64, Python 3.12 and PostgreSQL 16. The 2026-12-17 correction removes alternative deployment and comparative qualification from the active scope. The supported lifecycle is install, upgrade, rollback, backup, restore, uninstall and air-gapped install without conflicting with pre-existing PostgreSQL or nginx. Native product operations must not depend on container infrastructure; the PostgreSQL superuser dependency and protection-salt defect are addressed. The Master WBS C-NATIVE-1–20 is authoritative; [design and acceptance criteria](native-linux-install.md) and [candidate operator guide](../deployment/native-install-guide.md) are derived. Product features, delivery architecture and Python control plane / Rust data plane are unchanged. Actual host qualification and public effect activation remain pending; no deployment or release approval is implied.
 
 ### Owner-approved Governance navigation exception (#362, 2026-10-09)
 
@@ -150,3 +160,12 @@ Marketplace reading order:
 Marketplace implementation must preserve Runtime Is Truth, One Stream → Many Routes → Many Destinations, current Connected Credential handling, reliability/checkpoint semantics, and the no-parallel-runtime rule.
 
 Historical Marketplace migrations are not migration authority. Any new Marketplace persistence must start from the current Alembic head.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Owner-approved Native MCP workstream (2026-12-12)
+
+Native MCP is a required subsequent Control management surface, governed by the Product Charter addendum and [Native MCP Charter](DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md). The charter owns the bounded architecture/acceptance contract; Master WBS and canonical #354 own MCP-01 through MCP-10. QUEUED_REQUIRED / NOT_STARTED. Existing exclusive UX/BFS/FUE priority and v1 release gates/accounting unchanged. Phase E/F not restored; Marketplace M29 deferred. No grant of new permissions, runtime fork or implementation claim.

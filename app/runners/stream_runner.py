@@ -32,7 +32,7 @@ from app.sources.adapters.registry import SourceAdapterRegistry
 from app.formatters.message_prefix import MessagePrefixResolveContext, build_message_prefix_context
 from app.enrichers.enrichment_engine import apply_enrichments_batch
 from app.mappers.mapper import apply_mappings_with_results
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.pollers.http_poller import HttpPoller
 from app.rate_limit.destination_limiter import DestinationRateLimiter
 from app.rate_limit.udp_pacing_config import udp_paced_destination_config as _udp_paced_destination_config
@@ -48,6 +48,7 @@ from app.runtime.copy_utils import copy_event_dict, copy_events, copy_json_value
 from app.routes.repository import disable_route
 from app.runtime.errors import MappingError, ProtectionApplicationError, QuarantinePersistenceError, SourceFetchError
 from app.runtime.stream_context import StreamContext
+from app.runtime.manual_run_attempt import ManualRunAttempt, ManualRunRejected, stage_manual_run_reservation
 from app.streams.repository import update_stream_status
 from app.runners.base import BaseRunner
 from app.runners.route_context import RoutePipelineResult, RouteRuntimeContext
@@ -63,13 +64,14 @@ from app.runners.run_timing import PhaseTimer, RunTimingTrace
 from app.runners.stream_dedup import (
     apply_stream_dedup,
     finalize_dedup_registry_summary,
-    propagate_dedup_metadata,
     record_dedup_registry_for_route_success,
 )
 from app.runners.stream_runner_db import run_with_db, short_db_session
 from app.runners import stream_runtime_lock
 
 logger = logging.getLogger(__name__)
+
+_CONTEXT_ADMISSION = threading.local()
 
 _MAX_REPLAY_EVENTS_IN_LOG = 500
 
@@ -125,6 +127,7 @@ class StreamRunOptions:
     replay_start: datetime | None = None
     replay_end: datetime | None = None
     apply_dedup: bool = True
+    backfill_job_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,7 +217,9 @@ class StreamRunner(BaseRunner):
     def _db_write(fn: Any) -> Any:
         return run_with_db(fn, commit=True)
 
-    def run(self, stream: Any, db: Session | None = None) -> dict[str, Any]:
+    def run(self, stream: Any, db: Session | None = None, *,
+            context_loader: Any | None = None,
+            manual_attempt: ManualRunAttempt | None = None) -> dict[str, Any]:
         """Execute one stream cycle.
 
         The argument may be a stream object or dict that contains at least:
@@ -226,6 +231,13 @@ class StreamRunner(BaseRunner):
         - Exception path persists ``run_failed`` in a separate transaction, then re-raises.
         - Lock acquisition failure returns ``skipped_lock`` with ``error_code`` (HTTP layer must not 2xx).
 
+        A trusted internal context_loader, when supplied, runs only after acquiring
+        both existing run locks and before entering the runtime lifecycle.
+        Loader rejection releases ownership without dispatch or run_started.
+        An optional internal manual_attempt commits an exact operation reservation
+        under those locks before runtime entry and binds all lifecycle evidence to
+        its run ID. It does not authorize a reviewed dispatch.
+
         Returns a summary dict (API / observability); raises on exception path after failure telemetry.
         """
 
@@ -234,6 +246,7 @@ class StreamRunner(BaseRunner):
         # Never hold a caller session across external I/O — short sessions only.
         self._active_db = None
         self._runtime_stream = runtime_stream if isinstance(runtime_stream, dict) else None
+        self._scheduled_network = None
         self._sensitive_detection_context = None
         self._schema_drift_policy_result = None
         self._pending_delivery_log_rows = []
@@ -241,6 +254,7 @@ class StreamRunner(BaseRunner):
         self._pending_stream_status = {}
         self._pending_disabled_routes = set()
         self._pending_checkpoint = None
+        self._numeric_cursor_batch = None
         self._dedup_summary = None
         self._reset_route_delivery_state()
         should_commit = False
@@ -249,23 +263,63 @@ class StreamRunner(BaseRunner):
         self._flush_db: Session | None = db
 
         stream_id = int(_get(runtime_stream, "id"))
+        if manual_attempt is not None and (
+                type(manual_attempt) is not ManualRunAttempt or context_loader is None
+                or manual_attempt.stream_id != stream_id):
+            raise ManualRunRejected("RUN_NOW_ATTEMPT_CONTEXT_MISMATCH")
         lock = self._get_lock(stream_id)
         lock_acquired = lock.acquire(blocking=False)
         cross_lock_acquired = False
         if lock_acquired:
             # Same-host cross-process ownership so sibling API workers / stop can observe runs.
-            cross_lock_acquired = stream_runtime_lock.try_acquire("run", stream_id)
+            try:
+                cross_lock_acquired = stream_runtime_lock.try_acquire("run", stream_id)
+            except BaseException:
+                lock.release()
+                raise
             if not cross_lock_acquired:
                 lock.release()
                 lock_acquired = False
 
+        if lock_acquired and context_loader is not None:
+            try:
+                prior_admission = getattr(_CONTEXT_ADMISSION, "stream_id", None)
+                _CONTEXT_ADMISSION.stream_id = stream_id
+                try:
+                    loaded = context_loader()
+                finally:
+                    _CONTEXT_ADMISSION.stream_id = prior_admission
+                if not isinstance(loaded, StreamContext) or int(_get(loaded.stream, "id")) != stream_id:
+                    raise ValueError("loaded stream context mismatch")
+                stream = loaded
+                runtime_stream = stream.stream
+                runtime_checkpoint = stream.checkpoint
+                self._runtime_stream = runtime_stream if isinstance(runtime_stream, dict) else None
+                if manual_attempt is not None:
+                    if (loaded.dry_run or loaded.backfill_job_id is not None
+                            or loaded.replay_start is not None or loaded.replay_end is not None
+                            or not loaded.persist_checkpoint):
+                        raise ManualRunRejected("RUN_NOW_ATTEMPT_CONTEXT_MISMATCH")
+                    # The same existing short-session commit path as lifecycle entry.
+                    # A duplicate or unavailable reservation fails before any source I/O.
+                    self._db_write(lambda db: stage_manual_run_reservation(db, manual_attempt))
+            except BaseException:
+                self._flush_db = None
+                self._runtime_stream = None
+                try:
+                    stream_runtime_lock.release("run", stream_id)
+                finally:
+                    lock.release()
+                raise
+
         if isinstance(stream, StreamContext):
             run_opts = StreamRunOptions(
-                persist_checkpoint=stream.persist_checkpoint,
+                persist_checkpoint=stream.persist_checkpoint and stream.backfill_job_id is None,
                 dry_run=stream.dry_run,
                 replay_start=stream.replay_start,
                 replay_end=stream.replay_end,
                 apply_dedup=bool(getattr(stream, "apply_dedup", True)),
+                backfill_job_id=stream.backfill_job_id,
             )
         else:
             run_opts = StreamRunOptions()
@@ -305,7 +359,16 @@ class StreamRunner(BaseRunner):
                 summary["run_id"] = None
                 return summary
 
-            self._run_id = str(uuid.uuid4())
+            self._run_id = manual_attempt.run_id if manual_attempt is not None else str(uuid.uuid4())
+            # A restricted scheduled stream must use its current server
+            # policy even outside Scheduler (e.g. ordinary product Run Now).
+            binding = _get(runtime_stream, "mcp_scheduled_network_digest")
+            if binding is not None:
+                from app.runtime.scheduled_network import require_current_profile, ScheduledNetworkRejected
+                self._scheduled_network = require_current_profile(stream_id, binding)
+                self._scheduled_network.require_context(runtime_stream)
+                if run_opts.replay_start is not None or run_opts.replay_end is not None or run_opts.backfill_job_id is not None:
+                    raise ScheduledNetworkRejected()
             summary["run_id"] = self._run_id
             self._run_timing = RunTimingTrace()
             conn_raw = _get(runtime_stream, "connector_id")
@@ -353,6 +416,8 @@ class StreamRunner(BaseRunner):
                 stream_id,
                 dict(_get(runtime_stream, "rate_limit_json") or {}),
             ):
+                if run_opts.backfill_job_id is not None:
+                    summary["outcome"] = "source_rate_limited"
                 self._set_stream_status(runtime_stream, "RATE_LIMITED_SOURCE")
                 self._log(
                     {
@@ -536,6 +601,17 @@ class StreamRunner(BaseRunner):
                         if r.delivery_result is not None
                     ]
 
+                    if run_opts.backfill_job_id is not None:
+                        summary["backfill_confirmed_route_event_count"] = sum(
+                            r.delivery_result.confirmed_event_count for r in route_pipeline.stage_results
+                            if r.delivery_result is not None
+                        )
+                        summary["backfill_unavailable_route_count"] = sum(
+                            1 for r in route_pipeline.stage_results
+                            if r.delivery_result is not None
+                            and r.delivery_result.skip_reason in ("rate_limited", "destination_disabled")
+                        )
+
                     with PhaseTimer(self._run_timing, "routing"):
                         dynamic_routing = self._evaluate_dynamic_routes(
                             stream_id=stream_id,
@@ -553,6 +629,13 @@ class StreamRunner(BaseRunner):
                                 route_pipeline,
                                 checkpoint_events,
                             ),
+                        )
+                    if run_opts.backfill_job_id is not None:
+                        summary["backfill_dynamic_failure_count"] = sum(
+                            1 for item in self._pending_log_payloads
+                            if item.get("stage") in ("dynamic_route_send_failed", "dynamic_route_send_rate_limited")
+                            or (item.get("stage") == "dynamic_route_send_skip"
+                                and item.get("skip_reason") == "destination_disabled")
                         )
                     successful_events = fan_out.successful_events
                     summary["delivered_batch_event_count"] = len(successful_events) if successful_events else 0
@@ -594,6 +677,21 @@ class StreamRunner(BaseRunner):
                         )
 
                     checkpoint_after_snapshot = None
+                    cursor_batch = getattr(self,"_numeric_cursor_batch",None)
+                    cursor_advance_allowed = (cursor_batch is None or (
+                        delivered_events == cursor_batch[0] == processed_events
+                        and not partial_success and not policy_withheld_route_ids
+                        and not fan_out.log_continue_failed_route_ids
+                        and delivery_failures == 0
+                        and bool(route_pipeline.stage_results)
+                        and all(r.delivery_result is not None
+                            and r.delivery_result.delivery_success is True
+                            and r.delivery_result.event_count == cursor_batch[0]
+                            and (r.delivery_result.confirmed_event_count == cursor_batch[0]
+                                 # The existing sender sets this stage only after
+                                 # every source fingerprint matched its held window.
+                                 or r.delivery_result.adapter_stage == "route_send_already_delivered")
+                            for r in route_pipeline.stage_results)))
                     if successful_events:
                         cand = successful_events[-1]
                         cand_preview = list(cand.keys())[:40] if isinstance(cand, dict) else None
@@ -606,7 +704,7 @@ class StreamRunner(BaseRunner):
                                 "route_dispositions": route_dispositions,
                             }
                         )
-                        if run_opts.persist_checkpoint:
+                        if run_opts.persist_checkpoint and cursor_advance_allowed:
                             with PhaseTimer(self._run_timing, "checkpoint"):
                                 update_reason = (
                                     "partial_delivery_success"
@@ -669,7 +767,7 @@ class StreamRunner(BaseRunner):
                             "checkpoint_before": checkpoint_before_snapshot,
                             "checkpoint_after": checkpoint_after_snapshot,
                             "checkpoint_type": checkpoint_type,
-                            "checkpoint_updated": bool(successful_events and run_opts.persist_checkpoint),
+                            "checkpoint_updated": summary["checkpoint_updated"],
                             "processed_events": processed_events,
                             "delivered_events": delivered_events,
                             "failed_events": failed_events,
@@ -736,6 +834,7 @@ class StreamRunner(BaseRunner):
                 self._run_id = None
                 self._connector_id = None
                 self._run_timing = None
+                self._scheduled_network = None
                 self._pending_delivery_log_rows.clear()
                 self._pending_log_payloads.clear()
                 self._reset_route_delivery_state()
@@ -789,6 +888,8 @@ class StreamRunner(BaseRunner):
             extracted_events=extracted_events,
             shared_runtime_data={
                 "extracted_event_count": tx_stats.get("extracted_count"),
+                "backfill_job_id": self._run_opts.backfill_job_id,
+                "run_id": self._run_id,
                 "stream_protection_rules": list(_get(runtime_stream, "stream_protection_rules", []) or []),
                 "stream_classification_rules": list(_get(runtime_stream, "stream_classification_rules", []) or []),
                 "stream_policy_rules": list(_get(runtime_stream, "stream_policy_rules", []) or []),
@@ -802,10 +903,15 @@ class StreamRunner(BaseRunner):
         )
         if self._route_delivery_enabled:
             # Fingerprint source events before any Route stage can touch the shared batch.
-            self._route_delivery_batch_fps = (
-                id(shared_batch.extracted_events),
-                event_fingerprints(shared_batch.extracted_events),
-            )
+            source_fingerprints = event_fingerprints(shared_batch.extracted_events)
+            self._route_delivery_batch_fps = (id(shared_batch.extracted_events), source_fingerprints)
+            # Reuse the existing pre-transform fingerprints. Bind the exact batch
+            # to the source and held window, rather than only its protected copy.
+            shared_batch.shared_runtime_data["quarantine_source_window"] = self._current_source_window()
+            shared_batch.shared_runtime_data["quarantine_source_batch"] = checkpoint_anchor({
+                "source_id": _get(runtime_stream, "source_id"),
+                "events": source_fingerprints,
+            })
         route_contexts, build_metrics = build_route_runtime_contexts(runtime_stream)
         pipeline = process_routes(
             route_contexts,
@@ -1257,6 +1363,12 @@ class StreamRunner(BaseRunner):
                     route_id=route_id,
                     log_fn=self._log,
                 )
+            self._reconcile_replay_after_delivery(
+                stream=stream,
+                events=route_events,
+                destination_id=destination_id,
+                route_id=route_id,
+            )
             return RouteSendOutcome(success=True, latency_ms=latency_ms, adapter_stage="route_send_success")
         except Exception as exc:
             latency_ms = max(0, int((time.monotonic() - send_started) * 1000))
@@ -1863,6 +1975,13 @@ class StreamRunner(BaseRunner):
                     "latency_ms": latency_ms,
                 }
             )
+            self._reconcile_replay_after_delivery(
+                stream=stream,
+                events=events,
+                destination_id=binding.secondary_destination_id,
+                route_id=route_id,
+                failover_route_id=int(binding.failover_route_id),
+            )
             return FailoverAttemptResult(attempted=True, succeeded=True, secondary_send_attempted=True)
         except Exception as secondary_exc:
             latency_ms = max(0, int((time.monotonic() - send_started) * 1000))
@@ -1935,12 +2054,85 @@ class StreamRunner(BaseRunner):
                     route_id=route_id if route_id else None,
                     dynamic_route_id=dynamic_route_id,
                     failover_route_id=failover_route_id,
+                    source_window=source_window,
+                    run_id=run_id,
                 )
 
+            # Only a polled run over a held checkpoint window has a provable repeat identity
+            # (E-114); push sources such as webhooks never persist a window, so each push keeps
+            # its own recoverable job even when the payload is identical.
+            source_window = self._current_source_window()
+            run_id = self._run_id
             self._db_write(_record)
         except Exception:
             logger.exception(
                 "stream_replay_event_record_failed stream_id=%s destination_id=%s",
+                _get(stream, "id"),
+                destination_id,
+            )
+
+    def _current_source_window(self) -> str | None:
+        """Checkpoint-window anchor of the current polled run; None for push/non-persisting runs."""
+
+        if self._route_delivery_enabled and self._route_delivery_anchor:
+            return str(self._route_delivery_anchor)
+        return None
+
+    def _reconcile_replay_after_delivery(
+        self,
+        *,
+        stream: Any,
+        events: list[dict[str, Any]],
+        destination_id: Any,
+        route_id: int | None = None,
+        dynamic_route_id: int | None = None,
+        failover_route_id: int | None = None,
+    ) -> None:
+        """Close open replay jobs whose events this successful delivery just delivered.
+
+        A failed Route is retried from the held checkpoint window, so the receiver can get
+        the very events a Replay Center job still holds. Without this the job stays
+        Pending/executable and replaying it later duplicates the delivery (E-113).
+        Best effort: never affects delivery.
+        """
+
+        if self._run_opts.dry_run:
+            return
+        if self._run_opts.replay_start is not None or self._run_opts.replay_end is not None:
+            return
+        try:
+            dest_id = int(destination_id) if destination_id is not None else 0
+        except (TypeError, ValueError):
+            return
+        if not events or dest_id <= 0:
+            return
+        try:
+            from app.replay.reconciliation import SUPERSEDE_SOURCE_RUNTIME_DELIVERY, supersede_delivered_jobs
+
+            stream_id = int(_get(stream, "id"))
+            normalized_route_id = int(route_id) if route_id else None
+
+            source_window = self._current_source_window()
+            run_id = self._run_id
+
+            def _reconcile(db: Session) -> None:
+                supersede_delivered_jobs(
+                    db,
+                    stream_id=stream_id,
+                    destination_id=dest_id,
+                    route_id=normalized_route_id,
+                    dynamic_route_id=dynamic_route_id,
+                    failover_route_id=failover_route_id,
+                    delivered_events=events,
+                    source=SUPERSEDE_SOURCE_RUNTIME_DELIVERY,
+                    window=source_window,
+                    known_run_ids=[run_id] if run_id else [],
+                )
+
+            self._db_write(_reconcile)
+        except Exception:
+            logger.exception(
+                "replay_reconcile_after_delivery_failed stream_id=%s destination_id=%s",
                 _get(stream, "id"),
                 destination_id,
             )
@@ -1998,6 +2190,15 @@ class StreamRunner(BaseRunner):
             destination_config["_policy_db_short_sessions"] = True
             destination_config["_stream_id"] = int(_get(runtime_stream, "id", 0))
             destination_config["_ai_policy_log_fn"] = self._log
+        profile = getattr(self, "_scheduled_network", None)
+        if profile is not None:
+            from app.runtime.scheduled_network import require_current_profile, ScheduledNetworkRejected
+            try:
+                current = require_current_profile(profile.stream_id, profile.fingerprint)
+                current.require_destination((prefix_context or {}).get("route_id"),
+                                            destination_type,destination_config)
+            except ScheduledNetworkRejected:
+                raise DestinationSendError("SCHEDULED_NETWORK_PROFILE_UNAVAILABLE_OR_CHANGED") from None
         self.destination_registry.get(destination_type).send(
             events,
             destination_config,
@@ -2120,6 +2321,12 @@ class StreamRunner(BaseRunner):
                             route_id=route_id,
                             log_fn=self._log,
                         )
+                    self._reconcile_replay_after_delivery(
+                        stream=stream,
+                        events=events,
+                        destination_id=_get(destination, "id"),
+                        route_id=route_id,
+                    )
                     return True
                 except Exception as exc:  # pragma: no cover - defensive
                     last_exc = exc
@@ -2247,18 +2454,23 @@ class StreamRunner(BaseRunner):
 
     def _set_stream_status(self, stream: Any, status: str) -> None:
         stream_id = int(_get(stream, "id"))
-        self._pending_stream_status[stream_id] = status
+        is_backfill = self._run_opts.backfill_job_id is not None
+        if not is_backfill:
+            self._pending_stream_status[stream_id] = status
+        # Backfill may apply failure policy to its detached runtime snapshot,
+        # but never persist a pause/rate-limit state to the live Stream.
         if isinstance(stream, dict):
             stream["status"] = status
-        else:
+        elif not is_backfill:
             setattr(stream, "status", status)
 
     def _set_route_enabled(self, route: Any, enabled: bool) -> None:
-        if enabled is False:
+        is_backfill = self._run_opts.backfill_job_id is not None
+        if enabled is False and not is_backfill:
             self._pending_disabled_routes.add(int(_get(route, "id")))
         if isinstance(route, dict):
             route["enabled"] = enabled
-        else:
+        elif not is_backfill:
             setattr(route, "enabled", enabled)
 
     def _resolve_checkpoint(
@@ -2269,6 +2481,8 @@ class StreamRunner(BaseRunner):
         if isinstance(runtime_checkpoint, dict) and "value" in runtime_checkpoint:
             checkpoint = runtime_checkpoint.get("value")
             checkpoint_type = str(runtime_checkpoint.get("type", "CUSTOM_FIELD"))
+            # An explicit envelope binds even an observed absent position.
+            return checkpoint_type, checkpoint
 
         if checkpoint is not None:
             return checkpoint_type, checkpoint
@@ -2672,6 +2886,12 @@ class StreamRunner(BaseRunner):
                 latency_ms = max(0, int((time.monotonic() - send_started) * 1000))
                 if pending_fps:
                     self._record_route_delivered(state_key, pending_fps)
+                self._reconcile_replay_after_delivery(
+                    stream=stream,
+                    events=send_events,
+                    destination_id=dest_id,
+                    dynamic_route_id=route_id,
+                )
                 self._log(
                     {
                         "stage": "dynamic_route_send_success",
@@ -2754,10 +2974,27 @@ class StreamRunner(BaseRunner):
             fc["gdc_backfill_end_iso"] = iso_e
             fetch_checkpoint = fc
 
+        from app.runtime.numeric_cursor import numeric_cursor, NumericCursorRejected
+        numeric = numeric_cursor(stream_config)
+        if numeric is not None:
+            if run_opts.replay_start is not None or run_opts.replay_end is not None or run_opts.backfill_job_id is not None:
+                raise NumericCursorRejected()
+            numeric.position(fetch_checkpoint)
         self._emit_obs({"stage": "http_fetch_start", "stream_id": stream_id})
         source_type = str(_get(runtime_stream, "source_type", "HTTP_API_POLLING")).strip().upper()
+        if numeric is not None and source_type != "HTTP_API_POLLING":
+            raise NumericCursorRejected()
         t_fetch = time.monotonic()
-        raw_response = self.source_registry.get(source_type).fetch(source_config, stream_config, fetch_checkpoint)
+        profile = getattr(self, "_scheduled_network", None)
+        if profile is None:
+            raw_response = self.source_registry.get(source_type).fetch(source_config, stream_config, fetch_checkpoint)
+        else:
+            from app.runtime.scheduled_network import require_current_profile
+            current = require_current_profile(profile.stream_id, profile.fingerprint)
+            approved_query = current.require_source(source_config, stream_config, fetch_checkpoint,
+                source_updated_at=_get(runtime_stream,"source_updated_at"))
+            raw_response = HttpPoller(approved_probe_route=current.source,
+                approved_numeric_query=approved_query).fetch(source_config, stream_config, fetch_checkpoint)
         fetch_ms = max(0, int((time.monotonic() - t_fetch) * 1000))
         if self._run_timing is not None:
             self._run_timing.add_ms("source_fetch", fetch_ms)
@@ -2784,9 +3021,15 @@ class StreamRunner(BaseRunner):
         event_root_path = _get(
             runtime_stream, "event_root_path", _get(stream_config, "event_root_path")
         )
+        if numeric is not None and (
+                event_array_path != stream_config.get("event_array_path")
+                or (event_root_path or "") != (stream_config.get("event_root_path") or "")):
+            raise NumericCursorRejected()
         try:
             events = extract_events(raw_response, event_array_path, event_root_path)
         except MappingError as err:
+            if numeric is not None:
+                raise
             # Operators can edit streams with previously persisted paths before
             # fetching a fresh sample. If event_root_path no longer matches a
             # changed upstream payload, do not hard-fail the entire run.
@@ -2822,6 +3065,12 @@ class StreamRunner(BaseRunner):
                 "extracted_event_count": len(events),
             }
         )
+        if numeric is not None:
+            # Explicit array/root extraction and strict increasing raw
+            # cursor order; never advance past a malformed vendor batch.
+            values = numeric.values(events,after=numeric.position(fetch_checkpoint))
+            if values:
+                self._numeric_cursor_batch = (len(values),values[-1])
         raw_extracted = events
         events, dedup_summary = apply_stream_dedup(
             raw_extracted,
@@ -2959,6 +3208,12 @@ class StreamRunner(BaseRunner):
             checkpoint_value,
             stream_cfg if isinstance(stream_cfg, dict) else {},
         )
+        cursor_batch = getattr(self,"_numeric_cursor_batch",None)
+        if cursor_batch is not None:
+            # Raw vendor cursor is independent of mapping/protection. Keep
+            # the established delivery checkpoint and canonical aliases.
+            cursor = cursor_batch[1]
+            checkpoint_value.update(next_cursor=cursor,cursor=cursor,connector_cursor=cursor)
         after_preview = copy_json_value(checkpoint_value)
         self._pending_checkpoint = {
             "stream_id": stream_id,
@@ -2986,6 +3241,51 @@ class StreamRunner(BaseRunner):
         )
         return after_preview if isinstance(after_preview, dict) else None
 
+    def _stage_run_log(self, db: Session, row: DeliveryLog) -> bool:
+        """Append to the owning run's log channel; return whether it is live telemetry."""
+        job_id = self._run_opts.backfill_job_id
+        if job_id is None:
+            db.add(row)
+            return True
+
+        from app.backfill.repository import stage_progress_event
+
+        # Preserve diagnostic metadata and correlation, never copy event bodies
+        # into the backfill progress API. No live analytics ingestion.
+        keys = (
+            "event_count", "input_events", "processed_events", "delivered_events",
+            "failed_events", "extracted_event_count", "mapped_event_count",
+            "delivered_event_count", "success_events", "checkpoint_updated",
+            "update_reason", "retry_pending", "partial_success",
+        )
+        progress = {
+            key: row.payload_sample[key]
+            for key in keys
+            if key in row.payload_sample
+        }
+        progress.update({
+            "run_id": row.run_id,
+            "route_id": row.route_id,
+            "destination_id": row.destination_id,
+            "status": row.status,
+            "http_status": row.http_status,
+            "latency_ms": row.latency_ms,
+            "policy_action": row.policy_action,
+            "delivery_disposition": row.delivery_disposition,
+            "skip_reason": row.skip_reason,
+        })
+        stage_progress_event(
+            db,
+            backfill_job_id=job_id,
+            stream_id=int(row.stream_id),
+            event_type=row.stage,
+            level=row.level,
+            message=row.message,
+            progress_json=progress,
+            error_code=row.error_code[:64] if row.error_code else None,
+        )
+        return False
+
     def _commit_lifecycle_entry(self, *, stream_id: int | None = None) -> None:
         """Persist staged run_started rows on an isolated short-lived session."""
 
@@ -2999,7 +3299,7 @@ class StreamRunner(BaseRunner):
             for payload in payloads:
                 row = self._build_delivery_log_row(payload)
                 if row is not None:
-                    db.add(row)
+                    self._stage_run_log(db, row)
             if hasattr(db, "flush"):
                 db.flush()
 
@@ -3026,7 +3326,7 @@ class StreamRunner(BaseRunner):
             row = self._build_delivery_log_row(enriched)
             if row is None or not hasattr(db, "add"):
                 return
-            db.add(row)
+            self._stage_run_log(db, row)
             if hasattr(db, "flush"):
                 db.flush()
 
@@ -3066,8 +3366,7 @@ class StreamRunner(BaseRunner):
             if hasattr(db, "add"):
                 for payload in self._pending_log_payloads:
                     row = self._build_delivery_log_row(payload)
-                    if row is not None:
-                        db.add(row)
+                    if row is not None and self._stage_run_log(db, row):
                         self._pending_delivery_log_rows.append(row)
                 if self._pending_delivery_log_rows and hasattr(db, "flush"):
                     db.flush()
@@ -3148,6 +3447,13 @@ class StreamRunner(BaseRunner):
                 break
             if not lock.locked():
                 cls._locks.pop(sid, None)
+
+    @classmethod
+    def is_loading_admitted_context(cls, stream_id: int) -> bool:
+        """True only during this thread's existing admitted context loader."""
+        return (getattr(_CONTEXT_ADMISSION, "stream_id", None) == stream_id
+                and cls.is_lock_held(stream_id)
+                and stream_runtime_lock.is_held("run", stream_id))
 
     @classmethod
     def is_lock_held(cls, stream_id: int) -> bool:

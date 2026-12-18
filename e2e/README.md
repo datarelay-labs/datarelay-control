@@ -170,6 +170,7 @@ npm run release-gate:build-baseline -- --run-id <latest-pass-run>
 | `e2e/scenarios/` | Matrix generator + coverage / execution validation |
 | `e2e/release-gate/` | Phase 4 gate evaluation, baseline, flake, checksums |
 | `e2e/smoke/` | Phase 2 smoke |
+| `e2e/native-runtime/` | Native Linux runtime E2E without Docker (venv + `datarelay-dataplane` wheel + native PostgreSQL), wire-byte exact; see its README |
 | `e2e/matrix/` | Phase 3 full matrix runner |
 | `e2e/reports/` | Evidence + coverage + `final/` merged reports |
 

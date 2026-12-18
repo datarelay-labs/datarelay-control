@@ -85,6 +85,7 @@ function DestinationCard({
       {/* Status */}
       <div className="mt-2.5">
         <HealthBadge health={rt.health} />
+        {rt.recoveryNote ? <p className="mt-1 text-[10px] text-slate-600 dark:text-gdc-muted">{rt.recoveryNote}</p> : null}
       </div>
 
       {/* Gauges row */}
@@ -95,7 +96,7 @@ function DestinationCard({
         </div>
         <div className="flex flex-col items-center gap-0.5">
           <DonutChart successPct={rt.successRatePct} size={44} strokeWidth={5} />
-          <span className="text-[9px] text-slate-500">Success</span>
+          <span className="text-[9px] text-slate-500">Success ({rt.metricsWindowLabel})</span>
         </div>
       </div>
 
@@ -113,7 +114,7 @@ function DestinationCard({
 
       {/* Bottom info */}
       {rt.recentIssues.length > 0 && (
-        <p className="mt-2 truncate text-[10px] text-amber-400" title={rt.recentIssues.join(' · ')}>
+        <p className="mt-2 truncate text-[10px] text-amber-800 dark:text-amber-300" title={rt.recentIssues.join(' · ')}>
           {rt.recentIssues[0]}
         </p>
       )}

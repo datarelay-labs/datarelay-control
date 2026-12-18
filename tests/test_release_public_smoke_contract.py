@@ -17,7 +17,9 @@ def test_public_smoke_is_candidate_bound_and_disposable() -> None:
     platform = _read("docker-compose.platform.yml")
     install = _read("scripts/release/install.sh")
 
-    assert "public_smoke_command: bash scripts/release/public-smoke.sh" in release
+    assert "public_smoke_command: bash scripts/test/run-native-release-validation.sh public-smoke" in release
+    # The historical container smoke implementation remains available for
+    # explicitly approved legacy deployment work, not the native profile.
     assert "bash scripts/release/install.sh --build" in smoke
     assert 'git -C "$ROOT" status --porcelain=v1' in smoke
     assert "ensure_platform_external_network()" in install

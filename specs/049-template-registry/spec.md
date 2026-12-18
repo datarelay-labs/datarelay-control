@@ -455,3 +455,12 @@ Marketplace adds outer-layer concerns around Source Pack:
 M29.1 evolves connector manifests additively and preserves legacy manifest compatibility. Legacy `version` remains readable while normalized in-memory `pack_version`, `package_id`, and `package_kind` are exposed without rewriting existing package files.
 
 The existing non-goals in the original body remain correct for spec 049 itself. M29 Marketplace is the approved outer workstream implementing those distribution/lifecycle concerns while preserving every Source Pack runtime/materialization invariant here.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Native MCP boundary (separate planned workstream)
+
+MCP may consume existing template and declarative configuration contracts for authorized local onboarding, without extending spec 049 itself into autonomous publishing or a Marketplace builder. M29 remains deferred. No alternate connector runtime, secret-bearing package or arbitrary executable content. [Native MCP contract](../../docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

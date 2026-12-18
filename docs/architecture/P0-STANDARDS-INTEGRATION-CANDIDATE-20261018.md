@@ -9,7 +9,7 @@
 
 ## Known limits and acceptance risks
 - Historical `$.a.b` could mean literal `"a.b"` or nested `a.b`; saved paths, Privacy rules and Identity Vault keys cannot be auto-migrated without evidence.
-- `jsonpath-ng 1.8.0` is not fully RFC 9535-compliant. The two captured boundary cases are now handled by a bounded compatibility layer: out-of-bounds negative index returns no match, and Protection decodes escaped quoted member names. Full RFC 9535 compliance remains an independently tracked limitation.
+- `jsonpath-ng 1.8.0` is not fully RFC 9535-compliant. The two captured boundary cases are now handled by a bounded compatibility layer: out-of-bounds negative index returns no match, and Protection decodes escaped quoted member names. Full RFC 9535 compliance remains an independently tracked limitation. *(Note added 2026-12: jsonpath-ng is no longer a runtime dependency; JSONPath is evaluated by the Rust `drc-jsonpath` crate, which keeps the persisted jsonpath-ng dialect. See [`rust-data-plane.md`](rust-data-plane.md).)*
 - Mandatory Protection rule misses, target-specific route payload safety and full persisted field-path migrations require more product-level evidence.
 - Existing StreamRunner holds same-Stream thread and host locks. Parent-row database locking is extra protection but needs real Stream/DB integration and lock-order review.
 - RFC 5424 subset uses NIL structured data only. Config persistence/UI, vendor TLS collector and checkpoint/retry E2E are still required.

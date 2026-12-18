@@ -20,7 +20,7 @@ from app.delivery.syslog_tls import (
 )
 from app.formatters.config_resolver import resolve_formatter_config
 from app.formatters.message_prefix import MessagePrefixResolveContext, format_delivery_lines_syslog
-from app.formatters.rfc5425_format import rfc5424_json, rfc5425_frame
+from app.formatters.rfc5425_format import rfc5424_messages, rfc5425_frame
 from app.rate_limit.process_destination_limiter import get_process_destination_rate_limiter
 from app.runtime.errors import DestinationSendError
 
@@ -209,10 +209,7 @@ class SyslogSender:
                 ):
                     raise ValueError("RFC 5425 mode cannot combine with legacy message_prefix templates")
                 stamp = (prefix_context or {}).get("timestamp_iso")
-                payloads = [
-                    rfc5424_json(event, formatter_cfg, timestamp_iso=stamp)
-                    for event in events
-                ]
+                payloads = rfc5424_messages(events, formatter_cfg, timestamp_iso=stamp)
                 # One RFC 5424 message per event.
                 self._send_tls_with_progress(
                     payloads,

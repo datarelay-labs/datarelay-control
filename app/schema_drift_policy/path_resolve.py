@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.mappers.mapping_rules import normalize_field_mappings
-from app.parsers.jsonpath_parser import extract_one
+from app.runtime.dataplane import extract_one
 from app.runtime.response_analysis import flatten_field_paths
 
 _ARRAY_INDEX_RE = re.compile(r"\[\d+\]")

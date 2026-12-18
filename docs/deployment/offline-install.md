@@ -1,5 +1,7 @@
 # Air-gapped offline installation
 
+> **Production install path is changing (2026-12-12).** The Docker production install described here is frozen: it keeps working and stays compatible, but receives no new development (security fixes only). The native, systemd-managed install for Ubuntu 24.04 LTS is designed in [Native Linux Install](../architecture/native-linux-install.md) and is pending implementation. Docker remains the development and CI test infrastructure.
+
 Build and transfer an offline reinstall package for production hosts without internet access.
 
 ## Build (connected development system)
@@ -24,6 +26,8 @@ Options:
 | `GDC_OFFLINE_OUTPUT_DIR` | Output directory (default: `./offline-release`) |
 
 The build downloads Docker Engine `.deb` files into `packages/docker/debs/` (Ubuntu 24.04).
+
+The API image already contains the compiled Rust data plane, so the air-gapped host needs no Rust toolchain or Python package index. The package records the installed wheel checksum in `checksums/DATAPLANE-WHEEL.SHA256SUMS` and the third-party Rust crate licenses in `licenses/THIRD_PARTY_RUST_CRATES.json` (both covered by `checksums/SHA256SUMS`).
 
 Operator validation checklist: `docs/deployment/offline-install-validation.md` (also copied into the offline package under `docs/`).
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -11,13 +10,17 @@ from app.enrichers.expression_evaluator import (
     condition_syntax_error,
     expression_syntax_error,
 )
-from app.enrichers.lookup_tables import TABLES, normalize_table_name
+from app.runtime.dataplane import (
+    expression_field_references,
+    lookup_table_exists,
+    validate_jsonata,
+    validate_regex,
+)
+from app.runtime.dataplane import is_valid_field_path as _native_is_valid_field_path
 
 _RULE_TYPES = frozenset({"static", "calculated", "lookup", "conditional", "normalize", "jsonata", "regex_extract"})
 _RESERVED_TOP_LEVEL = frozenset({"__rules", "__computed", "__preview", "__enrichment_meta", "advanced_fields"})
-_FIELD_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 _NORMALIZE_FORMATS = frozenset({"iso8601", "iso_8601", "lowercase", "uppercase", "trim"})
-_FIELD_REF_RE = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
 
 
 @dataclass
@@ -53,12 +56,9 @@ class EnrichmentValidationResult:
 
 
 def is_valid_field_path(path: str) -> bool:
-    key = path.strip()
-    if not key or key.startswith("__"):
-        return False
-    if ".." in key or key.endswith("."):
-        return False
-    return bool(_FIELD_PATH_RE.match(key))
+    """True for a writable dot path (``a.b_1``); ``__`` internal paths are rejected."""
+
+    return _native_is_valid_field_path(path)
 
 
 def _is_keyword_condition(when: str) -> bool:
@@ -90,7 +90,7 @@ def validate_calculated_expression(expression: str) -> list[EnrichmentValidation
                 field="expression",
             )
         )
-    for ref in _FIELD_REF_RE.findall(expr):
+    for ref in expression_field_references(expr):
         if not is_valid_field_path(ref):
             issues.append(
                 EnrichmentValidationIssue(
@@ -116,10 +116,7 @@ def validate_calculated_expression(expression: str) -> list[EnrichmentValidation
 
 
 def _lookup_table_exists(name: str) -> bool:
-    raw = name.strip()
-    if not raw:
-        return False
-    return raw in TABLES or normalize_table_name(raw) in TABLES
+    return lookup_table_exists(name)
 
 
 def _validate_rule_dict(rule: dict[str, Any], *, default_target: str | None = None) -> list[EnrichmentValidationIssue]:
@@ -332,6 +329,19 @@ def _validate_rule_dict(rule: dict[str, Any], *, default_target: str | None = No
                     field="expression",
                 )
             )
+        else:
+            jsonata_error = validate_jsonata(expression)
+            if jsonata_error is not None:
+                issues.append(
+                    EnrichmentValidationIssue(
+                        code="jsonata_expression_invalid",
+                        severity="error",
+                        message=f"Invalid JSONata expression: {jsonata_error}",
+                        rule_type="jsonata",
+                        target_field=target or None,
+                        field="expression",
+                    )
+                )
     elif rule_type == "regex_extract":
         source = str(rule.get("source_path") or rule.get("path") or "").strip()
         pattern = str(rule.get("pattern") or "").strip()
@@ -358,14 +368,13 @@ def _validate_rule_dict(rule: dict[str, Any], *, default_target: str | None = No
                 )
             )
         else:
-            try:
-                re.compile(pattern)
-            except re.error as exc:
+            pattern_error = validate_regex(pattern)
+            if pattern_error is not None:
                 issues.append(
                     EnrichmentValidationIssue(
                         code="regex_pattern_invalid",
                         severity="error",
-                        message=f"Invalid regex pattern: {exc}",
+                        message=f"Invalid regex pattern: {pattern_error}",
                         rule_type="regex_extract",
                         target_field=target or None,
                         field="pattern",

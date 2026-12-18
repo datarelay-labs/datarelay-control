@@ -66,6 +66,8 @@ def test_stop_success(control_client: TestClient, db_session: Session) -> None:
     assert body["status"] == "STOPPED"
     assert body["action"] == "stop"
     assert body["terminal"] is True
+    assert "Previously sent requests may still arrive" in body["message"]
+    assert "locally" in body["message"]
 
     row = db_session.query(Stream).filter(Stream.id == sid).one()
     assert row.enabled is False
@@ -134,6 +136,7 @@ def test_stop_idempotent(control_client: TestClient, db_session: Session) -> Non
     r2 = control_client.post(f"/api/v1/runtime/streams/{sid}/stop")
     assert r2.status_code == 200
     assert r2.json()["status"] == "STOPPED"
+    assert "Previously sent requests may still arrive" in r2.json()["message"]
     row = db_session.query(Stream).filter(Stream.id == sid).one()
     assert row.enabled is False
     assert row.status == "STOPPED"
@@ -274,3 +277,32 @@ def test_route_source_destination_unchanged(control_client: TestClient, db_sessi
     assert bool(route2.enabled) == r_enabled
     assert dict(src2.config_json or {}) == src_cfg
     assert dest2.name == dest_name
+
+
+def test_stage_stream_start_joins_caller_transaction(db_session: Session) -> None:
+    from app.runtime.control_service import stage_stream_start
+    from app.routes.schemas import RouteUpdate
+    from app.routes.service import stage_route_update
+    from tests.test_native_mcp_topology_transaction import fixture_request
+
+    h = _seed_stream_two_routes(db_session)
+    sid = h["stream_id"]
+    stream = db_session.get(Stream, sid)
+    route = db_session.get(Route, h["route_a_id"])
+    stream.enabled = False
+    stream.status = "STOPPED"
+    route.enabled = False
+    route.status = "DISABLED"
+    db_session.commit()
+    request = fixture_request()
+    stage_route_update(db_session, route.id,
+                       RouteUpdate(enabled=True, expected_updated_at=route.updated_at), request)
+    staged = stage_stream_start(db_session, sid, request)
+    assert staged.enabled and staged.status == "RUNNING"
+    db_session.flush()
+    db_session.rollback()
+    db_session.expire_all()
+    assert db_session.get(Stream, sid).status == "STOPPED"
+    assert not db_session.get(Stream, sid).enabled
+    assert not db_session.get(Route, h["route_a_id"]).enabled
+    assert db_session.get(Route, h["route_a_id"]).status == "DISABLED"

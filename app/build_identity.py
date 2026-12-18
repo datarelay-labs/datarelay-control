@@ -29,6 +29,7 @@ _BUILD_DIGEST_PATHS: tuple[str, ...] = (
     "alembic",
     "alembic.ini",
     "requirements.txt",
+    "native",
     "docker/Dockerfile.api",
 )
 
@@ -42,6 +43,7 @@ _SKIP_DIR_NAMES = {
     "htmlcov",
     "cache",
     "logs",
+    "target",
 }
 
 
@@ -68,7 +70,7 @@ def _collect_digest_files(repo_root: Path) -> list[Path]:
                 continue
             if any(part in _SKIP_DIR_NAMES for part in parts):
                 continue
-            if path.name == "BUILD_IDENTITY.json" or path.suffix == ".pyc":
+            if path.name == "BUILD_IDENTITY.json" or path.suffix in {".pyc", ".so"}:
                 continue
             files.append(path)
     return sorted({p.resolve() for p in files})

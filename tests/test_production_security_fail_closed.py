@@ -229,6 +229,8 @@ def test_https_compose_has_no_docker_socket() -> None:
 
 
 def _docker_compose_available() -> bool:
+    if os.environ.get("GDC_NATIVE_TEST_ONLY") == "1":
+        return False
     return shutil.which("docker") is not None and subprocess.run(
         ["docker", "compose", "version"],
         check=False,

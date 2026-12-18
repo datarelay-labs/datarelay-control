@@ -39,6 +39,7 @@ import {
   mergeStreamConfigJson,
 } from './wizard-stream-config-sync'
 import { buildPersistParams, normalizePaginationLabel } from '../stream-edit-request-params'
+import { databaseCheckpointIssue } from './wizard-database-sample'
 import { evaluateSyncPositionBinding, wizardDestinationGateReady } from './wizard-step-gates'
 
 /** Top-level wizard steps (Stream Wizard UX Charter v5.2 — P1 structure MVP). */
@@ -521,6 +522,7 @@ export type WizardConfigState = {
   dbQueryParams: Record<string, string | number | boolean | null>
   /** DATABASE_QUERY checkpoint column (optional; NONE mode when empty). */
   dbCheckpointColumn: string
+  dbCheckpointOrderColumn: string
   dbCheckpointMode: string
   /**
    * Incremental request template selected on the JSON Preview step.
@@ -881,6 +883,7 @@ export const INITIAL_CONFIG: WizardConfigState = {
   sqlQuery: '',
   dbQueryParams: {},
   dbCheckpointColumn: '',
+  dbCheckpointOrderColumn: '',
   dbCheckpointMode: 'NONE',
   incrementalRequestPattern: 'none',
   incrementalRequestDraft: '',
@@ -1555,7 +1558,11 @@ export function computeReviewGateTerms(state: WizardState): WizardReviewGateTerm
   const recordsGateReady =
     isRemote || isWebhook
       ? apiTestRan
-      : state.apiTest.status === 'success' &&
+      : isDatabase
+        ? apiTestRan && state.apiTest.ok && databaseCheckpointIssue(state) == null &&
+          (state.apiTest.statusCode == null || state.apiTest.statusCode < 400) &&
+          ((state.apiTest.parsedJson ?? state.apiTest.rawResponse) != null || state.apiTest.unionSchema != null)
+        : state.apiTest.status === 'success' &&
         state.apiTest.ok &&
         (state.apiTest.parsedJson ?? state.apiTest.rawResponse) != null &&
         (state.apiTest.statusCode == null || state.apiTest.statusCode < 400) &&
@@ -1776,7 +1783,8 @@ export function buildStreamConfigPayload(state: WizardState): Record<string, unk
     if (Object.keys(state.stream.dbQueryParams ?? {}).length > 0) {
       out.query_params = { ...state.stream.dbQueryParams }
     }
-    if (ckCol) out.checkpoint_column = ckCol
+    if (ckMode !== 'NONE' && ckCol) out.checkpoint_column = ckCol
+    if (ckMode === 'COMPOSITE_ORDER' && state.stream.dbCheckpointOrderColumn?.trim()) out.checkpoint_order_column = state.stream.dbCheckpointOrderColumn.trim()
     return out
   }
   if (isWebhook) {

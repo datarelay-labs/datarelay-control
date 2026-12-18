@@ -1,0 +1,42 @@
+[Unit]
+Description=DataRelay Control API
+Wants=network-online.target
+After=network-online.target
+PartOf=datarelay-control.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=datarelay-control
+Group=datarelay-control
+WorkingDirectory=/opt/datarelay-control/current
+EnvironmentFile=/etc/datarelay-control/datarelay-control.env
+ExecStartPre=/opt/datarelay-control/current/venv/bin/python /opt/datarelay-control/current/packaging/native/libexec/datarelay-control-validate-env
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/datarelay-control /run/datarelay-control
+InaccessiblePaths=/var/lib/datarelay-control/backups /var/lib/datarelay-control/install-state.json
+PrivateTmp=yes
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0027
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=5
+Environment=GDC_ENABLE_IN_PROCESS_SCHEDULER=false
+# The pre-start validator rejects attempts to override unit-owned variables.
+ExecStart=/opt/datarelay-control/current/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port ${GDC_UPSTREAM_API_PORT} --workers ${GDC_UVICORN_WORKERS} --no-proxy-headers
+ExecStartPost=/opt/datarelay-control/current/venv/bin/python /opt/datarelay-control/current/packaging/native/libexec/datarelay-control-wait-health http://127.0.0.1:${GDC_UPSTREAM_API_PORT}/health/live 110
+TimeoutStartSec=120

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
+
+from app.runtime.dataplane import compact_event_json
 
 FACILITY_MAP = {
     "local0": 16,
@@ -56,5 +57,5 @@ def format_syslog(event: dict[str, Any], formatter_config: dict[str, Any]) -> st
         raise ValueError("Unsupported facility or severity")
 
     pri = facility * 8 + severity
-    payload = json.dumps(event, separators=(",", ":"))
+    payload = compact_event_json(event)
     return f"<{pri}> {hostname} {app_name} {tag}: {payload}"

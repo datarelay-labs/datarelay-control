@@ -291,6 +291,18 @@ def upload_sftp_file(remote_name: str, content: bytes, *, remote_directory: str 
     import subprocess
     import tempfile
 
+    if os.environ.get("GDC_NATIVE_TEST_ONLY") == "1":
+        root = Path(os.environ["DRC_NATIVE_SFTP_ROOT"]).resolve(strict=True)
+        if (root.name != "sftp" or root.parent.parent != Path("/tmp")
+                or not root.parent.name.startswith("drc-backend.") or root.stat().st_uid != os.getuid()
+                or root.stat().st_mode & 0o077 or remote_directory != "upload"
+                or Path(remote_name).name != remote_name or remote_name in (".", "..")):
+            raise RuntimeError("native SFTP seed scope refused")
+        target = root / "upload" / remote_name
+        if target.is_symlink() or target.parent.is_symlink():
+            raise RuntimeError("native SFTP seed link refused")
+        target.write_bytes(content)
+        return
     container = _sftp_fixture_container()
     with tempfile.NamedTemporaryFile(delete=False) as tmp:
         tmp.write(content)

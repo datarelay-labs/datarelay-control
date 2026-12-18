@@ -1,5 +1,7 @@
 # Data Relay Offline Install
 
+> **Frozen (2026-12-12).** This Docker production path keeps working but receives no new development (security fixes only). Production installs move to the native Linux install; see `docs/architecture/native-linux-install.md` in the product repository.
+
 This package is designed for air-gapped environments.
 Operators only use the `offline_install/` directory.
 
@@ -17,8 +19,16 @@ offline_install/
 ├ README.md
 ├ images/
 ├ docker-debs/
+├ licenses/
 └ checksums/
 ```
+
+The API image contains the compiled Rust data plane (`datarelay-dataplane`
+wheel); no Rust toolchain or Python package download is needed on the
+operation server. `checksums/DATAPLANE-WHEEL.SHA256SUMS` records the wheel that
+was installed into the image and `licenses/THIRD_PARTY_RUST_CRATES.json` lists
+the third-party Rust crates compiled into it. Both are covered by
+`checksums/SHA256SUMS`.
 
 ## Operator Commands (only 3)
 

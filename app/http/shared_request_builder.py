@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 import httpx
 
-from app.parsers.jsonpath_parser import find_values
+from app.runtime.dataplane import find_values
 from app.pollers.http_query_params import (
     drop_placeholder_pagination_params,
     httpx_body_kwargs,
@@ -391,6 +391,18 @@ def _lookup(cfg: dict[str, Any], keys: list[str], default: Any = None) -> Any:
         if key in cfg and cfg[key] is not None:
             return cfg[key]
     return default
+
+
+def merge_saved_http_source_config(config: dict | None, auth: dict | None) -> dict[str, Any]:
+    """Same saved Source merge for the poller and bounded preview projection."""
+    return {**(config or {}), **(auth or {})}
+
+
+def resolve_http_request_timeout(source_config: dict[str, Any],
+                                 stream_config: dict[str, Any]) -> float:
+    """Stream overrides Source; canonical seconds wins over the legacy alias."""
+    return float(_lookup(stream_config, ["timeout_seconds", "timeout"],
+                         _lookup(source_config, ["timeout_seconds", "timeout"], 30)))
 
 
 def join_base_url_endpoint(base_url: str, endpoint: str) -> str:

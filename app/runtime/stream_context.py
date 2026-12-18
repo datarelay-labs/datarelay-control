@@ -24,3 +24,4 @@ class StreamContext:
     replay_end: datetime | None = None
     dry_run: bool = False
     apply_dedup: bool = True
+    backfill_job_id: int | None = None

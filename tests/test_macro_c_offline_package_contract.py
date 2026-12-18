@@ -81,6 +81,17 @@ case "$1" in
     printf 'FAKE_IMAGE_ARCHIVE_ONLY' > "$3"
     exit 0
     ;;
+  create)
+    [[ "$2" == gdc-platform-api:offline ]] || exit 92
+    echo fake-api-container
+    exit 0
+    ;;
+  cp)
+    [[ "$2" == fake-api-container:/opt/datarelay/dataplane/* ]] || exit 93
+    printf 'FAKE_DATAPLANE_%s\n' "${2##*/}" > "$3"
+    exit 0
+    ;;
+  rm) exit 0;;
 esac
 echo "Unexpected mock docker command: $*" >&2
 exit 91
@@ -112,8 +123,11 @@ exit 91
     manifest_paths = [line.split("  ", 1)[-1] for line in manifest.splitlines()]
     assert "./.env" not in manifest_paths
     assert "./.env.production.template" in manifest_paths
-    for name in ("SHA256SUMS", "DEBS.manifest", "IMAGES.manifest"):
+    for name in ("SHA256SUMS", "DEBS.manifest", "IMAGES.manifest", "DATAPLANE-WHEEL.SHA256SUMS"):
         assert (bundle / "checksums" / name).is_file(), name
+    assert (bundle / "licenses" / "THIRD_PARTY_RUST_CRATES.json").is_file()
+    assert "./licenses/THIRD_PARTY_RUST_CRATES.json" in manifest_paths
+    assert "./checksums/DATAPLANE-WHEEL.SHA256SUMS" in manifest_paths
     check = subprocess.run(
         ["sha256sum", "-c", "checksums/SHA256SUMS"],
         cwd=bundle, capture_output=True, text=True, check=False,

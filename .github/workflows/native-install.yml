@@ -1,0 +1,216 @@
+name: Native installer disposable qualification
+
+on:
+  push:
+    branches: [feat/control-native-install-20261212]
+  workflow_dispatch:
+    inputs:
+      scenario:
+        type: choice
+        description: Hosted installed-host scenario (each run is a disposable VM)
+        default: alongside
+        options:
+          - alongside
+          - fresh
+          - external-db
+          - offline
+          - pre-migration-failure
+          - migration-failure
+          - functional-attach
+          - browser-preflight
+          - native-soak
+          - mcp-product
+      mcp_handoff_observation:
+        description: Optional fixed public fixture observation (wire SHA256:canonical JSON SHA256)
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-install-qualification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Explicitly admit the integrated candidate for manually dispatched native
+    # qualification; preserve the existing installer push and repository gates.
+    if: >-
+      github.repository == 'datarelay-labs/datarelay-control' &&
+      (github.ref == 'refs/heads/feat/control-native-install-20261212' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/integration/control-native-mcp-rust-20261217'))
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked contract dependencies
+        run: |
+          python -m pip install pytest==8.4.2 pyyaml==6.0.2
+          python -m pip install --only-binary=:all: --require-hashes -r requirements/runtime.lock.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y apt-utils
+      - name: Native installer contracts
+        run: |
+          export PYTHONPATH="$PWD/vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl:$PWD"
+          python -m pytest --noconftest -q tests/test_native_qualification_contract.py tests/test_native_soak_contract.py tests/test_native_operator_docs_contract.py tests/test_native_runtime_attach_contract.py tests/test_native_install_preflight_contract.py tests/test_requirements_lock_drift.py tests/test_native_installer_contract.py tests/test_native_upgrade_contract.py tests/test_native_bundle_contract.py tests/test_native_mcp_unit_ownership.py tests/test_native_mcp_install_admission.py tests/test_native_mcp_resources.py tests/test_native_mcp_transition.py tests/test_native_mcp_host.py tests/test_native_mcp_release.py
+  pg-nonsuperuser:
+    if: inputs.scenario != 'mcp-product'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: contract
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pg-qualification-venv"
+          "$RUNNER_TEMP/pg-qualification-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r requirements/runtime.lock.txt
+          "$RUNNER_TEMP/pg-qualification-venv/bin/python" -m pip install --no-deps vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl
+          test -x /usr/lib/postgresql/16/bin/initdb
+      - name: Run independent PostgreSQL restricted-role migration fixture
+        run: |
+          bash e2e/native-install/run-pg-nonsuperuser.sh --venv "$RUNNER_TEMP/pg-qualification-venv" --pg-bin /usr/lib/postgresql/16/bin --evidence "$RUNNER_TEMP/pg-qualification-evidence" > "$RUNNER_TEMP/pg-qualification.log" 2>&1
+      - name: Check terminal private fixture evidence
+        run: |
+          python - "$RUNNER_TEMP/pg-qualification-evidence" <<'PY'
+          import json, sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          assert (p/"exit-status").read_text().strip()=="0"
+          r=json.loads((p/"result/report.json").read_text())
+          assert r["positive_full_migration"]==r["negative_missing_extension"]=="PASS"
+          assert r["privileged_flags"]==[False]*5 and r["pg_stat_statements_query"]=="PASS"
+          assert r["external_preflight"]["fresh"]["ok"] is True
+          assert r["external_preflight"]["missing_extension"]["ok"] is False
+          assert r["external_preflight"]["nonempty"]["ok"] is False
+          assert r["external_preflight"]["reuse"]["ok"] is True
+          assert r["external_preflight"]["wrong_revision"]["ok"] is False
+          assert r["optional_schema_admission"]=={"missing_refused":True,"ready":True,"wrong_identity_refused":True,"idempotent":True,"durable_revocation_preserved":True,"grant_fingerprint_verified":True}
+          print("PG_NONSUPERUSER=PASS (private cluster, not installed-host qualification)")
+          PY
+  alongside-initial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    needs: contract
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: ./.github/actions/setup-native-toolchain
+        with:
+          cache-key: native-qualification-wheel
+          save-cache: "false"
+      - name: Prepare build tools
+        run: |
+          python -m pip install packaging==25.0 maturin==1.16.0 auditwheel==6.4.2
+          python -m venv "$RUNNER_TEMP/sbom-tools"
+          "$RUNNER_TEMP/sbom-tools/bin/pip" install cyclonedx-bom==7.2.1 pip-licenses==5.0.0
+          sudo apt-get update -qq
+          sudo apt-get install -y apt-utils python3.12-venv
+          mkdir "$RUNNER_TEMP/native-qualification"
+      - name: Build exact-commit frontend
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.FOUNDATION_PACKAGES_TOKEN }}
+        run: bash scripts/native-install/build/build-frontend-dist.sh --out "$RUNNER_TEMP/native-qualification/frontend"
+      - name: Qualify exact MCP product runtime and private SDK journeys
+        if: inputs.scenario == 'mcp-product'
+        env:
+          DRC_MCP_HANDOFF_OBSERVATION: ${{ inputs.mcp_handoff_observation }}
+        run: bash e2e/native-install/qualify-mcp-product.sh "$RUNNER_TEMP/native-qualification"
+      - name: Record sanitized MCP product evidence
+        if: always() && inputs.scenario == 'mcp-product'
+        run: |
+          result="$RUNNER_TEMP/native-qualification/product-evidence/result/product-report.json"
+          if test -f "$result"; then
+            python -m json.tool "$result" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No MCP product evidence produced; scenario not qualified." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build two test-only signed bundles
+        if: inputs.scenario != 'mcp-product'
+        env:
+          DRC_SBOM_TOOLS: ${{ runner.temp }}/sbom-tools/bin
+          QUALIFICATION_SCENARIO: ${{ inputs.scenario || 'alongside' }}
+        run: bash e2e/native-install/build-test-bundles.sh "$RUNNER_TEMP/native-qualification"
+      - id: proof
+        if: inputs.scenario != 'mcp-product'
+        name: Bind artifact proof and key pin to build step outputs
+        run: |
+          cd "$RUNNER_TEMP/native-qualification/qualified"
+          echo "proof=$(sha256sum qualification.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "pin=$(openssl pkey -pubin -in test-public.pem -outform DER | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # The repository is public. Complete bundles and private package
+      # caches must never leave this disposable VM.
+      - name: Prepare independent hosted VM fixtures
+        if: inputs.scenario != 'mcp-product' && (github.event_name == 'push' || inputs.scenario != 'fresh')
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = datarelay-labs/datarelay-control
+          bash scripts/native-install/preflight.sh
+          sudo pg_ctlcluster 16 main start || sudo pg_ctlcluster 16 main status
+          sudo -u postgres createdb --cluster 16/main native_qual_fixture
+          sudo -u postgres psql --cluster 16/main -X -v ON_ERROR_STOP=1 -d native_qual_fixture -c "CREATE TABLE fixture_rows(v text PRIMARY KEY); INSERT INTO fixture_rows VALUES ('original'),('unchanged');"
+          test ! -e /etc/nginx/conf.d/native-qualification-fixture.conf
+          printf '%s\n' 'server { listen 127.0.0.1:18081; location = /native-qualification { return 200 "native-qualification-alongside"; } }' | sudo tee /etc/nginx/conf.d/native-qualification-fixture.conf >/dev/null
+          sudo nginx -t
+          sudo systemctl start nginx
+          sudo systemctl reload nginx
+      - name: Prepare offline test tooling
+        if: inputs.scenario == 'offline'
+        run: sudo apt-get install -y nftables
+      - name: Run actual initial installation and alongside observations
+        if: inputs.scenario != 'mcp-product'
+        env:
+          EXPECTED_PROOF: ${{ steps.proof.outputs.proof }}
+          EXPECTED_PIN: ${{ steps.proof.outputs.pin }}
+          QUALIFICATION_SCENARIO: ${{ inputs.scenario || 'alongside' }}
+        run: |
+          # Pass only the known run identity; no CI token or package credentials.
+          launch=(sudo)
+          if [[ "$QUALIFICATION_SCENARIO" == offline ]]; then
+            launch+=(systemd-run --scope --slice=system.slice --unit=drc-native-qualification-offline.scope)
+          fi
+          "${launch[@]}" env GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" python3.12 -B e2e/native-install/qualify_initial.py --bundles "$RUNNER_TEMP/native-qualification/qualified" --evidence "$RUNNER_TEMP/native-qualification-evidence" --expected-proof "$EXPECTED_PROOF" --expected-pin "$EXPECTED_PIN" --scenario "$QUALIFICATION_SCENARIO"
+      - name: Installed Chromium HTTPS machine preflight (not user acceptance)
+        if: inputs.scenario == 'browser-preflight'
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get install -y libnss3-tools
+          (cd e2e && npm ci && npx playwright install --with-deps chromium)
+          # Trust only the admitted fixture public certificate in a private
+          # runner HOME; do not change global trust or ignore TLS errors.
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          export HOME="$(mktemp -d "$RUNNER_TEMP/native-browser-home.XXXXXX")"
+          mkdir -p "$HOME/.pki/nssdb"
+          certutil -N -d "sql:$HOME/.pki/nssdb" --empty-password
+          certutil -A -d "sql:$HOME/.pki/nssdb" -n native-qualification -t "P,," -i "$RUNNER_TEMP/native-qualification-evidence/browser-public-ca.crt"
+          node e2e/native-install/browser-preflight.mjs "$RUNNER_TEMP/native-qualification-evidence"
+          python -m json.tool "$RUNNER_TEMP/native-browser-preflight.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record sanitized qualification evidence
+        if: always() && inputs.scenario != 'mcp-product'
+        run: |
+          result="$RUNNER_TEMP/native-qualification-evidence/result.json"
+          if test -f "$result"; then
+            python -m json.tool "$result" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No installed-host evidence was produced; scenario not qualified." >> "$GITHUB_STEP_SUMMARY"
+          fi

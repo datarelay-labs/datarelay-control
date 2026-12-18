@@ -1,5 +1,7 @@
 # Offline install validation (operator checklist)
 
+> **Production install path is changing (2026-12-12).** The Docker production install described here is frozen: it keeps working and stays compatible, but receives no new development (security fixes only). The native, systemd-managed install for Ubuntu 24.04 LTS is designed in [Native Linux Install](../architecture/native-linux-install.md) and is pending implementation. Docker remains the development and CI test infrastructure.
+
 Use this document on a **fresh Ubuntu 24.04 VM** before promoting an offline package to production.
 It matches `scripts/offline/templates/checks/verify-install.sh` in the repository (copied to `checks/` in the package).
 
