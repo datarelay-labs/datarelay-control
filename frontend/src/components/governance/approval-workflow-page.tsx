@@ -15,6 +15,7 @@ import {
   type GovernanceApprovalQueueEntry,
   type PolicyStatus,
 } from '../../api/gdcGovernanceApprovals'
+import { deleteGovernancePolicy, retireGovernancePolicy } from '../../api/gdcGovernancePolicies'
 import {
   canActivatePolicy,
   canEditPolicy,
@@ -112,6 +113,8 @@ function ApprovalDetailDrawer({
   onApprove,
   onReject,
   onActivate,
+  onRetire,
+  onDeletePolicy,
 }: {
   detail: GovernanceApprovalDetailResponse | null
   loading: boolean
@@ -126,6 +129,10 @@ function ApprovalDetailDrawer({
   onApprove: (comment: string) => void
   onReject: (comment: string) => void
   onActivate: (comment: string) => void
+  /** Present when the role may retire an active policy (BFS F-204). */
+  onRetire?: () => void
+  /** Present when the role may delete a retired policy (BFS F-204). */
+  onDeletePolicy?: () => void
 }) {
   const [comment, setComment] = useState('')
 
@@ -140,6 +147,9 @@ function ApprovalDetailDrawer({
   const canApprove = !readOnly && canApproveRole && detail?.current_status === 'REVIEW' && !detail.is_approved
   const canReject = !readOnly && canApproveRole && detail?.current_status === 'REVIEW'
   const canActivate = !readOnly && canActivateRole && detail?.current_status === 'REVIEW' && detail.is_approved
+  // F-204: an activated policy can be withdrawn, and a retired one removed, from the same page.
+  const canRetire = !readOnly && onRetire != null && detail?.current_status === 'ACTIVE'
+  const canDeletePolicy = !readOnly && onDeletePolicy != null && detail?.current_status === 'RETIRED'
   // F-204: an approved policy waiting for activation must not look actionable to a role that cannot activate.
   const activationBlockedForRole = !readOnly && !canActivateRole && detail?.current_status === 'REVIEW' && detail.is_approved
   // F-187: the submitter may reject, but approving or activating needs an explicit confirmation.
@@ -270,7 +280,17 @@ function ApprovalDetailDrawer({
         ) : null
       }
       whatShouldIDo={
-        detail && !readOnly && (canSubmit || canApprove || canReject || canActivate || activationBlockedForRole || actionError || actionMessage) ? (
+        detail &&
+        !readOnly &&
+        (canSubmit ||
+          canApprove ||
+          canReject ||
+          canActivate ||
+          canRetire ||
+          canDeletePolicy ||
+          activationBlockedForRole ||
+          actionError ||
+          actionMessage) ? (
           <div className="space-y-2" data-testid="approval-section-actions">
             <textarea
               value={comment}
@@ -354,6 +374,28 @@ function ApprovalDetailDrawer({
                   Activate
                 </button>
               ) : null}
+              {canRetire ? (
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={onRetire}
+                  data-testid="approval-action-retire"
+                  className="rounded-md border border-amber-300 px-3 py-1.5 text-[12px] font-semibold text-amber-800 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-200 dark:hover:bg-amber-900/20 disabled:opacity-50"
+                >
+                  Retire policy
+                </button>
+              ) : null}
+              {canDeletePolicy ? (
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={onDeletePolicy}
+                  data-testid="approval-action-delete"
+                  className="rounded-md border border-red-300 px-3 py-1.5 text-[12px] font-semibold text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-900/20 disabled:opacity-50"
+                >
+                  Delete policy
+                </button>
+              ) : null}
             </div>
           </div>
         ) : (
@@ -433,13 +475,17 @@ export function ApprovalWorkflowPage() {
     [loadDetail],
   )
 
+  const [lifecycleConfirm, setLifecycleConfirm] = useState<'retire' | 'delete' | null>(null)
+
   const closeDrawer = useCallback(() => {
     setSelectedPolicyId(null)
     setDetail(null)
     setActionError(null)
     setActionMessage(null)
     setSelfConfirm(null)
+    setLifecycleConfirm(null)
   }, [])
+
 
   const runAction = useCallback(
     async (
@@ -475,6 +521,35 @@ export function ApprovalWorkflowPage() {
     },
     [selectedPolicyId, loadApprovals, loadDetail],
   )
+
+  // BFS F-204: retire an active policy and delete a retired one without leaving Approvals.
+  const confirmLifecycle = useCallback(async () => {
+    const action = lifecycleConfirm
+    if (selectedPolicyId == null || action == null) return
+    setLifecycleConfirm(null)
+    if (action === 'retire') {
+      await runAction((id) => retireGovernancePolicy(id))
+      return
+    }
+    setActionLoading(true)
+    setActionError(null)
+    try {
+      const deleted = await deleteGovernancePolicy(selectedPolicyId)
+      if (!deleted) {
+        setActionError('The policy was not deleted. Only a retired policy can be deleted; refresh and try again.')
+        return
+      }
+      const name = detail?.policy.name ?? `Policy #${selectedPolicyId}`
+      setSelectedPolicyId(null)
+      setDetail(null)
+      setDraftSavedMessage(`Policy "${name}" was deleted.`)
+      await loadApprovals()
+    } catch (err) {
+      setActionError(err instanceof Error && err.message ? `Delete failed: ${err.message}` : 'Delete failed.')
+    } finally {
+      setActionLoading(false)
+    }
+  }, [lifecycleConfirm, selectedPolicyId, runAction, detail, loadApprovals])
 
   // F-187: Approve and Activate are refused for the user who submitted the policy, and for a policy
   // whose submitter is not recorded, unless they explicitly confirm the override. The dialog is shown
@@ -763,6 +838,32 @@ export function ApprovalWorkflowPage() {
           onApprove={(c) => requestGatedAction('approve', c)}
           onReject={(c) => void runAction((id, _) => rejectGovernancePolicy(id, c))}
           onActivate={(c) => requestGatedAction('activate', c)}
+          onRetire={canActivate ? () => setLifecycleConfirm('retire') : undefined}
+          onDeletePolicy={canAuthorDraft ? () => setLifecycleConfirm('delete') : undefined}
+        />
+      ) : null}
+
+      {lifecycleConfirm && detail ? (
+        <DangerousActionDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setLifecycleConfirm(null)
+          }}
+          title={lifecycleConfirm === 'retire' ? 'Retire this policy?' : 'Delete this retired policy?'}
+          targetName={detail.policy.name}
+          impactBullets={
+            lifecycleConfirm === 'retire'
+              ? [
+                  'The policy stops applying to its assigned Streams at their next run.',
+                  'It stays in the catalog as Retired and can then be deleted.',
+                ]
+              : ['The retired policy definition and its assignments are removed. This cannot be undone.']
+          }
+          risk={lifecycleConfirm === 'retire' ? 'medium' : 'high'}
+          primaryLabel={lifecycleConfirm === 'retire' ? 'Retire policy' : 'Delete policy'}
+          onConfirm={() => void confirmLifecycle()}
+          busy={actionLoading}
+          dataTestId={lifecycleConfirm === 'retire' ? 'approval-retire-dialog' : 'approval-delete-dialog'}
         />
       ) : null}
 

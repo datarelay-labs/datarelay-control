@@ -1512,6 +1512,11 @@ export function StreamEditWizardPage({
                 streamId={Number(streamId)}
                 running={runtimeStatus === 'RUNNING'}
                 readOnly={!canMutateWorkspace}
+                onSaved={async () => {
+                  // The save bumped the stream revision; keep this draft saveable (BFS F-201).
+                  const found = await fetchStreamById(Number(streamId))
+                  adoptServerStreamRevision(found?.updated_at)
+                }}
               />
             ) : null}
           </>

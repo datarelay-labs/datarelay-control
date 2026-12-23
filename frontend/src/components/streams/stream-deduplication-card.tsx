@@ -17,13 +17,18 @@ type Props = {
   /** Deduplication changes the running pipeline, so it follows the Edit page's stop-first rule. */
   running: boolean
   readOnly?: boolean
+  /**
+   * Called after a confirmed save. The save changes the stream row, whose `updated_at` is the
+   * revision token of the Edit page's draft, so the page adopts the new token (BFS F-201).
+   */
+  onSaved?: () => void | Promise<void>
 }
 
 /**
  * Discoverable Deduplication control on the stream Edit page (manifest `wizard.feature.dedup`, F-132).
  * Before this, the only surface was a field inside the legacy API Test page that nothing linked to.
  */
-export function StreamDeduplicationCard({ streamId, running, readOnly = false }: Props) {
+export function StreamDeduplicationCard({ streamId, running, readOnly = false, onSaved }: Props) {
   const [loaded, setLoaded] = useState(false)
   const [config, setConfig] = useState<StreamDeduplicationConfig | null>(null)
   const [draftKey, setDraftKey] = useState('')
@@ -78,12 +83,13 @@ export function StreamDeduplicationCard({ streamId, running, readOnly = false }:
       setScope(readBack.scope)
       setWindowHours(String(readBack.window_hours ?? 24))
       setMessage({ tone: 'ok', text: wanted.enabled ? 'Deduplication saved and confirmed.' : 'Deduplication turned off.' })
+      await onSaved?.()
     } catch (error) {
       setMessage({ tone: 'err', text: error instanceof Error ? error.message : 'Could not save deduplication.' })
     } finally {
       setBusy(false)
     }
-  }, [blockedReason, config, draftKey, scope, windowHours, windowValid, streamId])
+  }, [blockedReason, config, draftKey, scope, windowHours, windowValid, streamId, onSaved])
 
   return (
     <section

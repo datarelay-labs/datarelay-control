@@ -80,6 +80,8 @@ const draftDetail: gdcGovernanceApprovals.GovernanceApprovalDetailResponse = {
 
 vi.mock('../../api/gdcGovernancePolicies', () => ({
   createGovernancePolicy: vi.fn(),
+  retireGovernancePolicy: vi.fn(async () => ({ policy: {} })),
+  deleteGovernancePolicy: vi.fn(async () => true),
   fetchPolicyAssignments: vi.fn(async () => ({ policy_id: 15, assignments: [] })),
   updatePolicyAssignments: vi.fn(async () => ({ policy_id: 15, assignments: [] })),
   fetchPolicyPreview: vi.fn(async () => null),
@@ -227,6 +229,51 @@ describe('ApprovalWorkflowPage', () => {
     expect(screen.getByTestId('approval-action-approve')).toBeInTheDocument()
     expect(screen.getByTestId('approval-action-reject')).toBeInTheDocument()
     expect(screen.queryByTestId('approval-action-activate')).not.toBeInTheDocument()
+  })
+
+  it('lets a role that may activate retire an active policy after confirming (BFS F-204)', async () => {
+    persistTestSession('GOVERNANCE_APPROVER')
+    const user = userEvent.setup()
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovals').mockResolvedValue({
+      window: '24h',
+      total: 1,
+      approvals: [{ ...sampleQueueEntry, policy_status: 'ACTIVE', approval_status: 'ACTIVATED' }],
+    })
+    const active = {
+      ...approvedDetail,
+      policy: { ...approvedDetail.policy, status: 'ACTIVE' },
+      current_status: 'ACTIVE',
+      approval_status: 'ACTIVATED',
+    } as gdcGovernanceApprovals.GovernanceApprovalDetailResponse
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovalDetail').mockResolvedValue(active)
+    renderPage()
+    await user.click(await screen.findByTestId('approval-row-7'))
+    await user.click(await screen.findByTestId('approval-action-retire'))
+    expect(gdcGovernancePolicies.retireGovernancePolicy).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('approval-retire-dialog')).toHaveTextContent('Retire this policy?')
+    await user.click(screen.getByTestId('approval-retire-dialog-confirm'))
+    await waitFor(() => expect(gdcGovernancePolicies.retireGovernancePolicy).toHaveBeenCalledWith(7))
+  })
+
+  it('offers Delete for a retired policy only to a role that may author policies (BFS F-204)', async () => {
+    persistTestSession('ADMINISTRATOR')
+    const user = userEvent.setup()
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovals').mockResolvedValue({
+      window: '24h',
+      total: 1,
+      approvals: [{ ...sampleQueueEntry, policy_status: 'RETIRED', approval_status: 'RETIRED' }],
+    })
+    const retired = {
+      ...approvedDetail,
+      policy: { ...approvedDetail.policy, status: 'RETIRED' },
+      current_status: 'RETIRED',
+      approval_status: 'RETIRED',
+    } as gdcGovernanceApprovals.GovernanceApprovalDetailResponse
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovalDetail').mockResolvedValue(retired)
+    renderPage()
+    await user.click(await screen.findByTestId('approval-row-7'))
+    expect(await screen.findByTestId('approval-action-delete')).toBeInTheDocument()
+    expect(screen.queryByTestId('approval-action-retire')).not.toBeInTheDocument()
   })
 
   it('shows activate button when policy is approved', async () => {

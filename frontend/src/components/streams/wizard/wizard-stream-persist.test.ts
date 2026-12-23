@@ -1262,6 +1262,16 @@ describe('wizard-stream-persist route sync + transform', () => {
     expect(refused.ok).toBe(false)
     expect(refused.errors.join(' ')).toMatch(/not created by the Stream Wizard/)
     expect(refused.errors.join(' ')).toMatch(/Discard Data Protection changes/)
+
+    // A path-check error (prefixed by the field path) still reads as a Data Protection failure,
+    // so the page shows the Discard control it names (BFS F-202).
+    vi.mocked(persistWizardDataProtectionIntents).mockResolvedValueOnce({
+      saved: false,
+      errors: ['$.ssn: Protection path $.ssn does not exist on the runtime enriched event.'],
+    } as never)
+    const pathRefused = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(pathRefused.ok).toBe(false)
+    expect(pathRefused.errors.join(' ')).toMatch(/data-protection: \$\.ssn: Protection path/)
     expect(persistWizardStreamGovernance).not.toHaveBeenCalled()
   })
 

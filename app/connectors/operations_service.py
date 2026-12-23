@@ -271,6 +271,18 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
         scoring_mode="current_runtime",
     )
     health_by_stream = {int(row.stream_id): row for row in health_resp.rows}
+    # Health rows leave out streams with no outcome in the last few minutes. A push
+    # (webhook) stream is idle between deliveries, so its last delivery must come from
+    # the stream snapshot instead of reading as "Never" (BFS F-203).
+    from app.runtime.models import RuntimeStreamSnapshot
+
+    snapshot_last_success = {
+        int(stream_id): last_success_at
+        for stream_id, last_success_at in db.query(
+            RuntimeStreamSnapshot.stream_id, RuntimeStreamSnapshot.last_success_at
+        ).all()
+        if last_success_at is not None
+    }
     events_24h_by_stream = _events_24h_by_stream(db, until=now)
     previous_1h_by_stream = _fetch_previous_1h_events_by_stream(db, until=now)
 
@@ -298,6 +310,8 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
         if health is not None:
             events_1h = int(health.metrics.success_count or 0) + int(health.metrics.failure_count or 0)
             last_success = health.metrics.last_success_at
+        if last_success is None:
+            last_success = snapshot_last_success.get(sid)
 
         label = _health_level_to_label(health.level if health is not None else None, str(stream.status or ""))
         primary_issue = _stream_primary_issue(stream, health, window=w)

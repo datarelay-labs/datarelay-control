@@ -19,7 +19,9 @@ export function ConnectorRowActions({ row, onAuthCheckStart, onAuthCheckEnd, onA
   const navigate = useNavigate()
   const capabilities = useSessionCapabilities()
   const canEdit = capabilities.workspace_mutations === true
-  const canTest = capabilities.validation_mutations === true
+  // A Webhook Receiver is pushed to; it has no outbound credential to probe, so an auth test
+  // only produced a raw validation error (BFS F-203).
+  const canTest = capabilities.validation_mutations === true && row.connector_type !== 'webhook_receiver'
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<'auth' | 'query' | null>(null)
   const [toast, setToast] = useState<string | null>(null)

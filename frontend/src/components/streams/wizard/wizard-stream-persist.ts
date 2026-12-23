@@ -745,6 +745,17 @@ async function existingDataProtectionBlocksCreate(streamId: number): Promise<str
   return null
 }
 
+/**
+ * Every Data Protection failure carries the "data-protection:" prefix, which is how the Edit
+ * page knows to offer "Discard Data Protection changes". Path-check errors are prefixed by the
+ * field path instead, so without this the page named a control it did not show (BFS F-202).
+ */
+function dataProtectionErrors(errors: readonly string[]): string {
+  return errors
+    .map((error) => (/^\s*data-protection\b/i.test(error) ? error : `data-protection: ${error}`))
+    .join(' · ')
+}
+
 /** Field paths of saved Data Protection intents that the draft no longer has. */
 export function removedDataProtectionFieldPaths(
   confirmed: WizardState | null,
@@ -770,15 +781,15 @@ async function persistEditDataProtection(
   const confirmedKey = dataProtectionIntentKey(confirmed)
   if (confirmed != null && currentKey === confirmedKey) return { error: null, persisted: false }
   // A change or clear of saved intents replaces the rules the wizard wrote, in one server
-  // transaction. The server refuses (and changes nothing) when the Stream is running or has
-  // rules the wizard did not write (BFS F-003).
+  // transaction. The server refuses (and changes nothing) when the Stream has rules the
+  // wizard did not write (BFS F-003).
   const hadSavedIntents = confirmed != null && confirmed.dataProtection.intents.length > 0
   if (hadSavedIntents) {
     const replaced = await persistWizardDataProtectionIntents(streamId, state, { replaceExisting: true })
     if (!replaced.saved) {
       return {
         error:
-          (replaced.errors.join(' · ') || 'data-protection: save failed.') +
+          (dataProtectionErrors(replaced.errors) || 'data-protection: save failed.') +
           ' The saved Data Protection rules were left as they are. Use "Discard Data Protection changes" to keep them and save the rest of this draft.',
         persisted: false,
       }
@@ -790,7 +801,7 @@ async function persistEditDataProtection(
   if (blocked) return { error: blocked, persisted: false }
   const protectionResult = await persistWizardDataProtectionIntents(streamId, state)
   if (!protectionResult.saved) {
-    return { error: protectionResult.errors.join(' · ') || 'data-protection: save failed.', persisted: false }
+    return { error: dataProtectionErrors(protectionResult.errors) || 'data-protection: save failed.', persisted: false }
   }
   return { error: null, persisted: true }
 }
