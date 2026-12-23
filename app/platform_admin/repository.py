@@ -44,7 +44,30 @@ def get_https_config_row(db: Session) -> PlatformHttpsConfig:
         db.add(row)
         db.commit()
         db.refresh(row)
+    _seed_native_https_row(db, row)
     return row
+
+
+def _seed_native_https_row(db: Session, row: PlatformHttpsConfig) -> None:
+    """Align a never-configured HTTPS row with a native install's live TLS.
+
+    The migration inserts the row disabled, while the native installer
+    publishes HTTPS with an HTTP redirect. Until an administrator has applied
+    HTTPS settings or generated a certificate, take the requested state from
+    the root helper's live listener state, so a later network apply does not
+    silently turn HTTPS off. Non-native hosts have no helper state.
+    """
+    if row.enabled or row.proxy_last_reload_at is not None or row.cert_generated_at is not None:
+        return
+    from app.platform_admin.native_nginx_dispatch import active_listener_state
+
+    live = active_listener_state()
+    if live is None or not live["tls_active"]:
+        return
+    row.enabled = True
+    row.redirect_http_to_https = bool(live["redirect_http_to_https"])
+    db.commit()
+    db.refresh(row)
 
 
 def list_users(db: Session) -> list[PlatformUser]:

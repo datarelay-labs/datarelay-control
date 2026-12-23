@@ -301,6 +301,16 @@ def qualify(directory, out, expected_proof, expected_pin, scenario="alongside"):
                 and report["checkpoint_verified"] and fixture_snapshot()==before,"native soak evidence differs")
         record("native-runtime-soak",**{k:v for k,v in report.items() if k not in (*ctx,"status","scope")})
         return
+    if scenario=="network-apply":
+        from qualify_modes import plan_install,install_and_admit
+        from qualify_network_apply import qualify_network_apply
+        import install_nginx
+        before=fixture_snapshot()
+        _,sha=plan_install(operator,base,"dedicated")
+        install_and_admit(operator,base,sha,"dedicated")
+        qualify_network_apply(install_nginx,record)
+        require(fixture_snapshot()==before,"network apply changed independent fixture")
+        return
     if scenario=="browser-preflight":
         from qualify_modes import plan_install,install_and_admit
         before=fixture_snapshot()
@@ -365,7 +375,7 @@ def main():
     p.add_argument("--evidence", type=Path, required=True)
     p.add_argument("--expected-proof", required=True)
     p.add_argument("--expected-pin", required=True)
-    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight","native-soak"), default="alongside")
+    p.add_argument("--scenario", choices=("alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","network-apply","browser-preflight","native-soak"), default="alongside")
     args = p.parse_args()
     identity()
     operator = load_operator()

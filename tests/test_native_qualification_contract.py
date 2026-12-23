@@ -103,7 +103,7 @@ def test_workflow_is_private_hosted_qualification_not_release():
     )
     assert doc["jobs"]["pg-nonsuperuser"]["needs"]=="contract"
     assert "build-test-bundles" not in json.dumps(doc["jobs"]["pg-nonsuperuser"])
-    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","browser-preflight","native-soak","mcp-product"]
+    assert doc["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]==["alongside","fresh","external-db","offline","pre-migration-failure","migration-failure","functional-attach","network-apply","browser-preflight","native-soak","mcp-product"]
     for job in doc["jobs"].values():
         assert job["runs-on"]=="ubuntu-24.04"
         assert job["steps"][0]["with"]["persist-credentials"]=="false"

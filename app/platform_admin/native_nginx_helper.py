@@ -492,8 +492,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         service_uid = pwd.getpwnam(SERVICE_ACCOUNT).pw_uid
         processed = process_queue(paths, service_uid=service_uid)
-    except RecoveryRequired:
-        print("NATIVE_NGINX_APPLY=RECOVERY_REQUIRED", file=sys.stderr)
+    except RecoveryRequired as exc:
+        # The reason is a fixed message from this module, never host data.
+        print("NATIVE_NGINX_APPLY=RECOVERY_REQUIRED: " + str(exc), file=sys.stderr)
         return 6
     print("NATIVE_NGINX_APPLY=OK " + json.dumps({"processed": len(processed)}))
     return 0

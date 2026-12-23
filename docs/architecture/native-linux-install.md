@@ -2402,6 +2402,13 @@ database OID and terminal verified reversal. The §13.2 automatic rollback
 case is therefore split at the durable migration boundary. No weaker
 post-migration automatic rollback is introduced.
 
+The network-apply choice installs a normal signed dedicated candidate,
+rotates the seed admin password, moves the listeners from 18080/18443 to
+18081/18444 through the admin network-settings API and back, and requires
+the path-activated root helper to apply both requests, nginx to listen only
+on the applied ports, HTTPS health on each, and every installer receipt, the
+env file and the conf.d stub to stay byte-identical.
+
 The functional-attach choice installs a normal signed dedicated candidate
 and uses the existing e2e/native-runtime shell entrypoint with
 --attach-url and --attach-env. Attach admits only the canonical hosted

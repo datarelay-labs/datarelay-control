@@ -155,6 +155,8 @@ def test_systemd_service_contract():
     assert "PartOf=datarelay-control.target" in watcher
     helper = (units / "datarelay-control-nginx-apply.service").read_text()
     assert "ReadWritePaths=/etc/datarelay-control/nginx-apply\n" in helper and "User=root" in helper
+    # nginx -t opens listener sockets; the helper must allow IP families.
+    assert "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n" in helper
     assert "postgresql@16-drcontrol.service" in (units / "dedicated-postgres.conf").read_text()
 
 

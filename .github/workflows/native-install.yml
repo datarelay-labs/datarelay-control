@@ -17,6 +17,7 @@ on:
           - pre-migration-failure
           - migration-failure
           - functional-attach
+          - network-apply
           - browser-preflight
           - native-soak
           - mcp-product

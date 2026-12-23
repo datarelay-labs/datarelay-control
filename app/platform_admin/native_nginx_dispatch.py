@@ -75,8 +75,8 @@ def _queue_available() -> bool:
     )
 
 
-def active_listener_ports() -> tuple[int, int] | None:
-    """Live listener ports recorded by the root helper (``site/active.json``).
+def active_listener_state() -> dict | None:
+    """Live listener state recorded by the root helper (``site/active.json``).
 
     ``None`` when the native apply layout is absent or the file is not a
     root-owned regular file with a valid listener state.
@@ -94,10 +94,21 @@ def active_listener_ports() -> tuple[int, int] | None:
             value = json.loads(handle.read(4097))
     except (OSError, ValueError):
         return None
-    ports = (value.get("http_port"), value.get("https_port")) if isinstance(value, dict) else (None, None)
+    if not isinstance(value, dict):
+        return None
+    ports = (value.get("http_port"), value.get("https_port"))
     if any(type(p) is not int or not 1 <= p <= 65535 for p in ports):
         return None
-    return ports
+    flags = ("tls_enabled", "redirect_http_to_https", "tls_active")
+    if any(type(value.get(name)) is not bool for name in flags):
+        return None
+    return {"http_port": ports[0], "https_port": ports[1], **{name: value[name] for name in flags}}
+
+
+def active_listener_ports() -> tuple[int, int] | None:
+    """Live listener ports recorded by the root helper, if any."""
+    state = active_listener_state()
+    return None if state is None else (state["http_port"], state["https_port"])
 
 
 def _read_result(request_id: str) -> bytes | None:

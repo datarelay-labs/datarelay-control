@@ -23,5 +23,7 @@ LockPersonality=yes
 RestrictRealtime=yes
 RestrictNamespaces=yes
 SystemCallArchitectures=native
-RestrictAddressFamilies=AF_UNIX
+# nginx -t opens a socket for every listen directive (it does not bind);
+# systemctl reload uses AF_UNIX. AF_UNIX alone makes every apply fail.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 UMask=0077
