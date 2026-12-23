@@ -1761,7 +1761,7 @@ def test_maintenance_service_sequence_preserves_enabled_target(case):
         action, unit = args[1], args[-1]
         if action == "show":
             if any(x.startswith("--property=Wants,") for x in args):
-                row = {"Wants":f"{svc.API} {svc.SCHEDULER}" if unit == svc.TARGET else "network-online.target",
+                row = {"Wants":f"{svc.API} {svc.SCHEDULER} {svc.APPLY_PATH}" if unit == svc.TARGET else "network-online.target",
                        "Requires":"","Requisite":"","BindsTo":"","Upholds":"","Conflicts":"",
                        "OnFailure":"","OnSuccess":""}
                 if case.startswith("private-tmp-") and unit != svc.TARGET:

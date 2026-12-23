@@ -660,7 +660,9 @@ class NativeServices:
         out = self.ctl("show", "--all", "--property=Wants,Requires,Requisite,BindsTo,Upholds,Conflicts,OnFailure,OnSuccess", TARGET)
         row = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
         keys = ("Requires","Requisite","BindsTo","Upholds","Conflicts","OnFailure","OnSuccess")
-        if (set(row.get("Wants","").split()) != {API,SCHEDULER}
+        # A target published before the nginx apply watcher existed (for
+        # example a rollback target) wants only the runtime services.
+        if (set(row.get("Wants","").split()) not in ({API,SCHEDULER},{API,SCHEDULER,APPLY_PATH})
                 or any(row.get(k) != "" for k in keys if k != "Conflicts")
                 or "Conflicts" not in row
                 or set(row["Conflicts"].split()) - {"shutdown.target","soft-reboot.target"}):
