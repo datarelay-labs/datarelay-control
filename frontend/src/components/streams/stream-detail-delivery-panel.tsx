@@ -1,5 +1,11 @@
 import { Link } from 'react-router-dom'
-import { logsExplorerPath, runtimeAnalyticsPath, streamEditPath, streamEnrichmentPath, streamMappingPath } from '../../config/nav-paths'
+import {
+  logsExplorerPath,
+  runtimeAnalyticsPath,
+  streamEditPath,
+  streamEditWizardStepPath,
+  streamMappingPath,
+} from '../../config/nav-paths'
 import { resolveSourceProductLabel } from '../../lib/source-product-group'
 
 type DeliverySection = {
@@ -30,7 +36,8 @@ const DELIVERY_SECTIONS: DeliverySection[] = [
     title: 'Protection',
     body: 'Sensitive data handling, classification, and policy enforcement.',
     editLabel: 'Open protection settings',
-    href: (id) => streamEnrichmentPath(id),
+    // Data Protection is edited in the Route Processing step of Edit Stream (BFS F-104).
+    href: (id) => streamEditWizardStepPath(id, 'route_processing'),
   },
   {
     key: 'destination',

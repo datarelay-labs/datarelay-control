@@ -1278,6 +1278,10 @@ describe('wizard-stream-persist route sync + transform', () => {
     const result = await persistWizardStreamEdits(100, cleared, { confirmedState: confirmed })
     expect(result.ok).toBe(true)
     expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, cleared, { replaceExisting: true })
+    const { persistWizardStreamGovernance } = await import('./wizard-governance-persist')
+    expect(vi.mocked(persistWizardStreamGovernance).mock.calls.at(-1)?.[3]).toEqual({
+      removedRuleFieldPaths: ['$.email'],
+    })
   })
 
   it('does not create Data Protection rules when the server already has policy rows', async () => {

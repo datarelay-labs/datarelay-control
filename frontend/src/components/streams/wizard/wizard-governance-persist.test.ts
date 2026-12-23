@@ -422,6 +422,29 @@ describe('wizard-governance-persist', () => {
     ])
   })
 
+  it('drops the governance rules of Data Protection intents removed in Edit Stream (BFS F-103)', () => {
+    const state = buildInitialState()
+    state.dataProtection.intents = []
+    const current = {
+      enabled: true,
+      rules: [
+        { field_path: '$.email_like', default_protection_action: 'mask_full', default_delivery_behavior: 'continue', enabled: true },
+        { field_path: '$.other', default_protection_action: 'hash', default_delivery_behavior: 'continue', enabled: true },
+      ],
+      route_overrides: [],
+    }
+    const payload = buildStreamGovernancePayload(state.dataProtection, new Map())
+    const kept = mergeStreamGovernanceDocument(current, payload, [], {})
+    expect(kept.rules).toHaveLength(2)
+
+    const cleared = mergeStreamGovernanceDocument(current, payload, [], {}, ['$.email_like'])
+    expect(cleared.rules.map((rule) => rule.field_path)).toEqual(['$.other'])
+
+    const all = mergeStreamGovernanceDocument(current, payload, [], {}, ['$.email_like', '$.other'])
+    expect(all.rules).toEqual([])
+    expect(all.enabled).toBe(false)
+  })
+
   it('does not move a policy override onto a later route when an earlier route id is missing', () => {
     const state = buildInitialState()
     state.destinations.routeDrafts = [

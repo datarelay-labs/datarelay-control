@@ -33,6 +33,7 @@ import { persistWizardDataProtectionIntents } from './wizard-data-protection-per
 import { precheckWizardProtectionPaths } from './wizard-data-protection-path-resolve'
 import { mergeSchemaDriftPolicyIntoConfigJson } from './wizard-schema-drift-policy-persist'
 import { persistWizardStreamGovernance } from './wizard-governance-persist'
+import { normalizeWizardDetectedField } from './wizard-data-protection-fields'
 import {
   persistWizardRouteGovernanceBundles,
   verifyWizardRouteGovernanceEffective,
@@ -653,7 +654,9 @@ export async function persistWizardStreamEdits(
     errors.push(protection.error)
   } else {
     try {
-      const governanceResult = await persistWizardStreamGovernance(streamId, routeSafeState, routeIdsByDraftKey)
+      const governanceResult = await persistWizardStreamGovernance(streamId, routeSafeState, routeIdsByDraftKey, {
+        removedRuleFieldPaths: removedDataProtectionFieldPaths(confirmed, state),
+      })
       if (!governanceResult.saved) errors.push(...governanceResult.errors)
       else if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
     } catch (err) {
@@ -740,6 +743,22 @@ async function existingDataProtectionBlocksCreate(streamId: number): Promise<str
     )
   }
   return null
+}
+
+/** Field paths of saved Data Protection intents that the draft no longer has. */
+export function removedDataProtectionFieldPaths(
+  confirmed: WizardState | null,
+  state: WizardState,
+): string[] {
+  if (confirmed == null) return []
+  const normalize = (path: string) => normalizeWizardDetectedField(path) || path.trim()
+  const kept = new Set(state.dataProtection.intents.map((intent) => normalize(intent.detectedField)))
+  const removed = new Set<string>()
+  for (const intent of confirmed.dataProtection.intents) {
+    const path = normalize(intent.detectedField)
+    if (path && !kept.has(path)) removed.add(path)
+  }
+  return [...removed]
 }
 
 async function persistEditDataProtection(

@@ -56,6 +56,7 @@ def _enrichment_snapshot(row: Enrichment | None) -> dict[str, Any] | None:
         "id": int(row.id),
         "enrichment_json": dict(row.enrichment_json or {}),
         "override_policy": row.override_policy,
+        "enabled": row.enabled is not False,
     }
 
 
@@ -77,6 +78,7 @@ def _route_enrichment_snapshot(row: RouteEnrichment | None) -> dict[str, Any] | 
         "route_id": int(row.route_id),
         "enrichment_json": dict(row.enrichment_json or {}),
         "override_policy": row.override_policy,
+        "enabled": getattr(row, "enabled", True) is not False,
     }
 
 
@@ -289,7 +291,12 @@ def load_stream_context(
         "source_config": _extract_source_config(source),
         "rate_limit_json": dict(stream.rate_limit_json or {}),
         "field_mappings": dict((mapping_snap or {}).get("field_mappings_json") or {}),
-        "enrichment": dict((enrichment_snap or {}).get("enrichment_json") or {}),
+        # A disabled Enrichment stage keeps its rules but applies none (BFS F-101).
+        "enrichment": (
+            dict((enrichment_snap or {}).get("enrichment_json") or {})
+            if (enrichment_snap or {}).get("enabled", True)
+            else {}
+        ),
         "override_policy": (enrichment_snap or {}).get("override_policy") or "KEEP_EXISTING",
         "mapping_row": mapping_snap,
         "enrichment_row": enrichment_snap,

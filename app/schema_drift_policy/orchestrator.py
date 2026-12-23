@@ -124,6 +124,75 @@ def _resolve_batch_action(
     return strongest[0][1]
 
 
+def _known_schema_paths(
+    *,
+    field_mappings: dict[str, Any] | None,
+) -> set[str]:
+    """Source paths the operator mapped, i.e. fields they reviewed when building the Stream.
+
+    The observed-schema baseline is not used: it is learned from the first runtime
+    batches and would itself absorb a new sensitive field after two runs.
+    """
+
+    known: set[str] = set()
+    for source in (field_mappings or {}).values():
+        if isinstance(source, str) and source.strip().startswith("$"):
+            known.add(source.strip())
+        elif isinstance(source, dict):
+            for key in ("source", "source_path", "path", "json_path"):
+                value = source.get(key)
+                if isinstance(value, str) and value.strip().startswith("$"):
+                    known.add(value.strip())
+    return known
+
+
+def _unconfirmed_unknown_sensitive_fields(
+    db: Session,
+    *,
+    stream_id: int,
+    field_mappings: dict[str, Any] | None,
+    detection_context: SensitiveDetectionContext | None,
+    runtime_paths: Any,
+    alias_map: dict[str, str],
+    enriched_events: list[dict[str, Any]],
+    already: list[str],
+) -> list[UnknownFieldMatch]:
+    """Sensitive fields that are new to this Stream but not yet a confirmed drift finding.
+
+    Drift findings need several observation runs, so the first events that carry a new
+    sensitive field would be delivered in clear while "Unknown Sensitive Field: Auto
+    Protect" is on (BFS F-105). A detected sensitive path that the Stream does not map is
+    protected from the first batch. A Stream without field mappings (full-event pass
+    through) has no reviewed field list, so it still relies on confirmed drift findings.
+    """
+
+    known = _known_schema_paths(field_mappings=field_mappings)
+    if not known:
+        return []
+    out: list[UnknownFieldMatch] = []
+    seen = set(already)
+    for extracted_path, sensitivity_class in _sensitive_paths_from_context(detection_context).items():
+        if extracted_path in seen or extracted_path in known:
+            continue
+        resolved = resolve_protection_field_path(extracted_path, runtime_paths, alias_map)
+        if not resolved.ok:
+            continue
+        enriched_path = resolved.resolved_path
+        if enriched_path in known or not path_exists_in_batch(enriched_events, enriched_path):
+            continue
+        seen.add(extracted_path)
+        out.append(
+            UnknownFieldMatch(
+                extracted_path=extracted_path,
+                enriched_path=enriched_path,
+                drift_finding_id=0,
+                is_sensitive=True,
+                sensitivity_class=sensitivity_class or None,
+            )
+        )
+    return out
+
+
 def apply_schema_drift_policy_to_batch(
     db: Session | None,
     *,
@@ -147,7 +216,8 @@ def apply_schema_drift_policy_to_batch(
         for row in list_open_field_drifts(db, stream_id)
         if str(row.category) == DRIFT_CATEGORY_FIELD_ADDED
     ]
-    if not open_drifts:
+    early_sensitive = config.unknown_sensitive_field_policy == "auto_protect" and detection_context is not None
+    if not open_drifts and not early_sensitive:
         return result
 
     runtime_paths = collect_enriched_field_paths(enriched_events)
@@ -199,6 +269,20 @@ def apply_schema_drift_policy_to_batch(
                 drift_finding_id=int(drift.id),
                 is_sensitive=is_sensitive,
                 sensitivity_class=sensitivity_class,
+            )
+        )
+
+    if early_sensitive:
+        unknown_fields.extend(
+            _unconfirmed_unknown_sensitive_fields(
+                db,
+                stream_id=stream_id,
+                field_mappings=field_mappings,
+                detection_context=detection_context,
+                runtime_paths=runtime_paths,
+                alias_map=alias_map,
+                enriched_events=enriched_events,
+                already=[item.extracted_path for item in unknown_fields],
             )
         )
 

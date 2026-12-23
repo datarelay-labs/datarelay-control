@@ -41,8 +41,13 @@ def _enrichment_json(row: Any) -> dict[str, Any]:
     if row is None:
         return {}
     if isinstance(row, dict):
+        if row.get("enabled", True) is False:
+            return {}
         raw = row.get("enrichment_json", row.get("enrichment", {}))
     else:
+        # A disabled Enrichment stage keeps its rules but applies none (BFS F-101).
+        if getattr(row, "enabled", True) is False:
+            return {}
         raw = getattr(row, "enrichment_json", None)
     return dict(raw or {})
 
