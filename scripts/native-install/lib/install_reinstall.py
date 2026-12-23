@@ -401,9 +401,10 @@ class RetainedActivation(RetainedStage):
         prior_site=self.backend._uninstall_receipt(evidence)["plan"]["nginx_site"]
         cert=host.STATE/"tls/server.crt"
         key=host.STATE/"tls/server.key"
-        # The conf.d site is the constant stub; the retained helper-owned
-        # active site (kept with /etc/datarelay-control) carries listeners.
-        site_body=host.nginx.render_stub()
+        # The conf.d site is the candidate's constant stub; the retained
+        # helper-owned active site (kept with /etc/datarelay-control) carries
+        # the listeners.
+        site_body=b.candidate_python("from install_nginx import render_stub;print(render_stub(),end='')")
         if hashlib.sha256(site_body.encode("utf-8")).hexdigest()!=prior_site["sha256"]:
             raise tx.RecoveryRequired("retained canonical nginx configuration differs")
         def expected_base():
