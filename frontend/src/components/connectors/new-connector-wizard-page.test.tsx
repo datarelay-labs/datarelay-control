@@ -63,6 +63,19 @@ describe('NewConnectorWizardPage', () => {
     expect(createConnector).toHaveBeenCalledWith(expect.objectContaining({ token_auth_mode: mode }))
   })
 
+  it('saves the Test path typed in the create form with the new connector (BFS F-004)', async () => {
+    vi.mocked(createConnector).mockClear()
+    const user = userEvent.setup()
+    render(<MemoryRouter><NewConnectorWizardPage onCreated={vi.fn()} /></MemoryRouter>)
+    await user.type(screen.getByLabelText('Connector Name *'), 'Path fixture')
+    await user.type(screen.getByLabelText('Host / Base URL *'), 'https://example.test')
+    const testPath = screen.getByLabelText('Test path')
+    await user.clear(testPath)
+    await user.type(testPath, '/no-auth/events')
+    await user.click(screen.getByRole('button', { name: 'Save Connector' }))
+    expect(createConnector).toHaveBeenCalledWith(expect.objectContaining({ auth_test_path: '/no-auth/events' }))
+  })
+
   it('completes contextual Connector creation without losing the parent Wizard', async () => {
     const user = userEvent.setup()
     const onCreated = vi.fn()

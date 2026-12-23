@@ -565,6 +565,8 @@ export function NewConnectorWizardPage({
         buildAuthTestPayload={buildAuthTestPayload}
         onTestStart={() => setError(null)}
         mode={isS3 ? 's3' : isDb ? 'database' : isRemote ? 'remote_file' : 'http'}
+        defaultTestPath={form.auth_test_path ?? ''}
+        onTestPathChange={(path) => set('auth_test_path', path.trim())}
       />
       ) : null}
 
