@@ -137,7 +137,7 @@ def test_reload_failure_rolls_back(tree):
 
 def test_interrupted_apply_is_recovered_before_new_requests(tree):
     rid = _publish(tree)
-    adapter = helper.HostAdapter(tree, run=FakeHost())
+    adapter = helper.HostAdapter(tree, run=FakeHost(), owners=lambda port: set())
     context = helper.load_context(tree)
     from app.platform_admin.native_nginx_apply import read_request_at
     fd = os.open(tree.requests, os.O_RDONLY | os.O_DIRECTORY)
