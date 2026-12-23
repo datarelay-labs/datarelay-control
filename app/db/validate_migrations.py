@@ -16,7 +16,7 @@ from app.db.migration_integrity import (
     project_root,
 )
 
-# Keep in sync with scripts/release/_release_migration_validate.sh
+# Exit codes consumed by the native installer and upgrade (scripts/native-install).
 EXIT_OK = 0
 EXIT_FRESH_BOOTSTRAP = 2
 EXIT_WARN = 3
@@ -78,7 +78,6 @@ def main(argv: list[str] | None = None) -> int:
         database_url=settings.DATABASE_URL,
         env_database_url=os.environ.get("DATABASE_URL"),
         pre_upgrade=bool(args.pre_upgrade),
-        compose_file=os.environ.get("GDC_RELEASE_COMPOSE_FILE"),
     )
 
     payload = report.as_dict()

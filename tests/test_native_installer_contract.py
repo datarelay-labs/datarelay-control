@@ -224,8 +224,7 @@ def test_native_configuration_uses_canonical_secrets_and_never_replaces(tmp_path
         "datarelay_control", "127.0.0.1", 49179, "/datarelay_control")
     assert len(url.password) >= 32
     secrets = [values[key] for key in (
-        "SECRET_KEY", "JWT_SECRET_KEY", "ENCRYPTION_KEY",
-        "GDC_PROXY_RELOAD_TOKEN", "GDC_PROTECTION_HASH_SALT")]
+        "SECRET_KEY", "JWT_SECRET_KEY", "ENCRYPTION_KEY", "GDC_PROTECTION_HASH_SALT")]
     assert len(set(secrets)) == len(secrets) and all(len(value) >= 32 for value in secrets)
     with pytest.raises(FileExistsError):
         db.create_config(ROOT, directory, http=49177, https=49178, pg_port=49179)

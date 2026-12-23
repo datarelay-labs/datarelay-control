@@ -78,8 +78,8 @@ function main(): void {
 
   const envExample = path.join(__dirname, '.env.real-apps.example')
   assert.ok(fs.existsSync(envExample))
-  assert.ok(fs.existsSync(path.join(__dirname, 'frappe', 'docker-compose.yml')))
-  assert.ok(fs.existsSync(path.join(__dirname, 'wordpress', 'docker-compose.yml')))
+  assert.ok(fs.existsSync(path.join(__dirname, 'frappe', 'frappe_session_lab.py')))
+  assert.ok(fs.existsSync(path.join(__dirname, 'wordpress', 'wordpress_basic_lab.py')))
 
   console.log(
     JSON.stringify(

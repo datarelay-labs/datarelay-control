@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Minimal WireMock E2E smoke (fast feedback after small runtime changes).
-# Uses PostgreSQL from TEST_DATABASE_URL or DATABASE_URL; never drops Docker volumes.
+# Uses PostgreSQL from TEST_DATABASE_URL or DATABASE_URL.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"

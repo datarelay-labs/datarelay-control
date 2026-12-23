@@ -42,7 +42,7 @@ async function ensurePreviewStep(page: import('@playwright/test').Page) {
 async function selectCloudTrailRecordPaths(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'Advanced (Custom)' }).click()
   await page.getByLabel('Event array path').fill('$.Records')
-  // Relative to each array element (absolute roots compose incorrectly as $.Records[*].[*].event).
+  // Relative to each array element (absolute roots resolve incorrectly as $.Records[*].[*].event).
   await page.getByLabel('Event root path').fill('event')
   await page.getByLabel('Sync position path').fill('event.eventTime')
   await page.getByRole('button', { name: 'Validate & Preview' }).click()

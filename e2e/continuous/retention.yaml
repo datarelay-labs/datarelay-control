@@ -15,9 +15,6 @@ limits:
   evidence:
     max_age_hours: 72
     max_dir_bytes_mb: 200
-  docker_logs:
-    max_size: 10m
-    max_file: "3"
   fixtures:
     http_business_max_payload_kb: 64
     s3_max_objects: 50

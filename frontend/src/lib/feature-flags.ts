@@ -2,7 +2,7 @@
 
 /**
  * OSS v1.0 Release Candidate surface.
- * Production Docker images set VITE_OSS_RELEASE_MODE=true at build time.
+ * Production builds enable it by default (import.meta.env.PROD); VITE_OSS_RELEASE_MODE=true forces it at build time.
  * Set VITE_OSS_RELEASE_MODE=false locally to expose dev/validation tooling.
  */
 export function isOssReleaseMode(): boolean {

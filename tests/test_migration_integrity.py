@@ -50,12 +50,12 @@ def test_legacy_dev_schema_revision_remains_on_active_chain() -> None:
     assert scheduled.down_revision == route_name.revision
 
 
-def test_audit_database_url_platform_compose_mismatch() -> None:
+def test_audit_database_url_warns_when_process_env_url_differs() -> None:
     warnings = audit_database_url(
-        "postgresql://gdc:gdc@127.0.0.1:55432/otherdb",
-        compose_file="docker-compose.platform.yml",
+        "postgresql://gdc:gdc@127.0.0.1:5432/gdc",
+        env_url="postgresql://gdc:gdc@127.0.0.1:5432/otherdb",
     )
-    assert any("gdc" in w for w in warnings)
+    assert any("differs from settings.DATABASE_URL" in w for w in warnings)
 
 
 def test_audit_database_url_rejects_non_postgres_scheme() -> None:
@@ -164,7 +164,6 @@ def test_embedded_password_hint_is_warning_in_non_dev(
             db_engine,
             database_url=pwd_url,
             env_database_url=None,
-            compose_file="",
         )
     assert report.status == "warn"
     assert any("embeds a password" in w for w in report.warnings)
@@ -186,7 +185,6 @@ def test_embedded_password_hint_is_low_severity_info_in_development(
             db_engine,
             database_url=pwd_url,
             env_database_url=None,
-            compose_file="",
         )
     assert report.status == "ok"
     assert any("embeds a password" in i for i in report.infos)

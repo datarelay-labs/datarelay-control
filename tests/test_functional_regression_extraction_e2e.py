@@ -44,7 +44,7 @@ pytestmark = [
 
 skip_no_wiremock = pytest.mark.skipif(
     not wiremock_reachable(),
-    reason=f"WireMock not reachable at {FUNCTIONAL_REGRESSION_WIREMOCK} (start: ./scripts/testing/start-test-stack.sh)",
+    reason=f"WireMock not reachable at {FUNCTIONAL_REGRESSION_WIREMOCK} (run via scripts/test/run-native-backend.sh, which starts the native WireMock fixture)",
 )
 
 RECORDS_ENVELOPE = {

@@ -22,7 +22,6 @@ def test_operations_profile_no_legacy_effect_paths():
         assert (ROOT / path).is_file()
     for path in (PROFILE, RESTORE):
         subprocess.run(["bash", "-n", str(path)], check=True)
-        assert "docker " not in path.read_text()
     assert "operator.sh" in PROFILE.read_text()
     assert "args=(status " in PROFILE.read_text()
     assert "effect_contract" not in PROFILE.read_text()

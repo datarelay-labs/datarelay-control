@@ -91,7 +91,7 @@ export function formatSkipReason(probe, env = process.env) {
     case 'api_unreachable':
       return (
         `Playwright smoke skipped: API at ${auth.apiBaseUrl} not reachable (${probe.detail || 'network error'}). ` +
-        'Start the dev platform (./scripts/dev/bootstrap-dev-platform.sh) before retrying.'
+        'Start the API (systemctl start datarelay-control.target, or a local uvicorn app.main:app dev server) before retrying.'
       )
     case 'frontend_unreachable':
       return (
@@ -103,7 +103,7 @@ export function formatSkipReason(probe, env = process.env) {
         `Playwright smoke skipped: API rejected login for username "${triedUsername}" ` +
         `(password source: ${triedPasswordSource}). ` +
         'Set PLAYWRIGHT_E2E_USERNAME and PLAYWRIGHT_E2E_PASSWORD to the operator credentials, ' +
-        'or run scripts/admin/reset-admin-password.sh to align the admin password.'
+        'or run python -m app.db.seed --reset-platform-admin-password to align the admin password.'
       )
     case 'must_change_password':
       return (

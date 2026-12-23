@@ -545,7 +545,7 @@ export function AdminMaintenanceCenter({ backendRole, busy, setBusy: _setBusy }:
                       Backup & Restore Runbook
                     </h4>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-                      PostgreSQL backup and restore procedures, Docker examples, and safety checks. Read-only backup;
+                      PostgreSQL backup and restore procedures for native installs, and safety checks. Read-only backup;
                       restore requires explicit shell confirmation and never runs from this UI.
                     </p>
                     <div className="mt-2">

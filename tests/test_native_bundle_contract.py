@@ -7,16 +7,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_frontend_dist_env_matches_dockerfile_frontend():
-    docker = (ROOT / "docker/Dockerfile.frontend").read_text()
+def test_frontend_dist_build_flags_are_pinned():
     builder = (ROOT / "scripts/native-install/build/build-frontend-dist.sh").read_text()
-    for key in ("VITE_OSS_RELEASE_MODE", "VITE_AI_GATEWAY_FOUNDATION"):
-        value = re.search(rf"(?m)^ARG {key}=(true|false)$", docker).group(1)
+    for key, value in (("VITE_OSS_RELEASE_MODE", "true"), ("VITE_AI_GATEWAY_FOUNDATION", "false")):
         assert f"export {key}={value}" in builder
     assert "npm ci" in builder and "npm run build" in builder
     assert "sha256sum -c" in builder
     assert "dist/index.html" in builder and "dist/assets" in builder
-    assert "docker build" not in builder
 
 
 def test_release_tree_digest_matches_baked(tmp_path):
@@ -30,12 +27,11 @@ def test_release_tree_digest_matches_baked(tmp_path):
     spec.loader.exec_module(module)
     repo = tmp_path / "repo"
     repo.mkdir()
-    for name in ("app", "alembic", "native", "docker"):
+    for name in ("app", "alembic", "native"):
         (repo / name).mkdir()
     (repo / "app/build_identity.py").write_bytes((ROOT / "app/build_identity.py").read_bytes())
     (repo / "alembic/revision.py").write_text("# migration")
     (repo / "native/Cargo.toml").write_text("# workspace")
-    (repo / "docker/Dockerfile.api").write_text("# identity input")
     (repo / "alembic.ini").write_text("[alembic]")
     (repo / "requirements.txt").write_text("fastapi")
     def git(*args):
@@ -241,7 +237,6 @@ def _bundle_assembly_fixture(tmp_path, *, with_mcp):
     write("app/build_identity.py", (ROOT / "app/build_identity.py").read_text())
     write("alembic/revision.py", "# fixture\n")
     write("native/Cargo.toml", "# fixture\n")
-    write("docker/Dockerfile.api", "# fixture\n")
     write("alembic.ini", "[alembic]\n")
     write("requirements.txt", "demo\n")
     write("LICENSE", "fixture only\n")

@@ -25,9 +25,9 @@ OAuth Authorization Code / PKCE remain **NOT_IMPLEMENTED** in product — never 
 ## Self-host TEST-ONLY labs
 
 ```bash
-# Lightweight Frappe API-compatible + WordPress REST-compatible harnesses
-cd e2e
-npm run real-apps:up
+# Lightweight Frappe API-compatible + WordPress REST-compatible harnesses (run on the host)
+python3 e2e/real-apps/frappe/frappe_session_lab.py &
+python3 e2e/real-apps/wordpress/wordpress_basic_lab.py &
 
 curl -s http://127.0.0.1:8087/health
 curl -s http://127.0.0.1:8088/health
@@ -36,7 +36,7 @@ curl -s http://127.0.0.1:8088/health
 - Frappe lab: `e2e/real-apps/frappe/` — exercises Data Relay `session_login` (`usr`/`pwd` → `sid` cookie).
 - WordPress lab: `e2e/real-apps/wordpress/` — exercises Data Relay `basic` against WP REST shapes.
 
-Full ERPNext `frappe_docker` and full WordPress+MySQL are deferred when host memory/swap cannot absorb them; these harnesses remain real-application-shaped references (not WireMock protocol stubs).
+Full ERPNext and full WordPress+MySQL deployments are deferred when host memory/swap cannot absorb them; these harnesses remain real-application-shaped references (not WireMock protocol stubs).
 
 ## Status when credentials missing
 

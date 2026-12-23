@@ -162,7 +162,7 @@ GDC_ROUTE_PROCESSING_ENABLED: bool = True  # app/config.py
 - Per-route pipeline: Transform → Protection → Classification → Policy → Delivery
 - Shared StreamRunner delivery primitive (adapter send, failure policy, Failover, Replay recording)
 - Stream checkpoint after successful / absorbed delivery
-- OSS install / docker-compose inherit this default when the env var is unset
+- Native installs inherit this default when the env var is unset
 
 ### When false (retired)
 

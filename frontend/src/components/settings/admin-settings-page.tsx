@@ -276,9 +276,11 @@ export function AdminSettingsPage() {
       })
       const extra =
         res.proxy_fallback_to_http && !res.proxy_https_effective
-          ? ' The proxy fell back to HTTP-only so access stays available.'
+          ? ' Nginx fell back to HTTP-only so access stays available.'
           : ''
-      const restart = res.restart_required ? ' Manual reverse-proxy reload may still be required.' : ''
+      const restart = res.restart_required
+        ? ' Nginx is not confirmed as reconfigured yet; refresh to check the listener state.'
+        : ''
       setPageMsg(`${res.message}${extra}${restart}`)
       await refreshAll()
     } catch (e) {
@@ -856,7 +858,7 @@ export function AdminSettingsPage() {
               <li>Certificates are self-signed for internal or lab use.</li>
               <li>At least one IP or DNS SAN is required when HTTPS is enabled.</li>
               <li>PEM files are written to configured paths on save; previous files are copied under a backups folder.</li>
-              <li>The reverse proxy reloads when GDC_PROXY_RELOAD_URL is configured; otherwise reload nginx manually.</li>
+              <li>On save, the native nginx apply helper reconfigures nginx; the last apply result is shown above.</li>
             </ul>
           </aside>
         </div>

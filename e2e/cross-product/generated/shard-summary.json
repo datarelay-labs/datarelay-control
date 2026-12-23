@@ -15,7 +15,7 @@
       "fault_count": 0,
       "route_off_count": 150,
       "route_on_count": 1050,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-001",
@@ -26,7 +26,7 @@
       "fault_count": 0,
       "route_off_count": 172,
       "route_on_count": 1045,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-002",
@@ -37,7 +37,7 @@
       "fault_count": 0,
       "route_off_count": 149,
       "route_on_count": 1049,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-003",
@@ -48,7 +48,7 @@
       "fault_count": 0,
       "route_off_count": 133,
       "route_on_count": 1059,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-004",
@@ -59,7 +59,7 @@
       "fault_count": 0,
       "route_off_count": 126,
       "route_on_count": 1060,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-005",
@@ -70,7 +70,7 @@
       "fault_count": 0,
       "route_off_count": 161,
       "route_on_count": 1051,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-006",
@@ -81,7 +81,7 @@
       "fault_count": 0,
       "route_off_count": 144,
       "route_on_count": 1061,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-007",
@@ -92,7 +92,7 @@
       "fault_count": 0,
       "route_off_count": 162,
       "route_on_count": 1042,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-008",
@@ -103,7 +103,7 @@
       "fault_count": 0,
       "route_off_count": 153,
       "route_on_count": 1037,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-009",
@@ -114,7 +114,7 @@
       "fault_count": 0,
       "route_off_count": 166,
       "route_on_count": 1038,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-010",
@@ -125,7 +125,7 @@
       "fault_count": 0,
       "route_off_count": 152,
       "route_on_count": 1020,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-011",
@@ -136,7 +136,7 @@
       "fault_count": 0,
       "route_off_count": 175,
       "route_on_count": 1050,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-012",
@@ -147,7 +147,7 @@
       "fault_count": 0,
       "route_off_count": 145,
       "route_on_count": 1041,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-013",
@@ -158,7 +158,7 @@
       "fault_count": 0,
       "route_off_count": 144,
       "route_on_count": 1079,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-014",
@@ -169,7 +169,7 @@
       "fault_count": 0,
       "route_off_count": 165,
       "route_on_count": 1035,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-015",
@@ -180,7 +180,7 @@
       "fault_count": 0,
       "route_off_count": 155,
       "route_on_count": 1044,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-016",
@@ -191,7 +191,7 @@
       "fault_count": 0,
       "route_off_count": 149,
       "route_on_count": 1045,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-017",
@@ -202,7 +202,7 @@
       "fault_count": 0,
       "route_off_count": 151,
       "route_on_count": 1053,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-018",
@@ -213,7 +213,7 @@
       "fault_count": 0,
       "route_off_count": 160,
       "route_on_count": 1051,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-019",
@@ -224,7 +224,7 @@
       "fault_count": 0,
       "route_off_count": 152,
       "route_on_count": 1039,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-020",
@@ -235,7 +235,7 @@
       "fault_count": 0,
       "route_off_count": 156,
       "route_on_count": 1060,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-021",
@@ -246,7 +246,7 @@
       "fault_count": 0,
       "route_off_count": 183,
       "route_on_count": 1028,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-022",
@@ -257,7 +257,7 @@
       "fault_count": 0,
       "route_off_count": 149,
       "route_on_count": 1072,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-normal-023",
@@ -268,7 +268,7 @@
       "fault_count": 0,
       "route_off_count": 168,
       "route_on_count": 1061,
-      "isolated_compose": false
+      "isolated_fixtures": false
     },
     {
       "shard_id": "xp-fault-000",
@@ -279,7 +279,7 @@
       "fault_count": 413,
       "route_off_count": 144,
       "route_on_count": 269,
-      "isolated_compose": true
+      "isolated_fixtures": true
     },
     {
       "shard_id": "xp-fault-001",
@@ -290,7 +290,7 @@
       "fault_count": 419,
       "route_off_count": 140,
       "route_on_count": 279,
-      "isolated_compose": true
+      "isolated_fixtures": true
     },
     {
       "shard_id": "xp-fault-002",
@@ -301,7 +301,7 @@
       "fault_count": 420,
       "route_off_count": 148,
       "route_on_count": 272,
-      "isolated_compose": true
+      "isolated_fixtures": true
     },
     {
       "shard_id": "xp-fault-003",
@@ -312,7 +312,7 @@
       "fault_count": 404,
       "route_off_count": 133,
       "route_on_count": 271,
-      "isolated_compose": true
+      "isolated_fixtures": true
     },
     {
       "shard_id": "xp-fault-004",
@@ -323,7 +323,7 @@
       "fault_count": 403,
       "route_off_count": 121,
       "route_on_count": 282,
-      "isolated_compose": true
+      "isolated_fixtures": true
     },
     {
       "shard_id": "xp-fault-005",
@@ -334,7 +334,7 @@
       "fault_count": 417,
       "route_off_count": 129,
       "route_on_count": 288,
-      "isolated_compose": true
+      "isolated_fixtures": true
     },
     {
       "shard_id": "xp-fault-006",
@@ -345,7 +345,7 @@
       "fault_count": 410,
       "route_off_count": 145,
       "route_on_count": 265,
-      "isolated_compose": true
+      "isolated_fixtures": true
     },
     {
       "shard_id": "xp-fault-007",
@@ -356,7 +356,7 @@
       "fault_count": 408,
       "route_off_count": 138,
       "route_on_count": 270,
-      "isolated_compose": true
+      "isolated_fixtures": true
     }
   ]
 }

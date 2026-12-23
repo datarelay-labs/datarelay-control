@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runtime KPI API load test with cold/warm cache timing.
 # Usage:
-#   export GDC_API_TOKEN=$(docker exec gdc-platform-api python -c "...")
+#   export GDC_API_TOKEN=<administrator JWT>
 #   ./scripts/ops/runtime-api-load-test.sh
 set -euo pipefail
 

@@ -23,11 +23,11 @@ scp>=0.14.0,<1
 PyYAML>=6.0,<7
 packaging>=23.0,<26
 # Product Foundation PF-9 common Python security wheel; exact byte hash verified
-# by vendor/onprem-security/SHA256SUMS in the API Docker build and native tests.
+# by vendor/onprem-security/SHA256SUMS in the native bundle build and native tests.
 # Offline candidate only; not a published production package.
 ./vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl
 # Rust data plane (datarelay-dataplane, PyO3 extension), built from this checkout by
 # its maturin PEP 517 backend. Needs the Rust toolchain pinned in
-# native/rust-toolchain.toml (install rustup). Docker images install the prebuilt
-# wheel from the docker/Dockerfile.api "dataplane" stage instead.
+# native/rust-toolchain.toml (install rustup). Native releases ship the prebuilt
+# wheel built by scripts/native/build-wheel.sh.
 ./native/crates/drc-py

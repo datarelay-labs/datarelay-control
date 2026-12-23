@@ -177,7 +177,6 @@ def run_visible_e2e_fixtures_startup() -> None:
     """Idempotent [DEV E2E] catalog restore for development platform and validation lab."""
 
     import os
-    from pathlib import Path
 
     if (os.environ.get("SKIP_VISIBLE_E2E_SEED") or "").strip() == "1":
         logger.info("%s", {"stage": "visible_e2e_seed_skipped", "reason": "SKIP_VISIBLE_E2E_SEED=1"})
@@ -188,15 +187,9 @@ def run_visible_e2e_fixtures_startup() -> None:
         return
 
     apply_visible_e2e_env_from_settings(settings)
-    allow_compose = Path("/.dockerenv").exists()
     db = SessionLocal()
     try:
-        summary = seed_visible_e2e_fixtures(
-            db,
-            local_dev_mode=False,
-            allow_compose_catalog_host=allow_compose,
-            allow_compose_service_hosts=allow_compose,
-        )
+        summary = seed_visible_e2e_fixtures(db, local_dev_mode=False)
         logger.info("%s", {"stage": "visible_e2e_seed_complete", **summary})
     except Exception as exc:
         db.rollback()

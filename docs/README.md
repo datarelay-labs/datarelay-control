@@ -26,7 +26,6 @@
 | [Known Limitations](./release/KNOWN-LIMITATIONS.md) | Route bundle persist, scale, experimental flags |
 | [OSS v1.0 GA Checklist](./release/OSS-v1.0-GA-CHECKLIST.md) | Pre-release verification checklist |
 | [Production Checklist](./release/production-checklist.md) | Go-live security and operations |
-| [Installation Validation](./release/installation-validation.md) | Post-install verification steps |
 | [Release Readiness Audit](./release/release-readiness-audit.md) | M20.4 OSS surface audit |
 | [CHANGELOG](../CHANGELOG.md) | Version history |
 
@@ -97,16 +96,10 @@
 | [Native Backup / Restore](./deployment/native-backup-restore.md) | Preservation and recovery requirements |
 | [Native Offline Install](./deployment/native-offline-install.md) | Signed bundle verification and isolated admission |
 | [Native HTTPS / nginx](./deployment/native-nginx.md) | Installed HTTPS observation and operator boundary |
+| [Release Checklist](./deployment/release-checklist.md) | Release candidate checklist |
+| [Uvicorn / Gunicorn guidance](./deployment/uvicorn-gunicorn-production.md) | API process and timeout sizing |
 
-Existing historical deployment references (not active native roadmap):
-
-| Document | Description |
-|----------|-------------|
-| [Install Guide](./deployment/install-guide.md) | Detailed installation |
-| [Upgrade Guide](./deployment/upgrade-guide.md) | Version upgrade procedure |
-| [HTTPS Reverse Proxy](./deployment/https-reverse-proxy.md) | TLS termination |
-| [Backup & Restore (deployment)](./deployment/backup-restore.md) | Deployment-level backup |
-| [Docker Platform](./docker-platform.md) | Compose topology |
+Native Linux is the only supported deployment path (2026-12-23 owner decision).
 
 ---
 
@@ -115,7 +108,6 @@ Existing historical deployment references (not active native roadmap):
 | Document | Description |
 |----------|-------------|
 | [Backend Full Test](./testing/backend-full-test.md) | Backend test suite guide |
-| [Dev Validation Lab](./testing/dev-validation-lab.md) | Internal lab (non-OSS) |
 | [E2E Regression](./testing/e2e-regression.md) | End-to-end test matrix |
 | [Building the Rust Data Plane](./development/native-dataplane-build.md) | Rust toolchain, wheel build, native CI gates |
 

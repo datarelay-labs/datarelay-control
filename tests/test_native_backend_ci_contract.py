@@ -21,7 +21,6 @@ def test_native_focused_workflow_uses_owned_native_cluster():
     text = SCRIPT.read_text()
     for required in ("github-hosted", "git rev-parse HEAD", "git status --porcelain", "initdb", "SHOW data_directory", "CREATE DATABASE gdc_pytest", "scram-sha-256", "host gdc_pytest gdc 127.0.0.1/32", "GDC_NATIVE_TEST_ONLY=1", "not wiremock_integration", "pg_ctl", "exit-status"):
         assert required in text
-    assert "docker " not in text and "docker compose" not in text
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
 
 
@@ -59,7 +58,6 @@ def test_wiremock_native_ci_preserves_selection(workflow, mode):
     text = SCRIPT.read_text()
     for required in ("wiremock-standalone/3.9.1/", "723a880d50d3b0a145af0df07e578c2cb85e77feb2231e6991c9a1366926912c", "sha256sum -c", "--bind-address 127.0.0.1", "tests/wiremock/mappings tests/wiremock/__files", "-m e2e_smoke -x", "-m e2e_regression", "tests/test_e2e_regression_matrix.py", "tests/test_wiremock_integration.py"):
         assert required in text
-    assert "docker " not in text
 
 
 @pytest.mark.parametrize("mode", ["smoke","regression"])
@@ -146,15 +144,7 @@ def test_native_sftp_read_only_wire_protocol(tmp_path):
         proc.terminate(); proc.wait(timeout=10)
 
 
-def test_legacy_container_checks_require_explicit_manual_approval():
-    doc = yaml.load((ROOT / ".github/workflows/docker-validate.yml").read_text(), Loader=yaml.BaseLoader)
-    flag = doc["on"]["workflow_dispatch"]["inputs"]["owner_approved_container_validation"]
-    assert flag["type"] == "boolean" and flag["default"] == "false"
-    for name in ("compose-config", "dataplane-image-build"):
-        assert doc["jobs"][name]["if"] == "github.event_name == 'workflow_dispatch' && inputs.owner_approved_container_validation == true"
-    for name in ("shellcheck-release", "lightweight-secret-scan"):
-        assert "if" not in doc["jobs"][name]
-    assert "pull_request" in doc["on"] and "push" in doc["on"]
+def test_required_native_ci_workflows_exist():
     backend = yaml.load((ROOT / ".github/workflows/backend-tests.yml").read_text(), Loader=yaml.BaseLoader)
     assert {"pytest-full", "migration-validation"} <= set(backend["jobs"])
     assert "test-and-build" in yaml.load((ROOT / ".github/workflows/frontend-tests.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]

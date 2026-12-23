@@ -8,8 +8,8 @@ Opt-in pytest coverage that validates the **StreamRunner** runtime pipeline agai
 
 - `tests/test_external_runtime_e2e.py` with markers `e2e_runtime`, `e2e_external`, `minio`, `sftp`, `webhook`
 - Shared helpers `tests/e2e_runtime_helpers.py`
-- Compose profile `e2e` on `docker-compose.test.yml` (same services as `test` fixtures)
-- Scripts: `scripts/testing/start-external-runtime-e2e-stack.sh`, `scripts/testing/wait-external-services.sh`, `scripts/test/run-external-runtime-e2e-tests.sh`
+- Native fixtures from `scripts/test/native-source-fixtures.sh` plus the runner's WireMock fixture
+- Runner: `scripts/test/run-native-backend.sh` mode `runtime`
 - Operator doc: `docs/testing/external-runtime-e2e.md`
 
 ## Non-goals

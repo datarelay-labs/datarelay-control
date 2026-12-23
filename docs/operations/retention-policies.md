@@ -33,11 +33,11 @@ The product retention layer performs **online deletion in PostgreSQL** only. For
 2. **WORM or glacier** tier for yearly compliance bundles if required.
 3. **Restore drill:** periodically prove dumps restore into a non-production cluster.
 
-The platform does **not** ship automatic archival to S3; wire your organisation’s backup pipeline (`docs/deployment/backup-restore.md`, `docs/admin/backup-restore.md`).
+The platform does **not** ship automatic archival to S3; wire your organisation’s backup pipeline (`docs/deployment/native-backup-restore.md`, `docs/admin/backup-restore.md`).
 
 ## Cleanup schedule
 
-- **Primary scheduler:** `OperationalRetentionScheduler` (`app/retention/scheduler.py`) — default tick on the order of **minutes** in production compose; see spec 034 for lifecycle.
+- **Primary scheduler:** `OperationalRetentionScheduler` (`app/retention/scheduler.py`) — default tick on the order of **minutes** in production; see spec 034 for lifecycle.
 - **Supplement bundle:** validation snapshot trim + backfill-related housekeeping — interval `GDC_OPERATIONAL_RETENTION_INTERVAL_SEC` (default **86400s** / daily).
 - **Manual / CI-safe checks:** `GET /api/v1/retention/preview` (counts only) and `POST /api/v1/retention/run` with `dry_run: true`.
 

@@ -41,7 +41,7 @@ def test_native_release_profile_keeps_all_gates_and_no_legacy_execution():
         assert profile[key] is True
     assert profile["full_e2e_passes"] == 2
     for command in (profile["setup_command"], profile["qualification_command"], profile["operational_e2e_command"], profile["public_smoke_command"]):
-        assert "docker" not in command and "run-backend-full.sh" not in command and "run-full-regression.sh" not in command
+        assert "run-full-regression.sh" not in command
     tests = {row["id"]: row for row in yaml.safe_load((ROOT / ".engineering/tests.yaml").read_text())["scenarios"]}
     for id, mode in (("RUNTIME-E2E-SMOKE", "smoke"), ("BACKEND-FULL-RC", "full"), ("E2E-FULL-REGRESSION", "regression")):
         assert tests[id]["command"] == base + mode
@@ -81,7 +81,6 @@ def test_release_wrapper_refuses_unadmitted_context_before_setup():
         assert result.returncode == 2
     text = WRAPPER.read_text()
     assert "NATIVE_PUBLIC_SMOKE=NOT_QUALIFIED" in text and "exit 3" in text
-    assert "docker " not in text
     assert 'exec python3 "$ROOT/scripts/native-install/public-smoke.py"' in text
     assert '"$(id -u)" != 0' in text
     post = text[text.index("    public-smoke)"):text.index("    *) exit 2;;")]

@@ -1,7 +1,7 @@
 """WireMock-backed E2E regression matrix (auth, data shapes, routes, checkpoints, observability).
 
 Requires PostgreSQL (``TEST_DATABASE_URL`` / ``DATABASE_URL``) and WireMock
-(``docker compose --profile test up -d wiremock``).
+(native fixture started by ``scripts/test/run-native-backend.sh``).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from tests.e2e_wiremock_helpers import (
 pytestmark = [pytest.mark.wiremock_integration, pytest.mark.e2e_regression]
 skip_no_wiremock = pytest.mark.skipif(
     not wiremock_reachable(),
-    reason=f"WireMock not reachable at {DEFAULT_WIREMOCK} (start: docker compose --profile test up -d wiremock)",
+    reason=f"WireMock not reachable at {DEFAULT_WIREMOCK} (run via scripts/test/run-native-backend.sh, which starts the native WireMock fixture)",
 )
 
 

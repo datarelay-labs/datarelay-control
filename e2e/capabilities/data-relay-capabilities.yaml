@@ -2452,9 +2452,9 @@ test_infrastructure:
       - file: .github/workflows/e2e-regression.yml
         symbol: e2e-regression
         note: CI regression
-      - file: docker-compose.test.yml
-        symbol: wiremock-test
-        note: Test stack WireMock
+      - file: scripts/test/run-native-backend.sh
+        symbol: smoke / regression modes
+        note: Native WireMock E2E runner
     limitations:
       - Some local scripts default WireMock :18080 while helpers/CI use :28080
 
@@ -2478,9 +2478,9 @@ test_infrastructure:
       - file: .github/workflows/external-runtime-e2e.yml
         symbol: external-runtime-e2e
         note: CI external runtime
-      - file: docker-compose.test.yml
-        symbol: minio-test / postgres-query-test / sftp-test
-        note: Fixture services
+      - file: scripts/test/native-source-fixtures.sh
+        symbol: start_native_sources
+        note: Native fixture services (PostgreSQL, MinIO, SFTP)
     limitations:
       - MySQL/MariaDB/SSH-SCP lab services not in main source_e2e CI job
 

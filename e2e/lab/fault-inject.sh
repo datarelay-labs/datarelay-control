@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test-only fault injection for Full E2E Lab fixtures / host API.
-# Never targets production compose services.
+# Test-only fault injection for the lab host API process (native uvicorn).
+# Never targets production services.
 #
 # Usage:
 #   ./e2e/lab/fault-inject.sh start <target>
@@ -8,19 +8,17 @@
 #   ./e2e/lab/fault-inject.sh reset
 #   ./e2e/lab/fault-inject.sh status <target>
 #
-# Targets: database | s3 | sftp | api | runtime | webhook | syslog | syslog-tls
+# Targets: api | runtime
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LAB_DIR="$ROOT/e2e/lab"
-COMPOSE_FILE="$LAB_DIR/docker-compose.full-e2e.yml"
 ENV_FILE="${GDC_E2E_ENV_FILE:-$LAB_DIR/.env.route-off}"
-# Honor isolated lab PID/log dirs (same contract as run-full-e2e-lab.sh).
+# Honor isolated lab PID/log dirs.
 PID_DIR="${GDC_E2E_PID_DIR:-$ROOT/e2e/reports/.pids}"
 LOG_DIR="${GDC_E2E_LOG_DIR:-$ROOT/e2e/reports/lab-logs}"
 STATE_DIR="${GDC_E2E_FAULT_STATE_DIR:-$ROOT/e2e/reports/.fault-state}"
-PREFIX="${GDC_TEST_CONTAINER_PREFIX:-gdc}"
 
 [[ "$PID_DIR" = /* ]] || PID_DIR="$ROOT/$PID_DIR"
 [[ "$LOG_DIR" = /* ]] || LOG_DIR="$ROOT/$LOG_DIR"
@@ -30,32 +28,6 @@ ACTION="${1:-}"
 TARGET="${2:-}"
 
 mkdir -p "$STATE_DIR" "$LOG_DIR" "$PID_DIR"
-
-compose() {
-  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
-}
-
-container_for() {
-  case "$1" in
-    database) echo "${PREFIX}-postgres-query-test" ;;
-    s3) echo "${PREFIX}-minio-test" ;;
-    sftp) echo "${PREFIX}-sftp-test" ;;
-    webhook) echo "${PREFIX}-webhook-collector" ;;
-    syslog|syslog-tls) echo "${PREFIX}-syslog-collector" ;;
-    *) return 1 ;;
-  esac
-}
-
-compose_service_for() {
-  case "$1" in
-    database) echo "postgres-query-test" ;;
-    s3) echo "minio-test" ;;
-    sftp) echo "sftp-test" ;;
-    webhook) echo "webhook-collector" ;;
-    syslog|syslog-tls) echo "syslog-collector" ;;
-    *) return 1 ;;
-  esac
-}
 
 wait_http() {
   local url="$1" name="$2" tries="${3:-60}"
@@ -312,37 +284,13 @@ fault_start() {
   local t="$1"
   echo "==> [fault start] $t"
   case "$t" in
-    database|s3|sftp|webhook|syslog)
-      local svc cname
-      svc="$(compose_service_for "$t")"
-      cname="$(container_for "$t")"
-      # Prefer docker stop by stable container_name — fixtures may belong to
-      # another compose project that shares GDC_TEST_CONTAINER_PREFIX.
-      if docker inspect "$cname" >/dev/null 2>&1; then
-        docker stop "$cname" >/dev/null
-      else
-        compose stop "$svc" || true
-      fi
-      echo "$t" >"$STATE_DIR/${t}.active"
-      ;;
-    syslog-tls)
-      local cname
-      cname="$(container_for syslog-tls)"
-      if docker inspect "$cname" >/dev/null 2>&1; then
-        docker stop "$cname" >/dev/null
-      else
-        compose stop syslog-collector || true
-      fi
-      echo "syslog-tls" >"$STATE_DIR/syslog-tls.active"
-      echo '{"mode":"collector_down"}' >"$STATE_DIR/syslog-tls.json"
-      ;;
     api|runtime)
       stop_api
       echo "$t" >"$STATE_DIR/${t}.active"
       ;;
     *)
       echo "Unknown fault target: $t" >&2
-      echo "Supported: database s3 sftp api runtime webhook syslog syslog-tls" >&2
+      echo "Supported: api runtime" >&2
       exit 2
       ;;
   esac
@@ -353,51 +301,6 @@ fault_stop() {
   local t="$1"
   echo "==> [fault stop] $t (recover)"
   case "$t" in
-    database|s3|sftp|webhook|syslog)
-      local svc cname
-      svc="$(compose_service_for "$t")"
-      cname="$(container_for "$t")"
-      if docker inspect "$cname" >/dev/null 2>&1; then
-        docker start "$cname" >/dev/null
-      else
-        compose start "$svc" || true
-      fi
-      rm -f "$STATE_DIR/${t}.active"
-      case "$t" in
-        webhook)
-          wait_http "${GDC_E2E_WEBHOOK_COLLECTOR_URL:-http://127.0.0.1:18192}/health" "Webhook collector" 40
-          ;;
-        syslog)
-          wait_http "${GDC_E2E_SYSLOG_COLLECTOR_API_URL:-http://127.0.0.1:18193}/health" "Syslog collector" 40
-          ;;
-        database)
-          for _ in $(seq 1 40); do
-            if docker exec "$cname" pg_isready -U gdc_fixture >/dev/null 2>&1; then break; fi
-            sleep 1
-          done
-          ;;
-        s3)
-          for _ in $(seq 1 40); do
-            if curl -sf "${SOURCE_E2E_MINIO_ENDPOINT:-http://127.0.0.1:59000}/minio/health/live" >/dev/null 2>&1; then break; fi
-            sleep 1
-          done
-          ;;
-        sftp)
-          sleep 3
-          ;;
-      esac
-      ;;
-    syslog-tls)
-      local cname
-      cname="$(container_for syslog-tls)"
-      if docker inspect "$cname" >/dev/null 2>&1; then
-        docker start "$cname" >/dev/null
-      else
-        compose start syslog-collector || true
-      fi
-      wait_http "${GDC_E2E_SYSLOG_COLLECTOR_API_URL:-http://127.0.0.1:18193}/health" "Syslog collector" 40
-      rm -f "$STATE_DIR/syslog-tls.active" "$STATE_DIR/syslog-tls.json"
-      ;;
     api|runtime)
       start_api
       rm -f "$STATE_DIR/${t}.active"
@@ -422,25 +325,16 @@ fault_status() {
 fault_reset() {
   if [[ "${GDC_E2E_TEARDOWN:-0}" == "1" ]]; then
     rm -f "$STATE_DIR"/*.active "$STATE_DIR"/*.json 2>/dev/null || true
-    echo "==> [fault reset] teardown mode: state cleared without restarting fixtures/API"
+    echo "==> [fault reset] teardown mode: state cleared without restarting the API"
     return 0
   fi
 
   echo "==> [fault reset] recovering all injected faults"
-  for t in database s3 sftp webhook syslog syslog-tls api runtime; do
+  for t in api runtime; do
     if [[ -f "$STATE_DIR/${t}.active" ]]; then
       fault_stop "$t" || true
     fi
   done
-  # Ensure fixtures are up even if state files were lost
-  for t in database s3 sftp webhook syslog; do
-    cname="$(container_for "$t" 2>/dev/null || true)"
-    [[ -n "${cname:-}" ]] || continue
-    if docker inspect "$cname" >/dev/null 2>&1; then
-      docker start "$cname" >/dev/null 2>&1 || true
-    fi
-  done
-  compose start postgres-query-test minio-test sftp-test webhook-collector syslog-collector 2>/dev/null || true
   start_api || true
   rm -f "$STATE_DIR"/*.active "$STATE_DIR"/*.json 2>/dev/null || true
   echo "==> [fault reset] done"
@@ -465,7 +359,7 @@ case "$ACTION" in
   *)
     cat <<EOF
 Usage: $0 {start|stop|reset|status} [target]
-Targets: database s3 sftp api runtime webhook syslog syslog-tls
+Targets: api runtime
 EOF
     exit 2
     ;;

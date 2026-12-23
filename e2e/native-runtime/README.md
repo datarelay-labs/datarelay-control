@@ -2,7 +2,7 @@
 
 End-to-end check of the product exactly as customers run it: Native Linux, a Python
 virtualenv with the product requirements and the `datarelay-dataplane` wheel (Rust
-data plane, PyO3), a native PostgreSQL cluster. No Docker.
+data plane, PyO3), a native PostgreSQL cluster.
 
 One run starts, as the invoking user and on loopback only:
 

@@ -11,8 +11,6 @@ PATH_VALUES = {
     "GDC_PLUGINS_DIR": "/var/lib/datarelay-control/plugins",
     "GDC_TLS_CERT_PATH": "/var/lib/datarelay-control/tls/server.crt",
     "GDC_TLS_KEY_PATH": "/var/lib/datarelay-control/tls/server.key",
-    "GDC_NGINX_TLS_CERT_CONTAINER_PATH": "/var/lib/datarelay-control/tls/server.crt",
-    "GDC_NGINX_TLS_KEY_CONTAINER_PATH": "/var/lib/datarelay-control/tls/server.key",
     "GDC_NGINX_CONF_PATH": "/etc/nginx/conf.d/datarelay-control.conf",
     "GDC_BACKUP_TEMP_DIRS": "/var/lib/datarelay-control/backup-temp",
     "GDC_PARTITION_ARCHIVE_DIR": "/var/lib/datarelay-control/archive",
@@ -37,8 +35,9 @@ def test_native_absolute_paths_and_unit_owned_settings():
         "MALLOC_ARENA_MAX", "DATABASE_URL", "SECRET_KEY", "JWT_SECRET_KEY",
         "ENCRYPTION_KEY", "GDC_PROTECTION_HASH_SALT",
     }
-    assert env["GDC_UPSTREAM_API_HOST"] == env["GDC_UPSTREAM_UI_HOST"] == "127.0.0.1"
-    assert env["GDC_UPSTREAM_API_PORT"] == env["GDC_UPSTREAM_UI_PORT"] == "18000"
+    assert env["GDC_UPSTREAM_API_HOST"] == "127.0.0.1"
+    assert env["GDC_UPSTREAM_API_PORT"] == "18000"
+    assert not {key for key in env if key.endswith("_CONTAINER_PATH") or key.startswith("GDC_UPSTREAM_UI_")}
 
 
 def test_shared_tmpfiles_directories():

@@ -87,9 +87,6 @@ is_backend_path() {
     || [[ "$f" == .github/actions/setup-native-toolchain/* ]] \
     || [[ "$f" == alembic/* ]] \
     || [[ "$f" == "pytest.ini" ]] \
-    || [[ "$f" == docker-compose*.yml ]] \
-    || [[ "$f" == "docker/Dockerfile.minio-test" ]] \
-    || [[ "$f" == deploy/* ]] \
     || [[ "$f" == scripts/release/* ]] \
     || [[ "$f" == scripts/test/* ]] \
     || [[ "$f" == scripts/testing/* ]] \

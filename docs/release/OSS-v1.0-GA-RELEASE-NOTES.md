@@ -86,17 +86,11 @@ GA는 **추가 기능 개발 없이** RC 기능을 문서화·온�oarding·운
 
 ### Fresh install
 
-```bash
-./scripts/release/install.sh
-# or
-docker compose -f docker-compose.platform.yml up -d
-```
+Native Linux is the only supported install path: [Native Linux installation guide](../deployment/native-install-guide.md).
 
 ### Upgrade from v1.0.0 / v1.0.1 / v1.0.2
 
-```bash
-./scripts/release/upgrade.sh
-```
+See [Native upgrade, rollback and removal](../deployment/native-upgrade-rollback.md).
 
 - Operator-created connectors, streams, routes, mappings **preserved**
 - Review [production checklist](./production-checklist.md) before production traffic
@@ -116,10 +110,9 @@ docker compose -f docker-compose.platform.yml up -d
 
 | Gate | Command |
 |------|---------|
-| Backend full suite | `./scripts/test/run-backend-full.sh` |
+| Backend full suite | `bash scripts/test/run-native-backend.sh PYTHON PG_BIN NEW_EVIDENCE full` |
 | Frontend tests | `cd frontend && npm test` |
 | Frontend build | `cd frontend && npm run build` |
-| Docker build | `docker compose -f docker-compose.platform.yml build frontend api` |
 | GA checklist | [`OSS-v1.0-GA-CHECKLIST.md`](./OSS-v1.0-GA-CHECKLIST.md) |
 
 ---

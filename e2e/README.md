@@ -6,7 +6,7 @@ Unified lab + Playwright framework for connector → runtime → collector deliv
 
 | Purpose | Entry |
 |---------|-------|
-| Regression / Release (332 + XP) | `./e2e/run-full-e2e-lab.sh` smoke / matrix / release-gate |
+| Regression / Release (332 + XP) | `npm run test:smoke` / `test:matrix` / `release-gate:*` (Playwright against a prepared native lab) |
 | Continuous operational lab | `e2e/continuous/` — `npm run continuous:validate` |
 | Real SaaS E2E candidates | `e2e/real-apps/` |
 
@@ -14,35 +14,37 @@ See `e2e/continuous/PHASE_REPORT.md` for the tool-validation phase report.
 
 ## Quick start
 
+The Playwright suites run against an already running native lab: the API/UI started on
+the host, PostgreSQL 16, and the fixtures (WireMock, MinIO, SFTP, fixture PostgreSQL,
+webhook/syslog collectors) reachable on loopback. Lab bring-up is not automated in this
+directory. Point the suites at the lab with `PLAYWRIGHT_API_BASE_URL`, `PLAYWRIGHT_BASE_URL`
+and the `SOURCE_E2E_*` / `GDC_E2E_*` variables.
+
 ```bash
-# Phase 2 smoke
-./e2e/run-full-e2e-lab.sh all --route-processing=off
-./e2e/run-full-e2e-lab.sh all --route-processing=on
+cd e2e
 
-# Phase 3 full matrix
-./e2e/run-full-e2e-lab.sh all-matrix --route-processing=off
-./e2e/run-full-e2e-lab.sh all-matrix --route-processing=on
+# Phase 2 smoke / Phase 3 full matrix
+npm run test:smoke
+npm run test:matrix
 
-# Shard optional
-GDC_E2E_SHARD=authentication ./e2e/run-full-e2e-lab.sh all-matrix --route-processing=off
+# Reset lab fixtures (WireMock mappings, collectors, fixture PostgreSQL, MinIO)
+bash lab/reset-fixtures.sh
 
 # Merge + validate execution completeness
-./e2e/run-full-e2e-lab.sh merge-results
-./e2e/run-full-e2e-lab.sh validate-results
+npm run results:merge
+npm run results:validate
 
 # Phase 4 Release Gate
-./e2e/run-full-e2e-lab.sh release-gate evaluate --run-id phase33_final
-./e2e/run-full-e2e-lab.sh release-gate compare-baseline
-./e2e/run-full-e2e-lab.sh release-gate validate-evidence --commit "$(git rev-parse HEAD)" --run-id phase33_final
-./e2e/run-full-e2e-lab.sh release-gate rc --run-id <a> --run-id <b>
+npm run release-gate:evaluate -- --run-id phase33_final
+npm run release-gate:compare-baseline
+npm run release-gate:validate-evidence -- --commit "$(git rev-parse HEAD)" --run-id phase33_final
+npm run release-gate:rc -- --run-id <a> --run-id <b>
 
-# Fault injection (test fixtures / lab API only)
-./e2e/run-full-e2e-lab.sh fault start database
-./e2e/run-full-e2e-lab.sh fault stop database
-./e2e/run-full-e2e-lab.sh fault reset
+# Fault injection (lab host API process only)
+./lab/fault-inject.sh start api
+./lab/fault-inject.sh stop api
+./lab/fault-inject.sh reset
 ```
-
-Commands: `up` | `reset` | `test` | `matrix` | `collect` | `cleanup` | `cleanup-stale` | `validate-cleanup` | `down` | `all` | `all-matrix` | `fault` | `merge-results` | `validate-results` | `release-gate`
 
 ## When Full E2E runs (developers)
 
@@ -52,8 +54,7 @@ You do **not** need to run the Full Matrix (332) or Cross-Product (32,184) for r
 | ------- | ----------- | ----- |
 | PR | GitHub Actions (path-filtered) | Cheap/unit checks — see **CI** below. Does **not** run Full Matrix 332 or XP 32k. |
 | Nightly (cron) | `e2e-regression.yml` | WireMock/syslog **pytest** regression (`e2e_regression`) — **not** the Playwright Full Matrix. |
-| Full Matrix 332 / XP / Release Gate / Continuous / Keycloak | **Manual** (`./e2e/run-full-e2e-lab.sh`, `npm` scripts under `e2e/`) | Explicit local or operator runs; **not** normal PR CI. |
-| Toxiproxy bandwidth | Manual only | Latency / timeout / TCP reset are automated locally; bandwidth is `MANUAL_ONLY`. |
+| Full Matrix 332 / XP / Release Gate / Continuous | **Manual** (`npm` scripts under `e2e/`) | Explicit local or operator runs; **not** normal PR CI. |
 
 Local use: smoke, a single scenario, an affected shard, Continuous Lab, or real-apps auth when debugging.
 
@@ -84,11 +85,12 @@ Rules:
 
 ```bash
 # Cleanup one run's registry
-./e2e/run-full-e2e-lab.sh cleanup --run-id <run-id>
-./e2e/run-full-e2e-lab.sh validate-cleanup --run-id <run-id>
+cd e2e
+npm run cleanup -- --run-id <run-id>
+npm run cleanup:validate -- --run-id <run-id>
 
 # Inventory evidence-correlated leftovers, then cleanup owned registries only
-./e2e/run-full-e2e-lab.sh cleanup-stale
+npm run cleanup:stale
 
 # Inspect leftovers without deleting
 cd e2e && npm run cleanup:inventory -- --write-run-id inspect-$(date -u +%Y%m%d_%H%M%S)
@@ -110,7 +112,7 @@ Generated: `e2e/scenarios/generated/*.json`
 
 ## Release Gate pipeline
 
-Release Gate tooling lives under `e2e/release-gate/` and is invoked **manually** (or via `./e2e/run-full-e2e-lab.sh release-gate …`). There is **no** GitHub Actions workflow that runs Full Matrix → merge → Release Gate on a schedule.
+Release Gate tooling lives under `e2e/release-gate/` and is invoked **manually** (`npm run release-gate:*` under `e2e/`). There is **no** GitHub Actions workflow that runs Full Matrix → merge → Release Gate on a schedule.
 
 ```text
 PR CI            → path-filtered backend/frontend + release-gate-unit (+ optional path E2E)
@@ -132,11 +134,12 @@ Gate statuses: `PASS` | `FAIL` | `STALE` | `INCOMPLETE`
 ### Local Release Gate commands
 
 ```bash
-./e2e/run-full-e2e-lab.sh release-gate evaluate --run-id <run-id>
-./e2e/run-full-e2e-lab.sh release-gate validate-evidence --commit <sha> --run-id <run-id>
-./e2e/run-full-e2e-lab.sh release-gate compare-baseline
-./e2e/run-full-e2e-lab.sh release-gate rc --run-id <attempt1> --run-id <attempt2>
-./e2e/run-full-e2e-lab.sh release-gate detect-shards --base origin/main-v2
+cd e2e
+npm run release-gate:evaluate -- --run-id <run-id>
+npm run release-gate:validate-evidence -- --commit <sha> --run-id <run-id>
+npm run release-gate:compare-baseline
+npm run release-gate:rc -- --run-id <attempt1> --run-id <attempt2>
+npm run release-gate:detect-shards -- --base origin/main-v2
 ```
 
 ### Baseline refresh (manual only — never auto in CI)
@@ -165,12 +168,12 @@ npm run release-gate:build-baseline -- --run-id <latest-pass-run>
 
 | Path | Role |
 | ---- | ---- |
-| `e2e/lab/` | Compose, fixtures, collectors, reset, fault-inject |
+| `e2e/lab/` | Fixtures, collectors, fixture reset, host API fault-inject |
 | `e2e/framework/` | Driver, fixtures, evidence, resource registry/cleanup, matrix executor, merge |
 | `e2e/scenarios/` | Matrix generator + coverage / execution validation |
 | `e2e/release-gate/` | Phase 4 gate evaluation, baseline, flake, checksums |
 | `e2e/smoke/` | Phase 2 smoke |
-| `e2e/native-runtime/` | Native Linux runtime E2E without Docker (venv + `datarelay-dataplane` wheel + native PostgreSQL), wire-byte exact; see its README |
+| `e2e/native-runtime/` | Native Linux runtime E2E (venv + `datarelay-dataplane` wheel + native PostgreSQL), wire-byte exact; see its README |
 | `e2e/matrix/` | Phase 3 full matrix runner |
 | `e2e/reports/` | Evidence + coverage + `final/` merged reports |
 
@@ -187,17 +190,15 @@ Actual workflows under `.github/workflows/` (there are **no** `full-e2e-*.yml` f
 | `e2e-regression.yml` | Push `main`/`main-v2` + nightly cron + dispatch | WireMock pytest full regression |
 | `source-adapter-e2e.yml` | PR (path-filtered) + dispatch | Optional S3/DB/remote-file adapter E2E |
 | `external-runtime-e2e.yml` | PR (path-filtered) + dispatch | Optional StreamRunner external runtime E2E |
-| `docker-validate.yml` | PR/push (compose/script paths) + dispatch | Compose config, ShellCheck, lightweight secret scan |
 | `backend-focused.yml` / `frontend-focused.yml` | PR (narrow paths) | Focused pytest / frontend build |
 
 **Not automated by normal PR CI** (available as explicit/manual E2E tooling):
 
-- Full Matrix 332 (`./e2e/run-full-e2e-lab.sh all-matrix …`)
+- Full Matrix 332 (`npm run test:matrix`)
 - Cross-Product 32,184 runtime
 - Continuous E2E Lab (`e2e/continuous/`, `npm run continuous:*`)
-- Keycloak / real-apps auth stacks (`e2e/real-apps/` — Keycloak is ON_DEMAND)
+- Real-apps auth harnesses (`e2e/real-apps/`)
 - Full Release Gate evaluate / RC consecutive Full Matrix PASS
-- Toxiproxy bandwidth faults (`MANUAL_ONLY`)
 
 ## Notes
 

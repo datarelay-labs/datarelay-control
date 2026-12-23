@@ -1,17 +1,59 @@
-import { execFileSync } from 'node:child_process'
 import { TIMEOUTS } from './types.js'
 
-/** Actual destination evidence via webhook echo container logs (same pattern as prior ULC). */
-export function echoLogsTail(tail = 5000): string {
+/**
+ * Actual destination evidence via the native webhook collector's HTTP readback
+ * (e2e/lab/collectors/webhook_collector.py, GET /messages). The collector is the
+ * same receiver the destinations post to (E2E_WEBHOOK_ECHO_URL, default
+ * http://127.0.0.1:18091). Each stored delivery is rendered as one JSON block
+ * starting with `"path"`, so the block parsers below stay unchanged.
+ *
+ * A missing or unreadable receiver fails loudly; it is never treated as
+ * "not delivered".
+ */
+export function echoReceiverUrl(): string {
+  return (process.env.E2E_WEBHOOK_ECHO_URL || 'http://127.0.0.1:18091').replace(/\/+$/, '')
+}
+
+type CollectorMessage = {
+  path?: string
+  method?: string
+  headers?: Record<string, string>
+  body?: unknown
+  raw_body?: string
+}
+
+export async function echoLogsTail(tail = 5000): Promise<string> {
+  const url = `${echoReceiverUrl()}/messages?limit=${Math.max(1, Math.trunc(tail))}`
+  let payload: { messages?: CollectorMessage[] }
   try {
-    return execFileSync('docker', ['logs', '--tail', String(tail), 'gdc-webhook-receiver-test'], {
-      encoding: 'utf8',
-      timeout: 20_000,
-      maxBuffer: 8 * 1024 * 1024,
-    })
+    const res = await fetch(url, { signal: AbortSignal.timeout(20_000) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    payload = (await res.json()) as { messages?: CollectorMessage[] }
   } catch (e) {
-    return `ECHO_LOG_ERROR:${e}`
+    throw new Error(
+      `native webhook receiver readback not configured or unreachable at ${url}: ${e}. ` +
+        'Start e2e/lab/collectors/webhook_collector.py (WEBHOOK_COLLECTOR_PORT=18091) ' +
+        'or set E2E_WEBHOOK_ECHO_URL to a receiver that serves GET /messages.',
+    )
   }
+  if (!Array.isArray(payload.messages)) {
+    throw new Error(`native webhook receiver readback at ${url} returned no messages array`)
+  }
+  return payload.messages
+    .map((m) =>
+      JSON.stringify(
+        {
+          path: m.path ?? '',
+          method: m.method ?? '',
+          headers: m.headers ?? {},
+          // Raw body only, so each delivery contributes each marker once.
+          body: m.raw_body ?? (typeof m.body === 'string' ? m.body : JSON.stringify(m.body ?? null)),
+        },
+        null,
+        4,
+      ),
+    )
+    .join('\n')
 }
 
 export function deliveredInEcho(logs: string, marker: string, pathFragment: string): boolean {
@@ -38,7 +80,7 @@ export async function waitForDelivery(
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    const logs = echoLogsTail()
+    const logs = await echoLogsTail()
     if (deliveredInEcho(logs, marker, pathFragment)) return true
     await new Promise((r) => setTimeout(r, pollMs))
   }

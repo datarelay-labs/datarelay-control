@@ -9,7 +9,6 @@ on:
       - "requirements.txt"
       - "native/**"
       - ".github/actions/setup-native-toolchain/**"
-      - "docker-compose*.yml"
       - "scripts/**"
 
 concurrency:

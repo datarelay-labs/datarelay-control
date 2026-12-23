@@ -47,8 +47,8 @@ class InstalledReadHost:
                 or not (dist / "logo" / "datarelay-logo.svg").is_file()):
             raise ValueError("built product frontend assets are required")
 
-        # A native listener serves the same public frontend distribution that
-        # the separate Docker UI server serves. Only build-owned static paths
+        # A native listener serves the same public frontend distribution as
+        # the product API. Only build-owned static paths
         # are public; no product API or generic SPA fallback is exposed here.
         async def ui_index(_):
             return FileResponse(index, headers={"Cache-Control": "no-cache",

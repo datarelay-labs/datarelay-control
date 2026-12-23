@@ -60,7 +60,6 @@ export type NetworkSettingsDto = {
   https_port: number
   env_example: Record<string, string>
   restart_required: boolean
-  restart_command: string
 }
 
 export type NetworkSettingsSaveDto = NetworkSettingsDto & {
@@ -68,12 +67,20 @@ export type NetworkSettingsSaveDto = NetworkSettingsDto & {
   message: string
 }
 
+/**
+ * Result of asking the native nginx apply helper to reconfigure the listeners.
+ * - applied: listeners reconfigured
+ * - pending: request queued, no result yet (not a success)
+ * - unavailable: this host has no native apply queue; nothing changed
+ * - failed: request rejected; the previous nginx configuration is kept
+ */
+export type NetworkSettingsApplyStatus = 'applied' | 'failed' | 'pending' | 'unavailable'
+
 export type NetworkSettingsApplyDto = {
   success: boolean
-  command: string
-  stdout: string
-  stderr: string
-  exit_code: number
+  status: NetworkSettingsApplyStatus
+  request_id: string | null
+  nginx_test_output: string
   message: string
 }
 

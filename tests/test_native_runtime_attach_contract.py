@@ -27,7 +27,7 @@ def test_attach_exact_endpoint():
     ("DATABASE_URL","postgresql://role:fixture@remote.example:55433/datarelay_control"),
     ("DATABASE_URL","postgresql://datarelay_control:fixture@127.0.0.1:5432/datarelay_control"),
     ("DATABASE_URL","postgresql://datarelay_control:fixture@127.0.0.1:55433/customer"),
-    ("GDC_DEPLOYMENT_MODE","docker"),("APP_ENV","development"),("REQUIRE_AUTH","false"),
+    ("GDC_DEPLOYMENT_MODE","legacy"),("APP_ENV","development"),("REQUIRE_AUTH","false"),
     ("GDC_PROTECTION_HASH_SALT","")])
 def test_attach_refuses_wrong_runtime_identity(field,value):
     values={"DATABASE_URL":"postgresql://datarelay_control:fixture@127.0.0.1:55433/datarelay_control",

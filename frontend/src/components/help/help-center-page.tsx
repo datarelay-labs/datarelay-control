@@ -148,7 +148,7 @@ const GUIDES: readonly WorkflowGuide[] = [
       },
       {
         title: 'Platform network',
-        description: 'Review network listener and reverse-proxy settings. Some changes may require an explicit apply or service restart.',
+        description: 'Review the native nginx listener settings. Port changes require an explicit apply through the native nginx apply helper.',
         to: NAV_PATH.settings, action: 'Open Settings',
       },
       {

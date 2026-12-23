@@ -23,14 +23,13 @@ _REPO_ROOT = _APP_ROOT.parent
 _IDENTITY_FILE = _APP_ROOT / "BUILD_IDENTITY.json"
 
 # Paths relative to repository root that participate in SOURCE_DIGEST.
-# Keep aligned with docker/Dockerfile.api copy set + build-relevant config.
+# Keep aligned with scripts/native-install/build/stage-build-identity.py DIGEST_INPUTS.
 _BUILD_DIGEST_PATHS: tuple[str, ...] = (
     "app",
     "alembic",
     "alembic.ini",
     "requirements.txt",
     "native",
-    "docker/Dockerfile.api",
 )
 
 _SKIP_DIR_NAMES = {
@@ -77,7 +76,7 @@ def _collect_digest_files(repo_root: Path) -> list[Path]:
 
 
 def compute_build_source_digest(repo_root: Path | None = None) -> str:
-    """Deterministic SHA-256 over canonical backend Docker build inputs."""
+    """Deterministic SHA-256 over the canonical native backend build inputs."""
 
     root = (repo_root or _REPO_ROOT).resolve()
     hasher = hashlib.sha256()

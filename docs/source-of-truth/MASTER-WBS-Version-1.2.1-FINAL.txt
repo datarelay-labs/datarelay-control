@@ -928,8 +928,8 @@ C-PERF-3 — Rust data-plane migration (replaces the conditional PoC)
   formatting, route bookkeeping, ingest decoding, schema path walking).
 - Semantic parity with the replaced Python behavior, including vendored
   JSONata conformance; documented behavior differences only.
-- jsonata-python and jsonpath-ng removed from runtime requirements; Docker
-  images build the wheel in a builder stage and ship no toolchain.
+- jsonata-python and jsonpath-ng removed from runtime requirements; the
+  native release ships the prebuilt wheel and no toolchain.
 - Implementation state: implemented on branch, pending review and CI.
 
 C-PERF-4 — Throughput/resource qualification
@@ -956,7 +956,7 @@ C-PERF-5 — Integrity, security, regression and actual user E2E
 
 C-PERF-6 — Closeout and reproducibility
 - Document measured before/after, changes, behavior differences, failing
-  cases, CI/evidence, rollback (previous release image; no in-process
+  cases, CI/evidence, rollback (previous release; no in-process
   Python fallback) and remaining bottlenecks; no production/deployment/
   release authority is inferred from this entry.
 
@@ -992,6 +992,8 @@ qualification from the roadmap. Existing unrelated historical deployment
 and general test assets are outside the current cleanup. This supersedes
 the conflicting scope of the 2026-12-12 amendment. The product feature
 set and Phase D installation validation remain unchanged.
+
+2026-12-23 owner decision: Docker is removed from the product, deployment, development, test and CI. Native Linux (Ubuntu 24.04, Python 3.12, PostgreSQL 16, systemd, host nginx) is the only supported path.
 
 Binding decisions (2026-12-12, scope corrected 2026-12-17):
 - Carry out the 20 active items below, in order (3, 4, 5 and 8 may overlap).
@@ -1039,8 +1041,8 @@ Product and scheduling boundaries:
   unchanged. No product feature is added or removed.
 - Native-only qualification; no comparative deployment development or
   relative performance gate.
-- Out of scope unless separately decided: Docker-to-native migration of
-  existing installs, protection-salt rotation, PostgreSQL major upgrades,
+- Out of scope unless separately decided: migration of existing legacy
+  (pre-native) installs, protection-salt rotation, PostgreSQL major upgrades,
   more than one instance per host, high availability.
 - Design approval is not implementation, CI, user E2E, merge, deployment
   or release approval; production deployment and release need separate

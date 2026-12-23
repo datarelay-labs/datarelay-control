@@ -11,27 +11,17 @@ npm run lab:business-data:generate
 python3 lab/business-data/generate_business_dataset.py
 ```
 
-## Seed into local fixtures
+## Fixture files
 
-```bash
-npm run lab:business-data:seed
-```
-
-Seeds:
-
-- PostgreSQL `shared_business_*` (+ `shared_business_incremental`)
-- MinIO `gdc-full-e2e/shared-business/*`
-- SFTP `upload/shared-business/*`
-- WireMock `/shared-business/*` stateful stubs
-- Webhook sample event
+Generated per transport: `postgres/shared_business_seed.sql`, `s3/*`, `sftp/*`,
+`http/*` / `wiremock-files/*` and `webhook/events.ndjson`. Load them into the local
+native fixtures out of band (seeding is not automated).
 
 ## Tests
 
 ```bash
 npm run lab:business-data:test
 npm run lab:wiremock-stateful:test
-npm run lab:checkpoint:test
-npm run lab:cross-source:test
 npm run lab:local-coverage:test
 ```
 

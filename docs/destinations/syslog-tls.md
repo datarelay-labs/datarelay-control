@@ -156,7 +156,7 @@ On the platform host, ensure that:
 - The certificate paths are readable by the user running the API.
 - The CA bundle is mounted/available before stream runs that route to this
   destination.
-- The runtime container/host clock is reasonably accurate so that strict
+- The runtime host clock is reasonably accurate so that strict
   verification does not reject otherwise-valid certificates.
 
 ## What this feature does not change

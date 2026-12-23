@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Collect an authenticated, pinned Noble amd64 APT closure, without installing.
 
-Run on a clean Ubuntu 24.04 build container. APT state, lists and archives
+Run on a clean Ubuntu 24.04 build host. APT state, lists and archives
 are private, and the solver starts with an empty dpkg status database.
 """
 from __future__ import annotations

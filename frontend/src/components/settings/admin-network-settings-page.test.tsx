@@ -19,8 +19,6 @@ vi.mock('../../api/gdcAdmin', () => ({
   getAuthWhoAmI: vi.fn(),
 }))
 
-const restartCommand = 'docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy'
-
 const initialSettings: NetworkSettingsDto = {
   http_port: 18080,
   https_port: 18443,
@@ -29,7 +27,6 @@ const initialSettings: NetworkSettingsDto = {
     GDC_HTTPS_PORT: '18443',
   },
   restart_required: false,
-  restart_command: restartCommand,
 }
 
 let networkSettingsResponse: NetworkSettingsDto = initialSettings
@@ -43,8 +40,7 @@ function savedSettings(overrides: Partial<NetworkSettingsSaveDto> = {}): Network
       GDC_HTTPS_PORT: '19443',
     },
     restart_required: true,
-    restart_command: restartCommand,
-    message: 'Network settings saved to the database and platform .env. Apply the reverse-proxy change to update published ports.',
+    message: 'Network settings saved. Apply them to reconfigure the native nginx listeners.',
     ...overrides,
   }
 }
@@ -52,11 +48,10 @@ function savedSettings(overrides: Partial<NetworkSettingsSaveDto> = {}): Network
 function applyResult(overrides: Partial<NetworkSettingsApplyDto> = {}): NetworkSettingsApplyDto {
   return {
     success: true,
-    command: restartCommand,
-    stdout: 'recreated\n',
-    stderr: '',
-    exit_code: 0,
-    message: 'Reverse proxy recreated. Reconnect using the configured HTTP/HTTPS port if the browser disconnects.',
+    status: 'applied',
+    request_id: 'req-0001',
+    nginx_test_output: '',
+    message: 'Listener settings applied. Reconnect using the configured HTTP/HTTPS port if the browser disconnects.',
     ...overrides,
   }
 }
@@ -100,7 +95,6 @@ describe('AdminNetworkSettingsPage', () => {
         GDC_HTTPS_PORT: '18444',
       },
       restart_required: false,
-      restart_command: restartCommand,
     }
 
     render(<AdminNetworkSettingsPage />)
@@ -119,7 +113,6 @@ describe('AdminNetworkSettingsPage', () => {
         GDC_HTTPS_PORT: '18080',
       },
       restart_required: false,
-      restart_command: restartCommand,
     }
 
     render(<AdminNetworkSettingsPage />)
@@ -190,7 +183,7 @@ describe('AdminNetworkSettingsPage', () => {
     expect(putAdminNetworkSettings).toHaveBeenCalledWith({ http_port: 19080, https_port: 19443 })
     expect(await screen.findByText('Network settings saved')).toBeInTheDocument()
     expect(screen.getByTestId('admin-network-save-result')).toHaveTextContent('Restart required')
-    expect(screen.getByRole('button', { name: 'Apply reverse-proxy change' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Apply nginx listener change' })).toBeInTheDocument()
     expect(screen.getByText(/reconnect using HTTP 19080 or HTTPS 19443/i)).toBeInTheDocument()
   })
 
@@ -224,25 +217,119 @@ describe('AdminNetworkSettingsPage', () => {
     expect(screen.getByTestId('network-env-example')).toHaveTextContent('GDC_HTTPS_PORT=18080')
   })
 
-  it('applies reverse-proxy changes from the browser and keeps command output behind disclosure', async () => {
+  it('applies nginx listener changes from the browser and shows the applied result', async () => {
     const user = userEvent.setup()
     render(<AdminNetworkSettingsPage />)
 
     const http = await screen.findByLabelText('HTTP Port')
     await waitFor(() => expect(http).not.toBeDisabled())
-    await user.click(screen.getByRole('button', { name: 'Apply reverse-proxy change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
 
     expect(postAdminNetworkSettingsApply).toHaveBeenCalledWith()
-    expect(await screen.findByText('Reverse proxy applied')).toBeInTheDocument()
-    expect(screen.getByTestId('admin-network-apply-command')).toHaveTextContent(`${restartCommand} exited with 0`)
-    expect(screen.getByTestId('admin-network-apply-output')).toHaveTextContent('recreated')
+    expect(await screen.findByText('Nginx listeners applied')).toBeInTheDocument()
+    expect(screen.getByTestId('admin-network-apply-result')).toHaveAttribute('data-apply-status', 'applied')
+    expect(screen.getByTestId('admin-network-apply-request-id')).toHaveTextContent('req-0001')
+    // Empty nginx -t output is not rendered.
+    expect(screen.queryByTestId('admin-network-apply-output')).not.toBeInTheDocument()
+    // The browser (jsdom on port 80) is not on a listener port, so the reconnect hint is shown.
+    expect(screen.getByTestId('admin-network-apply-reconnect')).toHaveTextContent(
+      'Reconnect using HTTP 18080 or HTTPS 18443',
+    )
+    expect(screen.getByTestId('admin-network-workflow')).toBeInTheDocument()
+  })
+
+  it('does not show a pending apply as success', async () => {
+    vi.mocked(postAdminNetworkSettingsApply).mockResolvedValueOnce(
+      applyResult({
+        success: false,
+        status: 'pending',
+        request_id: 'req-0002',
+        message: 'Listener settings were queued for the native nginx apply helper; the result is not available yet.',
+      }),
+    )
+    const user = userEvent.setup()
+    render(<AdminNetworkSettingsPage />)
+
+    const http = await screen.findByLabelText('HTTP Port')
+    await waitFor(() => expect(http).not.toBeDisabled())
+    await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+
+    expect(await screen.findByText('Nginx apply pending')).toBeInTheDocument()
+    expect(screen.getByTestId('admin-network-apply-result')).toHaveAttribute('data-apply-status', 'pending')
+    expect(screen.getByTestId('admin-network-apply-pending')).toHaveTextContent(/not confirmed as changed/i)
+    expect(screen.queryByText('Nginx listeners applied')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('admin-network-apply-reconnect')).not.toBeInTheDocument()
+  })
+
+  it('does not treat a pending status as success even if success is set', async () => {
+    vi.mocked(postAdminNetworkSettingsApply).mockResolvedValueOnce(
+      applyResult({ success: true, status: 'pending', message: 'Queued.' }),
+    )
+    const user = userEvent.setup()
+    render(<AdminNetworkSettingsPage />)
+
+    const http = await screen.findByLabelText('HTTP Port')
+    await waitFor(() => expect(http).not.toBeDisabled())
+    await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+
+    expect(await screen.findByText('Nginx apply pending')).toBeInTheDocument()
+    expect(screen.queryByText('Nginx listeners applied')).not.toBeInTheDocument()
+  })
+
+  it('shows an unavailable apply as not applied and nothing changed', async () => {
+    vi.mocked(postAdminNetworkSettingsApply).mockResolvedValueOnce(
+      applyResult({
+        success: false,
+        status: 'unavailable',
+        request_id: null,
+        message: 'The native nginx apply queue is not available on this host.',
+      }),
+    )
+    const user = userEvent.setup()
+    render(<AdminNetworkSettingsPage />)
+
+    const http = await screen.findByLabelText('HTTP Port')
+    await waitFor(() => expect(http).not.toBeDisabled())
+    await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+
+    expect(await screen.findByText('Nginx apply unavailable on this host')).toBeInTheDocument()
+    expect(screen.getByTestId('admin-network-apply-result')).toHaveAttribute('data-apply-status', 'unavailable')
+    expect(screen.getByTestId('admin-network-apply-unavailable')).toHaveTextContent(/nothing was changed/i)
+    expect(screen.getByText('The native nginx apply queue is not available on this host.')).toBeInTheDocument()
+    expect(screen.queryByText('Nginx listeners applied')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('admin-network-apply-request-id')).not.toBeInTheDocument()
+  })
+
+  it('shows a failed apply with its message and nginx -t output', async () => {
+    vi.mocked(postAdminNetworkSettingsApply).mockResolvedValueOnce(
+      applyResult({
+        success: false,
+        status: 'failed',
+        request_id: 'req-0003',
+        nginx_test_output: 'nginx: [emerg] bind() to 0.0.0.0:19080 failed (98: Address already in use)',
+        message: 'nginx configuration test failed; the previous configuration was kept.',
+      }),
+    )
+    const user = userEvent.setup()
+    render(<AdminNetworkSettingsPage />)
+
+    const http = await screen.findByLabelText('HTTP Port')
+    await waitFor(() => expect(http).not.toBeDisabled())
+    await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+
+    expect(await screen.findByText('Nginx apply failed')).toBeInTheDocument()
+    expect(screen.getByTestId('admin-network-apply-result')).toHaveAttribute('data-apply-status', 'failed')
+    expect(screen.getByText('nginx configuration test failed; the previous configuration was kept.')).toBeInTheDocument()
+    expect(screen.getByTestId('admin-network-apply-output')).toHaveTextContent('Address already in use')
+    expect(screen.queryByText('Nginx listeners applied')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('admin-network-apply-reconnect')).not.toBeInTheDocument()
   })
 
   it('shows save → apply → reconnect workflow and current-state hierarchy', async () => {
     render(<AdminNetworkSettingsPage />)
     await expectLoadedPorts('18080', '18443')
     expect(screen.getByTestId('admin-network-workflow')).toHaveTextContent('Save ports')
-    expect(screen.getByTestId('admin-network-workflow')).toHaveTextContent('Apply reverse proxy')
+    expect(screen.getByTestId('admin-network-workflow')).toHaveTextContent('Apply to nginx')
     expect(screen.getByTestId('admin-network-workflow')).toHaveTextContent('Reconnect / result')
     expect(screen.getByTestId('admin-network-current-state')).toHaveTextContent('Saved HTTP port')
     expect(screen.getByTestId('admin-network-configuration')).toBeInTheDocument()
@@ -253,7 +340,7 @@ describe('AdminNetworkSettingsPage', () => {
   it('keeps environment values available for troubleshooting without elevating them', async () => {
     render(<AdminNetworkSettingsPage />)
     await screen.findByLabelText('HTTP Port')
-    expect(screen.getByText('Environment values (.env)')).toBeInTheDocument()
+    expect(screen.getByText('Environment values (native env file)')).toBeInTheDocument()
     expect(screen.getByTestId('network-env-example')).toBeInTheDocument()
   })
 
@@ -267,7 +354,7 @@ describe('AdminNetworkSettingsPage', () => {
     expect(screen.getByTestId('admin-network-apply')).toBeDisabled()
   })
 
-  it('shows reconnect guidance when reverse-proxy apply interrupts the request', async () => {
+  it('shows reconnect guidance when the nginx apply interrupts the request', async () => {
     const user = userEvent.setup()
     let rejectApply: (reason?: unknown) => void = () => undefined
     vi.mocked(postAdminNetworkSettingsApply).mockReturnValueOnce(
@@ -279,14 +366,14 @@ describe('AdminNetworkSettingsPage', () => {
 
     const http = await screen.findByLabelText('HTTP Port')
     await waitFor(() => expect(http).not.toBeDisabled())
-    await user.click(screen.getByRole('button', { name: 'Apply reverse-proxy change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
 
-    expect(screen.getByRole('status')).toHaveTextContent('Applying reverse-proxy change...')
+    expect(screen.getByRole('status')).toHaveTextContent('Applying nginx listener change...')
     rejectApply(new TypeError('Failed to fetch'))
 
-    expect(await screen.findByText('Reverse proxy request interrupted')).toBeInTheDocument()
+    expect(await screen.findByText('Nginx apply request interrupted')).toBeInTheDocument()
     expect(
-      screen.getByText('The reverse proxy may have restarted and interrupted this browser request. Check the configured port and reconnect.'),
+      screen.getByText('Nginx may have reloaded its listeners and interrupted this browser request. Check the configured port and reconnect.'),
     ).toBeInTheDocument()
     expect(screen.getByText('http://localhost:18080')).toBeInTheDocument()
     expect(screen.getByText('https://localhost:18443')).toBeInTheDocument()
@@ -303,7 +390,6 @@ describe('AdminNetworkSettingsPage', () => {
         GDC_HTTPS_PORT: '18080',
       },
       restart_required: false,
-      restart_command: restartCommand,
     }
     vi.mocked(postAdminNetworkSettingsApply).mockRejectedValueOnce(new TypeError('Failed to fetch'))
 
@@ -312,9 +398,9 @@ describe('AdminNetworkSettingsPage', () => {
     const http = await screen.findByLabelText('HTTP Port')
     await expectLoadedPorts('18443', '18080')
     await waitFor(() => expect(http).not.toBeDisabled())
-    await user.click(screen.getByRole('button', { name: 'Apply reverse-proxy change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
 
-    expect(await screen.findByText('Reverse proxy request interrupted')).toBeInTheDocument()
+    expect(await screen.findByText('Nginx apply request interrupted')).toBeInTheDocument()
     expect(screen.getByText('http://localhost:18443')).toBeInTheDocument()
     expect(screen.getByText('https://localhost:18080')).toBeInTheDocument()
     expect(screen.queryByText('http://localhost:18080')).not.toBeInTheDocument()

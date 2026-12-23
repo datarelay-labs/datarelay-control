@@ -62,7 +62,7 @@ Relative to mounted API prefixes (default /api/v1):
 
 ## Probe
 
-Python MCP SDK 2.3.0 was selected for an isolated experiment after pip index and SDK signature verification. SDK v2 uses MCPServer and supports Streamable HTTP. Production requirements, app.main, database, auth and docker configuration are unchanged. The separate venv resolved dependencies successfully (pip check PASS). The factory app/native_mcp/server.py only exposes static architecture metadata and is not mounted by app.main. It has no product data, identity, write or runtime access. The actual test starts Uvicorn on an ephemeral loopback port and uses the official SDK client. No public endpoint, no customer data.
+Python MCP SDK 2.3.0 was selected for an isolated experiment after pip index and SDK signature verification. SDK v2 uses MCPServer and supports Streamable HTTP. Production requirements, app.main, database, auth and deployment configuration are unchanged. The separate venv resolved dependencies successfully (pip check PASS). The factory app/native_mcp/server.py only exposes static architecture metadata and is not mounted by app.main. It has no product data, identity, write or runtime access. The actual test starts Uvicorn on an ephemeral loopback port and uses the official SDK client. No public endpoint, no customer data.
 
 Run in an isolated venv:
 

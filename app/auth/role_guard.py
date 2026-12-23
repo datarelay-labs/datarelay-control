@@ -138,8 +138,7 @@ def _is_bypass(path: str, method: str) -> bool:
 
 
 # The installed native product serves the static React shell from this same
-# ASGI app (Docker deployments serve it from a separate UI container). The
-# shell, its hashed assets and logo files carry no product data; every API
+# ASGI app. The shell, its hashed assets and logo files carry no product data; every API
 # call they make still requires a bearer token. Public access is decided by
 # the endpoint that will actually run, not by a path prefix, so no unknown
 # path can borrow the exemption.

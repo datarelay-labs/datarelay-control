@@ -913,7 +913,7 @@ The native nginx renderer currently forwards Host using `$host`, which
 loses a non-default public port. The integrated native installer must
 preserve the original canonical authority for MCP protocol requests
 without broadening the exact issuer/Host/Origin checks; do not weaken
-those checks or alter the frozen Docker proxy. TLS, real systemd
+those checks. TLS, real systemd
 activation, restart/disable lifecycle and external-client acceptance
 remain unqualified.
 

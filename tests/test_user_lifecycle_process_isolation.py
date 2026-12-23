@@ -119,27 +119,11 @@ def test_runner_uses_requirements_hash_keyed_isolated_python_runtime() -> None:
     assert "grep -qx 'CLEANUP=PASS'" in script
     assert 'PYTHON_RUNTIME_PRESERVED=$GDC_E2E_PYTHON_RUNTIME_OWNED REASON=cleanup-not-proven' in script
 
-def test_cleanup_only_starts_local_postgres_fixture_without_remote_provisioning() -> None:
-    script = RUNNER.read_text(encoding="utf-8")
-
-    helper_start = script.index("ensure_cleanup_database_fixture()")
-    helper_end = script.index("\nensure_cleanup_python_runtime()", helper_start)
-    helper = script[helper_start:helper_end]
-    assert 'docker inspect "$container"' in helper
-    assert 'docker start "$container"' in helper
-    assert "pg_isready -h 127.0.0.1 -p 55441 -U gdc" in helper
-    assert "docker compose" not in helper
-    cleanup_branch = script.index('if [[ "$MODE" == "cleanup" ]]; then')
-    db_start = script.index("ensure_cleanup_database_fixture", cleanup_branch)
-    runtime_setup = script.index("ensure_cleanup_python_runtime", cleanup_branch)
-    api_start = script.index("start_api", cleanup_branch)
-    assert cleanup_branch < db_start < runtime_setup < api_start
-
 def test_cleanup_only_does_not_require_fresh_dependency_resolution() -> None:
     script = RUNNER.read_text(encoding="utf-8")
 
     helper_start = script.index("ensure_cleanup_python_runtime()")
-    helper_end = script.index("\nensure_fixtures()", helper_start)
+    helper_end = script.index("\nensure_db()", helper_start)
     cleanup_helper = script[helper_start:helper_end]
     assert "pip install" not in cleanup_helper
     lease_before_lookup = cleanup_helper.index('if ! acquire_python_runtime_shared_lease; then')
@@ -175,12 +159,6 @@ def test_cleanup_only_does_not_require_fresh_dependency_resolution() -> None:
     cleanup_probe_end = script.index("\nensure_python_runtime()", cleanup_probe_start)
     cleanup_probe = script[cleanup_probe_start:cleanup_probe_end]
     assert "import uvicorn; import app.main; import app.database; import app.governance_policies.models" in cleanup_probe
-
-    startup = script.index('if [[ "$MODE" == "cleanup" ]]; then')
-    db_start = script.index("ensure_cleanup_database_fixture", startup)
-    runtime_setup = script.index("ensure_cleanup_python_runtime", db_start)
-    api_start = script.index("start_api", runtime_setup)
-    assert startup < db_start < runtime_setup < api_start
 
     service_cleanup_start = script.index("cleanup_owned_services()")
     runtime_cleanup_start = script.index("\ncleanup_python_runtime()", service_cleanup_start)
@@ -290,7 +268,6 @@ def test_runner_fails_closed_on_unowned_api_port(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert f"API port 127.0.0.1:{api_port} is already in use" in result.stdout
     assert "Refusing to reuse or terminate an unowned listener" in result.stdout
-    assert "WARN: missing fixture container" not in result.stdout
 
 
 def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
@@ -327,26 +304,17 @@ def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert f"UI port 127.0.0.1:{ui_port} is already in use" in result.stdout
     assert "Refusing to reuse or terminate an unowned listener" in result.stdout
-    assert "WARN: missing fixture container" not in result.stdout
 
 
-def test_default_lifecycle_start_and_cleanup_refuse_implicit_container_provisioning(tmp_path):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    marker = tmp_path / "container-called"
-    stub = bin_dir / "docker"
-    stub.write_text('#!/bin/sh\nprintf called > "$ULC_TEST_CONTAINER_MARKER"\nexit 99\n')
-    stub.chmod(0o700)
+def test_default_lifecycle_start_and_cleanup_require_preadmitted_native_lab(tmp_path):
     env = os.environ.copy()
-    env.update(PATH=str(bin_dir) + os.pathsep + env["PATH"],
-               ULC_TEST_CONTAINER_MARKER=str(marker),
-               GDC_E2E_PID_DIR=str(tmp_path / "pids"),
+    env.update(GDC_E2E_PID_DIR=str(tmp_path / "pids"),
                GDC_E2E_LOG_DIR=str(tmp_path / "logs"),
                ULC_ARTIFACT_DIR=str(tmp_path / "artifacts"))
     for args in (["--smoke"], ["--cleanup-only", "ulc-refusal-test"]):
         result = subprocess.run(["bash", str(RUNNER), *args], cwd=ROOT, env=env,
                                 text=True, capture_output=True, timeout=5)
         assert result.returncode == 3
-        assert "legacy container fixture startup requires explicit owner approval" in result.stderr
-        assert not marker.exists()
+        assert "fixture bring-up is not provided" in result.stderr
+        assert "--skip-up" in result.stderr
         assert not any((tmp_path / name).exists() for name in ("pids", "logs", "artifacts"))

@@ -14,7 +14,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-DIGEST_INPUTS = ("app", "alembic", "alembic.ini", "requirements.txt", "native", "docker/Dockerfile.api")
+DIGEST_INPUTS = ("app", "alembic", "alembic.ini", "requirements.txt", "native")
 
 
 def git(repo: Path, *args: str) -> bytes:

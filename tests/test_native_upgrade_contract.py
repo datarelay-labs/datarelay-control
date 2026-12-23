@@ -19,7 +19,7 @@ SOURCE = {"version":"1.9.0","artifact_sha256":"a"*64,"mode":"external","plan_sha
 CANDIDATE = {"version":"1.10.0","artifact_sha256":"c"*64}
 ORIGINAL = (b"# preserved operator comment\nDATABASE_URL=postgresql://app:fixture-password@127.0.0.1:5432/fixture\n"
             b"SECRET_KEY=fixture-secret\nJWT_SECRET_KEY=fixture-jwt\nENCRYPTION_KEY=fixture-encryption\n"
-            b"GDC_PROXY_RELOAD_TOKEN=fixture-reload\nGDC_HTTP_PORT=19080\n"
+            b"GDC_HTTP_PORT=19080\n"
             b"CUSTOM_OPERATOR_SETTING=unchanged\n")
 ENV_TEMPLATE = "packaging/native/env/datarelay-control.env.template"
 

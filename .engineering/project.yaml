@@ -31,7 +31,6 @@ domains:
 - documentation
 platforms:
 - linux
-- docker
 - github-actions
 operations:
   production_oriented: true

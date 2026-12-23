@@ -16,7 +16,6 @@ export const STATE_DIR = path.join(CONTINUOUS_ROOT, 'state')
 export const STATE_PATH = path.join(STATE_DIR, 'controller-state.json')
 
 const LAB_FAULT = path.resolve(__dirname, '..', 'lab', 'fault-inject.sh')
-const TOXI_FAULT = path.resolve(__dirname, '..', 'lab', 'fault-toxiproxy.sh')
 
 export type FaultSpec =
   | { kind: 'lab'; target: string }
@@ -149,23 +148,8 @@ export function applyFault(fault: FaultSpec | undefined): string {
     return runScript(LAB_FAULT, ['start', fault.target])
   }
   if (fault.kind === 'toxiproxy') {
-    const target = fault.target || 'wiremock'
-    if (fault.toxic === 'latency') {
-      return runScript(
-        TOXI_FAULT,
-        ['start', 'latency', target, String(fault.latency_ms ?? 2000), String(fault.jitter_ms ?? 0)],
-        true,
-      )
-    }
-    if (fault.toxic === 'timeout') {
-      return runScript(TOXI_FAULT, ['start', 'timeout', target, String(fault.timeout_ms ?? 1)], true)
-    }
-    if (fault.toxic === 'reset') {
-      return runScript(TOXI_FAULT, ['start', 'reset', target], true)
-    }
-    if (fault.toxic === 'bandwidth') {
-      return runScript(TOXI_FAULT, ['start', 'bandwidth', target, String(fault.rate_kb ?? 10)], true)
-    }
+    // No network fault proxy is provisioned for the native lab.
+    return `SKIP toxiproxy:${fault.toxic} not available`
   }
   if (fault.kind === 'wiremock_stub') {
     // Stub files are preloaded; marking active is enough for report/tick bookkeeping.
@@ -180,7 +164,7 @@ export function clearFault(fault: FaultSpec | undefined): string {
     return runScript(LAB_FAULT, ['stop', fault.target], true)
   }
   if (fault.kind === 'toxiproxy') {
-    return runScript(TOXI_FAULT, ['stop', fault.target || 'wiremock'], true)
+    return 'SKIP toxiproxy not available'
   }
   return 'cleared'
 }

@@ -60,9 +60,6 @@ node_modules/
 *.jks
 *.csr
 
-# Operator TLS bind-mount (see deploy/docker-compose.https.yml); never commit real keys
-deploy/tls/*
-!deploy/tls/.gitkeep
 
 # Local TLS defaults (app/config.py GDC_TLS_* paths)
 data/tls/
@@ -117,7 +114,7 @@ artifacts/
 .minio.sys/
 minio-data/
 
-# SFTP fixture home mirrors if copied out of Docker for debugging
+# SFTP fixture home mirrors copied out for debugging
 sftp-upload/
 ssh-scp-upload/
 

@@ -51,7 +51,7 @@ const TASK_GROUPS: readonly HubTaskGroup[] = [
   {
     id: 'platform-network',
     title: 'Platform & network',
-    description: 'Display timezone, published ports, and reverse-proxy apply workflow.',
+    description: 'Display timezone, native nginx listener ports, and the apply workflow.',
     testId: 'admin-hub-group-platform-network',
     destinations: [
       {
@@ -62,7 +62,7 @@ const TASK_GROUPS: readonly HubTaskGroup[] = [
       },
       {
         title: 'Network',
-        description: 'Published HTTP/HTTPS ports and reverse-proxy apply workflow.',
+        description: 'Native nginx HTTP/HTTPS listener ports and the apply workflow.',
         path: SETTINGS_SECTION_PATH.network,
         testId: 'admin-hub-network',
       },

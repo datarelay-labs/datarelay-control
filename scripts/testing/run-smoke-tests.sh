@@ -25,6 +25,5 @@ if [[ "$rc" -ne 0 ]]; then
   art=".test-history/artifacts/smoke/$ts"
   mkdir -p "$art"
   tail -n 200 "$LOG" >"$art/pytest-tail.txt" 2>/dev/null || true
-  docker compose -f "$GDC_TEST_COMPOSE_FILE" logs --no-color --tail=200 postgres-test wiremock-test 2>/dev/null >"$art/compose-tail.txt" || true
 fi
 exit "$rc"

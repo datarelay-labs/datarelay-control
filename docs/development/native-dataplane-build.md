@@ -14,17 +14,15 @@ fallback, so every environment that runs the app needs the compiled package.
   exact toolchain (with `rustfmt` and `clippy`); rustup installs it on first use.
 - A C linker (`gcc` or `cc`), as for any Rust build.
 
-Docker image builds and the offline package need none of this on the host: the
-images compile the data plane in a builder stage.
+Native Linux installs need none of this on the target host: the signed native
+bundle ships the prebuilt `manylinux_2_34_x86_64` wheel.
 
 ## Install paths
 
 | Path | How the data plane is built |
 |------|-----------------------------|
 | `pip install -r requirements.txt` (developers, CI) | `./native/crates/drc-py` entry; pip builds it through maturin's PEP 517 backend (release profile). |
-| `docker/Dockerfile.api` | `dataplane` stage (pinned `rust:<version>-slim-bookworm` toolchain + maturin) builds the wheel; the runtime stage installs only the wheel and carries no Rust toolchain. |
-| `docker/Dockerfile.pytest-runner` | Same builder stage; rebuild the image after changing `native/`. |
-| Offline package (`scripts/build-offline-package.sh`) | Ships the API image; records the wheel checksum (`checksums/DATAPLANE-WHEEL.SHA256SUMS`) and the Rust license inventory (`licenses/THIRD_PARTY_RUST_CRATES.json`). |
+| Native release bundle | `scripts/native/build-wheel.sh` builds the release wheel in CI; the bundle installs it from its hashed wheelhouse (see `docs/architecture/native-linux-install.md`, item 4). |
 
 After changing Rust code in a developer virtualenv, rerun
 `pip install -r requirements.txt` (or `pip install ./native/crates/drc-py`) to
@@ -39,10 +37,10 @@ python3 scripts/native/license-inventory.py --check --format markdown   # shippe
 ```
 
 `build-wheel.sh` uses `maturin` from `PATH` (or `MATURIN=...`); install it with
-`pip install maturin==1.16.0` to match CI and the Docker builder.
+`pip install maturin==1.16.0` to match CI.
 
 New crates only need to be added to `native/Cargo.toml` and depended on by
-`drc-py`; no build script, Dockerfile or workflow changes are required.
+`drc-py`; no build script or workflow changes are required.
 
 ## CI and release gates
 
@@ -51,14 +49,11 @@ New crates only need to be added to `native/Cargo.toml` and depended on by
   third-party licenses on every pull request.
 - Every workflow that runs `pip install -r requirements.txt` first uses
   `.github/actions/setup-native-toolchain` (pinned toolchain + Cargo cache).
-- `docker-validate.yml` builds the API image `dataplane` stage and the pytest
-  runner image.
 - `.engineering/tests.yaml` scenarios `RUST-NATIVE-WORKSPACE` and
   `RUST-NATIVE-DATAPLANE-PACKAGING` are release gates.
 
 ## Bumping the toolchain
 
-Change `channel` in `native/rust-toolchain.toml` and `ARG RUST_VERSION` in both
-Dockerfiles together; `tests/test_native_dataplane_build_contract.py` fails if
-they differ. The maturin pin lives in both Dockerfiles (`MATURIN_VERSION`) and in
-`native-dataplane.yml`.
+Change `channel` in `native/rust-toolchain.toml`; the maturin pin lives in
+`native-dataplane.yml`. `tests/test_native_dataplane_build_contract.py` guards
+the build contract.

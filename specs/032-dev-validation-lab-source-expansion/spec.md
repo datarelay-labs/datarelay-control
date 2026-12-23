@@ -2,11 +2,11 @@
 
 ## Purpose
 
-Document **optional**, **isolated** development validation lab additions that continuously exercise `S3_OBJECT_POLLING`, `DATABASE_QUERY`, and `REMOTE_FILE_POLLING` without changing production compose, platform startup defaults, or StreamRunner checkpoint semantics.
+Document **optional**, **isolated** development validation lab additions that continuously exercise `S3_OBJECT_POLLING`, `DATABASE_QUERY`, and `REMOTE_FILE_POLLING` without changing production configuration, platform startup defaults, or StreamRunner checkpoint semantics.
 
 ## Rules
 
-- `ENABLE_DEV_VALIDATION_LAB` remains **`false`** in `docker-compose.platform.yml`.
+- `ENABLE_DEV_VALIDATION_LAB` remains **`false`** by default (`app/config.py`) and in native installs.
 - Fixture databases and SSH endpoints are **not** the platform catalog (`gdc` for the main API).
 - Checkpoint updates remain **only after successful destination delivery** (no StreamRunner semantic changes).
 
@@ -19,12 +19,12 @@ Document **optional**, **isolated** development validation lab additions that co
 | `ENABLE_DEV_VALIDATION_REMOTE_FILE` | Seed + run SFTP/SCP lab validations (passwords required). |
 | `ENABLE_DEV_VALIDATION_PERFORMANCE` | Persist last perf snapshot JSON on continuous validation rows (smoke only). |
 
-`./scripts/validation-lab/start.sh` (underlying `scripts/dev-validation/start-dev-validation-lab.sh`) exports **`ENABLE_DEV_VALIDATION_S3` / `DATABASE_QUERY` / `REMOTE_FILE` default `true`** so the full adapter matrix is visible after `./scripts/testing/source-e2e/seed-fixtures.sh`; `app/config.py` remains **`false`** for non-lab processes.
+A development process enables these flags explicitly; `app/config.py` defaults them to **`false`**.
 
 ## Infrastructure
 
-See `docker-compose.test.yml` services behind profile **`dev-validation`**: `minio-test`, `postgres-query-test`, `mysql-query-test`, `mariadb-query-test`, `sftp-test`, `ssh-scp-test`.
+Local loopback fixtures only (MinIO, fixture PostgreSQL, SFTP), as provisioned by `scripts/test/native-source-fixtures.sh`.
 
 ## Seeds
 
-`scripts/testing/source-expansion/seed-*.sh` populate external fixtures; run after containers are healthy.
+Fixture seed data is applied by the native fixture provisioning (`scripts/test/native-source-seed.py`) after the fixtures are ready.

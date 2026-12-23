@@ -17,8 +17,6 @@ paths:
     domains: [backend, release]
   "packaging/native/mcp/**":
     domains: [backend, release, e2e]
-  "docker/Dockerfile.api":
-    domains: [backend, release]
   "native/**":
     domains: [backend, runtime, release]
   "scripts/native/**":
@@ -29,8 +27,6 @@ paths:
     domains: [release]
   "requirements/runtime.*":
     domains: [backend, release]
-  "docker/Dockerfile.pytest-runner":
-    domains: [backend]
   "tests/**":
     domains: [backend]
   "tools/native_mcp_probe/**":
@@ -941,13 +937,13 @@ scenarios:
     cost: medium
     domains: [runtime, release]
     triggers: [affected, pr]
-    platforms: [linux, docker]
+    platforms: [linux]
     command: "bash scripts/native/build-wheel.sh --out native/dist --smoke && python3 scripts/native/license-inventory.py --check --output native/dist/THIRD_PARTY_RUST_CRATES.json && python3 -m pytest -q tests/test_native_dataplane_build_contract.py"
     invariants:
       - "requirements.txt installs datarelay-dataplane from ./native/crates/drc-py; the control plane imports the Rust data plane with no Python fallback."
       - "The abi3 wheel installs into a clean CPython 3.12 virtualenv and imports outside the source tree."
       - "The native candidate uses the explicit manylinux_2_34_x86_64 compatibility tag, auditwheel inspection and SHA-256 verification."
-      - "docker/Dockerfile.api and docker/Dockerfile.pytest-runner build the wheel with the pinned toolchain in a builder stage; runtime images carry no Rust toolchain."
+      - "The native release ships the prebuilt wheel; installed hosts carry no Rust toolchain."
       - "Every third-party crate linked into the wheel declares a license that is not copyleft-only."
     origin: ".github/workflows/native-dataplane.yml"
     release_gate: true
@@ -1148,7 +1144,7 @@ scenarios:
     platforms: [linux]
     command: "python3 -m pytest --noconftest -q tests/test_native_bundle_contract.py"
     invariants:
-      - "The native build uses the existing production feature flags and a locked Node dependency install without Docker."
+      - "The native build uses the existing production feature flags and a locked Node dependency install."
       - "The distribution includes index.html and assets with an integrity checksum; customer hosts do not need npm."
       - "Native runtime staging deduplicates identical shared pins, verifies wheel hashes, and includes MCP artifacts only when selected."
       - "Optional MCP selection is packaging only; no service activation, schema migration, or new permissions."
@@ -1417,8 +1413,7 @@ scenarios:
     platforms: [linux]
     command: "python3 -m pytest --noconftest -q tests/test_nginx_runtime.py"
     invariants:
-      - "The existing Docker renderer remains byte-identical to its captured golden configurations."
-      - "Native nginx uses configured distinct listeners, a literal loopback upstream and product-prefixed variables without default_server or Docker DNS."
+      - "Native nginx uses configured distinct listeners, a literal loopback upstream and product-prefixed variables without default_server or a DNS resolver."
       - "Invalid port, server name or TLS path inputs fail closed; isolated nginx -t qualifies HTTP, TLS and redirect configurations when nginx is installed."
     origin: "docs/architecture/native-linux-install.md"
     release_gate: true
@@ -1463,7 +1458,7 @@ scenarios:
     platforms: [linux]
     command: "bash e2e/native-runtime/run-native-runtime-e2e.sh"
     invariants:
-      - "Runs the customer install shape without Docker: a virtualenv with the product requirements and the datarelay-dataplane wheel, a throwaway native PostgreSQL cluster, uvicorn API and the standalone scheduler on loopback."
+      - "Runs the customer install shape: a virtualenv with the product requirements and the datarelay-dataplane wheel, a throwaway native PostgreSQL cluster, uvicorn API and the standalone scheduler on loopback."
       - "One Stream -> five Routes -> five Destinations (webhook single/batch, syslog TCP/UDP, syslog TLS RFC 5425) configured through the public API deliver every message byte-identical to the independent expected model (only the RFC 5424 TIMESTAMP is excluded)."
       - "Every event is delivered exactly once per Route; big integers, float text forms, non-ASCII text and escapes keep their exact JSON text; protected Routes never carry raw sensitive values."
       - "Internal dedup and source cursor metadata are absent from all destination payloads (E-118), checked independently of the complete byte comparison."
@@ -1605,19 +1600,6 @@ scenarios:
       - "Unverified operator version, revision and schema hints never confer installer or rollback authorization."
       - "Malformed, stale, wrong-direction, incomplete or missing facts fail closed without key/payload leakage."
       - "No package, DB, host, signing key, service or operator configuration is mutated."
-    release_gate: true
-
-  - id: BACKEND-MACRO-C-BACKUP-ROOT-ISOLATION
-    name: Offline pre-upgrade backup root canonicalization and fake-tool safety
-    level: unit
-    domains: [backend, release]
-    triggers: [affected, pr]
-    platforms: [linux]
-    command: "PYTHONPATH=vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl:. python3 -m pytest -q tests/test_macro_c_offline_release_safety.py tests/test_macro_c_offline_package_contract.py"
-    invariants:
-      - "A repository-internal symlink to an external backup directory cannot bypass physical containment checks."
-      - "Pre-upgrade private archives and SHA256 receipts keep normal fake-tool behavior and no-overwrite guards."
-      - "No real Docker, PostgreSQL, customer backup, host operation, migration or restore is used."
     release_gate: true
 
   - id: DOC-SOT-INTEGRITY

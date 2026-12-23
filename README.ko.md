@@ -15,7 +15,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/release-GA%20v1.0.2-16A34A?style=flat-square" alt="GA v1.0.2">
   <img src="https://img.shields.io/badge/license-Source%20Available-111827?style=flat-square" alt="Source Available">
-  <img src="https://img.shields.io/badge/deployment-Docker-2563EB?style=flat-square&logo=docker&logoColor=white" alt="Docker">
+  <img src="https://img.shields.io/badge/deployment-Native%20Linux-2563EB?style=flat-square&logo=ubuntu&logoColor=white" alt="Native Linux">
   <img src="https://img.shields.io/badge/model-One%20Stream%20%E2%86%92%20Many%20Routes-7C3AED?style=flat-square" alt="One Stream to Many Routes">
 </p>
 
@@ -75,38 +75,21 @@ flowchart LR
 
 ### 요구사항
 
-- Docker Engine 24+
-- Docker Compose v2
-- TCP **18080** — HTTP
-- TCP **18443** — HTTPS
+- Ubuntu 24.04 LTS server (x86_64), systemd
+- System Python 3.12, PostgreSQL 16
+- Host nginx (제품은 자체 drop-in 파일만 관리합니다)
+- TCP **18080** — HTTP, TCP **18443** — HTTPS (기본값)
 
-### 설치 및 실행
+### Native Linux 설치
 
-```bash
-git clone https://github.com/datarelay-labs/datarelay-control.git datarelay-control
-cd datarelay-control
-cp .env.example .env
-
-# Production에서는 JWT_SECRET_KEY, SECRET_KEY,
-# ENCRYPTION_KEY, POSTGRES_PASSWORD를 설정합니다.
-
-docker compose -f docker-compose.platform.yml up -d
-```
-
-또는 release installer를 사용합니다.
+systemd로 관리되는 Native Linux가 유일하게 지원되는 배포 경로입니다. [Native Linux installation guide](docs/deployment/native-install-guide.md)를 따릅니다. Preflight와 서명된 bundle dry run은 다음과 같습니다.
 
 ```bash
-./scripts/release/install.sh
+bash scripts/native-install/preflight.sh
+sudo bash scripts/native-install/install.sh --bundle "$BUNDLE" --trusted-public-key "$TRUSTED_KEY" --expected-public-key-sha256 "$PUBLISHER_PIN" --expected-publisher "$PUBLISHER" --dry-run
 ```
 
-접속:
-
-```text
-https://localhost:18443/
-http://localhost:18080/
-```
-
-기본 bootstrap 로그인은 `admin / admin`이며 첫 로그인에서 비밀번호 변경이 필요합니다. `.env`의 `GDC_SEED_ADMIN_PASSWORD`로 초기 비밀번호를 변경할 수 있습니다.
+관련 문서: [offline install](docs/deployment/native-offline-install.md), [upgrade and rollback](docs/deployment/native-upgrade-rollback.md), [backup and restore](docs/deployment/native-backup-restore.md), [HTTPS and nginx](docs/deployment/native-nginx.md). 초기 관리자는 첫 로그인에서 seed 비밀번호를 변경해야 합니다.
 
 처음부터 전체 흐름을 따라가려면 [Getting Started](docs/getting-started/GETTING-STARTED.md)를 참고합니다.
 
@@ -188,12 +171,12 @@ npm run dev
 Validation:
 
 ```bash
-./scripts/test/run-backend-full.sh
+bash scripts/test/run-native-backend.sh "$(command -v python3.12)" /usr/lib/postgresql/16/bin "$(mktemp -d)/evidence" focused
 bash scripts/native/check-workspace.sh   # Rust data plane: fmt, clippy, tests
 cd frontend && npm run validate
 ```
 
-Rust data plane 빌드 상세: [`docs/development/native-dataplane-build.md`](docs/development/native-dataplane-build.md). Docker 기반 설치는 host에 Rust toolchain이 필요하지 않습니다. 이미지가 builder stage에서 data plane을 컴파일합니다.
+Rust data plane 빌드 상세: [`docs/development/native-dataplane-build.md`](docs/development/native-dataplane-build.md).
 
 Affected validation은 repository의 Engineering System metadata와 native CI mapping을 따릅니다.
 

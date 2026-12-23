@@ -4,7 +4,7 @@
 
 Configuration portability and safe recovery: export/import JSON bundles, workspace snapshots, and clone connector/stream configuration **without** replacing the database, **without** changing StreamRunner transaction ownership, and **without** exporting plaintext credentials.
 
-JSON workspace export/import is **configuration portability/migration only**. Database disaster recovery remains PostgreSQL backup/restore (see `docs/admin/backup-restore.md` and `docs/deployment/backup-restore.md`).
+JSON workspace export/import is **configuration portability/migration only**. Database disaster recovery remains PostgreSQL backup/restore (see `docs/admin/backup-restore.md` and `docs/deployment/native-backup-restore.md`).
 
 ## Rules
 

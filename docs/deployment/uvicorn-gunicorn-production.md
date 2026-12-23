@@ -1,6 +1,6 @@
 # Uvicorn / Gunicorn production guidance
 
-This document complements `docs/deployment/https-reverse-proxy.md`, `docs/docker-platform.md`, and `docs/deployment/install-guide.md`. The API is a **FastAPI (ASGI)** application (`app.main:app`).
+This document complements `docs/deployment/native-install-guide.md` and `docs/deployment/native-nginx.md`. The API is a **FastAPI (ASGI)** application (`app.main:app`).
 
 ## Process model
 
@@ -46,7 +46,7 @@ Align timeouts from the browser/proxy through the app to the database so clients
 3. Set **worker process timeout** ≥ proxy timeout (or accept that the proxy may close first).
 4. Ensure **health checks** (`GET /health`) stay well below all of the above so orchestrators do not flap.
 
-Nginx variables of interest are documented in `docs/deployment/https-reverse-proxy.md` and `docker/reverse-proxy/nginx.conf`.
+The native nginx drop-in and its operations are documented in `docs/deployment/native-nginx.md` and `docs/architecture/native-linux-install.md` (section 9).
 
 ## Example commands (illustrative)
 

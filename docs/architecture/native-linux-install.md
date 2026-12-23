@@ -1,8 +1,8 @@
 # Native Linux Install
 
-**Role:** Derived design and implementation plan for installing Data Relay Control on a Linux host without Docker. It does not create product scope; authority is the Product Charter, the Master WBS native install amendment (2026-12-12, scope corrected 2026-12-17) and the current specs listed in [`source-of-truth-index.md`](source-of-truth-index.md).
+**Role:** Derived design and implementation plan for installing Data Relay Control natively on a Linux host. It does not create product scope; authority is the Product Charter, the Master WBS native install amendment (2026-12-12, scope corrected 2026-12-17) and the current specs listed in [`source-of-truth-index.md`](source-of-truth-index.md).
 **Status:** Internal implementation completed for WP-I-A/B/C; WP-I-D actual native-host qualification pending. Not merged, not deployed, not released.
-**Decision:** Native Linux installation is the only active deployment roadmap. The owner instruction of 2026-12-17 supersedes earlier comparative deployment work: no container deployment development, comparative benchmark, baseline provisioning, or qualification obligation is part of this program. The existing unrelated frozen deployment and test assets are outside this roadmap cleanup.
+**Decision:** Native Linux installation is the only active deployment roadmap. The owner instruction of 2026-12-17 supersedes earlier comparative deployment work: no alternative deployment development, comparative benchmark, baseline provisioning, or qualification obligation is part of this program. 2026-12-23 owner decision: Docker is removed from the product, deployment, development, test and CI. Native Linux (Ubuntu 24.04, Python 3.12, PostgreSQL 16, systemd, host nginx) is the only supported path.
 
 This document is the implementation contract for the program. Later phases implement it item by item. Where a choice was open, the decision and its reason are recorded here so that implementers do not have to guess. File and line references were checked against branch `feat/control-native-install-20261212` at `1293d3d1`.
 
@@ -14,7 +14,7 @@ This document is the implementation contract for the program. Later phases imple
 |---|---|
 | D1 | Implement the active items 1–20 (section 4) in order; the former item 21 is retired from the active roadmap. |
 | D2 | First supported target: Ubuntu 24.04 LTS (noble), x86_64, Python 3.12, PostgreSQL 16. |
-| D3 | Native Linux is the sole active deployment target. Historical compatibility assets are not an active development or acceptance target. |
+| D3 | Native Linux is the sole deployment target. |
 | D4 | Support native install, upgrade, rollback, backup, restore, uninstall and air-gapped install. |
 | D5 | Never conflict with a PostgreSQL server or nginx that already exists on the host. |
 | D6 | Manage every product process with systemd. |
@@ -43,8 +43,8 @@ The preflight refuses any other OS, version or architecture with exit code 3 (se
 Out of scope for this program, to be decided after the first native release is stable (D11) or by a separate owner decision:
 
 - RHEL/Rocky/Alma, Debian, other Ubuntu releases, ARM64, PostgreSQL other than 16, SELinux policy.
-- Migrating an existing **Docker** install to native. This needs `ENCRYPTION_KEY`, `SECRET_KEY`/`JWT_SECRET_KEY` and the protection salt carried over together with the database. It is recorded as an open owner decision, not designed here.
-- Rotating the protection salt (section 6.4).
+- Migrating an existing legacy (pre-native) install to native. This needs `ENCRYPTION_KEY`, `SECRET_KEY`/`JWT_SECRET_KEY` and the protection salt carried over together with the database. It is recorded as an open owner decision, not designed here.
+- Rotating the protection salt (section 6.3).
 - PostgreSQL major upgrades (`pg_upgrade`). Product upgrades never change the PostgreSQL major.
 - Running more than one product instance per host.
 - High availability, clustering, container orchestration.
@@ -53,43 +53,36 @@ Out of scope for this program, to be decided after the first native release is s
 
 These facts were verified in the code. Several of them correct or sharpen the 2026-12-12 research report (`native-install-report.md`, owner workspace).
 
-1. **Stream run locks must be shared across processes.** `app/runners/stream_runtime_lock.py:1-30` states that the locks are observed by sibling uvicorn workers *and* the standalone scheduler. The default directory is `$TMPDIR/gdc-stream-run-locks`, overridable with `GDC_STREAM_RUN_LOCK_DIR`. The report listed this as an assumption; it is a requirement. Today the Docker platform compose runs the API and scheduler in separate containers without a shared lock directory. That is an existing Docker gap; it is recorded here and not fixed by this program (Docker freeze).
+1. **Stream run locks must be shared across processes.** `app/runners/stream_runtime_lock.py:1-30` states that the locks are observed by sibling uvicorn workers *and* the standalone scheduler. The default directory is `$TMPDIR/gdc-stream-run-locks`, overridable with `GDC_STREAM_RUN_LOCK_DIR`. The report listed this as an assumption; it is a requirement.
 2. **The connector catalog epoch file is cross-process too.** `app/connectors/read_cache.py:60-70` resolves `GDC_CONNECTORS_CACHE_EPOCH_PATH`, else `GDC_RUNTIME_DIR`, else `<tmp>/gdc-runtime-<uid>`. With systemd `PrivateTmp=` each unit gets its own `/tmp`, so both paths must point to a shared directory.
-3. **No Docker install has ever set the protection salt.** `GDC_PROTECTION_HASH_SALT` defaults to `change-me-protection-salt` (`app/config.py:209`). `deploy/docker-compose.https.yml`, `deploy/docker-compose.offline.yml` and `docker-compose.platform.yml` pass explicit `environment:` blocks without it, `.dockerignore:21` excludes `.env`, `scripts/release/install.sh` (`bootstrap_env_secrets`, lines 686-828) and `scripts/offline/templates/scripts/install-offline.sh:171-174` never generate it, and `app/production_security.py` never checks it. Every existing Docker install therefore runs with the placeholder salt.
+3. **No earlier installer set the protection salt.** `GDC_PROTECTION_HASH_SALT` defaults to `change-me-protection-salt` (`app/config.py:209`); the earlier installers never generated it and `app/production_security.py` never checked it, so every legacy install runs with the placeholder salt.
 4. **Uvicorn would apply forwarded headers twice.** `app/main.py:247-256` installs `ProxyHeadersMiddleware` itself with validated trusted hosts when `GDC_TRUST_PROXY_HEADERS` is true. Uvicorn's own default (`--proxy-headers`, trusting `127.0.0.1`) would rewrite the client address first. Natively nginx connects from `127.0.0.1`, so the native API must run with `--no-proxy-headers`.
-5. **The frontend build differs between the two Dockerfiles.** `docker/Dockerfile.frontend` builds with `VITE_OSS_RELEASE_MODE=true` and `VITE_AI_GATEWAY_FOUNDATION=false`; the `fe` stage of `docker/Dockerfile.api` (lines 7-14) does not set them. The native dist must use the `Dockerfile.frontend` environment, because that is what production users see today.
-6. **Migration 0061 can be satisfied without a superuser.** `alembic/versions/20260630_0061_pg_stat_statements.py` runs `CREATE EXTENSION IF NOT EXISTS pg_stat_statements`. PostgreSQL checks `IF NOT EXISTS` before any privilege check, so if the extension already exists in the database the statement succeeds for any role. The migration integrity gate (`app/db/migration_integrity.py`) is graph-based (single head, known revisions), not hash-based, so editing 0061 would be technically possible. The design still leaves 0061 unchanged (section 7.3). No other privileged SQL exists in `alembic/` or `app/`; `pg_terminate_backend` appears only in Docker-side release scripts (`scripts/release/restore.sh:127`, `scripts/release/rename-catalog-gdc-test-to-datarelay.sh:65`).
-7. **The production check requires a Docker-only secret.** `app/production_security.py` requires `GDC_PROXY_RELOAD_TOKEN` (in `_JWT_SECRET_FIELDS`), which only the Docker reload sidecar uses.
-8. **Build identity hashes Docker files.** `app/build_identity.py` `_BUILD_DIGEST_PATHS` includes `docker/Dockerfile.api`, and the live digest is recomputed at runtime (`app/main.py:313-318`). A native release tree must contain the same digest inputs or live and baked digests differ.
+5. **The production frontend build sets release flags.** Production users see the frontend built with `VITE_OSS_RELEASE_MODE=true` and `VITE_AI_GATEWAY_FOUNDATION=false`; the native dist must use that environment.
+6. **Migration 0061 can be satisfied without a superuser.** `alembic/versions/20260630_0061_pg_stat_statements.py` runs `CREATE EXTENSION IF NOT EXISTS pg_stat_statements`. PostgreSQL checks `IF NOT EXISTS` before any privilege check, so if the extension already exists in the database the statement succeeds for any role. The migration integrity gate (`app/db/migration_integrity.py`) is graph-based (single head, known revisions), not hash-based, so editing 0061 would be technically possible. The design still leaves 0061 unchanged (section 7.3). No other privileged SQL exists in `alembic/` or `app/`.
+7. **The production check required a reverse-proxy reload secret.** `app/production_security.py` required `GDC_PROXY_RELOAD_TOKEN` (in `_JWT_SECRET_FIELDS`), which the native install does not use.
+8. **Build identity hashes a fixed set of source paths.** `app/build_identity.py` `_BUILD_DIGEST_PATHS` lists the digest inputs, and the live digest is recomputed at runtime (`app/main.py:313-318`). A native release tree must contain the same digest inputs or live and baked digests differ.
 9. **Relative paths resolve against the working directory.** `GDC_PLUGINS_DIR` (`app/config.py:34`), the TLS paths (`:104-105`), `GDC_NGINX_CONF_PATH` (`:112`), `_resolve_conf_path` in `app/platform_admin/nginx_runtime.py`, `_tls_paths` in `app/platform_admin/router.py:293-300` and `GDC_BACKUP_TEMP_DIRS` (`app/platform_admin/cleanup_service.py:48-49`) are relative. `app/db/partition_archive.py:162` hard-codes `/var/lib/gdc/archive`.
 10. **Health endpoints** are `/health/live` (`app/main.py:365`) and `/health`, `/health/ready` (`:372-378`).
-11. **The default Docker installer compose is the development-validation stack** (`scripts/release/install.sh:20`, `docker-compose.platform.yml`).
-12. **The development host used for this design has the PostgreSQL 16 client only** (no server, no `postgresql-common`). Server-side behaviour must be proven in CI (section 13), not on that host.
+11. **The development host used for this design has the PostgreSQL 16 client only** (no server, no `postgresql-common`). Server-side behaviour must be proven in CI (section 13), not on that host.
 
-## 3. Native / Docker split (D7)
+## 3. Native deployment mode (D7)
 
-A new setting selects the deployment mode:
+Native is the only deployment mode. The native installer writes `GDC_DEPLOYMENT_MODE=native` into the env file. Product code that was coupled to the former container deployment behaves as follows:
 
-```
-GDC_DEPLOYMENT_MODE = "docker" | "native"     (default "docker", validated; unknown values fail startup)
-```
+| Code | Native behaviour |
+|---|---|
+| `app/platform_admin/network_config.py` reverse-proxy recreate command | not used; apply goes through the nginx apply helper (section 9.4) |
+| `network_config.update_platform_env_ports` / `PLATFORM_ENV_PATH` | not used; the root helper updates the env file |
+| `network_config.RESERVED_PLATFORM_PORTS` | includes the native API port and PostgreSQL port read from settings |
+| `app/platform_admin/nginx_runtime.py` `render_nginx_site_conf` | product-prefixed `map`, no `resolver`, no `default_server`, configurable `server_name` and listen ports |
+| `nginx_runtime` HTTP reload | replaced by the request/result protocol |
+| `app/platform_admin/router.py` network and HTTPS settings endpoints | dispatch to the native protocol through `app/platform_admin/native_nginx_dispatch.py` (status applied, failed, pending or unavailable; only applied is success) |
+| `app/platform_admin/schemas.py` network schemas | `restart_command` removed; the apply response reports `status`, `request_id`, `message` and `nginx_test_output` |
+| `app/production_security.py` reverse-proxy reload secret | removed from the product and the installer |
+| `app/database_url_resolution.py` | URL used unchanged |
+| Frontend network/maintenance copy (`frontend/src/components/settings/admin-network-settings-page.tsx`, `frontend/src/components/settings/admin-maintenance-center.tsx`, `frontend/src/api/gdcAdmin.ts`) | native copy only |
 
-The default keeps every existing Docker install byte-for-byte unchanged. The native installer writes `GDC_DEPLOYMENT_MODE=native` into the env file. Docker-coupled product code is handled as follows:
-
-| Code | Docker mode | Native mode |
-|---|---|---|
-| `app/platform_admin/network_config.py:26-35` `REVERSE_PROXY_RECREATE_COMMAND`, `apply_reverse_proxy_recreate` (`:198-244`) | unchanged | not called; apply goes through the nginx apply helper (section 8.4) |
-| `network_config.update_platform_env_ports` / `PLATFORM_ENV_PATH` | unchanged | not called; the root helper updates the env file |
-| `network_config.RESERVED_PLATFORM_PORTS` | unchanged | adds the native API port and PostgreSQL port read from settings |
-| `app/platform_admin/nginx_runtime.py` `render_nginx_site_conf` | output byte-identical to today | product-prefixed `map`, no `resolver 127.0.0.11` (`:94`), no `default_server` (`:100-120`), configurable `server_name` and listen ports |
-| `nginx_runtime.reload_proxy_via_http` (`:157-176`), `apply_nginx_runtime` (`:178-246`) | unchanged | replaced by the request/result protocol |
-| `app/platform_admin/router.py` `PUT /network-settings` (`:452-489`), `POST /network-settings/apply` (`:492-536`), HTTPS settings PUT (`:593`, apply at `:654`) | unchanged | dispatch to the native protocol |
-| `app/platform_admin/schemas.py:69` `NetworkSettingsRead.restart_command` | unchanged | native text; new additive field `deployment_mode` |
-| `app/production_security.py` `GDC_PROXY_RELOAD_TOKEN` requirement | unchanged | not required |
-| `app/database_url_resolution.py` container detection | unchanged | unchanged (returns `production_unchanged` off-container) |
-| Frontend network/maintenance copy (`frontend/src/components/settings/admin-network-settings-page.tsx:258,326,377-378,453,488`, `frontend/src/components/settings/admin-maintenance-center.tsx:548`, `frontend/src/api/gdcAdmin.ts:61-63`) | unchanged | mode-dependent copy driven by `deployment_mode` |
-
-The mode check lives in one small module, `app/platform_admin/deployment_mode.py` (`get_deployment_mode() -> Literal["docker","native"]`), so that no other module reads the raw setting.
+There is no deployment-mode switch: every code path is native.
 
 ## 4. Roadmap items
 
@@ -98,7 +91,7 @@ The 20 active items keep the numbering of the research report and are executed i
 ### Item 1 — Native decision record and documentation (Phase 0)
 
 - **Decision:** this document plus the dated Master WBS amendment "OWNER-DIRECTED NATIVE LINUX INSTALL PROGRAM — 2026-12-12" are the decision record. No separate ADR file.
-- **Files:** `docs/architecture/native-linux-install.md` (new), `docs/source-of-truth/MASTER-WBS-Version-1.2.1-FINAL.txt` (amendment), `docs/source-of-truth/README.md`, `docs/architecture/source-of-truth-index.md`, `docs/README.md`, banners in `docs/deployment/{install-guide,upgrade-guide,https-reverse-proxy,backup-restore,offline-install,offline-install-validation}.md`.
+- **Files:** `docs/architecture/native-linux-install.md` (new), `docs/source-of-truth/MASTER-WBS-Version-1.2.1-FINAL.txt` (amendment), `docs/source-of-truth/README.md`, `docs/architecture/source-of-truth-index.md`, `docs/README.md`, the native operator guides under `docs/deployment/native-*.md`.
 - **Tests:** `DOC-SOT-INTEGRITY` (`scripts/docs/validate-source-of-truth.py`).
 - **Acceptance:** validators pass; the amendment states DESIGNED / PENDING IMPLEMENTATION and NOT MERGED, NOT DEPLOYED, NOT RELEASED.
 
@@ -115,40 +108,40 @@ The 20 active items keep the numbering of the research report and are executed i
   - `requirements/runtime.lock.txt` is compiled with pip-tools (version pinned in the CI job) `pip-compile --generate-hashes --strip-extras` on Ubuntu 24.04 with CPython 3.12 x86_64.
   - The bundle builder appends hash lines for the two first-party wheels (`datarelay_dataplane`, `datarelay_onprem_security`) into the bundle's copy of the lock.
   - Install command (native only): `venv/bin/pip install --no-index --find-links wheelhouse --only-binary=:all: --require-hashes -r runtime.lock.txt`.
-  - `requirements.txt` stays as it is for Docker and development (D3).
+  - `requirements.txt` stays as it is for development (D3).
 - **Files:** `requirements/runtime.in`, `requirements/runtime.lock.txt`, `scripts/native-install/build/compile-lock.sh`.
 - **Tests:** `tests/test_requirements_lock_drift.py` — every top-level name in `requirements.txt` (except `pytest`, the path entries and duplicates) is in `runtime.in` and vice versa; every lock line is pinned `==` with at least one `--hash=sha256:`.
 - **Acceptance:** a wheelhouse built from the lock installs offline with `--require-hashes`; `pip check` passes in the resulting venv. If any dependency has no binary wheel, the CI job builds it from its hashed sdist once, and the bundle records the built wheel's hash; the job fails if an unrecorded sdist appears.
 
 ### Item 4 — Release-grade Rust wheel
 
-- **Decision:** build `datarelay_dataplane` with `maturin build --release --locked --compatibility manylinux_2_34` on `ubuntu-24.04` runners, using the existing `scripts/native/build-wheel.sh` (add a `--compatibility` pass-through), then `auditwheel show` to confirm the tag and that no shared library outside the manylinux policy is linked, then `build-wheel.sh --smoke` in a clean venv. The research host produced `manylinux_2_34_x86_64` by default; the flag makes that explicit and reproducible. The Docker builder stage is unchanged (the `python:3.12-slim-bookworm` runtime has glibc 2.36, which also loads a `_2_34` wheel).
+- **Decision:** build `datarelay_dataplane` with `maturin build --release --locked --compatibility manylinux_2_34` on `ubuntu-24.04` runners, using the existing `scripts/native/build-wheel.sh` (add a `--compatibility` pass-through), then `auditwheel show` to confirm the tag and that no shared library outside the manylinux policy is linked, then `build-wheel.sh --smoke` in a clean venv. The research host produced `manylinux_2_34_x86_64` by default; the flag makes that explicit and reproducible.
 - **Files:** `scripts/native/build-wheel.sh`, `.github/workflows/native-dataplane.yml` (wheel job, lines 46-80: add `auditwheel show` and publish `*.whl.sha256`).
 - **Tests:** extend `tests/test_native_dataplane_build_contract.py`: the release build passes `--compatibility manylinux_2_34`; the workflow runs `auditwheel show`; `RUST-NATIVE-DATAPLANE-PACKAGING` invariants add "the native release wheel is manylinux_2_34_x86_64 with a SHA256 sidecar".
 - **Acceptance:** the CI artifact wheel installs and passes `--smoke` on a stock Ubuntu 24.04 venv; its tag is `cp312-abi3-manylinux_2_34_x86_64`.
 
 ### Item 5 — Frontend dist artefact
 
-- **Decision:** a CI job builds `frontend/dist` with the `Dockerfile.frontend` environment (`VITE_OSS_RELEASE_MODE=true`, `VITE_AI_GATEWAY_FOUNDATION=false`), `npm ci` with the existing npmrc secret available only in CI, and publishes `datarelay-control-frontend-<version>.tar.gz` plus `.sha256`. Target hosts never run npm. A local developer can produce the same dist with `docker build -f docker/Dockerfile.frontend --target fe` and `docker create`/`docker cp` (Docker as build infrastructure).
+- **Decision:** a CI job builds `frontend/dist` with the production frontend environment (`VITE_OSS_RELEASE_MODE=true`, `VITE_AI_GATEWAY_FOUNDATION=false`), `npm ci` with the existing npmrc secret available only in CI, and publishes `datarelay-control-frontend-<version>.tar.gz` plus `.sha256`. Target hosts never run npm. A local developer can produce the same dist with `scripts/native-install/build/build-frontend-dist.sh`.
 - **Files:** `scripts/native-install/build/build-frontend-dist.sh`, new job in `.github/workflows/frontend-tests.yml` or a new `native-install.yml` (section 13).
-- **Tests:** `tests/test_native_bundle_contract.py::test_frontend_dist_env_matches_dockerfile_frontend` parses both files and compares the VITE values.
+- **Tests:** `tests/test_native_bundle_contract.py` checks the VITE values of the frontend dist build.
 - **Acceptance:** the tarball contains `index.html` and `assets/`; serving it from the API (`app/main.py:381,421-424,438`) renders the login page in the E2E browser run.
 
 ### Item 6 — Filesystem layout and configuration
 
 - **Decision:** section 5. Every path the product writes is an absolute setting in the env file. Changes to code:
-  - `app/db/partition_archive.py:162`: replace the hard-coded `/var/lib/gdc/archive` with a new setting `GDC_PARTITION_ARCHIVE_DIR` (default `/var/lib/gdc/archive`, so Docker behaviour is unchanged; native sets `/var/lib/datarelay-control/archive`).
-  - No other default changes; the installer sets absolute values for `GDC_PLUGINS_DIR`, `GDC_TLS_CERT_PATH`, `GDC_TLS_KEY_PATH`, `GDC_NGINX_TLS_CERT_CONTAINER_PATH`, `GDC_NGINX_TLS_KEY_CONTAINER_PATH` (same values as the TLS paths, because there is no container), `GDC_NGINX_CONF_PATH`, `GDC_BACKUP_TEMP_DIRS`, `GDC_STREAM_RUN_LOCK_DIR`, `GDC_RUNTIME_DIR`, `GDC_PLATFORM_ENV_PATH`.
+  - `app/db/partition_archive.py:162`: replace the hard-coded `/var/lib/gdc/archive` with a new setting `GDC_PARTITION_ARCHIVE_DIR` (default `/var/lib/gdc/archive`; native sets `/var/lib/datarelay-control/archive`).
+  - No other default changes; the installer sets absolute values for `GDC_PLUGINS_DIR`, `GDC_TLS_CERT_PATH`, `GDC_TLS_KEY_PATH`, `GDC_NGINX_TLS_CERT_CONTAINER_PATH`, `GDC_NGINX_TLS_KEY_CONTAINER_PATH` (same values as the TLS paths), `GDC_NGINX_CONF_PATH`, `GDC_BACKUP_TEMP_DIRS`, `GDC_STREAM_RUN_LOCK_DIR`, `GDC_RUNTIME_DIR`, `GDC_PLATFORM_ENV_PATH`.
 - **Files:** `app/config.py`, `app/db/partition_archive.py`, `packaging/native/env/datarelay-control.env.template`, `packaging/native/tmpfiles/datarelay-control.conf`.
 - **Tests:** `tests/test_native_install_layout_contract.py` — the env template sets every path key to an absolute path under the layout in section 5; no key in the template is relative; the unit-owned keys (section 8.1) are absent from the template. `tests/test_partition_archive.py` (extend) — the archive path follows the setting.
 - **Acceptance:** with `WorkingDirectory=` changed to `/` in a test unit, the product still starts and writes only under `/var/lib/datarelay-control` and `/run/datarelay-control`.
 
 ### Item 7 — Secrets bootstrap and the salt fix
 
-- **Decision:** section 6. Extract the Python block of `bootstrap_env_secrets` (`scripts/release/install.sh:686-828`) into `scripts/release/bootstrap_env_secrets.py`, used by the Docker installer, the Docker upgrade, the offline installer and the native installer. Add the salt to it.
-- **Files:** `scripts/release/bootstrap_env_secrets.py` (new), `scripts/release/install.sh` (call the script), `scripts/release/upgrade.sh` (legacy salt step), `scripts/offline/templates/scripts/install-offline.sh:171-174`, `scripts/offline/templates/.env.production.template`, `deploy/docker-compose.https.yml`, `deploy/docker-compose.offline.yml`, `docker-compose.platform.yml`, `app/config.py`, `app/production_security.py`.
-- **Tests:** extend `tests/test_production_security_fail_closed.py` (placeholder, empty and short salts are rejected in production; the placeholder is accepted only with `GDC_PROTECTION_HASH_SALT_LEGACY_ACCEPTED=true`; development is unaffected); extend `tests/test_release_install_bootstrap_contract.py` (a fresh env file gets a 64-character URL-safe salt; an existing env file without the key gets the legacy pair; an existing salt is never changed); `tests/test_compose_proxy_trust_contract.py` style test that all three compose files pass both keys to the API and scheduler services; a protection regression test that the HMAC key and vault fingerprints for a fixed salt are unchanged.
-- **Acceptance:** section 6.5.
+- **Decision:** section 6. Extract the Python block of `bootstrap_env_secrets` from the former release installer into `scripts/release/bootstrap_env_secrets.py`, used by the native installer and upgrade. Add the salt to it.
+- **Files:** `scripts/release/bootstrap_env_secrets.py` (new), `app/config.py`, `app/production_security.py`.
+- **Tests:** extend `tests/test_production_security_fail_closed.py` (placeholder, empty and short salts are rejected in production; the placeholder is accepted only with `GDC_PROTECTION_HASH_SALT_LEGACY_ACCEPTED=true`; development is unaffected); extend `tests/test_release_install_bootstrap_contract.py` (a fresh env file gets a 64-character URL-safe salt; an existing env file without the key gets the legacy pair; an existing salt is never changed); a protection regression test that the HMAC key and vault fingerprints for a fixed salt are unchanged.
+- **Acceptance:** section 6.4.
 
 ### Item 8 — PostgreSQL provisioning and the superuser fix
 
@@ -168,7 +161,7 @@ The 20 active items keep the numbering of the research report and are executed i
 
 - **Decision:** sections 3 and 9.
 - **Files:** `app/platform_admin/deployment_mode.py` (new), `app/platform_admin/nginx_runtime.py`, `app/platform_admin/network_config.py`, `app/platform_admin/router.py`, `app/platform_admin/schemas.py`, `app/platform_admin/native_nginx_apply.py` (new; API side of the protocol), `app/platform_admin/native_nginx_helper.py` (new; root side, `python -m`), `app/config.py` (`GDC_DEPLOYMENT_MODE`, `GDC_NGINX_SERVER_NAME`, `GDC_NATIVE_NGINX_REQUEST_DIR`), `app/production_security.py`, frontend files listed in section 3.
-- **Tests:** `tests/test_nginx_runtime.py` — Docker output for the existing fixtures is byte-identical (golden files captured before the change); native output has no `resolver`, no `default_server`, the prefixed map, the configured ports and `server_name`. New `tests/test_native_nginx_apply_protocol.py` — request schema (exact keys, 4 KiB cap, port range, reserved ports, booleans), helper rejects symlinks, unknown keys and oversized files, TLS failure falls back to HTTP, any other `nginx -t` failure restores the previous drop-in, result file written atomically. `tests/test_network_settings.py` and `tests/test_admin_settings_api.py` gain native-mode cases; the Docker cases stay. Frontend: `frontend/src/App.test.tsx` and `frontend/src/components/settings/admin-network-settings-page.test.tsx` keep the Docker fixtures and add native fixtures.
+- **Tests:** `tests/test_nginx_runtime.py` — native output has no `resolver`, no `default_server`, the prefixed map, the configured ports and `server_name`. New `tests/test_native_nginx_apply_protocol.py` — request schema (exact keys, 4 KiB cap, port range, reserved ports, booleans), helper rejects symlinks, unknown keys and oversized files, TLS failure falls back to HTTP, any other `nginx -t` failure restores the previous drop-in, result file written atomically. `tests/test_network_settings.py` and `tests/test_admin_settings_api.py` cover native mode. Frontend: `frontend/src/App.test.tsx` and `frontend/src/components/settings/admin-network-settings-page.test.tsx` use native fixtures.
 - **Acceptance:** in native E2E an administrator changes the HTTPS port and toggles HTTP→HTTPS redirect in the UI; the new listener answers, the old one is gone, `nginx -t` passes, other nginx sites still answer, and the audit log records the action.
 
 ### Item 11 — Native installer
@@ -187,15 +180,15 @@ The 20 active items keep the numbering of the research report and are executed i
 
 ### Item 13 — Backup and restore
 
-- **Decision:** section 11.3. The native pair reuses the safety semantics of `scripts/ops/backup-postgres.sh` and `scripts/ops/restore-postgres.sh` (umask 077, `pg_dump -Fc`, lock directory, no overwrite, 0600, `.sha256` sidecar, confirmation variable, symlink rejection, digest verification, pre-restore backup). The Docker release scripts (`scripts/release/backup-before-upgrade.sh`, `scripts/release/restore.sh`) stay for Docker.
+- **Decision:** section 11.3. The native pair reuses the safety semantics of `scripts/ops/backup-postgres.sh` and `scripts/ops/restore-postgres.sh` (umask 077, `pg_dump -Fc`, lock directory, no overwrite, 0600, `.sha256` sidecar, confirmation variable, symlink rejection, digest verification, pre-restore backup).
 - **Files:** `scripts/native-install/{backup,restore}.sh`; `scripts/ops/backup-postgres.sh` and `restore-postgres.sh` are called, not copied.
-- **Tests:** retarget the reusable invariants of `tests/test_macro_c_offline_release_safety.py` to the native scripts in a new `tests/test_native_backup_restore_contract.py`; E2E `backup-restore` (row counts and a delivery run after restore).
+- **Tests:** `tests/test_native_backup_restore_contract.py` holds the backup/restore safety invariants; E2E `backup-restore` (row counts and a delivery run after restore).
 - **Acceptance:** a restore into the dedicated cluster as a non-superuser-owned database succeeds with `--exit-on-error --single-transaction`; the product starts and the restored streams run.
 
 ### Item 14 — Ops and admin scripts
 
-- **Decision:** add a native mode to the scripts that today assume Compose, selected by detecting `/etc/datarelay-control/datarelay-control.env` or an explicit `--native`:
-  - `scripts/admin/reset-admin-password.sh` → runs `python -m app.db.seed` (reset mode) in `/opt/datarelay-control/current/venv` as the service user with the env file loaded.
+- **Decision:** run the ops and admin operations natively, using `/etc/datarelay-control/datarelay-control.env`:
+  - Admin password reset → runs `python -m app.db.seed` (reset mode) in `/opt/datarelay-control/current/venv` as the service user with the env file loaded.
   - `scripts/ops/validate-migrations.sh` → `--host-only` already exists; document the native invocation.
   - `scripts/ops/check-runtime-source-parity.sh` → compares `BUILD_IDENTITY.json` on disk with `/health` build identity of the running API.
   - The native release ships `scripts/native-install/datarelay-control-ctl` as a thin wrapper (`status`, `logs`, `reset-admin-password`, `validate-migrations`, `parity`). It adds no new product function.
@@ -204,7 +197,7 @@ The 20 active items keep the numbering of the research report and are executed i
 
 ### Item 15 — Build identity
 
-- **Decision:** the bundle builder writes `app/BUILD_IDENTITY.json` with `app.build_identity.write_build_identity` / `compute_build_source_digest`, matching the Docker logic (`docker/Dockerfile.api:89-160`). The release tree contains every path in `_BUILD_DIGEST_PATHS` (`app`, `alembic`, `alembic.ini`, `requirements.txt`, `native`, `docker/Dockerfile.api`), so live digest == baked digest. `docker/Dockerfile.api` is shipped in the native tree only as a digest input. `_BUILD_DIGEST_PATHS` is not changed, so Docker identities stay comparable.
+- **Decision:** the bundle builder writes `app/BUILD_IDENTITY.json` with `app.build_identity.write_build_identity` / `compute_build_source_digest`. The release tree contains every path in `_BUILD_DIGEST_PATHS`, so live digest == baked digest.
 - **Tests:** `tests/test_native_bundle_contract.py::test_release_tree_digest_matches_baked`.
 - **Acceptance:** `/health` on the installed instance reports matching live and baked digests and the bundle version.
 
@@ -231,7 +224,7 @@ The 20 active items keep the numbering of the research report and are executed i
 ### Item 19 — CI and real-host E2E
 
 - **Decision:** section 13.
-- **Files:** `.github/workflows/native-install.yml` (new), `e2e/native-install/` (new harness), `e2e/native-runtime/run-native-runtime-e2e.sh` (add an attach mode), `.engineering/tests.yaml` (new scenarios), `.engineering/release.yaml` (native smoke), `.engineering/project.yaml` (native upgrade/rollback commands next to the Docker ones; platform `linux-native`).
+- **Files:** `.github/workflows/native-install.yml` (new), `e2e/native-install/` (new harness), `e2e/native-runtime/run-native-runtime-e2e.sh` (add an attach mode), `.engineering/tests.yaml` (new scenarios), `.engineering/release.yaml` (native smoke), `.engineering/project.yaml` (native upgrade/rollback commands; platform `linux-native`).
 - **Acceptance:** all scenarios in section 13 pass on one commit; results are recorded with logs and numbers, not as a bare PASS.
 
 ### Item 20 — Test and documentation migration
@@ -269,7 +262,7 @@ Release tree (`/opt/datarelay-control/releases/<version>/`) mirrors the reposito
 
 ```
 app/  (with BUILD_IDENTITY.json)    alembic/   alembic.ini   requirements.txt
-native/ (sources, no target/)       docker/Dockerfile.api      (digest input only)
+native/ (sources, no target/)
 frontend/dist/                      venv/                      native-install/  (lifecycle scripts)
 packaging/native/                   VERSION                    SHA256SUMS
 scripts/release/bootstrap_env_secrets.py (shared env parser and writer)
@@ -287,24 +280,13 @@ In production (`APP_ENV=production`), `GDC_PROTECTION_HASH_SALT` must be non-emp
 
 ### 6.2 New installs
 
-`bootstrap_env_secrets.py` generates `GDC_PROTECTION_HASH_SALT = secrets.token_urlsafe(48)` (64 characters) when the env file is new. Both the Docker installer and the native installer get it. The vault salt is left unset, as today.
+`bootstrap_env_secrets.py` generates `GDC_PROTECTION_HASH_SALT = secrets.token_urlsafe(48)` (64 characters) when the env file is new. The native installer gets it. The vault salt is left unset, as today.
 
-### 6.3 Docker compose (security exception to the freeze)
-
-`deploy/docker-compose.https.yml`, `deploy/docker-compose.offline.yml` and `docker-compose.platform.yml` pass to the API and scheduler services:
-
-```yaml
-GDC_PROTECTION_HASH_SALT: ${GDC_PROTECTION_HASH_SALT:-change-me-protection-salt}
-GDC_PROTECTION_HASH_SALT_LEGACY_ACCEPTED: ${GDC_PROTECTION_HASH_SALT_LEGACY_ACCEPTED:-false}
-```
-
-The default equals today's effective value, so the compose change alone never changes a hash. Combined with 6.1, a production Docker install that has neither key fails closed at startup until the upgrade step below runs, instead of silently keeping the placeholder. This is the only behaviour change to frozen Docker paths in the program, and it is made because it is a security defect.
-
-### 6.4 Existing installs (Docker and native upgrades)
+### 6.3 Existing installs (upgrades)
 
 Changing the salt changes every protection HMAC output (`app/protection/engine.py:63-67`, key = `"<stream_id>:" + salt`) and every persisted identity-vault fingerprint, so existing lookups break. Therefore:
 
-- The upgrade step (Docker `scripts/release/upgrade.sh`, the offline installer on an existing env, native `upgrade.sh`) checks the env file. If `GDC_PROTECTION_HASH_SALT` is absent it writes, with a backup of the env file first:
+- The native upgrade step checks the env file. If `GDC_PROTECTION_HASH_SALT` is absent it writes, with a backup of the env file first:
   ```
   GDC_PROTECTION_HASH_SALT=change-me-protection-salt
   GDC_PROTECTION_HASH_SALT_LEGACY_ACCEPTED=true
@@ -314,10 +296,10 @@ Changing the salt changes every protection HMAC output (`app/protection/engine.p
 - The flag is accepted only together with exactly that placeholder value; with any other value it is ignored.
 - Rotation is out of scope. The operator documentation explains the consequence: rotating changes HMAC outputs seen by destinations and invalidates vault fingerprints; it needs a separate owner decision and a migration design.
 
-### 6.5 Acceptance
+### 6.4 Acceptance
 
 - Production start with an empty, short or placeholder salt fails; with the legacy pair it starts and logs one warning per process.
-- A fresh native or Docker install has a 64-character salt; an upgraded legacy install has the legacy pair; the protected output of a fixed test event is identical before and after the upgrade.
+- A fresh native install has a 64-character salt; an upgraded legacy install has the legacy pair; the protected output of a fixed test event is identical before and after the upgrade.
 - Development and test environments are unaffected.
 
 ## 7. PostgreSQL 16 (D5, D8)
@@ -334,7 +316,7 @@ The installer never modifies another cluster, never edits `/etc/postgresql/16/ma
 ### 7.2 Dedicated cluster
 
 1. If `postgresql-16` is not installed: write `/etc/postgresql-common/createcluster.d/00-datarelay-control-no-main.conf` with `create_main_cluster = false` *before* installing packages, and a temporary `/usr/sbin/policy-rc.d` (exit 101) so no service starts during `dpkg`; remove both afterwards (recorded in install state). This prevents the package from creating and starting a `16/main` cluster that would take port 5432/5433. If a `policy-rc.d` already exists, the installer refuses with exit 3 rather than overwrite it.
-2. Port: `--pg-port`, default `55433` (Docker local installs use host port 55432). Preflight refuses a port that is listening (`ss -Hltn`) or used by another cluster (`pg_lsclusters`).
+2. Port: `--pg-port`, default `55433`. Preflight refuses a port that is listening (`ss -Hltn`) or used by another cluster (`pg_lsclusters`).
 3. `pg_createcluster 16 drcontrol -p <port> --start-conf=auto -- --auth-local=peer --auth-host=scram-sha-256`.
 4. Drop-in `/etc/postgresql/16/drcontrol/conf.d/datarelay-control.conf`:
    ```
@@ -343,7 +325,6 @@ The installer never modifies another cluster, never edits `/etc/postgresql/16/ma
    pg_stat_statements.track = all
    password_encryption = scram-sha-256
    ```
-   (matching the platform compose settings, `docker-compose.platform.yml:42-47`).
 5. `pg_hba.conf` of this cluster is replaced by:
    ```
    local   all                 postgres                         peer
@@ -361,7 +342,7 @@ The installer never modifies another cluster, never edits `/etc/postgresql/16/ma
 
 ### 7.3 Superuser fix
 
-The installer creates `pg_stat_statements` as the superuser *before* Alembic runs (step 6). Migration 0061 then runs `CREATE EXTENSION IF NOT EXISTS`, which returns early without a privilege check. Migration 0061 and the Alembic history stay unchanged, so Docker installs (where the app role is a superuser) and native installs share one migration graph. Rejected alternatives: editing 0061 to be conditional (changes a shipped migration for all installs) and granting superuser to the app role (the defect being fixed).
+The installer creates `pg_stat_statements` as the superuser *before* Alembic runs (step 6). Migration 0061 then runs `CREATE EXTENSION IF NOT EXISTS`, which returns early without a privilege check. Migration 0061 and the Alembic history stay unchanged, so every install shares one migration graph. Rejected alternatives: editing 0061 to be conditional (changes a shipped migration for all installs) and granting superuser to the app role (the defect being fixed).
 
 The app role sees statistics of its own statements only, which covers every statement the product runs. `pg_stat_statements_reset()` is not used by the product.
 
@@ -382,7 +363,7 @@ Preflight connects with the given URL and requires: `server_version_num` in `[16
 | `datarelay-control-nginx-apply.service` | oneshot | `/opt/datarelay-control/current/venv/bin/python -m app.platform_admin.native_nginx_helper apply` | root |
 | `datarelay-control.target` | target | Wants api, scheduler, nginx-apply.path | — |
 
-Process model: one API service with `GDC_UVICORN_WORKERS` workers (default 2, as the platform compose) and exactly one standalone scheduler. The API unit sets `Environment=GDC_ENABLE_IN_PROCESS_SCHEDULER=false`. The scheduler unit sets `Environment=GDC_DB_POOL_SIZE=8 GDC_DB_MAX_OVERFLOW=8 MALLOC_ARENA_MAX=2` (from the platform compose). Because `EnvironmentFile=` overrides `Environment=` when both define a key, the installer and the env loader refuse an env file that defines any unit-owned key.
+Process model: one API service with `GDC_UVICORN_WORKERS` workers (default 2) and exactly one standalone scheduler. The API unit sets `Environment=GDC_ENABLE_IN_PROCESS_SCHEDULER=false`. The scheduler unit sets `Environment=GDC_DB_POOL_SIZE=8 GDC_DB_MAX_OVERFLOW=8 MALLOC_ARENA_MAX=2`. Because `EnvironmentFile=` overrides `Environment=` when both define a key, the installer and the env loader refuse an env file that defines any unit-owned key.
 
 Native API port: `GDC_UPSTREAM_API_PORT=18000` by default (avoids the commonly used 8000); `GDC_UPSTREAM_UI_HOST=127.0.0.1`, `GDC_UPSTREAM_UI_PORT=18000`, because uvicorn serves the built UI (`app/main.py:381,421-424,438`); no separate UI server.
 
@@ -470,9 +451,9 @@ server {
 }
 ```
 
-No `resolver` (the upstream is an IP literal), no `default_server`, and a product-prefixed `map` variable so it cannot clash with a `$connection_upgrade` map defined elsewhere. `[::]` listeners are emitted only if the host has IPv6 enabled (`/proc/net/if_inet6` non-empty). The bootstrap certificate is self-signed, generated with `app.platform_admin.cert_service.generate_self_signed_certificate` for `--server-name` and the host's addresses, as the Docker HTTPS bootstrap does. The key is 0600 owned by `datarelay-control`; the nginx master process runs as root and reads it before dropping privileges.
+No `resolver` (the upstream is an IP literal), no `default_server`, and a product-prefixed `map` variable so it cannot clash with a `$connection_upgrade` map defined elsewhere. `[::]` listeners are emitted only if the host has IPv6 enabled (`/proc/net/if_inet6` non-empty). The bootstrap certificate is self-signed, generated with `app.platform_admin.cert_service.generate_self_signed_certificate` for `--server-name` and the host's addresses. The key is 0600 owned by `datarelay-control`; the nginx master process runs as root and reads it before dropping privileges.
 
-### 9.4 Privilege-separated apply (replaces `reload_server.py` natively)
+### 9.4 Privilege-separated apply
 
 The API runs unprivileged with `NoNewPrivileges=yes`, so sudo cannot work and is not used.
 
@@ -532,9 +513,9 @@ Current public `install.sh` accepts `--bundle DIR`, `--trusted-public-key PATH`,
 
 ### 10.3 Install steps
 
-1. Verify the bundle (section 12.3). 2. Preflight (sections 1, 7, 9.2; disk ≥ 5 GiB free on `/opt` and `/var/lib`). 3. Install missing OS packages from the bundle's local repository. 4. Create the user, group and directories (section 5). 5. Extract the release, create the venv from the wheelhouse with `--require-hashes`. 6. Write the env file with `bootstrap_env_secrets.py --native` (all secrets, salt, absolute paths, `GDC_DEPLOYMENT_MODE=native`, `APP_ENV=production`, `REQUIRE_AUTH=true`). 7. Provision PostgreSQL (section 7). 8. Install units and tmpfiles, atomically select the prepared release, run `systemd-tmpfiles --create` and `daemon-reload`. 9. Run `python -m app.db.validate_migrations --pre-upgrade --json` (fresh bootstrap code 2 is expected), then the explicit migrate unit; verify the actual candidate head before enabling and starting `datarelay-control.target`. 10. Generate the certificate and render the nginx drop-in through the helper (`native_nginx_helper render --initial`), `nginx -t`, reload. 11. Checks: `/health/live`, `/health/ready` through nginx over HTTPS, login with the seeded admin as the Docker installer does (`verify_login_endpoint`, `scripts/release/install.sh:982-1015`). 12. Write install state, print the banner (URL, the admin must change the initial password).
+1. Verify the bundle (section 12.3). 2. Preflight (sections 1, 7, 9.2; disk ≥ 5 GiB free on `/opt` and `/var/lib`). 3. Install missing OS packages from the bundle's local repository. 4. Create the user, group and directories (section 5). 5. Extract the release, create the venv from the wheelhouse with `--require-hashes`. 6. Write the env file with `bootstrap_env_secrets.py --native` (all secrets, salt, absolute paths, `GDC_DEPLOYMENT_MODE=native`, `APP_ENV=production`, `REQUIRE_AUTH=true`). 7. Provision PostgreSQL (section 7). 8. Install units and tmpfiles, atomically select the prepared release, run `systemd-tmpfiles --create` and `daemon-reload`. 9. Run `python -m app.db.validate_migrations --pre-upgrade --json` (fresh bootstrap code 2 is expected), then the explicit migrate unit; verify the actual candidate head before enabling and starting `datarelay-control.target`. 10. Generate the certificate and render the nginx drop-in through the helper (`native_nginx_helper render --initial`), `nginx -t`, reload. 11. Checks: `/health/live`, `/health/ready` through nginx over HTTPS, login with the seeded admin. 12. Write install state, print the banner (URL, the admin must change the initial password).
 
-The initial administrator follows the existing seed contract (`admin` with `must_change_password`, or `GDC_SEED_ADMIN_PASSWORD` if the operator provides it), as `tests/test_release_install_bootstrap_contract.py` asserts for Docker.
+The initial administrator follows the existing seed contract (`admin` with `must_change_password`, or `GDC_SEED_ADMIN_PASSWORD` if the operator provides it).
 
 ### 10.4 Idempotency and state
 
@@ -550,10 +531,10 @@ Fresh and alongside scenarios (section 13) pass; a second same-version admission
 
 1. Verify the new bundle; preflight; refuse a downgrade or the same version (exit 2).
 2. Stage `releases/<new>/` and its venv while the old release keeps running.
-3. Legacy salt step (section 6.4); add any new env keys with their defaults; back up the env file to `env.d/`.
+3. Legacy salt step (section 6.3); add any new env keys with their defaults; back up the env file to `env.d/`.
 4. Stop the scheduler, then the API.
 5. Mandatory backup (11.3) and receipt `backups/upgrade-<from>-to-<to>-<timestamp>.json` (versions, Alembic revision, dump file name, SHA256).
-6. `validate_migrations --pre-upgrade` from the new venv against the live database, with the same exit-code handling as `scripts/release/_release_migration_validate.sh`; ERROR (11) aborts.
+6. `validate_migrations --pre-upgrade` from the new venv against the live database, with its documented exit-code handling; ERROR (11) aborts.
 7. Switch `current`, `daemon-reload` if units changed, run the migrate unit, start the target, run the install checks (10.3 step 11).
 8. A verified reversal before possible migration returns exit 5. After durable possible-migration intent, or an unverified reversal, return exit 6 and preserve the receipt for explicit recovery. Never automatically replay a destructive restore.
 9. Keep the two most recent previous releases; older ones are removed.
@@ -569,7 +550,7 @@ There are no downgrade migrations. Rollback = stop services, switch `current` to
   - dedicated mode, as the `postgres` OS user: terminate connections to the product database only, `DROP DATABASE`, `CREATE DATABASE ... OWNER datarelay_control`, `CREATE EXTENSION pg_stat_statements`, then `pg_restore --no-owner --no-privileges --role=datarelay_control --exit-on-error --single-transaction -L <list>`, where the list is `pg_restore -l` minus the `pg_stat_statements` EXTENSION and COMMENT entries;
   - external mode: the target database must be empty (checked); restore with the app URL and the same flags;
   - then the migrate unit (brings an older dump to head), start, checks.
-- Docker backups are not accepted by the native restore in this program (Docker→native migration is out of scope).
+- Backups from legacy (pre-native) installs are not accepted by the native restore (migrating legacy installs is out of scope).
 
 ### 11.4 Acceptance
 
@@ -607,7 +588,7 @@ sbom/             rust, python, npm, debs
 BUILD_IDENTITY.json  VERSION  SHA256SUMS
 ```
 
-`debs/` holds `postgresql-16`, `postgresql-client-16`, `postgresql-common`, `nginx` and `python3.12-venv` with their full dependency closure, downloaded in a clean `ubuntu:24.04` container whose apt sources are pinned to one `snapshot.ubuntu.com` timestamp recorded in the manifest's `release_ref` notes and in `sbom/debs.txt`. A bundle is built for one snapshot; rebuilding with the same snapshot gives the same package set.
+`debs/` holds `postgresql-16`, `postgresql-client-16`, `postgresql-common`, `nginx` and `python3.12-venv` with their full dependency closure, downloaded on a clean Ubuntu 24.04 build host whose apt sources are pinned to one `snapshot.ubuntu.com` timestamp recorded in the manifest's `release_ref` notes and in `sbom/debs.txt`. A bundle is built for one snapshot; rebuilding with the same snapshot gives the same package set.
 
 ### 12.2 Manifest and signature
 
@@ -653,14 +634,13 @@ C-PERF product data-plane optimization requirements remain separate.
 
 ### 13.5 Engineering scenarios
 
-New in `.engineering/tests.yaml`: `NATIVE-INSTALL-CONTRACT` (unit tests of sections 3-12, triggers: pr), `NATIVE-INSTALL-LIFECYCLE-E2E` (13.2), `NATIVE-INSTALL-OFFLINE-E2E`, `NATIVE-INSTALL-FUNCTIONAL-E2E` (13.3), `NATIVE-INSTALL-PERFORMANCE` (13.4); the last four are release gates for native releases. `RUST-NATIVE-DATAPLANE-PACKAGING` gains the release-wheel invariant (item 4). `.engineering/release.yaml` gets a native smoke command next to `scripts/release/public-smoke.sh`.
+New in `.engineering/tests.yaml`: `NATIVE-INSTALL-CONTRACT` (unit tests of sections 3-12, triggers: pr), `NATIVE-INSTALL-LIFECYCLE-E2E` (13.2), `NATIVE-INSTALL-OFFLINE-E2E`, `NATIVE-INSTALL-FUNCTIONAL-E2E` (13.3), `NATIVE-INSTALL-PERFORMANCE` (13.4); the last four are release gates for native releases. `RUST-NATIVE-DATAPLANE-PACKAGING` gains the release-wheel invariant (item 4). `.engineering/release.yaml` gets a native smoke command.
 
 ## 14. Excluded deployment work
 
 Native Linux is the only active deployment roadmap. No comparative
 deployment work, baseline provisioning, or alternative deployment
-qualification is scheduled. Existing historical deployment assets and
-general test infrastructure are outside this implementation program.
+qualification is scheduled. 2026-12-23 owner decision: Docker is removed from the product, deployment, development, test and CI. Native Linux (Ubuntu 24.04, Python 3.12, PostgreSQL 16, systemd, host nginx) is the only supported path.
 
 ## 15. Phases and order
 
@@ -681,17 +661,12 @@ Items are started in numeric order (D1); 3, 4, 5 and 8 may overlap. A phase is c
 
 | Test | Action |
 |---|---|
-| `tests/test_release_install_bootstrap_contract.py` | Keep for Docker; add native cases (seed contract, salt) |
-| `tests/test_production_security_fail_closed.py` | Keep; add salt cases and native mode (`GDC_PROXY_RELOAD_TOKEN` not required); compose checks stay (Docker) |
-| `tests/test_release_public_smoke_contract.py` | Keep (Docker); native smoke gets its own contract in `test_native_installer_contract.py` |
-| `tests/test_macro_c_offline_package_contract.py` | Keep (frozen Docker package) |
-| `tests/test_macro_c_offline_release_safety.py` | Keep; reusable invariants copied to `test_native_backup_restore_contract.py` |
-| `tests/test_network_settings.py`, `test_nginx_runtime.py`, `test_reverse_proxy_bootstrap.py`, `test_reverse_proxy_healthcheck.py`, `test_admin_settings_api.py` | Keep Docker cases unchanged; add native cases |
+| `tests/test_production_security_fail_closed.py` | Keep; add salt cases; no reverse-proxy reload secret |
+| `tests/test_network_settings.py`, `test_nginx_runtime.py`, `test_admin_settings_api.py` | Native cases |
 | `tests/test_native_dataplane_build_contract.py` | Extend (item 4) |
 | `tests/test_onprem_foundation_wheel_control.py` | Extend: the native lock and wheelhouse carry the same PF-9 wheel hash |
-| `tests/test_compose_proxy_trust_contract.py` | Keep; add the salt pass-through check |
-| `test_release_postgres_catalog_readiness.py`, `test_migration_integrity.py`, `test_database_url_resolution.py`, `test_dev_bootstrap_contract.py`, `test_dev_validation_*`, `test_foundation_package_build_auth.py`, `test_legacy_resurrection_gates.py` | Keep (Docker/dev scope) |
-| `frontend/src/App.test.tsx:83-99`, `frontend/src/components/settings/admin-network-settings-page.test.tsx` | Keep Docker fixtures; add native fixtures |
+| `test_migration_integrity.py`, `test_database_url_resolution.py`, `test_native_dev_env_contract.py`, `test_dev_validation_*`, `test_foundation_package_build_auth.py`, `test_legacy_resurrection_gates.py` | Keep (development scope) |
+| `frontend/src/App.test.tsx`, `frontend/src/components/settings/admin-network-settings-page.test.tsx` | Native fixtures |
 | New | `test_native_install_preflight_contract.py`, `test_requirements_lock_drift.py`, `test_native_install_layout_contract.py`, `test_native_pg_provision_contract.py`, `test_native_nginx_apply_protocol.py`, `test_native_installer_contract.py`, `test_native_backup_restore_contract.py`, `test_native_bundle_contract.py`, `e2e/native-install/*` |
 
 ## 17. Risks
@@ -700,17 +675,15 @@ Items are started in numeric order (D1); 3, 4, 5 and 8 may overlap. A phase is c
 |---|---|
 | A dependency without a manylinux wheel breaks `--only-binary` | Lock job fails loudly; build once from a hashed sdist and record the wheel hash (item 3) |
 | `pg_stat_statements` pre-creation assumption fails on a PostgreSQL 16 minor | `pg-nonsuperuser` E2E with the negative control (item 8) |
-| Docker installs fail closed after the salt change if upgraded without `upgrade.sh` | Clear startup message naming the fix; release notes; compose default keeps hashes unchanged |
 | An operator's nginx has unusual includes or a `default_server` on the chosen port | Preflight requires `conf.d` inclusion, refuses ambiguous sharing; drop-in never claims `default_server` |
 | `apt` closure drifts between snapshot and host updates | Simulate first, refuse removals/downgrades; one snapshot per bundle |
-| Initial admin is `admin` with forced password change (parity with Docker) | Banner and docs require the change; `GDC_SEED_ADMIN_PASSWORD` documented; changing the seed contract needs a separate decision |
-| Existing Docker lock-directory gap (fact 1) | Recorded; not changed under the freeze |
+| Initial admin is `admin` with forced password change | Banner and docs require the change; `GDC_SEED_ADMIN_PASSWORD` documented; changing the seed contract needs a separate decision |
 | systemd hardening breaks a code path not covered by tests | Full functional E2E runs under the hardened units; `systemd-analyze security` recorded |
 | GitHub-hosted runner differs from customer hosts | Runner is stock Ubuntu 24.04; `fresh` purges preinstalled services; customer-like offline scenario |
 
 ## 18. Open owner decisions
 
-- Docker → native migration of existing installs.
+- Migration of existing legacy (pre-native) installs.
 - Protection salt rotation.
 - Next platforms (RHEL family, Debian, ARM64, other PostgreSQL majors) after the first native release is stable (D11).
 
@@ -792,7 +765,7 @@ The output is `debs/` and `sbom/{debs.txt,debs-snapshot.txt,debs-offline-plan.tx
 The latter files must accompany the prepared Python/npm/Rust inventory.
 The assembler checks the snapshot identifier and exact solver versions
 against the package index and hashes. A build receipt is not an actual
-offline installation/upgrade qualification. The clean-container build
+offline installation/upgrade qualification. The clean-host build
 and no-egress install gate remain separately required.
 
 The trusted bootstrap distribution contains
@@ -2614,19 +2587,16 @@ unchanged. MCP-specific E2E is deferred per the latest owner roadmap.
 ### Native-focused backend CI migration (2026-12-17)
 
 The existing backend-focused workflow now provisions a private native
-PostgreSQL 16 cluster on the disposable hosted runner instead of a
-container service. The same non-WireMock selection is retained. The
+PostgreSQL 16 cluster on the disposable hosted runner. The same non-WireMock selection is retained. The
 new runner refuses non-hosted or dirty/mismatched checkouts and occupied
 ports, binds an owned empty catalog through a private socket, uses
 random SCRAM credentials, isolates stream locks, and stops only its
 own cluster. Its test-only superuser is necessary for existing schema
 reset/extension tests; product migration remains independently tested
-with a restricted role. Historical live Compose-only observations are
-skipped explicitly in this lane; static contracts remain. External
+with a restricted role. Static contracts remain. External
 fixture skips and the separate full regression remain visible, not
 qualified by focused PASS. No production service, permission or
-public operator gate changes. The remaining legacy workflows are
-not activated as a substitute for native acceptance.
+public operator gate changes.
 
 Native WireMock smoke and regression use the same existing 3.9.1
 fixture and case selection, with the Maven Central standalone JAR
@@ -2642,24 +2612,20 @@ Native external source/runtime and full backend CI now reuse the same
 private runner, with a second owned PostgreSQL 16 query cluster, existing
 pinned MinIO release binary (same digest), and an unprivileged loopback
 Paramiko SFTP read-only test server. The shared existing seed data is
-extracted without content changes; local fixture file seeding replaces
-container copy only in the native lane. SFTP exercises real SSH/SFTP
+extracted without content changes; local fixture file seeding is used. SFTP exercises real SSH/SFTP
 protocol list/stat/read and denies writes and escapes; it does not claim
 OpenSSH-server-specific interoperability. No system accounts, live
 services or permissions change. Full pytest retains its existing tests;
 external source, runtime and WireMock case groups must have nonzero
 actual passes and no skipped/error/failure cases before external fixture
-qualification. Historical Compose-specific observations stay distinct.
+qualification.
 
 The current native-only WBS excludes comparative deployment development.
-Legacy Compose configuration and image-build checks remain available only
-for an explicitly owner-approved manual dispatch; ordinary PR/push
-qualification does not launch them. The same automatic shellcheck and
+The same automatic shellcheck and
 secret-scan jobs remain in the workflow. The actual main-v2 protection
 check names (pytest-full, migration-validation, test-and-build,
 release-gate-unit) are preserved; no branch protection or authorization
-setting is modified. Skipped legacy container jobs are not qualification
-evidence for those deployment paths.
+setting is modified.
 
 Native full CI #50068602263 observed all 74 external fixture cases
 passing (source 20, runtime 21, WireMock 33). Its remaining failures
@@ -2734,12 +2700,11 @@ the explicit reusable release lane instead binds the already-authorized
 workflow, phase and hosted context. Neither path authorizes a release.
 The setup command is for the disposable hosted Ubuntu 24.04 x86_64 runner
 only and requires existing PostgreSQL 16 and Java; no developer-host
-provisioning, container fallback or shared database is selected. Rust
+provisioning or shared database is selected. Rust
 checks, license policy, frontend validation, artifact/provenance and both
 mandatory exact-head user gates remain.
 
-Post-release public smoke no longer falls through to historical container
-build/start/cleanup. `scripts/native-install/public-smoke.py` is a read-only
+Post-release public smoke is native only. `scripts/native-install/public-smoke.py` is a read-only
 observer for an independently authorized installed strict BASE release.
 It reuses the existing signed bundle verifier and read-only `status`
 admission (original bundle plus active upgrade bundle when applicable),
@@ -2778,8 +2743,8 @@ was performed for this implementation.
 ### Native operations profile
 
 The active `.engineering/project.yaml` operations commands select the
-Native profile rather than historical Compose startup, shared catalog
-reset or legacy upgrade/restore. `operations-profile.sh health` reuses
+Native profile; there is no shared catalog reset or legacy
+upgrade/restore. `operations-profile.sh health` reuses
 the existing public authenticated `status` operation, requiring the
 already-authorized installed host and explicit original bundle and
 independent publisher trust inputs described in the install guide. The
@@ -2797,7 +2762,7 @@ disposable hosted runner with native binaries already installed. It
 requires the sole named test to pass without skip, retains raw evidence
 privately, and emits bounded results. This is not a full installed-host
 restore scenario or a release. No production host, shared database,
-new system package or container is required by the implementation.
+new system package is required by the implementation.
 
 The isolated real restore test is connected to the existing required
 `pytest-full` job after the native full suite and to the exact-candidate

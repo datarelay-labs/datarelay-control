@@ -49,7 +49,6 @@ _SENSITIVE_SETTINGS_FIELDS = frozenset(
         "ENCRYPTION_KEY",
         "MINIO_SECRET_KEY",
         "MINIO_ACCESS_KEY",
-        "GDC_PROXY_RELOAD_TOKEN",
         "VALIDATION_ECHO_QUERY_KEY",
         "VALIDATION_ECHO_HEADER_VALUE",
         "VALIDATION_ALERT_NOTIFY_GENERIC_URLS",
@@ -403,7 +402,7 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
                 ],
                 "note": (
                     "Client-side build-time values are not included here; compare the deployed "
-                    "static asset environment with compose/Kubernetes manifests."
+                    "static frontend build receipt of the installed native release."
                 ),
             },
         }

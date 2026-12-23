@@ -20,5 +20,5 @@ GitHub-hosted checkout, unprivileged execution, existing PostgreSQL 16
 binaries and test dependencies; it is not a command to run on the
 operator database. A successful isolated PG test proves archive and
 restore behavior, not the complete installed-host lifecycle. Public
-backup and restore effects remain gated; no legacy container or shared
-catalog reset is an acceptable fallback.
+backup and restore effects remain gated; no shared catalog reset is an
+acceptable fallback.

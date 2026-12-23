@@ -20,7 +20,6 @@ MODE="all"
 RUN_ID="${ULC_RUN_ID:-}"
 OBSERVE_MINUTES="${ULC_OBSERVE_MINUTES:-30}"
 SKIP_UP=0
-LEGACY_CONTAINER_APPROVED=0
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -36,17 +35,14 @@ while [[ $# -gt 0 ]]; do
     --run-id) RUN_ID="$2"; EXTRA_ARGS+=(--run-id "$2"); shift 2 ;;
     --observe-minutes) OBSERVE_MINUTES="$2"; EXTRA_ARGS+=(--observe-minutes "$2"); shift 2 ;;
     --skip-up) SKIP_UP=1; shift ;;
-    --owner-approved-legacy-containers) LEGACY_CONTAINER_APPROVED=1; shift ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
 
-# This supporting harness's historical bring-up/recovery starts Docker
-# fixtures. Never select that path automatically, even for cleanup-only.
-# The flag records a separately obtained owner approval; it grants none.
-# An independently admitted native lab can use the existing --skip-up path.
-if [[ "$SKIP_UP" != "1" && "$LEGACY_CONTAINER_APPROVED" != "1" ]]; then
-  echo "ERROR: legacy container fixture startup requires explicit owner approval; use --skip-up only with an independently admitted isolated lab" >&2
+# This runner does not start fixtures. Use --skip-up only with an independently
+# admitted, isolated native lab (fixtures, database, API and UI already running).
+if [[ "$SKIP_UP" != "1" ]]; then
+  echo "ERROR: fixture bring-up is not provided; use --skip-up only with an independently admitted isolated native lab" >&2
   exit 3
 fi
 mkdir -p "$GDC_E2E_PID_DIR" "$GDC_E2E_LOG_DIR"
@@ -363,24 +359,6 @@ ensure_python_runtime() {
   echo "PYTHON_RUNTIME=$runtime_dir REQUIREMENTS_SHA256=$requirements_hash RESOLUTION=fresh-per-run"
 }
 
-ensure_cleanup_database_fixture() {
-  local container="gdc-postgres-test"
-  if ! docker inspect "$container" >/dev/null 2>&1; then
-    echo "ERROR: local PostgreSQL fixture is missing: $container" >&2
-    return 1
-  fi
-  docker start "$container" >/dev/null
-  for _ in $(seq 1 60); do
-    if pg_isready -h 127.0.0.1 -p 55441 -U gdc >/dev/null 2>&1; then
-      echo "CLEANUP_DB_FIXTURE=$container READY=YES"
-      return 0
-    fi
-    sleep 1
-  done
-  echo "ERROR: cleanup PostgreSQL fixture did not become ready: $container" >&2
-  return 1
-}
-
 ensure_cleanup_python_runtime() {
   local system_python cache_root runtime_token run_root runtime_path_file runtime_dir have_db
   system_python="$(command -v python3)"
@@ -426,48 +404,6 @@ ensure_cleanup_python_runtime() {
   fi
 
   echo "ERROR: cleanup-only requires a preserved run runtime or a fully cleanup-capable local interpreter; refusing network dependency resolution" >&2
-  return 1
-}
-
-ensure_fixtures() {
-  local syslog_fixture_present=0
-  for c in gdc-postgres-test gdc-wiremock-test gdc-webhook-receiver-test gdc-minio-test gdc-postgres-query-test gdc-sftp-test gdc-syslog-test; do
-    if docker inspect "$c" >/dev/null 2>&1; then
-      docker start "$c" >/dev/null 2>&1 || true
-      [[ "$c" == "gdc-syslog-test" ]] && syslog_fixture_present=1
-    else
-      if [[ "$c" == "gdc-syslog-test" ]]; then
-        echo "Starting missing Syslog fixture from docker-compose.test.yml" >&2
-        docker compose -f "$ROOT/docker-compose.test.yml" --profile e2e up -d syslog-test >/dev/null
-        docker inspect "$c" >/dev/null 2>&1 || {
-          echo "ERROR: unable to create Syslog fixture $c" >&2
-          return 1
-        }
-        syslog_fixture_present=1
-      else
-        echo "WARN: missing fixture container $c" >&2
-      fi
-    fi
-  done
-  local syslog_plain_port="${GDC_TEST_SYSLOG_HOST_PORT:-15514}"
-  local syslog_tls_port="${GDC_TEST_SYSLOG_TLS_HOST_PORT:-16514}"
-  for _ in $(seq 1 60); do
-    local wiremock_ready=0 syslog_ready=1
-    curl -sf "$WIREMOCK_BASE_URL/__admin/mappings" >/dev/null && wiremock_ready=1 || true
-    if [[ "$syslog_fixture_present" -eq 1 ]]; then
-      python3 - "$syslog_plain_port" "$syslog_tls_port" <<'PY' >/dev/null 2>&1 || syslog_ready=0
-import socket, sys
-for raw in sys.argv[1:]:
-    with socket.create_connection(("127.0.0.1", int(raw)), timeout=1.0):
-        pass
-PY
-    fi
-    if [[ "$wiremock_ready" -eq 1 && "$syslog_ready" -eq 1 ]]; then
-      return 0
-    fi
-    sleep 1
-  done
-  echo "ERROR: required browser E2E fixtures did not become ready" >&2
   return 1
 }
 
@@ -665,22 +601,6 @@ cleanup_python_runtime() {
   flock -u 8
   exec 8>&-
 }
-
-if [[ "$SKIP_UP" != "1" ]]; then
-  trap cleanup_owned_services EXIT
-  if [[ "$MODE" == "cleanup" ]]; then
-    ensure_cleanup_database_fixture
-    ensure_cleanup_python_runtime
-    start_api
-  else
-    ensure_python_runtime
-    ensure_fixtures
-    ensure_db
-    start_api
-    start_scheduler
-    start_ui
-  fi
-fi
 
 if [[ ! -d "$ROOT/e2e/node_modules/@playwright/test" ]]; then
   (cd "$ROOT/e2e" && npm ci)

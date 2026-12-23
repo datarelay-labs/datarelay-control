@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native Runtime E2E: native PostgreSQL + venv-installed product (no Docker).
+# Native Runtime E2E: native PostgreSQL + venv-installed product.
 #
 # Starts, all as the invoking user on loopback only:
 #   PostgreSQL (own throwaway cluster via initdb/pg_ctl), alembic upgrade head,

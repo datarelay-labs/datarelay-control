@@ -90,14 +90,14 @@ Removed Python implementations: `app/parsers/jsonpath_parser.py`, `app/parsers/e
 
 ## 6. Build and test
 
-See [`docs/development/native-dataplane-build.md`](../development/native-dataplane-build.md) for prerequisites, install paths (requirements, Docker builder stage, offline package), commands and CI. Summary:
+See [`docs/development/native-dataplane-build.md`](../development/native-dataplane-build.md) for prerequisites, install paths (requirements, native release bundle), commands and CI. Summary:
 
 - `pip install -r requirements.txt` builds the extension from `./native/crates/drc-py` (needs rustup for source installs).
-- `docker/Dockerfile.api` and `docker/Dockerfile.pytest-runner` build the wheel in a Rust stage; the runtime image has no toolchain.
+- `bash scripts/native/build-wheel.sh` builds the release wheel that the native bundle ships; target hosts need no toolchain.
 - `bash scripts/native/check-workspace.sh` (fmt, clippy `-D warnings`, tests), `bash scripts/native/build-wheel.sh --smoke`, `python3 scripts/native/license-inventory.py --check`.
 - CI: `.github/workflows/native-dataplane.yml`; release-gate scenarios `RUST-NATIVE-WORKSPACE` and `RUST-NATIVE-DATAPLANE-PACKAGING` in `.engineering/tests.yaml`.
 - Native Linux runtime E2E: `e2e/native-runtime/run-native-runtime-e2e.sh` (scenario `E2E-NATIVE-RUNTIME`) runs the product from a venv with the wheel installed, against its own PostgreSQL cluster, and verifies delivered bytes on every route; `--compare-with` diffs against a run of the pre-migration code.
-- Production and customer installs target Native Linux (Python venv + `datarelay-dataplane` wheel). The Docker builder stages are kept for development and CI only; production Docker images and offline Docker packaging were not part of this verification and are not being extended.
+- Production and customer installs target Native Linux (Python venv + `datarelay-dataplane` wheel).
 
 ## 7. Known behavior differences
 
@@ -122,7 +122,7 @@ Intentional and documented; everything else is expected to match the replaced Py
 | `RUST-NATIVE-WORKSPACE` (fmt, clippy, cargo test) | _TBD_ | _TBD_ | _TBD_ |
 | `RUST-NATIVE-DATAPLANE-PACKAGING` (wheel, smoke import, licenses) | _TBD_ | _TBD_ | _TBD_ |
 | JSONata conformance suite | _TBD_ | _TBD_ | _TBD_ |
-| Backend full test (`./scripts/test/run-backend-full.sh`) | _TBD_ | _TBD_ | _TBD_ |
-| CI `native-dataplane.yml` / `docker-validate.yml` | _TBD_ | _TBD_ | _TBD_ |
+| Backend full test (`scripts/test/run-native-backend.sh ... full`) | _TBD_ | _TBD_ | _TBD_ |
+| CI `native-dataplane.yml` | _TBD_ | _TBD_ | _TBD_ |
 | C-PERF-4 throughput/resource before/after (EPS, p50/p95/p99, CPU per event, memory) | _TBD_ | _TBD_ | _TBD_ |
 | Browser Feature Scenario Reconciliation / Full User E2E | _TBD_ | _TBD_ | _TBD_ |

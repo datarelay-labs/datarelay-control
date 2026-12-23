@@ -39,7 +39,7 @@ export type SourceTypeWorkflowLabels = {
 export type SourceTypeStreamEditLabels = {
   primaryNavTestButton: string
   primaryNavTestTitle: string
-  /** Second line under buttons (HTML-free; compose in UI) */
+  /** Second line under buttons (HTML-free; assembled in the UI) */
   helpBoldConnection: string
   helpBoldSample: string
   helpSampleSuffix: string

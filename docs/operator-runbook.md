@@ -6,38 +6,15 @@ This runbook describes how to run the backend and frontend locally as separate p
 
 ## Active Native installation and operations
 
-The Native qualification roadmap uses Ubuntu 24.04, systemd and PostgreSQL 16. For an independently admitted Native installation, use the [Native install guide](deployment/native-install-guide.md), [Native backup and restore](deployment/native-backup-restore.md), [Native upgrade and rollback](deployment/native-upgrade-rollback.md), and [Native nginx operations](deployment/native-nginx.md). The engineering operations profile invokes the existing signed read-only status admission for health and the real isolated hosted PostgreSQL restore fixture for restore testing. Public backup, upgrade and rollback effects are not yet authorized or released; their profile commands refuse rather than falling back to legacy deployment. The historical Docker and local development procedures below are not the Native deployment path and must not be selected automatically. Container startup requires separate explicit owner approval.
+The Native qualification roadmap uses Ubuntu 24.04, systemd and PostgreSQL 16. For an independently admitted Native installation, use the [Native install guide](deployment/native-install-guide.md), [Native backup and restore](deployment/native-backup-restore.md), [Native upgrade and rollback](deployment/native-upgrade-rollback.md), and [Native nginx operations](deployment/native-nginx.md). The engineering operations profile invokes the existing signed read-only status admission for health and the real isolated hosted PostgreSQL restore fixture for restore testing. Public backup, upgrade and rollback effects are not yet authorized or released; their profile commands refuse rather than falling back to legacy deployment. Native Linux is the only supported deployment path; the local development procedures below are for development only.
 
-## Historical Docker: platform stack vs development validation lab
+## Release guides and operations scripts
 
-These are **different** workflows (different Postgres databases and different seeding):
+Operator guides live under **`docs/deployment/`** (`native-*.md`, `release-checklist.md`, **`uvicorn-gunicorn-production.md`**). Operational retention guidance: **`docs/operations/retention-policies.md`**. Non-destructive retention helpers: **`scripts/ops/`**.
 
-| Goal | Start with |
-| --- | --- |
-| Production-style stack (nginx + API + `gdc` DB) | `docs/docker-platform.md` |
-| `[DEV VALIDATION]` lab entities + `gdc` + WireMock | `./scripts/dev/start-platform.sh` — see `docs/testing/dev-validation-lab.md` for the older standalone lab |
+## Browser ports
 
-Canonical side-by-side table and troubleshooting: **`docs/local-docker-workflow.md`**.
-
-## Historical Compose release candidate installs and upgrades
-
-English operator guides for scripted installs, upgrades, backups, TLS, and RC verification live under **`docs/deployment/`** (for example `install-guide.md`, `upgrade-guide.md`, `backup-restore.md`, `release-checklist.md`, `https-reverse-proxy.md`, **`uvicorn-gunicorn-production.md`**). Operational retention guidance: **`docs/operations/retention-policies.md`**. Release automation scripts are under `scripts/release/` (see `specs/038-release-candidate-deployment/spec.md`). Non-destructive retention helpers: **`scripts/ops/`**.
-
-## Platform Reverse-Proxy Ports
-
-For the Docker platform stack, browser ports are configured in `.env`:
-
-```env
-GDC_HTTP_PORT=18080
-GDC_HTTPS_PORT=18443
-GDC_PUBLIC_HTTPS_PORT=18443
-```
-
-Change the values directly in `.env` or through the Administrator-only `PUT /api/v1/admin/network-settings` API. The API persists the values and returns `restart_required=true`; it does not restart containers. Apply the Docker port binding change with:
-
-```bash
-docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy
-```
+On a native install the HTTP/HTTPS ports (defaults 18080/18443) are changed through the Administrator-only network settings (`PUT /api/v1/admin/network-settings`), which apply through the native nginx apply protocol described in [Native nginx operations](deployment/native-nginx.md).
 
 ## Architecture Reminder
 

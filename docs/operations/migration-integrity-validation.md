@@ -10,61 +10,39 @@ Operational checklist for confirming Alembic/`alembic_version` alignment with th
 
 The seed CLI can **create** `admin` when missing, **reconcile** stale hashes to `GDC_SEED_ADMIN_PASSWORD`, or **reset the password hash** for the existing platform admin when explicitly requested.
 
-| Goal | Command (inside `api` container or equivalent env) |
+| Goal | Command (with the product environment loaded) |
 |------|------------------------------------------------------|
 | Create `admin` only if absent | `python -m app.db.seed --platform-admin-only` |
 | Reconcile stale `admin` hash to the canonical password | `GDC_SEED_ADMIN_PASSWORD='…'` (8+ characters) + `GDC_RECONCILE_ADMIN_PASSWORD=true` + `python -m app.db.seed --platform-admin-only` (or `--reconcile-admin-password`) |
 | Force reset password hash if `admin` exists, or create if missing | `GDC_SEED_ADMIN_PASSWORD='…'` (8+ characters) + `python -m app.db.seed --platform-admin-only --reset-platform-admin-password` |
-| Operator script (recommended) | `GDC_SEED_ADMIN_PASSWORD='…' ./scripts/admin/reset-admin-password.sh` |
 
 Rules:
 
-- Default bootstrap/install never reconciles an existing `admin` password (even when `GDC_SEED_ADMIN_PASSWORD` is set). Use `GDC_RECONCILE_ADMIN_PASSWORD=true`, `--reconcile-admin-password`, or `./scripts/admin/reset-admin-password.sh` for explicit recovery only.
+- Default bootstrap/install never reconciles an existing `admin` password (even when `GDC_SEED_ADMIN_PASSWORD` is set). Use `GDC_RECONCILE_ADMIN_PASSWORD=true` or `--reconcile-admin-password` for explicit recovery only.
 - Production has no implicit reconciliation; set `GDC_RECONCILE_ADMIN_PASSWORD=true` or pass `--reconcile-admin-password` with `GDC_SEED_ADMIN_PASSWORD` set.
 - **`--reset-platform-admin-password` requires `--platform-admin-only`** (CLI rejects otherwise).
 - When **updating an existing** `admin` row, **`GDC_SEED_ADMIN_PASSWORD` must be set** and at least 8 characters.
 - Only the **`admin`** platform user row is touched; no full DB seed, no demo connector data, no truncation.
 - Successful reconciliation or reset bumps **`token_version`** on that user (outstanding JWTs for that account are invalidated).
 
-Example (platform Compose):
-
-```bash
-docker compose -f docker-compose.platform.yml exec \
-  -e GDC_SEED_ADMIN_PASSWORD='YourSecurePw1!' \
-  -e GDC_RECONCILE_ADMIN_PASSWORD=true \
-  api \
-  python -m app.db.seed --platform-admin-only
-```
-
-See also: `docs/deployment/install-guide.md` (bootstrap admin), `app/db/seed.py` module docstring.
+See also: [Native Linux installation guide](../deployment/native-install-guide.md) (initial administrator), `app/db/seed.py` module docstring.
 
 ---
 
-## 2. Rebuild the API image when `app/db/seed.py` changes
+## 2. Use the active release after `app/db/seed.py` changes
 
-The **`api` image bakes application code** (`COPY app ./app` in `docker/Dockerfile.api`). The running container does **not** bind-mount the repo’s `app/` tree by default.
-
-After changing **`app/db/seed.py`** (or any module the seed uses), operators must **rebuild and redeploy** `api` so `python -m app.db.seed` inside the container sees the new flags and logic:
-
-```bash
-docker compose -f docker-compose.platform.yml build api
-docker compose -f docker-compose.platform.yml up -d api
-```
-
-Until then, `docker compose … exec api python -m app.db.seed …` may report **unknown arguments** or behave like the old image.
+On a native install the seed runs from the active release (`/opt/datarelay-control/current`). A change to **`app/db/seed.py`** (or any module the seed uses) takes effect only after that change is installed through the [native upgrade](../deployment/native-upgrade-rollback.md); until then `python -m app.db.seed …` may report **unknown arguments** or behave like the previous release.
 
 ---
 
 ## 3. Alembic `upgrade head`
 
-Apply the migration chain to the **same** database URL the API uses (see Compose `DATABASE_URL` and `docs/operations/migration-recovery-runbook.md` for catalog naming).
+Apply the migration chain to the **same** database URL the API uses (the `DATABASE_URL` in `/etc/datarelay-control/datarelay-control.env`; see `docs/operations/migration-recovery-runbook.md`).
 
 **One-off (typical):**
 
 ```bash
-docker compose -f docker-compose.platform.yml run --rm api alembic upgrade head
-# or, if the api container is already running and has the repo revision baked in:
-docker compose -f docker-compose.platform.yml exec api alembic upgrade head
+alembic upgrade head   # from the active release, with the product environment loaded
 ```
 
 **Pre-check (recommended):**
@@ -88,13 +66,13 @@ If you:
 
 the live database is updated **immediately**, but the **in-memory snapshot may still show the old state** (`db_revision: null`, stale errors) until the process restarts.
 
-**After migration or stamp operations, restart `api`:**
+**After migration or stamp operations, restart the API:**
 
 ```bash
-docker compose -f docker-compose.platform.yml restart api
+sudo systemctl restart datarelay-control-api.service
 ```
 
-Wait for `/health` (and container health) before re-checking `migration_integrity`.
+Wait for `/health` before re-checking `migration_integrity`.
 
 ---
 
@@ -141,7 +119,7 @@ Optional: `PLAYWRIGHT_API_BASE_URL` (defaults to `http://127.0.0.1:8000`). The s
 Unless explicitly approved for a **dedicated disposable** environment, **do not**:
 
 - Reset or drop the database (`db reset`, wipe volume data, etc.).
-- Run **`docker compose down -v`** (destroys named volumes and data).
+- Delete the PostgreSQL data directory or cluster.
 - **Truncate** `delivery_logs` (or other production tables) as a “quick fix” for migration or auth issues.
 - Run **`git reset`** or delete migration files to silence Alembic errors.
 

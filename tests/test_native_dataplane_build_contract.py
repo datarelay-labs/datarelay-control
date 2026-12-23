@@ -1,6 +1,6 @@
 """Build/packaging contract for the Rust data plane (datarelay-dataplane).
 
-Static checks that every install path (requirements.txt, Docker images, CI
+Static checks that every install path (requirements.txt, native CI
 workflows, Engineering System config) builds and ships the native data plane
 with the pinned toolchain, plus a runtime check that the installed package is
 the compiled extension.
@@ -17,7 +17,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE_REQUIREMENT = "./native/crates/drc-py"
-DOCKERFILES = ("docker/Dockerfile.api", "docker/Dockerfile.pytest-runner")
 SETUP_ACTION = "./.github/actions/setup-native-toolchain"
 
 
@@ -33,12 +32,6 @@ def _pinned_toolchain() -> str:
     return channel
 
 
-def _dockerfile_arg(text: str, name: str) -> str:
-    match = re.search(rf"^ARG {name}=(\S+)$", text, re.MULTILINE)
-    assert match, f"missing ARG {name}"
-    return match.group(1)
-
-
 def test_requirements_install_dataplane_from_source_checkout() -> None:
     lines = [line.strip() for line in _read("requirements.txt").splitlines()]
     assert lines.count(NATIVE_REQUIREMENT) == 1
@@ -49,39 +42,15 @@ def test_requirements_install_dataplane_from_source_checkout() -> None:
 
 
 def test_toolchain_and_maturin_pins_are_consistent() -> None:
-    channel = _pinned_toolchain()
-    maturin_versions = set()
-    for rel in DOCKERFILES:
-        text = _read(rel)
-        assert _dockerfile_arg(text, "RUST_VERSION") == channel, rel
-        assert "FROM rust:${RUST_VERSION}-slim-bookworm AS rust-toolchain" in text, rel
-        assert "RUSTUP_TOOLCHAIN=${RUST_VERSION}" in text, rel
-        maturin_versions.add(_dockerfile_arg(text, "MATURIN_VERSION"))
+    _pinned_toolchain()
+    action = _read(".github/actions/setup-native-toolchain/action.yml")
+    assert "native/rust-toolchain.toml" in action
     workflow = yaml.safe_load(_read(".github/workflows/native-dataplane.yml"))
-    maturin_versions.add(str(workflow["env"]["MATURIN_VERSION"]))
-    assert len(maturin_versions) == 1, maturin_versions
-
-
-def test_docker_images_build_wheel_in_builder_stage_only() -> None:
-    for rel in DOCKERFILES:
-        text = _read(rel)
-        stages = re.split(r"^FROM ", text, flags=re.MULTILINE)
-        builder = next(stage for stage in stages if " AS dataplane" in stage.splitlines()[0])
-        runtime = stages[-1]
-        assert "bash scripts/native/build-wheel.sh --out /out/dist" in builder, rel
-        assert "COPY native ./native" in builder, rel
-        # The final image installs the prebuilt wheel and never compiles Rust.
-        for forbidden in ("cargo", "rustup", "maturin", "rust-toolchain"):
-            assert forbidden not in runtime, (rel, forbidden)
-        assert f"grep -vxF '{NATIVE_REQUIREMENT}' requirements.txt" in runtime, rel
-        assert "datarelay_dataplane-*.whl" in runtime, rel
-        assert "sha256sum -c SHA256SUMS" in runtime, rel
-        assert "import datarelay_dataplane" in runtime, rel
-    api = _read("docker/Dockerfile.api")
-    assert "license-inventory.py --check" in api
-    ignore = _read(".dockerignore").splitlines()
-    assert "native/target" in ignore
-    assert "native/crates/*/python/**/*.so" in ignore
+    maturin = str(workflow["env"]["MATURIN_VERSION"])
+    assert re.fullmatch(r"\d+\.\d+\.\d+", maturin)
+    for rel in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for pinned in re.findall(r"maturin==([0-9][^\s\"']*)", rel.read_text(encoding="utf-8")):
+            assert pinned == maturin, (rel.name, pinned)
 
 
 def test_every_workflow_requirements_install_sets_up_rust_first() -> None:

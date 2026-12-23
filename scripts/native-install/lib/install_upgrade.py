@@ -627,7 +627,7 @@ def config_transition(source_release, candidate_release, original):
     if new.parse_native_env(text) != values:
         raise tx.RecoveryRequired("candidate environment parser differs")
     database.validate_url(values.get("DATABASE_URL"))
-    for key in ("SECRET_KEY","JWT_SECRET_KEY","ENCRYPTION_KEY","GDC_PROXY_RELOAD_TOKEN"):
+    for key in ("SECRET_KEY","JWT_SECRET_KEY","ENCRYPTION_KEY"):
         if not values.get(key):
             raise tx.RecoveryRequired("existing required secret missing")
     legacy = new.plan_native_env(values, existing_install=True)
@@ -639,7 +639,7 @@ def config_transition(source_release, candidate_release, original):
     defaults = new.parse_native_env(template.read_text(encoding="utf-8"))
     # A template may never introduce authentication or endpoint secrets.
     forbidden = {"DATABASE_URL","SECRET_KEY","JWT_SECRET_KEY","ENCRYPTION_KEY",
-                 "GDC_PROXY_RELOAD_TOKEN","GDC_SEED_ADMIN_PASSWORD",
+                 "GDC_SEED_ADMIN_PASSWORD",
                  "GDC_PROTECTION_HASH_SALT","GDC_PROTECTION_HASH_SALT_LEGACY_ACCEPTED"}
     if forbidden & defaults.keys():
         raise tx.RecoveryRequired("candidate defaults contain protected settings")

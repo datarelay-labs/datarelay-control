@@ -1,9 +1,9 @@
 """External-service runtime E2E: StreamRunner pipeline against real MinIO, PostgreSQL, SFTP, WireMock.
 
-Run: ./scripts/test/run-external-runtime-e2e-tests.sh
-     python3 -m pytest -m e2e_runtime tests/test_external_runtime_e2e.py -v
+Run: bash scripts/test/run-native-backend.sh "$(command -v python3)" /usr/lib/postgresql/16/bin <evidence-dir> runtime
 
-Requires docker-compose.test.yml fixtures (see docs/testing/external-runtime-e2e.md).
+Requires the native fixtures started by that runner (scripts/test/native-source-fixtures.sh;
+see docs/testing/external-runtime-e2e.md).
 Does not bypass StreamRunner or use mock-only delivery shortcuts for pipeline assertions.
 """
 

@@ -18,10 +18,6 @@ from app.dev_validation_lab.lab_throughput_config import (
 
 logger = logging.getLogger(__name__)
 
-# Platform compose WireMock (default bridge). Used when the dev-validation fixture
-# WireMock container is unreachable but the platform stack WireMock is healthy.
-_PLATFORM_WIREMOCK_FALLBACK = "http://gdc-platform-wiremock-test:8080"
-
 _LAB_MAPPING_IDS: tuple[str, ...] = (
     "b2000001-0001-4000-8000-000000000001",
     "b2000001-0001-4000-8000-000000000002",
@@ -132,23 +128,9 @@ def _visible_e2e_receiver_mapping(*, mapping_id: str) -> dict[str, Any]:
 
 
 def resolve_lab_wiremock_base_url(*, configured: str) -> str:
-    """Return the first healthy WireMock admin base URL (configured, then platform fallback)."""
+    """Return the configured WireMock admin base URL (the native lab fixture)."""
 
-    candidates: list[str] = []
-    primary = str(configured or "").strip().rstrip("/")
-    if primary:
-        candidates.append(primary)
-    if _PLATFORM_WIREMOCK_FALLBACK not in candidates:
-        candidates.append(_PLATFORM_WIREMOCK_FALLBACK)
-    for base in candidates:
-        try:
-            with httpx.Client(timeout=3.0) as client:
-                response = client.get(f"{base}/__admin/health")
-                if response.status_code == 200:
-                    return base
-        except Exception:
-            continue
-    return primary or _PLATFORM_WIREMOCK_FALLBACK
+    return str(configured or "").strip().rstrip("/")
 
 
 def lab_throughput_wiremock_mappings() -> list[dict[str, Any]]:
@@ -221,7 +203,7 @@ def sync_lab_throughput_wiremock_mappings(*, base_url: str) -> bool:
 
 
 def _journal_disabled_response(*, status_code: int, body: str) -> bool:
-    """True when WireMock reports request journal is disabled (platform lab compose)."""
+    """True when WireMock reports its request journal is disabled."""
 
     text = (body or "").lower()
     return status_code in (400, 403, 500) and (
