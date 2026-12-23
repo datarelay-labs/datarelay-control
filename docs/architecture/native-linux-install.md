@@ -476,8 +476,20 @@ lifecycle operations, keep a durable in-flight journal, revalidate trusted
 paths/listener ownership, and recover interrupted transactions before
 accepting another request. A failed recovery stops processing and must not
 be represented as a successful apply. Result TLS state is authoritative
-only when status is applied. The watcher remains disabled until that
-adapter and installed-service verification are complete.
+only when status is applied.
+
+The host adapter is `app/platform_admin/native_nginx_helper.py`
+(`python -m app.platform_admin.native_nginx_helper apply`). It takes the
+canonical `/opt/datarelay-control/.install.lock` (waits up to 30 s, otherwise
+fails the pending requests), recovers `journal/inflight.json` before anything
+else, refuses a listener port held by a process other than nginx, reads the
+server name from `GDC_NGINX_SERVER_NAME` or the install plan, keeps the last
+five env backups in `journal/env-backups/`, and exits 6 when recovery cannot
+be verified. The watcher remains disabled until the installer provisions the
+queue (`requests/`, `staging/`, `results/`, `journal/`), installs and enables
+the `.path` unit, and lifecycle admission accepts helper-owned changes to the
+nginx site receipt and the env file digest; installed-service verification
+follows that.
 
 
 ## 10. Installer (D4)
