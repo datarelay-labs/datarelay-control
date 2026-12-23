@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { cn } from '../../lib/utils'
 import { NAV_PATH, streamRuntimePath, type StreamWizardStepKey } from '../../config/nav-paths'
-import { deleteStream, fetchStreamById, fetchStreamDeleteImpact } from '../../api/gdcStreams'
+import { deleteStream, fetchStreamById, fetchStreamByIdFresh, fetchStreamDeleteImpact } from '../../api/gdcStreams'
 import {
   fetchStreamRuntimeStatsHealth,
   startRuntimeStream,
@@ -946,7 +946,7 @@ export function StreamEditWizardPage({
         if (res) {
           setControlMessage(res.message)
           await refreshRuntimeSnapshot()
-          const found = await fetchStreamById(backendStreamId)
+          const found = await fetchStreamByIdFresh(backendStreamId)
           if (found?.status) setRuntimeStatusRaw(found.status)
           adoptServerStreamRevision(found?.updated_at)
         } else {
@@ -1009,7 +1009,7 @@ export function StreamEditWizardPage({
       setControlMessage(result?.message ?? 'Runtime start result could not be verified.')
       await refreshRuntimeSnapshot()
       if (result) {
-        const found = await fetchStreamById(backendStreamId)
+        const found = await fetchStreamByIdFresh(backendStreamId)
         if (found?.status) setRuntimeStatusRaw(found.status)
         adoptServerStreamRevision(found?.updated_at)
       }
@@ -1514,7 +1514,9 @@ export function StreamEditWizardPage({
                 readOnly={!canMutateWorkspace}
                 onSaved={async () => {
                   // The save bumped the stream revision; keep this draft saveable (BFS F-201).
-                  const found = await fetchStreamById(Number(streamId))
+                  // Read past the catalog cache, or a second save within its TTL adopts a stale
+                  // token (BFS F-301).
+                  const found = await fetchStreamByIdFresh(Number(streamId))
                   adoptServerStreamRevision(found?.updated_at)
                 }}
               />

@@ -40,6 +40,39 @@ def _dotted_value(event: Any, field_path: str) -> Any:
     return current
 
 
+_DECLARABLE_SENSITIVITY_CLASSES = frozenset({"pii", "secret", "security_metadata"})
+
+
+def _audit_only_governance_declarations(db: Session, stream_id: int) -> list[tuple[str, Any, Any]]:
+    """Fields the Stream governs as "Audit only".
+
+    Audit only leaves the value unchanged, so no field protection rule is stored, but the
+    operator still declared the field sensitive. Without this the field lost its
+    classification and no policy matched, so Audit only audited less than any other action
+    (BFS F-303).
+    """
+
+    from app.streams.models import Stream
+
+    stream = db.get(Stream, stream_id)
+    config = stream.config_json if stream is not None and isinstance(stream.config_json, dict) else {}
+    governance = config.get("governance")
+    if not isinstance(governance, dict) or not bool(governance.get("enabled", True)):
+        return []
+    out: list[tuple[str, Any, Any]] = []
+    for index, rule in enumerate(governance.get("rules") or []):
+        if not isinstance(rule, dict) or not bool(rule.get("enabled", True)):
+            continue
+        if str(rule.get("default_protection_action") or "audit").strip().lower() != "audit":
+            continue
+        sensitivity_class = str(rule.get("sensitivity_type") or "").strip().lower()
+        if sensitivity_class not in _DECLARABLE_SENSITIVITY_CLASSES:
+            continue
+        key = rule.get("rule_key") or index
+        out.append((f"stream_governance_rule:{key}", rule.get("field_path"), sensitivity_class))
+    return out
+
+
 def _add_declared_findings(
     db: Session,
     ctx: SensitiveDetectionContext,
@@ -58,16 +91,20 @@ def _add_declared_findings(
 
     from app.protection.models import StreamProtectionRule
 
-    rows = (
-        db.query(StreamProtectionRule.id, StreamProtectionRule.field_path, StreamProtectionRule.sensitivity_class)
-        .filter(StreamProtectionRule.stream_id == stream_id, StreamProtectionRule.enabled.is_(True))
-        .all()
-    )
+    rows: list[tuple[str, Any, Any]] = [
+        (f"stream_protection_rule:{int(rule_id)}", field_path, sensitivity_class)
+        for rule_id, field_path, sensitivity_class in (
+            db.query(StreamProtectionRule.id, StreamProtectionRule.field_path, StreamProtectionRule.sensitivity_class)
+            .filter(StreamProtectionRule.stream_id == stream_id, StreamProtectionRule.enabled.is_(True))
+            .all()
+        )
+    ]
+    rows.extend(_audit_only_governance_declarations(db, stream_id))
     if not rows:
         return
     known = {(str(f.get("field_path")), str(f.get("sensitivity_class"))) for f in ctx.findings if isinstance(f, dict)}
     added: list[dict[str, Any]] = []
-    for rule_id, field_path, sensitivity_class in rows:
+    for matched_rule, field_path, sensitivity_class in rows:
         if not field_path or not sensitivity_class:
             continue
         key = (str(field_path), str(sensitivity_class))
@@ -81,7 +118,7 @@ def _add_declared_findings(
                 "field_path": str(field_path),
                 "sensitivity_class": str(sensitivity_class),
                 "detection_method": "declared_protection_rule",
-                "matched_rule": f"stream_protection_rule:{int(rule_id)}",
+                "matched_rule": matched_rule,
             }
         )
     if not added:

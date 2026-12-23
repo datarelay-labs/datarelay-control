@@ -189,6 +189,18 @@ describe('wizard-data-protection-persist', () => {
     ])
   })
 
+  it('keeps the classification of an audit-only field (BFS F-303)', async () => {
+    const state = buildInitialState()
+    state.dataProtection.intents = [
+      { key: 'a', detectedField: '$.email', protectionAction: 'audit', deliveryBehavior: 'continue' },
+    ]
+    await persistWizardDataProtectionIntents(7, state)
+    expect(replaceBody().protection_rules).toEqual([])
+    expect(replaceBody().classification_rules).toEqual([
+      expect.objectContaining({ classification_level: 'CONFIDENTIAL', condition_json: { sensitivity_class: 'pii' } }),
+    ])
+  })
+
   it('skips persist when no intents configured', async () => {
     const result = await persistWizardDataProtectionIntents(1, buildInitialState())
     expect(result.saved).toBe(true)

@@ -46,10 +46,15 @@ vi.mock('./wizard/wizard-stream-persist', async () => {
   }
 })
 
-vi.mock('../../api/gdcStreams', () => ({
-  fetchStreamById: vi.fn(async () => ({ id: 10, name: 'Viewer Stream', status: 'STOPPED' })),
-  deleteStream: (...args: unknown[]) => deleteStream(...args),
-}))
+vi.mock('../../api/gdcStreams', () => {
+  const fetchStreamById = vi.fn(async () => ({ id: 10, name: 'Viewer Stream', status: 'STOPPED' }))
+  return {
+    fetchStreamById,
+    // The revision-adoption reads bypass the cache; in tests they share the same mock.
+    fetchStreamByIdFresh: (...args: unknown[]) => (fetchStreamById as (...a: unknown[]) => unknown)(...args),
+    deleteStream: (...args: unknown[]) => deleteStream(...args),
+  }
+})
 
 vi.mock('../../api/gdcRuntime', () => ({
   fetchStreamRuntimeStatsHealth: vi.fn(async () => null),

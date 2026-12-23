@@ -536,7 +536,7 @@ export function ApprovalWorkflowPage() {
     try {
       const deleted = await deleteGovernancePolicy(selectedPolicyId)
       if (!deleted) {
-        setActionError('The policy was not deleted. Only a retired policy can be deleted; refresh and try again.')
+        setActionError('The policy was not deleted. Refresh and try again.')
         return
       }
       const name = detail?.policy.name ?? `Policy #${selectedPolicyId}`

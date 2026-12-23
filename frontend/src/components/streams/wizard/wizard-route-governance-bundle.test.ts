@@ -648,4 +648,32 @@ describe('wizard route governance bundles', () => {
     expect(replaceRouteProtectionRules).not.toHaveBeenCalled()
   })
 
+  it('persists removing the last rule of a loaded route protection override (BFS F-304)', async () => {
+    const emptied = protectionBundleDraft('route-1')
+    emptied.overrides!.protection!.intents = []
+    emptied.governanceLoad = { protection: 'hydrated', classification: 'inherited', policy: 'inherited' }
+    expect(routeGovernanceConcernDisposition(emptied, 'protection')).toBe('replace')
+
+    const errors = await persistWizardRouteGovernanceBundles([emptied], { 'route-1': 1 })
+    expect(errors).toEqual([])
+    expect(replaceRouteProtectionRules).toHaveBeenCalledWith(1, [])
+  })
+
+  it('clears stored route field rules when the override changes to Audit only', async () => {
+    const audit = protectionBundleDraft('route-1')
+    audit.overrides!.protection!.intents = [{ ...emailIntent, protectionAction: 'audit' }]
+    audit.governanceLoad = { protection: 'hydrated', classification: 'inherited', policy: 'inherited' }
+    expect(routeGovernanceConcernDisposition(audit, 'protection')).toBe('replace')
+    const errors = await persistWizardRouteGovernanceBundles([audit], { 'route-1': 1 })
+    expect(errors).toEqual([])
+    expect(replaceRouteProtectionRules).toHaveBeenCalledWith(1, [])
+  })
+
+  it('keeps saved route protection rules while an override row is still incomplete', () => {
+    const halfEdited = protectionBundleDraft('route-1')
+    halfEdited.overrides!.protection!.intents = [{ ...emailIntent, detectedField: '' }]
+    halfEdited.governanceLoad = { protection: 'hydrated', classification: 'inherited', policy: 'inherited' }
+    expect(routeGovernanceConcernDisposition(halfEdited, 'protection')).toBe('skip')
+  })
+
 })

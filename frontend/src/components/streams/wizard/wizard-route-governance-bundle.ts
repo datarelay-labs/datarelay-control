@@ -178,7 +178,14 @@ export function routeGovernanceConcernDisposition(
     concern === 'protection'
       ? routeProtectionOverridePersistPayload(draft)
       : routeClassificationOverridePersistPayload(draft)
-  return payload == null ? 'skip' : 'replace'
+  if (payload != null) return 'replace'
+  // A loaded override with nothing left to store (every rule removed, or only Audit only
+  // rows, which need no field rule) is an explicit empty rule set. Skipping it left the old
+  // route rules persisted while Save reported success (BFS F-304). A half-edited row is
+  // still skipped so it never erases saved rules.
+  // Only a hydrated override has stored route rules to clear; a new empty one stores nothing.
+  if (load !== 'hydrated') return 'skip'
+  return routeProtectionIntents(draft).every(wizardDataProtectionIntentReady) ? 'replace' : 'skip'
 }
 
 export function hasPersistableRouteProtectionOverride(draft: WizardRouteDraft): boolean {

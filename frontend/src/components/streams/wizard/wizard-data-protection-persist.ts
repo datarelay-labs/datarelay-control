@@ -65,8 +65,9 @@ function deliveryBehaviorToPolicyAction(behavior: WizardDeliveryBehavior): Polic
 
 function classificationLevelForAction(action: WizardProtectionAction): ClassificationLevel | null {
   switch (action) {
+    // Audit only leaves the value as is but the field stays sensitive: it keeps its
+    // classification so the policy matches and records an audit decision (BFS F-303).
     case 'audit':
-      return null
     case 'mask_full':
     case 'mask_partial':
     case 'tokenize':

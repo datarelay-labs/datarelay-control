@@ -102,7 +102,17 @@ def _window_chip(window: str) -> str:
     return "1h"
 
 
-def _stream_primary_issue(stream: Stream, health: StreamHealthRow | None, *, window: str) -> str | None:
+_WINDOW_CHIP_SECONDS = {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400}
+
+
+def _stream_primary_issue(
+    stream: Stream,
+    health: StreamHealthRow | None,
+    *,
+    window: str,
+    last_success: datetime | None = None,
+    now: datetime | None = None,
+) -> str | None:
     st = str(stream.status or "").strip().upper()
     if st in {"STOPPED", "PAUSED", "IDLE"}:
         return None
@@ -111,6 +121,14 @@ def _stream_primary_issue(stream: Stream, health: StreamHealthRow | None, *, win
     if health is not None:
         total = int(health.metrics.success_count or 0) + int(health.metrics.failure_count or 0)
     if health is None or total <= 0:
+        # Current-runtime health leaves out a stream with no outcome in the last few
+        # minutes. A push (webhook) stream idles between producer posts, so a delivery
+        # inside the window is not "No Data (window)" (BFS F-302).
+        if last_success is not None:
+            ref = now or datetime.now(UTC)
+            seen = last_success if last_success.tzinfo else last_success.replace(tzinfo=UTC)
+            if (ref - seen).total_seconds() < _WINDOW_CHIP_SECONDS[chip]:
+                return None
         return f"No Data ({chip})"
     if health.level in {"CRITICAL", "UNHEALTHY"}:
         for factor in health.factors:
@@ -314,7 +332,7 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
             last_success = snapshot_last_success.get(sid)
 
         label = _health_level_to_label(health.level if health is not None else None, str(stream.status or ""))
-        primary_issue = _stream_primary_issue(stream, health, window=w)
+        primary_issue = _stream_primary_issue(stream, health, window=w, last_success=last_success, now=now)
         stream_dests = dests_by_stream.get(sid, set())
         streams_by_connector[cid].append(
             ConnectorStreamOpsSummary(

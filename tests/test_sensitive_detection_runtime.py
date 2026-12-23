@@ -146,3 +146,49 @@ def test_stream_protection_rules_declare_finding_classes(
         ).scalars()
     )
     assert all(row.detection_method != "declared_protection_rule" for row in stored)
+
+
+def test_audit_only_governance_rules_declare_finding_classes(
+    db_session: Session,
+    sensitive_runtime_settings: None,
+) -> None:
+    """BFS F-303: "Audit only" stores no field protection rule, but the field is still
+    declared sensitive, so it keeps its classification instead of falling to INTERNAL."""
+    from app.classification.engine import classify_batch
+    from app.streams.models import Stream
+
+    stream_id = _seed_stream(db_session)
+    stream = db_session.get(Stream, stream_id)
+    stream.config_json = {
+        "governance": {
+            "enabled": True,
+            "rules": [
+                {
+                    "field_path": "$.email_like",
+                    "sensitivity_type": "pii",
+                    "default_protection_action": "audit",
+                    "default_delivery_behavior": "continue",
+                    "enabled": True,
+                },
+                {
+                    "field_path": "$.token_like",
+                    "sensitivity_type": "secret",
+                    "default_protection_action": "audit",
+                    "default_delivery_behavior": "continue",
+                    "enabled": False,
+                },
+            ],
+            "route_overrides": [],
+        }
+    }
+    db_session.commit()
+
+    events = [{"id": 1, "email_like": "operator at example", "token_like": "x"}]
+    ctx = sensitive_detection_service.detect_sensitive_fields(db_session, stream_id=stream_id, events=events)
+    db_session.commit()
+
+    assert ctx is not None
+    assert "pii" in ctx.finding_classes
+    assert "secret" not in ctx.finding_classes
+    result = classify_batch(events, stream_id=stream_id, rules=[], findings=ctx.findings)
+    assert result.classification_level == "CONFIDENTIAL"
