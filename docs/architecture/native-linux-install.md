@@ -488,6 +488,10 @@ service-owned `/var/lib/datarelay-control` is unsafe for root writes):
 (root:datarelay-control 0750), `journal/` (root 0700) and `site/`
 (root 0755) holding `site.conf` (the rendered server blocks) and
 `active.json` (live ports, TLS request and state, `site.conf` digest).
+The API unit's `ReadWritePaths` names `nginx-apply/` as one bind mount,
+because separate mounts for `staging/` and `requests/` make the publish
+rename fail with `EXDEV`; directory ownership and modes keep `results/`,
+`journal/` and `site/` unwritable to the service account.
 The installer provisions these directories, renders the initial
 `site.conf`/`active.json`, and publishes `/etc/nginx/conf.d/datarelay-control.conf`
 as a constant stub that only includes `site/site.conf`. A runtime apply

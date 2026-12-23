@@ -119,7 +119,7 @@ def test_systemd_service_contract():
             "WorkingDirectory": base, "EnvironmentFile": "/etc/datarelay-control/datarelay-control.env",
             "NoNewPrivileges": "yes", "ProtectSystem": "strict",
             "ReadWritePaths": "/var/lib/datarelay-control /run/datarelay-control" + (
-                " -/etc/datarelay-control/nginx-apply/requests -/etc/datarelay-control/nginx-apply/staging"
+                " -/etc/datarelay-control/nginx-apply"
                 if name == "api" else ""),
             "InaccessiblePaths": "/var/lib/datarelay-control/backups /var/lib/datarelay-control/install-state.json",
             "PrivateTmp": "yes", "ProtectHome": "yes", "PrivateDevices": "yes",
