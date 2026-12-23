@@ -499,7 +499,10 @@ therefore never changes installer-owned files: the env file and the stub
 keep their lifecycle receipts and digests, and `GDC_HTTP_PORT`/`GDC_HTTPS_PORT`
 in the env file keep the installed values. The API and lifecycle health
 checks read the live ports from `active.json` (falling back to the env file /
-install plan when it is absent).
+install plan when it is absent). Lifecycle health is verified over HTTPS
+with the installer's certificate, so upgrade, rollback, restore and repair
+need HTTPS on with that certificate; with HTTPS turned off or a replaced
+certificate in the admin settings, turn it back on first (known limitation).
 
 The helper takes the canonical `/opt/datarelay-control/.install.lock`
 (waits up to 30 s, otherwise fails the pending requests), recovers

@@ -1623,7 +1623,7 @@ def test_linked_host_resource_admission_and_successor_staging(tmp_path,monkeypat
         (state_dir/"tls"/name).write_bytes(name.encode())
     (root/".install-tls.crt").write_bytes(b"trust")
     site=nginx_dir/host.nginx.SITE
-    site.write_bytes(b"fixture site")
+    site.write_bytes(b"fixture site\n")
     site.chmod(0o644)
     info=site.stat()
     tx.atomic_json(root/".install-nginx.json",{"schema_version":1,"device":info.st_dev,

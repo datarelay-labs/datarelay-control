@@ -404,7 +404,8 @@ class RetainedActivation(RetainedStage):
         # The conf.d site is the candidate's constant stub; the retained
         # helper-owned active site (kept with /etc/datarelay-control) carries
         # the listeners.
-        site_body=b.candidate_python("from install_nginx import render_stub;print(render_stub(),end='')")
+        # candidate_python strips its output; the stub ends with one newline.
+        site_body=b.candidate_python("from install_nginx import render_stub;print(render_stub())")+"\n"
         if hashlib.sha256(site_body.encode("utf-8")).hexdigest()!=prior_site["sha256"]:
             raise tx.RecoveryRequired("retained canonical nginx configuration differs")
         def expected_base():
