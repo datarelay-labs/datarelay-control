@@ -18,7 +18,8 @@ ACTIVE = Path("/etc/datarelay-control/nginx-apply/site/active.json")
 STUB = Path("/etc/nginx/conf.d/datarelay-control.conf")
 CERT = Path("/opt/datarelay-control/.install-tls.crt")
 BASE = (18080, 18443)
-MOVED = (18081, 18444)
+# 18081 is taken by the hosted alongside nginx fixture site.
+MOVED = (18082, 18444)
 
 
 def listening(port):

@@ -74,7 +74,7 @@ def _publish(paths, **overrides):
     return request.request_id
 
 
-def _run(paths, fake, owners=lambda port: set()):
+def _run(paths, fake, owners=lambda port: {"nginx"}):
     return helper.process_queue(paths, service_uid=os.getuid(), run=fake, owners=owners, lock_wait=0)
 
 
@@ -143,7 +143,7 @@ def test_reload_failure_rolls_back_and_recovers(tree):
 def test_interrupted_apply_is_recovered_before_new_requests(tree):
     original_active = tree.active.read_bytes()
     rid = _publish(tree)
-    adapter = helper.HostAdapter(tree, run=FakeHost(), owners=lambda port: set())
+    adapter = helper.HostAdapter(tree, run=FakeHost(), owners=lambda port: {"nginx"})
     context = helper.load_context(tree)
     fd = os.open(tree.requests, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -213,3 +213,17 @@ def test_main_refuses_unknown_command_and_non_root(monkeypatch):
     assert helper.main(["other"]) == 2
     monkeypatch.setattr(helper.os, "geteuid", lambda: 1000)
     assert helper.main(["apply"]) == 3
+
+
+def test_reload_that_does_not_move_listeners_is_rolled_back(tree, monkeypatch):
+    # systemctl reload succeeds, but nginx keeps the old listeners (for
+    # example a port it cannot bind). The apply must fail and restore.
+    monkeypatch.setattr(helper, "RELOAD_SETTLE_SECONDS", 0.3)
+    original_site, original_active = tree.site.read_bytes(), tree.active.read_bytes()
+    rid = _publish(tree)
+    fake = FakeHost()
+    _run(tree, fake, owners=lambda port: {"nginx"} if port in (18080, 18443) else set())
+    result = json.loads((tree.results / f"{rid}.json").read_text())
+    assert result["status"] == "failed"
+    assert tree.site.read_bytes() == original_site and tree.active.read_bytes() == original_active
+    assert not (tree.journal / "inflight.json").exists()

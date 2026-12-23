@@ -504,6 +504,11 @@ with the installer's certificate, so upgrade, rollback, restore and repair
 need HTTPS on with that certificate; with HTTPS turned off or a replaced
 certificate in the admin settings, turn it back on first (known limitation).
 
+After `systemctl reload nginx` (which only signals the master) the helper
+waits up to 15 s for nginx alone to hold the ports recorded in
+`active.json`; otherwise the apply fails and the backup is restored and
+reloaded, so a port nginx cannot bind never reads as applied.
+
 The helper takes the canonical `/opt/datarelay-control/.install.lock`
 (waits up to 30 s, otherwise fails the pending requests), recovers
 `journal/inflight.json` before anything else, refuses a listener port held by
@@ -2407,7 +2412,7 @@ post-migration automatic rollback is introduced.
 
 The network-apply choice installs a normal signed dedicated candidate,
 rotates the seed admin password, moves the listeners from 18080/18443 to
-18081/18444 through the admin network-settings API and back, and requires
+18082/18444 through the admin network-settings API and back, and requires
 the path-activated root helper to apply both requests, nginx to listen only
 on the applied ports, HTTPS health on each, and every installer receipt, the
 env file and the conf.d stub to stay byte-identical.

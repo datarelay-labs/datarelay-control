@@ -224,6 +224,10 @@ def load_context(paths: HelperPaths) -> NativeRenderContext:
                                cert_path=cert, key_path=key, ipv6_enabled=ipv6)
 
 
+# How long a reload may take to move nginx onto the recorded listeners.
+RELOAD_SETTLE_SECONDS = 15.0
+
+
 def listener_owners(port: int) -> set[str]:
     """Process names holding a TCP listener on ``port`` (read from /proc)."""
     inodes: set[str] = set()
@@ -317,7 +321,25 @@ class HostAdapter:
                       uid=info.st_uid, gid=info.st_gid)
 
     def reload(self) -> bool:
-        return self.run(["/usr/bin/systemctl", "reload", "nginx"]).returncode == 0
+        """Reload nginx and confirm it now listens on the recorded ports.
+
+        ``systemctl reload`` only signals the master; a listener that cannot
+        be bound leaves the old configuration running. ``active.json`` holds
+        the intended ports at this point (the new ones on apply, the restored
+        ones on rollback), so require nginx alone to hold both of them.
+        """
+        if self.run(["/usr/bin/systemctl", "reload", "nginx"]).returncode != 0:
+            return False
+        raw, _ = _read_trusted(self.paths.active, self.paths.root_uid)
+        state = active_state(raw)
+        ports = (state["http_port"], state["https_port"])
+        deadline = time.monotonic() + RELOAD_SETTLE_SECONDS
+        while True:
+            if all(self.owners(port) == {"nginx"} for port in ports):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.25)
 
     def restore(self, snapshot: dict) -> None:
         _restore_file(self.paths.site, snapshot["site"], snapshot["meta_site"])
@@ -352,7 +374,8 @@ def write_result(paths: HelperPaths, request_id: str, result: ApplyResult) -> Pa
     return target
 
 
-def recover(paths: HelperPaths, run: Runner = _run) -> str | None:
+def recover(paths: HelperPaths, run: Runner = _run,
+            owners: ListenerOwners = listener_owners) -> str | None:
     """Restore an interrupted apply; raise RecoveryRequired if unverifiable."""
     inflight = paths.journal / "inflight.json"
     if not inflight.exists() and not inflight.is_symlink():
@@ -364,7 +387,7 @@ def recover(paths: HelperPaths, run: Runner = _run) -> str | None:
     active, _ = _read_trusted(paths.journal / "active.bak", paths.root_uid)
     _restore_file(paths.site, site, record["site"])
     _restore_file(paths.active, active, record["active"])
-    adapter = HostAdapter(paths, run=run)
+    adapter = HostAdapter(paths, run=run, owners=owners)
     if not adapter.test_config().ok or not adapter.reload():
         raise RecoveryRequired("restored nginx configuration did not validate or reload")
     if not (paths.results / f"{request_id}.json").exists():
@@ -450,7 +473,7 @@ def process_queue(paths: HelperPaths, *, service_uid: int, run: Runner = _run,
                     _discard(paths, dir_fd, name,
                              "Another lifecycle operation is running; try again later.")
                 return processed
-            recovered = recover(paths, run)
+            recovered = recover(paths, run, owners)
             if recovered:
                 processed.append((recovered, "failed"))
             context = load_context(paths)
