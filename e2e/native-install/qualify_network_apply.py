@@ -8,6 +8,7 @@ and the conf.d stub byte-identical. The listeners are then moved back.
 import json
 import secrets
 import socket
+import subprocess
 import time
 from pathlib import Path
 
@@ -24,6 +25,17 @@ def listening(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(2)
         return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def listener_report(ports):
+    # Diagnostics only: listening sockets for the ports and the listen lines.
+    rows = subprocess.run(["ss", "-ltnpH"], capture_output=True, text=True, timeout=10).stdout.splitlines()
+    rows = [row for row in rows if any(f":{p} " in row for p in ports)]
+    site = Path("/etc/datarelay-control/nginx-apply/site/site.conf").read_text().splitlines()
+    listen = [line.strip() for line in site if line.strip().startswith("listen")]
+    conf = sorted(str(p) for p in Path("/etc/nginx").rglob("*") if p.is_file() and any(
+        str(port) in p.read_text(errors="ignore") for port in ports))
+    return json.dumps({"sockets": rows, "listen": listen, "files": conf})
 
 
 def released(port, seconds=20):
@@ -86,13 +98,13 @@ def qualify_network_apply(nginx, record):
     current = api.call("GET", "/api/v1/admin/network-settings")
     require((current["http_port"], current["https_port"]) == BASE, "network settings do not match the install")
     first = move(api, MOVED)
-    require(released(BASE[1]), "previous HTTPS listener was not released")
+    require(released(BASE[1]), "previous HTTPS listener was not released: " + listener_report((*BASE, *MOVED)))
     require(nginx.verify_https(port=MOVED[1], server_name="_", cert=CERT, password=None),
             "HTTPS health failed on the moved port")
     api.port = MOVED[1]
     login(api, password)
     second = move(api, BASE)
-    require(released(MOVED[1]), "moved HTTPS listener was not released")
+    require(released(MOVED[1]), "moved HTTPS listener was not released: " + listener_report((*BASE, *MOVED)))
     require(nginx.verify_https(port=BASE[1], server_name="_", cert=CERT, password=None),
             "HTTPS health failed after moving back")
     require(root_binding() == before and file_hash(STUB) == stub,
