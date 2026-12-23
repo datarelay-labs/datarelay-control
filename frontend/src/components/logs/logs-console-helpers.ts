@@ -196,6 +196,31 @@ const GIVE_UP_REASON_LABEL: Record<string, string> = {
   stop_requested: 'The stream was stopped while retrying',
 }
 
+const GOVERNANCE_FACT_LABELS: ReadonlyArray<[string, string]> = [
+  ['decision', 'Policy decision'],
+  ['matched_policy_count', 'Policies matched'],
+  ['audit_event_count', 'Audit decisions'],
+  ['classification_level', 'Classification'],
+  ['matched_rule_count', 'Rules matched'],
+  ['rule_count', 'Protection rules applied'],
+]
+
+/**
+ * The governance decision a governance-stage row recorded, as label/value pairs. An
+ * audit decision is only counted at runtime, so this is where an operator sees that a
+ * batch was delivered under an Audit only rule (BFS F-403).
+ */
+export function governanceDecisionFacts(row: LogExplorerRow): { label: string; value: string }[] {
+  const payload = retryPayload(row)
+  const facts: { label: string; value: string }[] = []
+  for (const [key, label] of GOVERNANCE_FACT_LABELS) {
+    const raw = payload[key] ?? row.contextJson[key]
+    if (typeof raw === 'number' && Number.isFinite(raw)) facts.push({ label, value: String(raw) })
+    else if (typeof raw === 'string' && raw.trim() !== '') facts.push({ label, value: raw.trim() })
+  }
+  return facts
+}
+
 function retryPayload(row: LogExplorerRow): Record<string, unknown> {
   const sample = row.contextJson.payload_sample
   return sample && typeof sample === 'object' && !Array.isArray(sample) ? (sample as Record<string, unknown>) : {}

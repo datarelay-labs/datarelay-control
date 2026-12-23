@@ -53,6 +53,14 @@ function classBadgeClass(sensitivityClass: string): string {
   }
 }
 
+const PROTECTION_MODE_LABELS: Record<string, string> = {
+  full_mask: 'Full mask',
+  partial_mask: 'Partial mask',
+  hash: 'Hash',
+  tokenization: 'Tokenize',
+  drop_field: 'Drop field',
+}
+
 export function SensitiveFindingsPanel({
   streamId,
   canOperate,
@@ -149,13 +157,22 @@ export function SensitiveFindingsPanel({
     setActionBusy(true)
     setMessage(null)
     try {
-      await createProtectionRule(streamId, {
+      const saved = await createProtectionRule(streamId, {
         field_path: finding.field_path,
         sensitivity_class: finding.sensitivity_class,
         protection_mode: applyMode,
         source_finding_id: finding.id,
       })
-      setMessage('Protection rule saved; finding resolved. It applies when the runtime loads the updated configuration. In-flight events may still use the previous rule set.')
+      if (saved?.already_protected) {
+        // The field already had a rule (for example from Data Protection in the Stream
+        // editor). The finding is resolved against it; that rule keeps its action (BFS F-401).
+        const mode = PROTECTION_MODE_LABELS[saved.rule.protection_mode] ?? saved.rule.protection_mode
+        setMessage(
+          `${finding.field_path} is already protected (${mode}), so the finding is resolved and no new rule was added. To change the action, edit Data Protection in the Stream editor.`,
+        )
+      } else {
+        setMessage('Protection rule saved; finding resolved. It applies when the runtime loads the updated configuration. In-flight events may still use the previous rule set.')
+      }
       setApplyFindingId(null)
       await load()
       notifyStreamGovernanceChanged(streamId)
@@ -358,6 +375,7 @@ export function SensitiveFindingsPanel({
           <p className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">Protection mode</p>
           <select
             className="mt-2 w-full max-w-xs rounded border border-slate-200/90 bg-white px-2 py-1 text-[11px] dark:border-gdc-border dark:bg-gdc-card"
+            aria-label="Protection mode"
             value={applyMode}
             onChange={(e) => setApplyMode(e.target.value as ProtectionMode)}
           >

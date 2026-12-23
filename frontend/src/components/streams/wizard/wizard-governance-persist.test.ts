@@ -422,6 +422,46 @@ describe('wizard-governance-persist', () => {
     ])
   })
 
+  it('stores Audit only rows of a Route Protection override as Governance route overrides (BFS F-402)', () => {
+    const auditDraft = {
+      key: 'r1',
+      destinationId: 10,
+      enabled: true,
+      failurePolicy: 'LOG_AND_CONTINUE' as const,
+      rateLimitJson: {},
+      inherit: { transform: true, protection: false, classification: true, policy: true },
+      overrides: {
+        protection: {
+          intents: [{ key: 'a', detectedField: '$.email_like', protectionAction: 'audit' as const, deliveryBehavior: 'continue' as const }],
+          unknownNormalFieldPolicy: 'pass_through' as const,
+          unknownSensitiveFieldPolicy: 'auto_protect' as const,
+        },
+      },
+      governanceLoad: { protection: 'hydrated' as const, classification: 'inherited' as const, policy: 'inherited' as const },
+    }
+    const current = {
+      enabled: true,
+      rules: [],
+      route_overrides: [
+        { field_path: '$.stale_field', route_id: 900, protection_action: 'audit', enabled: true },
+        { field_path: '$.other_route', route_id: 901, protection_action: 'audit', enabled: true },
+      ],
+    }
+    const state = buildInitialState()
+    const payload = buildStreamGovernancePayload(state.dataProtection, new Map())
+    const merged = mergeStreamGovernanceDocument(current, payload, [auditDraft], { r1: 900 })
+    expect(merged.route_overrides).toEqual([
+      { field_path: '$.other_route', route_id: 901, protection_action: 'audit', enabled: true },
+      { field_path: '$.email_like', route_id: 900, protection_action: 'audit', enabled: true },
+    ])
+
+    const shared = { ...auditDraft, inherit: { ...auditDraft.inherit, protection: true }, overrides: undefined }
+    const cleared = mergeStreamGovernanceDocument(current, payload, [shared], { r1: 900 })
+    expect(cleared.route_overrides).toEqual([
+      { field_path: '$.other_route', route_id: 901, protection_action: 'audit', enabled: true },
+    ])
+  })
+
   it('drops the governance rules of Data Protection intents removed in Edit Stream (BFS F-103)', () => {
     const state = buildInitialState()
     state.dataProtection.intents = []

@@ -81,7 +81,7 @@ export async function createProtectionRule(
     source_finding_id: number
     enabled?: boolean
   },
-): Promise<{ rule: ProtectionRule } | null> {
+): Promise<{ rule: ProtectionRule; already_protected?: boolean } | null> {
   return requestJson(`${RT}/streams/${streamId}/protection-rules`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

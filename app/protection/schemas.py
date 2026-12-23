@@ -110,6 +110,9 @@ class ProtectionRulePatchRequest(BaseModel):
 
 class ProtectionRuleResponse(BaseModel):
     rule: ProtectionRuleEntry
+    # True when an existing rule already protected the field: the finding was resolved
+    # against that rule and no rule was created (BFS F-401).
+    already_protected: bool = False
 
 
 class SensitiveFindingResolveRequest(BaseModel):

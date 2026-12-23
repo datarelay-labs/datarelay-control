@@ -669,6 +669,33 @@ describe('wizard route governance bundles', () => {
     expect(replaceRouteProtectionRules).toHaveBeenCalledWith(1, [])
   })
 
+  it('hydrates a route Audit only override from Governance route overrides (BFS F-402)', () => {
+    const hydrated = applyRouteGovernanceHydration(draft({ key: 'route-22' }), {
+      routeId: 22,
+      protectionReadOk: true,
+      protectionRules: [],
+      classificationReadOk: true,
+      classificationRules: [],
+      policyReadOk: true,
+      policyOverrides: [
+        { field_path: '$.email_like', route_id: 22, protection_action: 'audit', enabled: true },
+        { field_path: '$.email_like', route_id: 23, protection_action: 'audit', enabled: true },
+      ],
+    })
+    expect(hydrated.inherit.protection).toBe(false)
+    expect(hydrated.governanceLoad?.protection).toBe('hydrated')
+    expect(hydrated.overrides?.protection?.intents).toEqual([
+      expect.objectContaining({ detectedField: '$.email_like', protectionAction: 'audit' }),
+    ])
+    expect(routeGovernanceConcernDisposition(hydrated, 'protection')).toBe('replace')
+  })
+
+  it('treats a new Audit only route override as something to save', () => {
+    const audit = protectionBundleDraft('route-1')
+    audit.overrides!.protection!.intents = [{ ...emailIntent, protectionAction: 'audit' }]
+    expect(routeGovernanceConcernDisposition(audit, 'protection')).toBe('replace')
+  })
+
   it('keeps saved route protection rules while an override row is still incomplete', () => {
     const halfEdited = protectionBundleDraft('route-1')
     halfEdited.overrides!.protection!.intents = [{ ...emailIntent, detectedField: '' }]

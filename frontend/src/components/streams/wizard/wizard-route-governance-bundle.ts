@@ -63,6 +63,49 @@ function routeProtectionIntents(draft: WizardRouteDraft): WizardDataProtectionIn
   return draft.overrides?.protection?.intents ?? []
 }
 
+/**
+ * Field paths a Route Protection override marks "Audit only". They need no field rule:
+ * they are stored as Governance route overrides, which take the shared rule off that
+ * route at runtime (BFS F-402).
+ */
+export function routeAuditOnlyFieldPaths(draft: WizardRouteDraft): string[] {
+  if (draft.inherit?.protection !== false) return []
+  const paths: string[] = []
+  for (const intent of routeProtectionIntents(draft)) {
+    if (!wizardDataProtectionIntentReady(intent) || intent.protectionAction !== 'audit') continue
+    const fieldPath = normalizeWizardDetectedField(intent.detectedField)
+    if (fieldPath && !paths.includes(fieldPath)) paths.push(fieldPath)
+  }
+  return paths
+}
+
+/** A field-level Governance route override that only marks the field Audit only. */
+export function isRouteAuditOnlyOverride(override: GovernanceRouteOverride): boolean {
+  const field = (override.field_path ?? '').trim()
+  const action = (override.protection_action ?? '').trim().toLowerCase()
+  const classification = (override.classification_level ?? '').trim()
+  return field.length > 0 && (action === 'audit' || action === 'audit_only') && classification.length === 0
+}
+
+function auditOnlyIntentsForRoute(
+  overrides: GovernanceRouteOverride[],
+  routeId: number,
+): WizardRouteProtectionOverrideState['intents'] {
+  const intents: WizardRouteProtectionOverrideState['intents'] = []
+  for (const override of overrides) {
+    if (override.route_id !== routeId || override.enabled === false || !isRouteAuditOnlyOverride(override)) continue
+    const fieldPath = normalizeWizardDetectedField(override.field_path ?? '')
+    if (!fieldPath || intents.some((intent) => intent.detectedField === fieldPath)) continue
+    intents.push({
+      key: `hydrated-audit-${intents.length + 1}`,
+      detectedField: fieldPath,
+      protectionAction: 'audit',
+      deliveryBehavior: 'continue',
+    })
+  }
+  return intents
+}
+
 export function routeProtectionOverridePersistPayload(draft: WizardRouteDraft): ProtectionRuleBody[] | null {
   if (draft.inherit.protection !== false) return null
   const rules: ProtectionRuleBody[] = []
@@ -184,7 +227,8 @@ export function routeGovernanceConcernDisposition(
   // route rules persisted while Save reported success (BFS F-304). A half-edited row is
   // still skipped so it never erases saved rules.
   // Only a hydrated override has stored route rules to clear; a new empty one stores nothing.
-  if (load !== 'hydrated') return 'skip'
+  // Audit only rows are stored as Governance route overrides, so they always count.
+  if (load !== 'hydrated' && routeAuditOnlyFieldPaths(draft).length === 0) return 'skip'
   return routeProtectionIntents(draft).every(wizardDataProtectionIntentReady) ? 'replace' : 'skip'
 }
 
@@ -615,14 +659,25 @@ export function applyRouteGovernanceHydration(
 
   if (input.protectionReadOk) {
     const interpreted = protectionRulesReconstruct(input.protectionRules)
-    if (interpreted.kind === 'inherited') {
+    const auditIntents = input.policyReadOk ? auditOnlyIntentsForRoute(input.policyOverrides, input.routeId) : []
+    if (interpreted.kind === 'inherited' && auditIntents.length === 0) {
       load.protection = 'inherited'
       inherit.protection = true
       delete overrides.protection
-    } else if (interpreted.kind === 'hydrated') {
+    } else if (interpreted.kind === 'inherited' || interpreted.kind === 'hydrated') {
+      // Audit only rows live in Governance route overrides; an override wins over a
+      // route field rule for the same field at runtime, so it does here too.
+      const base: WizardRouteProtectionOverrideState =
+        interpreted.kind === 'hydrated'
+          ? interpreted.protection
+          : { intents: [], unknownNormalFieldPolicy: 'pass_through', unknownSensitiveFieldPolicy: 'auto_protect' }
+      const auditFields = new Set(auditIntents.map((intent) => intent.detectedField))
       load.protection = 'hydrated'
       inherit.protection = false
-      overrides.protection = interpreted.protection
+      overrides.protection = {
+        ...base,
+        intents: [...base.intents.filter((intent) => !auditFields.has(intent.detectedField)), ...auditIntents],
+      }
     } else {
       load.protection = 'passthrough'
     }

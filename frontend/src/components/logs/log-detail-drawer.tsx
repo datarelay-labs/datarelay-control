@@ -1,6 +1,6 @@
 import { Activity, ArrowRight, ChevronRight, ClipboardCopy, Loader2, Radio, RotateCcw, X } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fetchCheckpointTrace, fetchRuntimeLogTrace, replayDeliveryLog } from '../../api/gdcRuntime'
 import type { CheckpointTraceResponse, DeliveryLogReplayResponse, RuntimeTraceResponse } from '../../api/types/gdcApi'
@@ -21,6 +21,7 @@ import { cn } from '../../lib/utils'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import {
   buildRetryTimelineEntries,
+  governanceDecisionFacts,
   retryTimelineSummary,
   deliveryStatusPresentation,
   formatLatencyMs,
@@ -483,6 +484,7 @@ export function LogDetailDrawer({
 
   const retryEntries = useMemo(() => buildRetryTimelineEntries(row), [row])
   const retrySummary = useMemo(() => retryTimelineSummary(row), [row])
+  const governanceFacts = useMemo(() => governanceDecisionFacts(row), [row])
 
   const runIdStr = typeof row.contextJson.run_id === 'string' && row.contextJson.run_id.trim() !== '' ? row.contextJson.run_id : null
 
@@ -634,6 +636,19 @@ export function LogDetailDrawer({
                   <p className="mt-1 text-xs text-slate-600 dark:text-gdc-muted">
                     Reason: {row.contextJson.decision_reason}
                   </p>
+                ) : null}
+                {governanceFacts.length > 0 ? (
+                  <dl
+                    data-testid="log-detail-governance-facts"
+                    className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-slate-600 dark:text-gdc-muted"
+                  >
+                    {governanceFacts.map((fact) => (
+                      <Fragment key={fact.label}>
+                        <dt>{fact.label}</dt>
+                        <dd className="font-medium text-slate-800 dark:text-slate-100">{fact.value}</dd>
+                      </Fragment>
+                    ))}
+                  </dl>
                 ) : null}
                 <Link
                   to={governanceHref}

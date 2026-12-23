@@ -2504,7 +2504,7 @@ async def create_stream_protection_rule(
         ProtectionRuleValidationError,
         SensitiveFindingNotFoundError,
         SensitiveFindingStateError,
-        create_protection_rule,
+        apply_finding_protection,
         list_protection_rules,
     )
     from app.streams.repository import get_stream_by_id
@@ -2516,7 +2516,7 @@ async def create_stream_protection_rule(
         )
     actor = audit_actor_from_request(request)
     try:
-        rule = create_protection_rule(
+        rule, already_protected = apply_finding_protection(
             db,
             stream_id=stream_id,
             field_path=body.field_path,
@@ -2527,10 +2527,13 @@ async def create_stream_protection_rule(
             actor_username=actor.actor_username or "system",
         )
         journal.record_audit_event(
-            db, action="PROTECTION_RULE_CREATED", entity_type="STREAM_PROTECTION_RULE",
+            db,
+            action="SENSITIVE_FINDING_RESOLVED_BY_EXISTING_RULE" if already_protected else "PROTECTION_RULE_CREATED",
+            entity_type="STREAM_PROTECTION_RULE",
             entity_id=int(rule.id), request=request,
             details={"stream_id": stream_id, "source_finding_id": body.source_finding_id,
-                     "protection_mode": body.protection_mode, "enabled": body.enabled},
+                     "protection_mode": rule.protection_mode, "enabled": bool(rule.enabled),
+                     "already_protected": already_protected},
         )
         db.commit()
     except ProtectionRuleConflictError as exc:
@@ -2555,7 +2558,7 @@ async def create_stream_protection_rule(
     entry = next((e for e in entries if e["id"] == rule.id), None)
     if entry is None:
         raise HTTPException(status_code=500, detail="rule created but not readable")
-    return ProtectionRuleResponse(rule=entry)  # type: ignore[arg-type]
+    return ProtectionRuleResponse(rule=entry, already_protected=already_protected)  # type: ignore[arg-type]
 
 
 @router.post(
