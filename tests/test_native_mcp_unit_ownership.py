@@ -33,7 +33,7 @@ def test_explicit_profile_stage_verify_and_compensate(private, dedicated):
     journal, paths = private
     kw = opts(paths, dedicated)
     expected = svc.expected_files(ROOT, dedicated=dedicated, with_mcp=True)
-    assert len(expected) == (9 if dedicated else 6)
+    assert len(expected) == (11 if dedicated else 8)
     assert KEY not in svc.expected_files(ROOT, dedicated=dedicated)
     assert svc.stage_files(ROOT, journal, **kw)
     receipt = tx.read_json(journal / ".install-units.json")
@@ -117,7 +117,7 @@ def test_optional_missing_unit_repair_and_same_profile_upgrade(private, dedicate
     assert len(rows) == 1 and rows[0]["status"] == "PUBLISHED"
     assert target.read_bytes() == path.read_bytes()
     assert len(svc.verify_upgrade_files(ROOT, candidate, journal, replacements=overlay,
-        transitions=rows, **kw)) == (9 if dedicated else 6)
+        transitions=rows, **kw)) == (11 if dedicated else 8)
     with pytest.raises(tx.RecoveryRequired):
         svc.verify_upgrade_files(ROOT, candidate, journal, replacements=overlay,
             transitions=[], **kw)

@@ -3,5 +3,5 @@ Description=DataRelay Control nginx apply request watcher
 PartOf=datarelay-control.target
 
 [Path]
-DirectoryNotEmpty=/var/lib/datarelay-control/nginx/requests
+DirectoryNotEmpty=/etc/datarelay-control/nginx-apply/requests
 Unit=datarelay-control-nginx-apply.service

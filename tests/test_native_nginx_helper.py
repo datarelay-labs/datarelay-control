@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 
 import pytest
 
 from app.platform_admin import native_nginx_helper as helper
-from app.platform_admin.native_nginx_apply import decode_result, new_request, publish_request
+from app.platform_admin.native_nginx_apply import decode_result, new_request, publish_request, read_request_at
 
 ENV = (
     "DATABASE_URL=postgresql://u:p@127.0.0.1:55433/drc\n"
@@ -24,7 +23,7 @@ ENV = (
     "GDC_HTTPS_PORT=18443\n"
     "SECRET_KEY=keep-me\n"
 )
-ORIGINAL_SITE = "# original site\n"
+ORIGINAL_SITE = b"# original site\n"
 
 
 class FakeHost:
@@ -44,19 +43,13 @@ class FakeHost:
 
 @pytest.fixture()
 def tree(tmp_path):
-    queue = tmp_path / "var/nginx"
-    for name in ("requests", "staging", "results", "journal"):
+    queue = tmp_path / "etc/nginx-apply"
+    for name in ("requests", "staging", "results", "journal", "site"):
         (queue / name).mkdir(parents=True)
     (queue / "journal").chmod(0o700)
-    etc = tmp_path / "etc"
-    etc.mkdir()
-    env = etc / "datarelay-control.env"
+    env = tmp_path / "etc" / "datarelay-control.env"
     env.write_text(ENV)
     env.chmod(0o640)
-    site = tmp_path / "conf.d" / "datarelay-control.conf"
-    site.parent.mkdir()
-    site.write_text(ORIGINAL_SITE)
-    site.chmod(0o644)
     root = tmp_path / "opt"
     root.mkdir()
     lock = root / ".install.lock"
@@ -64,7 +57,13 @@ def tree(tmp_path):
     lock.chmod(0o600)
     (root / ".install-host.json").write_text(json.dumps({"install_plan": {"server_name": "drc.example"}}))
     (root / ".install-host.json").chmod(0o600)
-    return helper.HelperPaths(queue=queue, env_file=env, site=site, install_root=root, root_uid=os.getuid())
+    paths = helper.HelperPaths(queue=queue, env_file=env, install_root=root, root_uid=os.getuid())
+    paths.site.write_bytes(ORIGINAL_SITE)
+    paths.site.chmod(0o644)
+    paths.active.write_bytes(helper.encode_active(http_port=18080, https_port=18443, tls_enabled=True,
+                                                  redirect=True, site=ORIGINAL_SITE, request_id=None))
+    paths.active.chmod(0o644)
+    return paths
 
 
 def _publish(paths, **overrides):
@@ -83,7 +82,12 @@ def _result(paths, rid):
     return decode_result((paths.results / f"{rid}.json").read_bytes())
 
 
-def test_apply_success_updates_site_env_and_reloads(tree):
+def _active(paths):
+    return helper.active_state(paths.active.read_bytes())
+
+
+def test_apply_success_updates_helper_files_only_and_reloads(tree):
+    original_active = tree.active.read_bytes()
     rid = _publish(tree)
     fake = FakeHost()
     assert _run(tree, fake) == [(rid, "applied")]
@@ -91,55 +95,56 @@ def test_apply_success_updates_site_env_and_reloads(tree):
     assert result.status == "applied" and result.tls_active is True
     site = tree.site.read_text()
     assert "listen 28443" in site and "drc.example" in site and "/x/server.crt" in site
-    env = tree.env_file.read_text()
-    assert "GDC_HTTP_PORT=28080\n" in env and "GDC_HTTPS_PORT=28443\n" in env
-    assert "SECRET_KEY=keep-me" in env and "18080" not in env
-    assert oct(tree.env_file.stat().st_mode & 0o777) == oct(0o640)
+    active = _active(tree)
+    assert (active["http_port"], active["https_port"], active["tls_active"], active["request_id"]) == (
+        28080, 28443, True, rid)
+    assert active["site_sha256"] == helper._sha(tree.site.read_bytes())
+    assert tree.active.read_bytes() != original_active
+    # The installer-owned env file is never written by a runtime apply.
+    assert tree.env_file.read_text() == ENV
     assert ["/usr/bin/systemctl", "reload", "nginx"] in fake.calls
     assert list(tree.requests.iterdir()) == []
     assert not (tree.journal / "inflight.json").exists()
-    assert list((tree.journal / "env-backups").iterdir())
 
 
 def test_general_nginx_failure_restores_everything(tree):
+    original_active = tree.active.read_bytes()
     rid = _publish(tree)
-    fake = FakeHost(test_codes=(1, 0), test_output="unknown directive")
-    _run(tree, fake)
+    _run(tree, FakeHost(test_codes=(1, 0), test_output="unknown directive"))
     result = _result(tree, rid)
     assert result.status == "failed" and result.tls_active is False
-    assert tree.site.read_text() == ORIGINAL_SITE
-    assert tree.env_file.read_text() == ENV
+    assert tree.site.read_bytes() == ORIGINAL_SITE
+    assert tree.active.read_bytes() == original_active
     assert list(tree.requests.iterdir()) == []
 
 
 def test_certificate_failure_falls_back_to_http_only(tree):
     rid = _publish(tree)
-    fake = FakeHost(test_codes=(1, 0), test_output='cannot load certificate "/x/server.crt"')
-    _run(tree, fake)
+    _run(tree, FakeHost(test_codes=(1, 0), test_output='cannot load certificate "/x/server.crt"'))
     result = _result(tree, rid)
     assert result.status == "applied" and result.tls_active is False
     assert "ssl_certificate" not in tree.site.read_text()
+    assert _active(tree)["tls_active"] is False
 
 
-def test_reload_failure_rolls_back(tree):
+def test_reload_failure_rolls_back_and_recovers(tree):
+    original_active = tree.active.read_bytes()
     rid = _publish(tree)
-    fake = FakeHost(reload_ok=False)
     with pytest.raises(helper.RecoveryRequired):
-        _run(tree, fake)
+        _run(tree, FakeHost(reload_ok=False))
     # The restored state did not reload either: the journal stays for recovery.
     assert (tree.journal / "inflight.json").exists()
-    assert tree.site.read_text() == ORIGINAL_SITE and tree.env_file.read_text() == ENV
-    # A later run recovers first, then reports the interrupted request as failed.
+    assert tree.site.read_bytes() == ORIGINAL_SITE and tree.active.read_bytes() == original_active
     assert _run(tree, FakeHost()) == [(rid, "failed")]
     assert _result(tree, rid).status == "failed"
     assert not (tree.journal / "inflight.json").exists()
 
 
 def test_interrupted_apply_is_recovered_before_new_requests(tree):
+    original_active = tree.active.read_bytes()
     rid = _publish(tree)
     adapter = helper.HostAdapter(tree, run=FakeHost(), owners=lambda port: set())
     context = helper.load_context(tree)
-    from app.platform_admin.native_nginx_apply import read_request_at
     fd = os.open(tree.requests, os.O_RDONLY | os.O_DIRECTORY)
     try:
         request = read_request_at(fd, f"{rid}.json", service_uid=os.getuid(), api_port=18000, postgres_port=55433)
@@ -149,12 +154,13 @@ def test_interrupted_apply_is_recovered_before_new_requests(tree):
     adapter.backup()
     adapter.install_config("# half applied\n")
     adapter.persist_ports(28080, 28443)
+    assert tree.active.read_bytes() != original_active
     # Process dies here. Next run must restore before anything else.
     second = _publish(tree, http_port=38080, https_port=38443)
     processed = _run(tree, FakeHost())
     assert processed[0] == (rid, "failed")
     assert processed[1] == (second, "applied")
-    assert "GDC_HTTP_PORT=38080" in tree.env_file.read_text()
+    assert _active(tree)["http_port"] == 38080
 
 
 def test_invalid_and_symlinked_requests_are_discarded(tree):
@@ -169,7 +175,7 @@ def test_invalid_and_symlinked_requests_are_discarded(tree):
     assert _result(tree, bad).status == "failed"
     assert _result(tree, link).status == "failed"
     assert target.exists() and list(tree.requests.iterdir()) == []
-    assert tree.site.read_text() == ORIGINAL_SITE
+    assert tree.site.read_bytes() == ORIGINAL_SITE
 
 
 def test_foreign_listener_refuses_without_changes(tree):
@@ -178,7 +184,7 @@ def test_foreign_listener_refuses_without_changes(tree):
     _run(tree, fake, owners=lambda port: {"docker-proxy"} if port == 28443 else {"nginx"})
     result = _result(tree, rid)
     assert result.status == "failed" and "in use" in result.message
-    assert tree.site.read_text() == ORIGINAL_SITE and tree.env_file.read_text() == ENV
+    assert tree.site.read_bytes() == ORIGINAL_SITE
     assert fake.calls == []
 
 
@@ -192,12 +198,15 @@ def test_busy_lifecycle_lock_reports_failure(tree):
     finally:
         os.close(fd)
     assert "lifecycle" in _result(tree, rid).message
-    assert tree.site.read_text() == ORIGINAL_SITE
+    assert tree.site.read_bytes() == ORIGINAL_SITE
 
 
-def test_rewrite_env_ports_appends_missing_keys():
-    out = helper.rewrite_env_ports(b"A=1", 1, 2).decode()
-    assert out == "A=1\nGDC_HTTP_PORT=1\nGDC_HTTPS_PORT=2\n"
+def test_active_state_rejects_unknown_or_invalid_fields():
+    good = json.loads(helper.encode_active(http_port=1, https_port=2, tls_enabled=False, redirect=False,
+                                           site=b"", request_id=None))
+    for broken in ({**good, "extra": 1}, {**good, "http_port": 0}, {**good, "tls_active": "yes"}):
+        with pytest.raises(helper.RecoveryRequired):
+            helper.active_state(json.dumps(broken).encode())
 
 
 def test_main_refuses_unknown_command_and_non_root(monkeypatch):

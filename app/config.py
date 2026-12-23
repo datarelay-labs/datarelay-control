@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     GDC_UPSTREAM_API_PORT: int = 8000
     # Root-owned queue watched by the native nginx apply helper (section 9.4 of
     # docs/architecture/native-linux-install.md). The API only publishes requests.
-    GDC_NATIVE_NGINX_REQUEST_DIR: str = "/var/lib/datarelay-control/nginx/requests"
+    GDC_NATIVE_NGINX_REQUEST_DIR: str = "/etc/datarelay-control/nginx-apply/requests"
 
     # Native nginx HTTP/HTTPS listener ports.
     GDC_HTTP_PORT: int = 18080

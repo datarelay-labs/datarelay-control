@@ -10,7 +10,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/datarelay-control/current/venv/bin/python -m app.platform_admin.native_nginx_helper apply
 NoNewPrivileges=yes
 ProtectSystem=full
-ReadWritePaths=/etc/nginx/conf.d /etc/datarelay-control /var/lib/datarelay-control/nginx
+ReadWritePaths=/etc/datarelay-control/nginx-apply
 PrivateTmp=yes
 ProtectHome=yes
 PrivateDevices=yes

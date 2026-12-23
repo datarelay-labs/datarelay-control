@@ -359,7 +359,7 @@ Preflight connects with the given URL and requires: `server_version_num` in `[16
 | `datarelay-control-api.service` | simple | `venv/bin/uvicorn app.main:app --host 127.0.0.1 --port ${GDC_UPSTREAM_API_PORT} --workers ${GDC_UVICORN_WORKERS} --no-proxy-headers` | datarelay-control |
 | `datarelay-control-scheduler.service` | simple | `venv/bin/python -m app.scheduler.standalone` | datarelay-control |
 | `datarelay-control-migrate.service` | oneshot | `venv/bin/alembic upgrade head`, then `venv/bin/python -m app.db.seed --platform-admin-only` | datarelay-control |
-| `datarelay-control-nginx-apply.path` | path | `DirectoryNotEmpty=/var/lib/datarelay-control/nginx/requests` | — |
+| `datarelay-control-nginx-apply.path` | path | `DirectoryNotEmpty=/etc/datarelay-control/nginx-apply/requests` | — |
 | `datarelay-control-nginx-apply.service` | oneshot | `/opt/datarelay-control/current/venv/bin/python -m app.platform_admin.native_nginx_helper apply` | root |
 | `datarelay-control.target` | target | Wants api, scheduler, nginx-apply.path | — |
 
@@ -367,7 +367,7 @@ Process model: one API service with `GDC_UVICORN_WORKERS` workers (default 2) an
 
 Native API port: `GDC_UPSTREAM_API_PORT=18000` by default (avoids the commonly used 8000); `GDC_UPSTREAM_UI_HOST=127.0.0.1`, `GDC_UPSTREAM_UI_PORT=18000`, because uvicorn serves the built UI (`app/main.py:381,421-424,438`); no separate UI server.
 
-The base units have network-online dependencies only; dedicated installs add the dedicated-postgres.conf drop-in to API, scheduler and migration. External mode must not add a local PostgreSQL dependency. The nginx watcher is staged but intentionally absent from the runtime target until the native apply protocol is implemented and qualified. The migrate unit is not pulled in by the API unit. Lifecycle scripts start it explicitly after the mandatory backup and check its result; this keeps migrations from running on a plain service restart.
+The base units have network-online dependencies only; dedicated installs add the dedicated-postgres.conf drop-in to API, scheduler and migration. External mode must not add a local PostgreSQL dependency. The target also wants the nginx apply watcher (`.path`, `PartOf=` the target); it is not a lifecycle-admitted runtime unit. The migrate unit is not pulled in by the API unit. Lifecycle scripts start it explicitly after the mandatory backup and check its result; this keeps migrations from running on a plain service restart.
 
 ### 8.2 Common unit settings
 
@@ -457,13 +457,13 @@ No `resolver` (the upstream is an IP literal), no `default_server`, and a produc
 
 The API runs unprivileged with `NoNewPrivileges=yes`, so sudo cannot work and is not used.
 
-1. The API writes `requests/<uuid>.json` (temp file + rename) with exactly: `request_id`, `action` (`apply`), `tls_enabled`, `redirect_http_to_https`, `http_port`, `https_port`. At most 4 KiB.
+1. The API writes `/etc/datarelay-control/nginx-apply/requests/<uuid>.json` (temp file in `staging/` + no-replace rename) with exactly: `request_id`, `action` (`apply`), `tls_enabled`, `redirect_http_to_https`, `http_port`, `https_port`. At most 4 KiB.
 2. `datarelay-control-nginx-apply.path` starts the root oneshot.
-3. The helper processes requests oldest first. For each: reject symlinks, non-regular files, files not owned by the service user, oversize files, unknown or missing keys, ports outside 1-65535 or reserved; render with the same pure renderer, from the root-owned release, with paths and server name taken from the env file, never from the request; back up the current drop-in; write the new one atomically; run `nginx -t`. If TLS was requested and `nginx -t` fails because of the certificate, render HTTP-only and test again (same fallback as `apply_nginx_runtime` today). Any other failure restores the backup. On success: update `GDC_HTTP_PORT`/`GDC_HTTPS_PORT` in the env file (atomic, backup kept), `systemctl reload nginx`.
+3. The helper processes requests oldest first. For each: reject symlinks, non-regular files, files not owned by the service user, oversize files, unknown or missing keys, ports outside 1-65535 or reserved; render with the same pure renderer, from the root-owned release, with paths and server name taken from the env file and install plan, never from the request; back up the current `site/site.conf` and `site/active.json`; write the new ones atomically; run `nginx -t`. If TLS was requested and `nginx -t` fails because of the certificate, render HTTP-only and test again (same fallback as `apply_nginx_runtime` today). Any other failure restores the backup. On success: record the live ports and TLS state in `site/active.json`, `systemctl reload nginx`.
 4. The helper writes `results/<uuid>.json` (`status`, `tls_active`, `message`, `nginx_test_output` truncated to 4 KiB) and deletes the request.
 5. The API polls for the result for up to 30 s and returns it to the UI. No result means "pending" and is shown as such, not as success. The audit log records the request and the result.
 
-The API reads the env file through its group read permission (0640) to show current ports (`GDC_PLATFORM_ENV_PATH`); it never writes it.
+The API shows current ports from `site/active.json` (else the env file through its group read permission, `GDC_PLATFORM_ENV_PATH`); it never writes either.
 
 Implementation contract for the privileged boundary: the queue parent and
 results/backup/journal directories are provisioned by the installer and
@@ -479,17 +479,34 @@ be represented as a successful apply. Result TLS state is authoritative
 only when status is applied.
 
 The host adapter is `app/platform_admin/native_nginx_helper.py`
-(`python -m app.platform_admin.native_nginx_helper apply`). It takes the
-canonical `/opt/datarelay-control/.install.lock` (waits up to 30 s, otherwise
-fails the pending requests), recovers `journal/inflight.json` before anything
-else, refuses a listener port held by a process other than nginx, reads the
-server name from `GDC_NGINX_SERVER_NAME` or the install plan, keeps the last
-five env backups in `journal/env-backups/`, and exits 6 when recovery cannot
-be verified. The watcher remains disabled until the installer provisions the
-queue (`requests/`, `staging/`, `results/`, `journal/`), installs and enables
-the `.path` unit, and lifecycle admission accepts helper-owned changes to the
-nginx site receipt and the env file digest; installed-service verification
-follows that.
+(`python -m app.platform_admin.native_nginx_helper apply`).
+
+Layout (decided 2026-12-23): everything the helper writes lives under
+`/etc/datarelay-control/nginx-apply/` (root-owned ancestors; the
+service-owned `/var/lib/datarelay-control` is unsafe for root writes):
+`requests/` and `staging/` (service account 0700), `results/`
+(root:datarelay-control 0750), `journal/` (root 0700) and `site/`
+(root 0755) holding `site.conf` (the rendered server blocks) and
+`active.json` (live ports, TLS request and state, `site.conf` digest).
+The installer provisions these directories, renders the initial
+`site.conf`/`active.json`, and publishes `/etc/nginx/conf.d/datarelay-control.conf`
+as a constant stub that only includes `site/site.conf`. A runtime apply
+therefore never changes installer-owned files: the env file and the stub
+keep their lifecycle receipts and digests, and `GDC_HTTP_PORT`/`GDC_HTTPS_PORT`
+in the env file keep the installed values. The API and lifecycle health
+checks read the live ports from `active.json` (falling back to the env file /
+install plan when it is absent).
+
+The helper takes the canonical `/opt/datarelay-control/.install.lock`
+(waits up to 30 s, otherwise fails the pending requests), recovers
+`journal/inflight.json` before anything else, refuses a listener port held by
+a process other than nginx, reads the server name from `GDC_NGINX_SERVER_NAME`
+or the install plan, and exits 6 when recovery cannot be verified. The
+`.path` watcher is installed with the other units and started through
+`datarelay-control.target` (`Wants=`/`PartOf=`); it is not one of the
+lifecycle-admitted runtime units. The MCP OAuth issuer keeps the installed
+HTTPS port; changing the HTTPS port while the MCP profile is enabled is not
+supported.
 
 
 ## 10. Installer (D4)
@@ -953,7 +970,7 @@ product services and checks systemd state independently, not only the
 systemctl exit status. Existing unit files are never replaced. The protected
 unit receipt binds newly published file inodes and digests; compensation
 refuses changed or unknown resources and only removes empty owned drop-in
-directories. The runtime nginx apply watcher is still not enabled.
+directories. The runtime nginx apply watcher is installed and started with the target (section 9.4).
 
 The initial proxy phase uses the existing certificate generator and
 native renderer, checks the TLS key pair, publishes only a new product

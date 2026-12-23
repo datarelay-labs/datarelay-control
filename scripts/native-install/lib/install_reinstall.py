@@ -401,10 +401,9 @@ class RetainedActivation(RetainedStage):
         prior_site=self.backend._uninstall_receipt(evidence)["plan"]["nginx_site"]
         cert=host.STATE/"tls/server.crt"
         key=host.STATE/"tls/server.key"
-        site_body=b.candidate_python("import json;from install_nginx import render_site;print(render_site(**json.loads(sys.argv[1])))",
-            json.dumps(dict(http=b.plan["http_port"],https=b.plan["https_port"],api=b.plan["api_port"],
-                pg=b.plan["pg_port"],server_name=b.plan["server_name"],cert=str(cert),key=str(key),
-                ipv6=bool(Path("/proc/net/if_inet6").read_text().strip()))))
+        # The conf.d site is the constant stub; the retained helper-owned
+        # active site (kept with /etc/datarelay-control) carries listeners.
+        site_body=host.nginx.render_stub()
         if hashlib.sha256(site_body.encode("utf-8")).hexdigest()!=prior_site["sha256"]:
             raise tx.RecoveryRequired("retained canonical nginx configuration differs")
         def expected_base():

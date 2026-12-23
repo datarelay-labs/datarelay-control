@@ -23,8 +23,12 @@ SCHEDULER = "datarelay-control-scheduler.service"
 MIGRATE = "datarelay-control-migrate.service"
 TARGET = "datarelay-control.target"
 UNITS = (API, SCHEDULER, MIGRATE, TARGET)
-# The nginx apply watcher is not installed/activated until its privileged
-# runtime adapter is qualified. Initial nginx setup is a separate phase.
+# Root nginx apply watcher: started through the target (Wants/PartOf). Its
+# files follow the unit receipt lifecycle; its runtime state is not one of
+# the lifecycle-admitted UNITS.
+APPLY_PATH = "datarelay-control-nginx-apply.path"
+APPLY_SERVICE = "datarelay-control-nginx-apply.service"
+APPLY_UNITS = (APPLY_PATH, APPLY_SERVICE)
 TMPFILES = "datarelay-control.conf"
 SYSTEMD = Path("/etc/systemd/system")
 TMPFILES_DIR = Path("/etc/tmpfiles.d")
@@ -35,7 +39,7 @@ DEDICATED_DROPIN = "50-dedicated-postgres.conf"
 
 def expected_file_paths(*, dedicated, with_mcp=False):
     """Canonical mapping from installed unit identity to sealed release path."""
-    files = {("unit", name): "packaging/native/systemd/" + name for name in UNITS}
+    files = {("unit", name): "packaging/native/systemd/" + name for name in (*UNITS, *APPLY_UNITS)}
     if dedicated:
         for name in (API, SCHEDULER, MIGRATE):
             files[("unit", name + ".d/" + DEDICATED_DROPIN)] = "packaging/native/systemd/dedicated-postgres.conf"

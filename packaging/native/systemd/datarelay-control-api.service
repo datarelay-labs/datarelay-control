@@ -15,7 +15,8 @@ EnvironmentFile=/etc/datarelay-control/datarelay-control.env
 ExecStartPre=/opt/datarelay-control/current/venv/bin/python /opt/datarelay-control/current/packaging/native/libexec/datarelay-control-validate-env
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/datarelay-control /run/datarelay-control
+# The API publishes native nginx apply requests only (queue and staging).
+ReadWritePaths=/var/lib/datarelay-control /run/datarelay-control -/etc/datarelay-control/nginx-apply/requests -/etc/datarelay-control/nginx-apply/staging
 InaccessiblePaths=/var/lib/datarelay-control/backups /var/lib/datarelay-control/install-state.json
 PrivateTmp=yes
 ProtectHome=yes

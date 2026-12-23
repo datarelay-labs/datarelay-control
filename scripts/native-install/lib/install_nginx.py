@@ -1,8 +1,9 @@
 """Initial native HTTPS setup using the existing product renderer.
 
 No existing site or TLS key is replaced. The host phase must establish
-port admission and hold the installer lock. The runtime apply watcher is
-a separate privilege boundary and is not enabled here.
+port admission and hold the installer lock. The conf.d site is a constant
+stub including the helper-owned active site; the runtime apply helper is a
+separate privilege boundary that only rewrites that active site.
 """
 from __future__ import annotations
 
@@ -23,6 +24,46 @@ from install_transaction import atomic_json, protected_dir, read_json, sync_dir,
 SITE = "datarelay-control.conf"
 NGINX_DIR = Path("/etc/nginx/conf.d")
 TLS_DIR = Path("/var/lib/datarelay-control/tls")
+# Runtime apply layout (root-owned ancestors). The installer-owned conf.d
+# site is a constant stub that includes the helper-owned active site, so a
+# runtime listener change never alters installer receipts.
+APPLY_DIR = Path("/etc/datarelay-control/nginx-apply")
+ACTIVE_SITE = APPLY_DIR / "site" / "site.conf"
+ACTIVE_STATE = APPLY_DIR / "site" / "active.json"
+
+
+def render_stub():
+    return ("# Managed by DataRelay Control. Listener server blocks are in the file below,\n"
+            "# which the native nginx apply helper maintains.\n"
+            f"include {ACTIVE_SITE};\n")
+
+
+def active_state_body(*, http, https, site_body):
+    """Initial ``active.json``; schema matches the runtime apply helper."""
+    site = site_body.encode("utf-8")
+    value = {"schema_version": 1, "http_port": http, "https_port": https,
+             "tls_enabled": True, "redirect_http_to_https": True,
+             "tls_active": b"ssl_certificate " in site,
+             "site_sha256": hashlib.sha256(site).hexdigest(), "request_id": None}
+    return (json.dumps(value, sort_keys=True) + "\n").encode("utf-8")
+
+
+def live_https_port(plan):
+    """HTTPS port currently served: the helper's live state, else the plan."""
+    try:
+        fd = os.open(ACTIVE_STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return plan["https_port"]
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1:
+            raise RecoveryRequired("untrusted live listener state")
+        data = stream.read(4097)
+    value = json.loads(data)
+    port = value.get("https_port") if isinstance(value, dict) else None
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise RecoveryRequired("invalid live listener state")
+    return port
 
 
 def generate_material(directory, *, server_name, addresses):

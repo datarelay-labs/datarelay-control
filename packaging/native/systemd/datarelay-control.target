@@ -1,6 +1,6 @@
 [Unit]
 Description=DataRelay Control runtime
-Wants=datarelay-control-api.service datarelay-control-scheduler.service
+Wants=datarelay-control-api.service datarelay-control-scheduler.service datarelay-control-nginx-apply.path
 After=datarelay-control-api.service datarelay-control-scheduler.service
 
 [Install]

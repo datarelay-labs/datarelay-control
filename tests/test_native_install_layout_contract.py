@@ -118,7 +118,9 @@ def test_systemd_service_contract():
             "User": "datarelay-control", "Group": "datarelay-control",
             "WorkingDirectory": base, "EnvironmentFile": "/etc/datarelay-control/datarelay-control.env",
             "NoNewPrivileges": "yes", "ProtectSystem": "strict",
-            "ReadWritePaths": "/var/lib/datarelay-control /run/datarelay-control",
+            "ReadWritePaths": "/var/lib/datarelay-control /run/datarelay-control" + (
+                " -/etc/datarelay-control/nginx-apply/requests -/etc/datarelay-control/nginx-apply/staging"
+                if name == "api" else ""),
             "InaccessiblePaths": "/var/lib/datarelay-control/backups /var/lib/datarelay-control/install-state.json",
             "PrivateTmp": "yes", "ProtectHome": "yes", "PrivateDevices": "yes",
             "ProtectKernelTunables": "yes", "ProtectKernelModules": "yes",
@@ -147,7 +149,12 @@ def test_systemd_service_contract():
     assert "Conflicts=" not in migration and "[Install]" not in migration
     target = (units / "datarelay-control.target").read_text()
     assert "datarelay-control-migrate" not in target
-    assert "datarelay-control-nginx-apply" not in target
+    assert "Wants=datarelay-control-api.service datarelay-control-scheduler.service datarelay-control-nginx-apply.path" in target
+    watcher = (units / "datarelay-control-nginx-apply.path").read_text()
+    assert "DirectoryNotEmpty=/etc/datarelay-control/nginx-apply/requests" in watcher
+    assert "PartOf=datarelay-control.target" in watcher
+    helper = (units / "datarelay-control-nginx-apply.service").read_text()
+    assert "ReadWritePaths=/etc/datarelay-control/nginx-apply\n" in helper and "User=root" in helper
     assert "postgresql@16-drcontrol.service" in (units / "dedicated-postgres.conf").read_text()
 
 

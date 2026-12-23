@@ -838,7 +838,7 @@ def test_upgrade_unit_transition_keeps_original_and_repair_receipts(tmp_path):
             assert upgrade.inspect_file_transition(path,row,parent_identity=row["parent_identity"])=="NEW"
             assert path.read_bytes()==(candidate/"packaging/native/systemd"/name).read_bytes()
         assert len(svc.verify_upgrade_files(source,candidate,root,dedicated=True,
-                   replacements=[overlay],transitions=rows,systemd=systemd,tmpfiles=tmpfiles))==8
+                   replacements=[overlay],transitions=rows,systemd=systemd,tmpfiles=tmpfiles))==10
         with pytest.raises(tx.RecoveryRequired,match="inventory"):
             svc.verify_upgrade_files(source,candidate,root,dedicated=True,
                  replacements=[overlay],transitions=rows[:1],systemd=systemd,tmpfiles=tmpfiles)

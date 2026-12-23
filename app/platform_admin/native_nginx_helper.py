@@ -14,9 +14,16 @@ host adapter for :mod:`app.platform_admin.native_nginx_transaction`:
 * takes render inputs (API/PostgreSQL ports, TLS paths, server name) from
   the root-owned env file and install state, never from the request;
 * refuses a listener port held by a process other than nginx;
-* backs up the site drop-in and env file, writes atomically, runs
-  ``nginx -t``, persists ``GDC_HTTP_PORT``/``GDC_HTTPS_PORT`` and reloads;
+* backs up and atomically rewrites only helper-owned files: the active site
+  ``site/site.conf`` (included by the installer-owned, constant
+  ``/etc/nginx/conf.d/datarelay-control.conf`` stub) and ``site/active.json``
+  (live listener ports and TLS state), runs ``nginx -t`` and reloads;
 * writes a root-owned ``results/<uuid>.json`` and removes the request.
+
+The installer-owned env file and site stub are never modified, so lifecycle
+admission (config and site receipts) is unaffected by a runtime apply. All
+paths live under ``/etc/datarelay-control/nginx-apply`` whose ancestors are
+root-owned.
 
 No shell is used and no exception text reaches a result (it can contain
 secret values).
@@ -56,7 +63,6 @@ SERVICE_ACCOUNT = "datarelay-control"
 MAX_TRUSTED_BYTES = 1024 * 1024
 LOCK_WAIT_SECONDS = 30.0
 RESULT_RETENTION_SECONDS = 24 * 3600
-ENV_BACKUPS_KEPT = 5
 _CERT_FAILURE_MARKERS = (
     "cannot load certificate",
     "cannot load certificate key",
@@ -71,9 +77,8 @@ ListenerOwners = Callable[[int], set[str]]
 
 @dataclass(frozen=True)
 class HelperPaths:
-    queue: Path = Path("/var/lib/datarelay-control/nginx")
+    queue: Path = Path("/etc/datarelay-control/nginx-apply")
     env_file: Path = Path("/etc/datarelay-control/datarelay-control.env")
-    site: Path = Path("/etc/nginx/conf.d/datarelay-control.conf")
     install_root: Path = Path("/opt/datarelay-control")
     # Owner of the host files and of results; root on a real host.
     root_uid: int = 0
@@ -89,6 +94,14 @@ class HelperPaths:
     @property
     def journal(self) -> Path:
         return self.queue / "journal"
+
+    @property
+    def site(self) -> Path:
+        return self.queue / "site" / "site.conf"
+
+    @property
+    def active(self) -> Path:
+        return self.queue / "site" / "active.json"
 
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess:
@@ -155,25 +168,27 @@ def parse_env(raw: bytes) -> dict[str, str]:
     return values
 
 
-def rewrite_env_ports(raw: bytes, http_port: int, https_port: int) -> bytes:
-    wanted = {"GDC_HTTP_PORT": str(http_port), "GDC_HTTPS_PORT": str(https_port)}
-    seen: set[str] = set()
-    out: list[str] = []
-    for line in raw.decode("utf-8").splitlines(keepends=True):
-        stripped = line.strip()
-        key = stripped.split("=", 1)[0].strip() if "=" in stripped and not stripped.startswith("#") else None
-        if key in wanted:
-            if key not in seen:
-                out.append(f"{key}={wanted[key]}\n")
-                seen.add(key)
-            continue
-        out.append(line)
-    if out and not out[-1].endswith("\n"):
-        out[-1] += "\n"
-    for key, value in wanted.items():
-        if key not in seen:
-            out.append(f"{key}={value}\n")
-    return "".join(out).encode("utf-8")
+def active_state(raw: bytes) -> dict:
+    """Validate ``site/active.json`` (live listener state)."""
+    value = json.loads(raw)
+    keys = {"schema_version", "http_port", "https_port", "tls_enabled", "redirect_http_to_https",
+            "tls_active", "site_sha256", "request_id"}
+    if (type(value) is not dict or set(value) != keys or value["schema_version"] != 1
+            or any(type(value[k]) is not int or not 1 <= value[k] <= 65535 for k in ("http_port", "https_port"))
+            or any(type(value[k]) is not bool for k in ("tls_enabled", "redirect_http_to_https", "tls_active"))):
+        raise RecoveryRequired("invalid active listener state")
+    return value
+
+
+def encode_active(*, http_port: int, https_port: int, tls_enabled: bool, redirect: bool,
+                  site: bytes, request_id: str | None) -> bytes:
+    value = {"schema_version": 1, "http_port": http_port, "https_port": https_port,
+             "tls_enabled": tls_enabled, "redirect_http_to_https": redirect,
+             "tls_active": b"ssl_certificate " in site, "site_sha256": _sha(site),
+             "request_id": request_id}
+    raw = (json.dumps(value, sort_keys=True) + "\n").encode()
+    active_state(raw)
+    return raw
 
 
 def _int_setting(values: dict[str, str], key: str, default: int) -> int:
@@ -254,7 +269,7 @@ class HostAdapter:
 
     def preflight(self, request: ApplyRequest, context: NativeRenderContext) -> None:
         self.request = request
-        for path in (self.paths.site, self.paths.env_file):
+        for path in (self.paths.site, self.paths.active, self.paths.env_file):
             _read_trusted(path, self.paths.root_uid)
         for port in (request.http_port, request.https_port):
             foreign = self.owners(port) - {"nginx"}
@@ -264,16 +279,17 @@ class HostAdapter:
     def backup(self) -> dict:
         assert self.request is not None
         site, site_info = _read_trusted(self.paths.site, self.paths.root_uid)
-        env, env_info = _read_trusted(self.paths.env_file, self.paths.root_uid)
+        active, active_info = _read_trusted(self.paths.active, self.paths.root_uid)
         journal = self.paths.journal
         root = self.paths.root_uid
         _atomic_write(journal / "site.bak", site, mode=0o600, uid=root, gid=os.getegid())
-        _atomic_write(journal / "env.bak", env, mode=0o600, uid=root, gid=os.getegid())
+        _atomic_write(journal / "active.bak", active, mode=0o600, uid=root, gid=os.getegid())
         record = {"schema_version": 1, "request_id": self.request.request_id,
-                  "site": _meta(site, site_info), "env": _meta(env, env_info)}
+                  "site": _meta(site, site_info), "active": _meta(active, active_info)}
         _atomic_write(journal / "inflight.json", json.dumps(record, sort_keys=True).encode(),
                       mode=0o600, uid=root, gid=os.getegid())
-        return {"site": site, "env": env, "meta_site": record["site"], "meta_env": record["env"]}
+        return {"site": site, "active": active, "meta_site": record["site"],
+                "meta_active": record["active"]}
 
     def install_config(self, body: str) -> None:
         _, info = _read_trusted(self.paths.site, self.paths.root_uid)
@@ -289,24 +305,23 @@ class HostAdapter:
         return ConfigCheck(ok=ok, certificate_failure=cert_failure, detail=output[-4096:])
 
     def persist_ports(self, http_port: int, https_port: int) -> None:
-        env, info = _read_trusted(self.paths.env_file, self.paths.root_uid)
-        backups = self.paths.journal / "env-backups"
-        backups.mkdir(mode=0o700, exist_ok=True)
+        """Record the live listener state; the env file stays installer-owned."""
         assert self.request is not None
-        _atomic_write(backups / f"{self.request.request_id}.env", env, mode=0o600,
-                      uid=self.paths.root_uid, gid=os.getegid())
-        kept = sorted(backups.iterdir(), key=lambda p: p.lstat().st_mtime_ns)
-        for old in kept[:-ENV_BACKUPS_KEPT]:
-            old.unlink(missing_ok=True)
-        _atomic_write(self.paths.env_file, rewrite_env_ports(env, http_port, https_port),
-                      mode=stat.S_IMODE(info.st_mode), uid=info.st_uid, gid=info.st_gid)
+        site, _ = _read_trusted(self.paths.site, self.paths.root_uid)
+        _, info = _read_trusted(self.paths.active, self.paths.root_uid)
+        body = encode_active(http_port=http_port, https_port=https_port,
+                             tls_enabled=self.request.tls_enabled,
+                             redirect=self.request.redirect_http_to_https,
+                             site=site, request_id=self.request.request_id)
+        _atomic_write(self.paths.active, body, mode=stat.S_IMODE(info.st_mode),
+                      uid=info.st_uid, gid=info.st_gid)
 
     def reload(self) -> bool:
         return self.run(["/usr/bin/systemctl", "reload", "nginx"]).returncode == 0
 
     def restore(self, snapshot: dict) -> None:
         _restore_file(self.paths.site, snapshot["site"], snapshot["meta_site"])
-        _restore_file(self.paths.env_file, snapshot["env"], snapshot["meta_env"])
+        _restore_file(self.paths.active, snapshot["active"], snapshot["meta_active"])
 
 
 class ApplyRefused(RuntimeError):
@@ -324,7 +339,7 @@ def _restore_file(path: Path, data: bytes, meta: dict) -> None:
 
 
 def _clear_journal(paths: HelperPaths) -> None:
-    for name in ("inflight.json", "site.bak", "env.bak"):
+    for name in ("inflight.json", "site.bak", "active.bak"):
         (paths.journal / name).unlink(missing_ok=True)
     _fsync_dir(paths.journal)
 
@@ -346,9 +361,9 @@ def recover(paths: HelperPaths, run: Runner = _run) -> str | None:
     record = json.loads(raw)
     request_id = canonical_id(record["request_id"])
     site, _ = _read_trusted(paths.journal / "site.bak", paths.root_uid)
-    env, _ = _read_trusted(paths.journal / "env.bak", paths.root_uid)
+    active, _ = _read_trusted(paths.journal / "active.bak", paths.root_uid)
     _restore_file(paths.site, site, record["site"])
-    _restore_file(paths.env_file, env, record["env"])
+    _restore_file(paths.active, active, record["active"])
     adapter = HostAdapter(paths, run=run)
     if not adapter.test_config().ok or not adapter.reload():
         raise RecoveryRequired("restored nginx configuration did not validate or reload")

@@ -119,7 +119,11 @@ from app.platform_admin.network_config import (
     read_platform_env_ports,
     validate_network_ports,
 )
-from app.platform_admin.native_nginx_dispatch import NativeApplyOutcome, request_native_nginx_apply
+from app.platform_admin.native_nginx_dispatch import (
+    NativeApplyOutcome,
+    active_listener_ports,
+    request_native_nginx_apply,
+)
 from app.platform_admin.nginx_runtime import tls_ready_for_proxy
 from app.platform_admin.validation import normalize_username, validate_dns_sans, validate_ip_sans
 from app.scheduler.runtime_state import scheduler_uptime_seconds
@@ -380,6 +384,12 @@ def _mask_config_version_snapshot(entity_type: str, snapshot: dict[str, Any]) ->
 
 
 def _effective_network_ports(row: object) -> NetworkPortConfig:
+    live = active_listener_ports()
+    if live is not None:
+        try:
+            return validate_network_ports(*live)
+        except NetworkPortValidationError:
+            pass
     env_cfg = read_platform_env_ports()
     if env_cfg is not None:
         return env_cfg

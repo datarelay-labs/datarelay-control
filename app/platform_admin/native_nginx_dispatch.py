@@ -9,6 +9,7 @@ never as success.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import stat
@@ -72,6 +73,31 @@ def _queue_available() -> bool:
         and staging.is_dir() and not staging.is_symlink()
         and os.access(queue, os.W_OK | os.X_OK) and os.access(staging, os.W_OK | os.X_OK)
     )
+
+
+def active_listener_ports() -> tuple[int, int] | None:
+    """Live listener ports recorded by the root helper (``site/active.json``).
+
+    ``None`` when the native apply layout is absent or the file is not a
+    root-owned regular file with a valid listener state.
+    """
+    path = request_directory().parent / "site" / "active.json"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_size > 4096:
+                return None
+            value = json.loads(handle.read(4097))
+    except (OSError, ValueError):
+        return None
+    ports = (value.get("http_port"), value.get("https_port")) if isinstance(value, dict) else (None, None)
+    if any(type(p) is not int or not 1 <= p <= 65535 for p in ports):
+        return None
+    return ports
 
 
 def _read_result(request_id: str) -> bytes | None:

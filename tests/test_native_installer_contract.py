@@ -308,11 +308,11 @@ def test_native_units_stage_and_compensate_only_owned_files(tmp_path):
     assert svc.stage_files(ROOT, journal, dedicated=True, systemd=systemd, tmpfiles=tmpfiles)
     expected = svc.expected_files(ROOT, dedicated=True)
     bases = {"unit": systemd, "tmpfiles": tmpfiles}
-    assert len(expected) == 8
+    assert len(expected) == 10
     for (kind, name), data in expected.items():
         assert (bases[kind] / name).read_bytes() == data
-    assert not (systemd / "datarelay-control-nginx-apply.service").exists()
-    assert not (systemd / "datarelay-control-nginx-apply.path").exists()
+    assert (systemd / "datarelay-control-nginx-apply.service").exists()
+    assert (systemd / "datarelay-control-nginx-apply.path").exists()
     assert svc.remove_files(ROOT, journal, dedicated=True, systemd=systemd, tmpfiles=tmpfiles)
     assert list(systemd.iterdir()) == [unrelated]
     assert not list(tmpfiles.iterdir())
@@ -1144,7 +1144,7 @@ def test_external_host_admission_and_migration_bind_config_without_cluster_comma
 def test_external_unit_plan_has_no_dedicated_postgres_dependency():
     import install_service as services
     files = services.expected_files(ROOT, dedicated=False)
-    assert set(files) == {("unit", unit) for unit in services.UNITS} | {("tmpfiles", services.TMPFILES)}
+    assert set(files) == {("unit", unit) for unit in (*services.UNITS, *services.APPLY_UNITS)} | {("tmpfiles", services.TMPFILES)}
     assert all(b"postgresql@16-drcontrol.service" not in data for data in files.values())
 
 
@@ -1227,7 +1227,7 @@ def test_complete_unit_evidence_is_read_only_and_rejects_drift(tmp_path):
         path.mkdir()
     assert svc.stage_files(ROOT, journal, dedicated=False, systemd=systemd, tmpfiles=tmpfiles)
     files = svc.verify_published_files(ROOT, journal, dedicated=False, systemd=systemd, tmpfiles=tmpfiles)
-    assert len(files) == 5
+    assert len(files) == 7
     path = systemd/svc.API
     path.write_text("operator replacement")
     with pytest.raises(tx.RecoveryRequired, match="published unit evidence"):

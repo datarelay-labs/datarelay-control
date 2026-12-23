@@ -44,7 +44,7 @@ def test_owned_config_and_effective_unit_projection(private, dedicated):
     result = resources.effective_resources(ROOT, directory, journal, evidence, dedicated=dedicated,
                                           **paths, **options)
     assert result["installation_authorized"] is False
-    assert len(result["unit_paths"]) == (9 if dedicated else 6)
+    assert len(result["unit_paths"]) == (11 if dedicated else 8)
     assert result["configuration"] == row
     with pytest.raises(tx.RecoveryRequired):
         resources.publish(directory, journal, source, evidence, **options)

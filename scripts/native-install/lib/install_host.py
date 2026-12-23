@@ -540,7 +540,7 @@ def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, ex
         return result
 
     def health(selected):
-        return nginx.verify_profile_https(port=plan["https_port"], server_name=plan["server_name"],
+        return nginx.verify_profile_https(port=nginx.live_https_port(plan), server_name=plan["server_name"],
             cert=ROOT / ".install-tls.crt", issuer=issuer, enabled=selected == "mcp")
 
     return profile.ProfileHost(release, ETC, ROOT, dedicated=dedicated, context=context, health=health,
@@ -837,6 +837,13 @@ class FreshHost:
             (STATE / "backup-temp", user.pw_uid, gid, 0o750),
             (STATE / "tls", user.pw_uid, gid, 0o700),
             (STATE / "backups", 0, 0, 0o700),
+            # Native nginx apply queue and helper-owned active site (root ancestors).
+            (nginx.APPLY_DIR, 0, gid, 0o750),
+            (nginx.APPLY_DIR / "requests", user.pw_uid, gid, 0o700),
+            (nginx.APPLY_DIR / "staging", user.pw_uid, gid, 0o700),
+            (nginx.APPLY_DIR / "results", 0, gid, 0o750),
+            (nginx.APPLY_DIR / "journal", 0, 0, 0o700),
+            (nginx.APPLY_DIR / "site", 0, 0, 0o755),
         ):
             if path == LOG:
                 tx.protected_dir(path.parent)
@@ -1086,7 +1093,19 @@ class FreshHost:
                 NGINX_DEFAULT.unlink()
                 tx.sync_dir(NGINX_DEFAULT.parent)
                 self.update(default_site="REMOVED")
-        nginx.publish_site(nginx.NGINX_DIR, ROOT, body)
+        site_dir = nginx.ACTIVE_SITE.parent
+        site_identity = self.verify_directory(site_dir)
+        if not (exists(nginx.ACTIVE_SITE) or exists(nginx.ACTIVE_STATE)):
+            active_site = exclusive_file(site_dir, nginx.ACTIVE_SITE.name, body.encode("utf-8"),
+                                         uid=0, gid=0, mode=0o644, directory_identity=site_identity)
+            active_state = exclusive_file(site_dir, nginx.ACTIVE_STATE.name,
+                nginx.active_state_body(http=self.plan["http_port"], https=self.plan["https_port"],
+                                        site_body=body),
+                uid=0, gid=0, mode=0o644, directory_identity=site_identity)
+            self.update(nginx_active={"site": active_site, "state": active_state})
+        elif self.read().get("nginx_active") is None:
+            raise tx.RecoveryRequired("unowned nginx active site")
+        nginx.publish_site(nginx.NGINX_DIR, ROOT, nginx.render_stub())
         if not nginx.config_valid(command("/usr/sbin/nginx", "-t")):
             return False
         self.update(nginx_activation="STARTING")
@@ -1102,6 +1121,13 @@ class FreshHost:
             nginx.remove_site(nginx.NGINX_DIR, ROOT)
         elif exists(nginx.NGINX_DIR / nginx.SITE):
             return False
+        owned = state.get("nginx_active") or {}
+        for key, path in (("site", nginx.ACTIVE_SITE), ("state", nginx.ACTIVE_STATE)):
+            if exists(path):
+                if key not in owned or not same_identity(path, owned[key]):
+                    return False
+                path.unlink()
+                tx.sync_dir(path.parent)
         if state["nginx_existed"]:
             if not site_receipt:
                 return True
@@ -1119,7 +1145,7 @@ class FreshHost:
 
     def health(self):
         values = database.read_config(self.release, self.config)
-        if not nginx.verify_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
+        if not nginx.verify_https(port=nginx.live_https_port(self.plan), server_name=self.plan["server_name"],
             cert=ROOT / ".install-tls.crt", password=values.get("GDC_SEED_ADMIN_PASSWORD", "admin")):
             return False
         self.update(health_verified=True)
@@ -1583,7 +1609,7 @@ class FreshHost:
         return None
 
     def reinstall_health(self):
-        return nginx.verify_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
+        return nginx.verify_https(port=nginx.live_https_port(self.plan), server_name=self.plan["server_name"],
                                   cert=ROOT / ".install-tls.crt", password=None)
 
     def _effective_maintenance_required(self,root):
@@ -4979,7 +5005,7 @@ class McpCapableFreshHost(FreshHost):
         if set(fingerprint) != {"grant_state_sha256"} or not tx.DIGEST.fullmatch(fingerprint["grant_state_sha256"]):
             raise tx.RecoveryRequired("MCP grant fingerprint differs")
         from install_mcp_admission import https_issuer
-        health = nginx.verify_profile_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
+        health = nginx.verify_profile_https(port=nginx.live_https_port(self.plan), server_name=self.plan["server_name"],
             cert=ROOT / ".install-tls.crt", issuer=https_issuer(self.plan), enabled=False) if running else False
         # Do not rebind or modify any original configuration/ownership receipt.
         owned = {"product_config_identity": state["config_identity"], "product_config_sha256": state["config_sha256"],
@@ -5063,5 +5089,5 @@ class McpCapableFreshHost(FreshHost):
         if super().health() is not True:
             return False
         from install_mcp_admission import https_issuer
-        return nginx.verify_profile_https(port=self.plan["https_port"], server_name=self.plan["server_name"],
+        return nginx.verify_profile_https(port=nginx.live_https_port(self.plan), server_name=self.plan["server_name"],
             cert=ROOT / ".install-tls.crt", issuer=https_issuer(self.plan), enabled=False)
