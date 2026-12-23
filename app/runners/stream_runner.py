@@ -64,6 +64,7 @@ from app.runners.run_timing import PhaseTimer, RunTimingTrace
 from app.runners.stream_dedup import (
     apply_stream_dedup,
     finalize_dedup_registry_summary,
+    parse_dedup_config,
     record_dedup_registry_for_route_success,
 )
 from app.runners.stream_runner_db import run_with_db, short_db_session
@@ -3072,16 +3073,29 @@ class StreamRunner(BaseRunner):
             if values:
                 self._numeric_cursor_batch = (len(values),values[-1])
         raw_extracted = events
-        events, dedup_summary = apply_stream_dedup(
-            raw_extracted,
-            stream_config=stream_config,
-            stream_id=stream_id,
-            db=self._flush_db,
-            checkpoint=checkpoint if isinstance(checkpoint, dict) else None,
-            dry_run=bool(run_opts.dry_run),
-            apply_dedup=bool(run_opts.apply_dedup),
-            log_fn=self._log,
+
+        def _dedup(db: Session | None) -> tuple[list[dict[str, Any]], Any]:
+            return apply_stream_dedup(
+                raw_extracted,
+                stream_config=stream_config,
+                stream_id=stream_id,
+                db=db,
+                checkpoint=checkpoint if isinstance(checkpoint, dict) else None,
+                dry_run=bool(run_opts.dry_run),
+                apply_dedup=bool(run_opts.apply_dedup),
+                log_fn=self._log,
+            )
+
+        dedup_cfg = parse_dedup_config(stream_config)
+        needs_registry = (
+            bool(run_opts.apply_dedup) and dedup_cfg.enabled and dedup_cfg.scope != "current_run" and bool(raw_extracted)
         )
+        if self._flush_db is not None or not needs_registry:
+            events, dedup_summary = _dedup(self._flush_db)
+        else:
+            # Scheduled runs carry no request-scoped session; scoped dedup still
+            # needs the prior-run registry, so read it in a short read-only session.
+            events, dedup_summary = self._db_read(_dedup)
         self._dedup_summary = dedup_summary
         if dedup_summary is not None:
             self._log(
