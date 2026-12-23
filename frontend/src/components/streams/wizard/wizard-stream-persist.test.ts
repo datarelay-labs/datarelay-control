@@ -1228,6 +1228,31 @@ describe('wizard-stream-persist route sync + transform', () => {
     expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
   })
 
+  it('keeps the saved governance document when a Data Protection change is refused (BFS F-003)', async () => {
+    const { persistWizardStreamGovernance } = await import('./wizard-governance-persist')
+    vi.mocked(persistWizardStreamGovernance).mockClear()
+    const intent = {
+      id: 'intent-1',
+      detectedField: 'email',
+      sensitivityClass: 'pii',
+      protectionAction: 'hash',
+      deliveryBehavior: 'deliver',
+      enabled: true,
+    }
+    const confirmed = editState((s) => {
+      s.dataProtection.intents = [intent as never]
+    })
+    const changed = editState((s) => {
+      s.dataProtection.intents = [{ ...intent, deliveryBehavior: 'quarantine' } as never]
+    })
+    const result = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(result.ok).toBe(false)
+    expect(result.errors.join(' ')).toMatch(/durable wizard ownership/)
+    expect(result.errors.join(' ')).toMatch(/Discard Data Protection changes/)
+    expect(persistWizardStreamGovernance).not.toHaveBeenCalled()
+    expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
+  })
+
   it('does not create Data Protection rules when the server already has policy rows', async () => {
     fetchStreamPolicyRules.mockResolvedValue({ rules: [{ id: 1 }] })
     const confirmed = editState((s) => {

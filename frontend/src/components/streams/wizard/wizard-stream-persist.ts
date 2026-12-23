@@ -645,22 +645,28 @@ export async function persistWizardStreamEdits(
   )
 
   const protection = await persistEditDataProtection(streamId, state, confirmed)
-  if (protection.error) errors.push(protection.error)
-
-  try {
-    const governanceResult = await persistWizardStreamGovernance(streamId, routeSafeState, routeIdsByDraftKey)
-    if (!governanceResult.saved) errors.push(...governanceResult.errors)
-    else if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
-  } catch (err) {
-    errors.push(`governance: ${err instanceof Error ? err.message : String(err)}`)
+  if (protection.error) {
+    // The Stream governance document is derived from the same Data Protection intents.
+    // Writing it after the rules were refused would store an intent (for example a new
+    // delivery behaviour) that the enforced rules do not have, and Discard could not
+    // undo it. Keep the saved document on the rules that are actually in force.
+    errors.push(protection.error)
+  } else {
+    try {
+      const governanceResult = await persistWizardStreamGovernance(streamId, routeSafeState, routeIdsByDraftKey)
+      if (!governanceResult.saved) errors.push(...governanceResult.errors)
+      else if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
+    } catch (err) {
+      errors.push(`governance: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    errors.push(
+      ...(await verifyWizardRouteGovernanceEffective(
+        persistedRouteDrafts,
+        routeIdsByDraftKey,
+        state.dataProtection,
+      )),
+    )
   }
-  errors.push(
-    ...(await verifyWizardRouteGovernanceEffective(
-      persistedRouteDrafts,
-      routeIdsByDraftKey,
-      state.dataProtection,
-    )),
-  )
 
   if (errors.length > 0) {
     for (const error of errors) {
@@ -755,7 +761,8 @@ async function persistEditDataProtection(
   if (replacing) {
     return {
       error:
-        'data-protection: changing Data Protection is not confirmed because existing rules cannot be replaced without durable wizard ownership. No rules were created or deleted.',
+        'data-protection: changing Data Protection is not confirmed because existing rules cannot be replaced without durable wizard ownership. No rules were created or deleted, and the saved Data Protection settings were left as they are. ' +
+        'Use "Discard Data Protection changes" to keep the saved rules and save the rest of this draft.',
       persisted: false,
     }
   }
