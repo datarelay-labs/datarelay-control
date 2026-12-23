@@ -137,6 +137,46 @@ def _is_bypass(path: str, method: str) -> bool:
     return False
 
 
+# The installed native product serves the static React shell from this same
+# ASGI app (Docker deployments serve it from a separate UI container). The
+# shell, its hashed assets and logo files carry no product data; every API
+# call they make still requires a bearer token. Public access is decided by
+# the endpoint that will actually run, not by a path prefix, so no unknown
+# path can borrow the exemption.
+_PUBLIC_UI_ENDPOINTS = frozenset({"ui_root", "ui_favicon", "ui-assets", "ui-logo"})
+# Client-side routes (``/streams``...) reach ``spa_fallback``; only a browser
+# document navigation (Accept: text/html) receives the shell anonymously, so
+# automated clients probing unknown paths still get ``401 AUTH_REQUIRED``.
+_PUBLIC_UI_NAVIGATION_ENDPOINTS = frozenset({"spa_fallback"})
+
+
+def _is_public_ui_shell(request: Request) -> bool:
+    """True only for GET/HEAD requests resolved to the static UI shell."""
+
+    if request.method.upper() not in {"GET", "HEAD"}:
+        return False
+    path = request.url.path
+    if path in {"/api", _API} or path.startswith(("/api/", f"{_API}/")):
+        return False
+    router = getattr(request.scope.get("app"), "router", None)
+    if router is None:
+        return False
+    from starlette.routing import Match
+
+    for route in router.routes:
+        match, _child = route.matches(request.scope)
+        if match is not Match.FULL:
+            continue
+        name = getattr(route, "name", None)
+        if name in _PUBLIC_UI_ENDPOINTS:
+            return True
+        if name in _PUBLIC_UI_NAVIGATION_ENDPOINTS:
+            accept = request.headers.get("accept", "").lower()
+            return "text/html" in accept
+        return False
+    return False
+
+
 def _must_change_password_bypass(path: str) -> bool:
     """Paths allowed while JWT ``mcp`` (must change password) is set."""
 
@@ -277,6 +317,9 @@ async def role_guard_middleware(request: Request, call_next):
         return await call_next(request)
 
     if _is_bypass(path, method=method):
+        return await call_next(request)
+
+    if _is_public_ui_shell(request):
         return await call_next(request)
 
     ctx = resolve_auth_context(request)
