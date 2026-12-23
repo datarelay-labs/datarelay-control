@@ -80,8 +80,11 @@ export function formatStreamOpsEps(events1h: number): string {
   return formatThroughputEps(eps)
 }
 
-function isConnectorStopped(connector: ConnectorRead): boolean {
-  return String(connector.status ?? '').trim().toUpperCase() === 'STOPPED'
+function isConnectorStopped(connector: ConnectorRead, ops: ConnectorOperationsRow | undefined): boolean {
+  if (String(connector.status ?? '').trim().toUpperCase() !== 'STOPPED') return false
+  // The stored connector status is not driven by Stream lifecycle. A connector whose
+  // Streams are running is delivering, so its runtime evidence wins over that field.
+  return !(ops?.streams ?? []).some((s) => String(s.status ?? '').trim().toUpperCase() === 'RUNNING')
 }
 
 function authFailed(connector: ConnectorRead): boolean {
@@ -265,7 +268,7 @@ export function computeConnectorHealth(
   ops: ConnectorOperationsRow | undefined,
   nowMs = Date.now(),
 ): ConnectorHealthResult {
-  if (isConnectorStopped(connector)) {
+  if (isConnectorStopped(connector, ops)) {
     return { health: 'Stopped', reason: 'Disabled' }
   }
 

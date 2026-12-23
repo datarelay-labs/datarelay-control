@@ -158,6 +158,14 @@ describe('computeConnectorHealth', () => {
     expect(computeConnectorHealth(connector, undefined).health).toBe('Critical')
   })
 
+  it('does not report a connector as Stopped while one of its Streams is running (BFS F-002)', () => {
+    const connector = baseConnector({ status: 'STOPPED', last_auth_check_status: null })
+    const ops = opsWithStreams([stream(1, 'healthy')])
+    expect(computeConnectorHealth(connector, ops).health).not.toBe('Stopped')
+    const idle = opsWithStreams([{ ...stream(1, 'stopped'), status: 'STOPPED' }])
+    expect(computeConnectorHealth(connector, idle)).toEqual({ health: 'Stopped', reason: 'Disabled' })
+  })
+
   it('marks stopped connectors as Stopped', () => {
     const connector = baseConnector({ status: 'STOPPED' })
     expect(computeConnectorHealth(connector, undefined)).toEqual({ health: 'Stopped', reason: 'Disabled' })
