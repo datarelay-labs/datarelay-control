@@ -8,6 +8,7 @@ and the conf.d stub byte-identical. The listeners are then moved back.
 import json
 import secrets
 import socket
+import time
 from pathlib import Path
 
 from qualify_initial import require, root_binding, file_hash
@@ -23,6 +24,17 @@ def listening(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(2)
         return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def released(port, seconds=20):
+    # nginx closes listeners that left the configuration once the reload
+    # (asynchronous to systemctl reload) has replaced the worker set.
+    deadline = time.monotonic() + seconds
+    while listening(port):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.5)
+    return True
 
 
 class Api:
@@ -74,13 +86,15 @@ def qualify_network_apply(nginx, record):
     current = api.call("GET", "/api/v1/admin/network-settings")
     require((current["http_port"], current["https_port"]) == BASE, "network settings do not match the install")
     first = move(api, MOVED)
-    require(not listening(BASE[1]) and nginx.verify_https(port=MOVED[1], server_name="_", cert=CERT,
-                                                         password=None), "HTTPS did not move")
+    require(released(BASE[1]), "previous HTTPS listener was not released")
+    require(nginx.verify_https(port=MOVED[1], server_name="_", cert=CERT, password=None),
+            "HTTPS health failed on the moved port")
     api.port = MOVED[1]
     login(api, password)
     second = move(api, BASE)
-    require(not listening(MOVED[1]) and nginx.verify_https(port=BASE[1], server_name="_", cert=CERT,
-                                                          password=None), "HTTPS did not move back")
+    require(released(MOVED[1]), "moved HTTPS listener was not released")
+    require(nginx.verify_https(port=BASE[1], server_name="_", cert=CERT, password=None),
+            "HTTPS health failed after moving back")
     require(root_binding() == before and file_hash(STUB) == stub,
             "network apply changed installer receipts, env file or the conf.d stub")
     record("native-network-apply-round-trip", moved=list(MOVED), restored=list(BASE),
