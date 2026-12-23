@@ -22,7 +22,7 @@ def test_known_orphan_revision_list_includes_reported_drift() -> None:
 
 def test_load_script_directory_heads_match_repo() -> None:
     heads = load_script_directory(project_root()).get_heads()
-    assert heads == ["20261216_0071_mcp_sched_network"]
+    assert heads == ["20261223_0072_wizard_rule_owner"]
 
 
 def test_legacy_dev_schema_revision_remains_on_active_chain() -> None:
@@ -48,6 +48,9 @@ def test_legacy_dev_schema_revision_remains_on_active_chain() -> None:
     scheduled = scripts.get_revision("20261216_0071_mcp_sched_network")
     assert scheduled is not None
     assert scheduled.down_revision == route_name.revision
+    owners = scripts.get_revision("20261223_0072_wizard_rule_owner")
+    assert owners is not None
+    assert owners.down_revision == scheduled.revision
 
 
 def test_audit_database_url_warns_when_process_env_url_differs() -> None:

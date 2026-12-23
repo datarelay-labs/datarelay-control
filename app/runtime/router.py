@@ -115,6 +115,8 @@ from app.protection.schemas import (
     ProtectionRuleCreateRequest,
     ProtectionRuleDirectBulkRequest,
     ProtectionRuleDirectBulkResponse,
+    WizardDataProtectionReplaceRequest,
+    WizardDataProtectionReplaceResponse,
     ProtectionRulePatchRequest,
     ProtectionRuleResponse,
     SensitiveFindingResolveRequest,
@@ -2625,6 +2627,79 @@ async def create_stream_protection_rules_direct(
         updated=updated,
         skipped=skipped,
         rules=matched,
+    )
+
+
+@router.put(
+    "/streams/{stream_id}/data-protection/wizard-rules",
+    response_model=WizardDataProtectionReplaceResponse,
+)
+async def replace_stream_wizard_data_protection_rules(
+    stream_id: int,
+    body: WizardDataProtectionReplaceRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> WizardDataProtectionReplaceResponse:
+    """Replace the Stream Wizard's protection, policy and classification rules in one transaction."""
+
+    from app.audit.service import audit_actor_from_request
+    from app.classification.operator_workflow import ClassificationRuleValidationError
+    from app.protection.operator_workflow import ProtectionRuleConflictError, ProtectionRuleValidationError
+    from app.protection.policy_operator_workflow import PolicyRuleValidationError
+    from app.protection.wizard_rules import (
+        WizardRulesOwnershipError,
+        replace_wizard_data_protection_rules,
+    )
+    from app.streams.repository import get_stream_by_id
+
+    stream = get_stream_by_id(db, stream_id)
+    if stream is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error_code": "STREAM_NOT_FOUND", "message": f"stream not found: {stream_id}"},
+        )
+    actor = audit_actor_from_request(request)
+    try:
+        result = replace_wizard_data_protection_rules(
+            db,
+            stream_id=stream_id,
+            protection_rules=[r.model_dump() for r in body.protection_rules],
+            policy_rules=[
+                {**r.model_dump(), "condition_json": r.condition_json.model_dump()} for r in body.policy_rules
+            ],
+            classification_rules=[
+                {**r.model_dump(), "condition_json": r.condition_json.model_dump(exclude_none=True)}
+                for r in body.classification_rules
+            ],
+            actor_username=actor.actor_username or "wizard",
+        )
+        journal.record_audit_event(
+            db, action="WIZARD_DATA_PROTECTION_REPLACED", entity_type="STREAM", entity_id=stream_id,
+            request=request, details={"removed": result.removed, "created": result.created},
+        )
+        db.commit()
+    except WizardRulesOwnershipError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"error_code": "WIZARD_RULES_NOT_OWNED", "message": str(exc), "foreign": exc.foreign},
+        ) from exc
+    except ProtectionRuleConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail={"error_code": "PROTECTION_RULE_CONFLICT", "message": str(exc)},
+        ) from exc
+    except (ProtectionRuleValidationError, PolicyRuleValidationError, ClassificationRuleValidationError) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=400, detail={"error_code": "DATA_PROTECTION_RULE_INVALID", "message": str(exc)},
+        ) from exc
+    return WizardDataProtectionReplaceResponse(
+        stream_id=stream_id,
+        removed=result.removed,
+        created=result.created,
+        skipped=result.skipped,  # type: ignore[arg-type]
+        rule_ids=result.rule_ids,
     )
 
 

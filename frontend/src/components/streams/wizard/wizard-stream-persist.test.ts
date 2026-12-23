@@ -1228,9 +1228,8 @@ describe('wizard-stream-persist route sync + transform', () => {
     expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
   })
 
-  it('keeps the saved governance document when a Data Protection change is refused (BFS F-003)', async () => {
+  it('replaces wizard-owned Data Protection rules on change and keeps the saved document when that is refused (BFS F-003)', async () => {
     const { persistWizardStreamGovernance } = await import('./wizard-governance-persist')
-    vi.mocked(persistWizardStreamGovernance).mockClear()
     const intent = {
       id: 'intent-1',
       detectedField: 'email',
@@ -1245,12 +1244,40 @@ describe('wizard-stream-persist route sync + transform', () => {
     const changed = editState((s) => {
       s.dataProtection.intents = [{ ...intent, deliveryBehavior: 'quarantine' } as never]
     })
-    const result = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
-    expect(result.ok).toBe(false)
-    expect(result.errors.join(' ')).toMatch(/durable wizard ownership/)
-    expect(result.errors.join(' ')).toMatch(/Discard Data Protection changes/)
+
+    vi.mocked(persistWizardStreamGovernance).mockClear()
+    vi.mocked(persistWizardDataProtectionIntents).mockClear()
+    const replaced = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(replaced.ok).toBe(true)
+    expect(replaced.dataProtectionPersisted).toBe(true)
+    expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, changed, { replaceExisting: true })
+    expect(persistWizardStreamGovernance).toHaveBeenCalledTimes(1)
+
+    vi.mocked(persistWizardStreamGovernance).mockClear()
+    vi.mocked(persistWizardDataProtectionIntents).mockResolvedValueOnce({
+      saved: false,
+      errors: ['data-protection: the Stream has data-protection rules that were not created by the Stream Wizard'],
+    } as never)
+    const refused = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(refused.ok).toBe(false)
+    expect(refused.errors.join(' ')).toMatch(/not created by the Stream Wizard/)
+    expect(refused.errors.join(' ')).toMatch(/Discard Data Protection changes/)
     expect(persistWizardStreamGovernance).not.toHaveBeenCalled()
-    expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
+  })
+
+  it('clears wizard-owned Data Protection rules when every saved intent is removed', async () => {
+    const confirmed = editState((s) => {
+      s.dataProtection.intents = [
+        { id: 'intent-1', detectedField: 'email', protectionAction: 'hash', deliveryBehavior: 'deliver' } as never,
+      ]
+    })
+    const cleared = editState((s) => {
+      s.dataProtection.intents = []
+    })
+    vi.mocked(persistWizardDataProtectionIntents).mockClear()
+    const result = await persistWizardStreamEdits(100, cleared, { confirmedState: confirmed })
+    expect(result.ok).toBe(true)
+    expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, cleared, { replaceExisting: true })
   })
 
   it('does not create Data Protection rules when the server already has policy rows', async () => {

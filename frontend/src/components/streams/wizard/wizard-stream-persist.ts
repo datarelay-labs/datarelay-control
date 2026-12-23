@@ -705,8 +705,8 @@ async function precheckEditDataProtectionPaths(state: WizardState, confirmed: Wi
 
 /**
  * Edit-mode Data Protection must not blindly create rules.
- * Unchanged intent is skipped. A real change or clear stays unconfirmed unless there is
- * no prior intent to replace, because policy/classification rows have no durable wizard owner.
+ * Unchanged intent is skipped. A first-time create refuses when the Stream already has rules;
+ * a change or clear of saved intents is an owned replace (see persistEditDataProtection).
  */
 async function existingDataProtectionBlocksCreate(streamId: number): Promise<string | null> {
   let policy: Awaited<ReturnType<typeof fetchStreamPolicyRules>>
@@ -750,21 +750,21 @@ async function persistEditDataProtection(
   const currentKey = dataProtectionIntentKey(state)
   const confirmedKey = dataProtectionIntentKey(confirmed)
   if (confirmed != null && currentKey === confirmedKey) return { error: null, persisted: false }
-  const clearing = confirmed != null && confirmed.dataProtection.intents.length > 0 && state.dataProtection.intents.length === 0
-  if (clearing) {
-    return {
-      error: 'data-protection: clearing persisted Data Protection intents is not confirmed. Existing rules were not changed.',
-      persisted: false,
+  // A change or clear of saved intents replaces the rules the wizard wrote, in one server
+  // transaction. The server refuses (and changes nothing) when the Stream is running or has
+  // rules the wizard did not write (BFS F-003).
+  const hadSavedIntents = confirmed != null && confirmed.dataProtection.intents.length > 0
+  if (hadSavedIntents) {
+    const replaced = await persistWizardDataProtectionIntents(streamId, state, { replaceExisting: true })
+    if (!replaced.saved) {
+      return {
+        error:
+          (replaced.errors.join(' · ') || 'data-protection: save failed.') +
+          ' The saved Data Protection rules were left as they are. Use "Discard Data Protection changes" to keep them and save the rest of this draft.',
+        persisted: false,
+      }
     }
-  }
-  const replacing = confirmed != null && confirmed.dataProtection.intents.length > 0 && currentKey !== confirmedKey
-  if (replacing) {
-    return {
-      error:
-        'data-protection: changing Data Protection is not confirmed because existing rules cannot be replaced without durable wizard ownership. No rules were created or deleted, and the saved Data Protection settings were left as they are. ' +
-        'Use "Discard Data Protection changes" to keep the saved rules and save the rest of this draft.',
-      persisted: false,
-    }
+    return { error: null, persisted: true }
   }
   if (state.dataProtection.intents.length === 0) return { error: null, persisted: false }
   const blocked = await existingDataProtectionBlocksCreate(streamId)

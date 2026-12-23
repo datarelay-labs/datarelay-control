@@ -16,13 +16,15 @@ vi.mock('../../../api/gdcClassification', () => ({
 }))
 
 vi.mock('../../../api/gdcProtection', () => ({
-  createProtectionRulesDirect: vi.fn(async () => ({
-    stream_id: 42,
-    created: 1,
-    updated: 0,
-    skipped: [],
-    rules: [],
-  })),
+  replaceWizardDataProtectionRules: vi.fn(
+    async (_streamId: number, body: { policy_rules: unknown[]; classification_rules: unknown[] }) => ({
+      stream_id: 42,
+      removed: {},
+      created: { protection: 1, policy: body.policy_rules.length, classification: body.classification_rules.length },
+      skipped: [],
+      rule_ids: {},
+    }),
+  ),
   wizardProtectionActionToMode: (action: string) => {
     if (action === 'mask_partial') return 'partial_mask'
     if (action === 'mask_full') return 'full_mask'
@@ -71,9 +73,15 @@ vi.mock('../../../api/gdcRuntimePreview', () => ({
   }),
 }))
 
-import { createPolicyRule } from '../../../api/gdcPolicy'
-import { createClassificationRule } from '../../../api/gdcClassification'
-import { createProtectionRulesDirect } from '../../../api/gdcProtection'
+import { replaceWizardDataProtectionRules } from '../../../api/gdcProtection'
+
+function replaceBody(index = 0) {
+  return vi.mocked(replaceWizardDataProtectionRules).mock.calls[index]?.[1] as {
+    protection_rules: Array<{ field_path: string; protection_mode: string }>
+    policy_rules: Array<{ action_type: string; condition_json: unknown }>
+    classification_rules: unknown[]
+  }
+}
 import { runTransformPreview } from '../../../api/gdcRuntimePreview'
 
 describe('wizard-data-protection-persist', () => {
@@ -139,16 +147,11 @@ describe('wizard-data-protection-persist', () => {
     expect(result.policyRulesCreated).toBe(2)
     expect(result.classificationRulesCreated).toBe(2)
     expect(result.protectionRulesCreated).toBe(1)
-    expect(createPolicyRule).toHaveBeenCalledTimes(2)
-    expect(createClassificationRule).toHaveBeenCalledTimes(2)
-    expect(createProtectionRulesDirect).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({
-        origin: 'wizard',
-        rules: expect.arrayContaining([
-          expect.objectContaining({ field_path: '$.email', protection_mode: 'partial_mask' }),
-        ]),
-      }),
+    expect(replaceWizardDataProtectionRules).toHaveBeenCalledTimes(1)
+    expect(replaceBody().policy_rules).toHaveLength(2)
+    expect(replaceBody().classification_rules).toHaveLength(2)
+    expect(replaceBody().protection_rules).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field_path: '$.email', protection_mode: 'partial_mask' })]),
     )
     expect(result.enforcementIncomplete).toBe(false)
   })
@@ -181,21 +184,25 @@ describe('wizard-data-protection-persist', () => {
       },
     ]
     await persistWizardDataProtectionIntents(7, state)
-    expect(createPolicyRule).toHaveBeenCalledWith(
-      7,
-      expect.objectContaining({
-        action_type: 'quarantine',
-        condition_json: { sensitivity_class: 'secret' },
-      }),
-    )
+    expect(replaceBody().policy_rules).toEqual([
+      expect.objectContaining({ action_type: 'quarantine', condition_json: { sensitivity_class: 'secret' } }),
+    ])
   })
 
   it('skips persist when no intents configured', async () => {
     const result = await persistWizardDataProtectionIntents(1, buildInitialState())
     expect(result.saved).toBe(true)
-    expect(createPolicyRule).not.toHaveBeenCalled()
-    expect(createClassificationRule).not.toHaveBeenCalled()
-    expect(createProtectionRulesDirect).not.toHaveBeenCalled()
+    expect(replaceWizardDataProtectionRules).not.toHaveBeenCalled()
+  })
+
+  it('clears the wizard rules with an empty replace when Edit Stream removes every intent', async () => {
+    const result = await persistWizardDataProtectionIntents(1, buildInitialState(), { replaceExisting: true })
+    expect(result.saved).toBe(true)
+    expect(replaceWizardDataProtectionRules).toHaveBeenCalledWith(1, {
+      protection_rules: [],
+      policy_rules: [],
+      classification_rules: [],
+    })
   })
 
   it('reports path resolution errors', async () => {
@@ -211,7 +218,7 @@ describe('wizard-data-protection-persist', () => {
     const result = await persistWizardDataProtectionIntents(5, state)
     expect(result.saved).toBe(false)
     expect(result.errors.some((e) => e.includes('does_not_exist'))).toBe(true)
-    expect(createProtectionRulesDirect).not.toHaveBeenCalled()
+    expect(replaceWizardDataProtectionRules).not.toHaveBeenCalled()
   })
 
   describe('save validation and atomicity (F-149 / F-150)', () => {
@@ -246,13 +253,11 @@ describe('wizard-data-protection-persist', () => {
       const result = await persistWizardDataProtectionIntents(9, state)
       expect(result.saved).toBe(false)
       expect(result.errors.join(' ')).toContain('$.not_in_sample')
-      expect(createPolicyRule).not.toHaveBeenCalled()
-      expect(createClassificationRule).not.toHaveBeenCalled()
-      expect(createProtectionRulesDirect).not.toHaveBeenCalled()
+      expect(replaceWizardDataProtectionRules).not.toHaveBeenCalled()
     })
 
-    it('creates field protection first so a rejected rule leaves no policy or classification rows behind', async () => {
-      vi.mocked(createProtectionRulesDirect).mockRejectedValueOnce(new Error('422: protection rejected'))
+    it('reports a rejected replace without claiming any rule was saved', async () => {
+      vi.mocked(replaceWizardDataProtectionRules).mockRejectedValueOnce(new Error('422: protection rejected'))
       const state = stateWithSample()
       state.dataProtection.intents = [
         { key: 'a', detectedField: '$.card', protectionAction: 'mask_partial', deliveryBehavior: 'quarantine' },
@@ -260,8 +265,8 @@ describe('wizard-data-protection-persist', () => {
       const result = await persistWizardDataProtectionIntents(9, state)
       expect(result.saved).toBe(false)
       expect(result.errors.join(' ')).toContain('protection rejected')
-      expect(createPolicyRule).not.toHaveBeenCalled()
-      expect(createClassificationRule).not.toHaveBeenCalled()
+      expect(result.policyRulesCreated).toBe(0)
+      expect(result.classificationRulesCreated).toBe(0)
     })
 
     it('explains that no sample is loaded instead of claiming the path does not exist', async () => {
@@ -275,10 +280,11 @@ describe('wizard-data-protection-persist', () => {
   })
 
   it('shows protection skip warnings from direct upsert response', async () => {
-    vi.mocked(createProtectionRulesDirect).mockResolvedValueOnce({
+    vi.mocked(replaceWizardDataProtectionRules).mockResolvedValueOnce({
       stream_id: 42,
-      created: 0,
-      updated: 0,
+      removed: {},
+      created: { protection: 0, policy: 1, classification: 0 },
+      rule_ids: {},
       skipped: [
         {
           field_path: '$.email',
@@ -286,7 +292,6 @@ describe('wizard-data-protection-persist', () => {
           existing_rule_id: 99,
         },
       ],
-      rules: [],
     })
 
     const state = buildInitialState()
@@ -324,18 +329,10 @@ describe('wizard-data-protection-persist', () => {
 
     const result = await persistWizardDataProtectionIntents(42, state)
     expect(result.saved).toBe(true)
-    expect(createProtectionRulesDirect).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({
-        origin: 'wizard',
-        rules: expect.arrayContaining([
-          expect.objectContaining({ field_path: '$.ssn', protection_mode: 'drop_field' }),
-        ]),
-      }),
+    expect(replaceBody().protection_rules).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field_path: '$.ssn', protection_mode: 'drop_field' })]),
     )
-    const call = vi.mocked(createProtectionRulesDirect).mock.calls[0]
-    const payload = call?.[1] as { rules: Array<{ protection_mode: string }> }
-    expect(payload.rules.every((rule) => rule.protection_mode !== 'partial_mask')).toBe(true)
+    expect(replaceBody().protection_rules.every((rule) => rule.protection_mode !== 'partial_mask')).toBe(true)
   })
 
   it('identifies field-level protection actions', () => {

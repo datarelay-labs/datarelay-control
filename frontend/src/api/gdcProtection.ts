@@ -189,3 +189,38 @@ export async function createProtectionRulesDirect(
     body: JSON.stringify(body),
   })
 }
+
+export type WizardDataProtectionReplaceBody = {
+  protection_rules: ProtectionRuleDirectEntry[]
+  policy_rules: { name: string; enabled: boolean; condition_json: { sensitivity_class: string }; action_type: string }[]
+  classification_rules: {
+    name: string
+    enabled: boolean
+    condition_json: { sensitivity_class: string }
+    classification_level: string
+  }[]
+}
+
+export type WizardDataProtectionReplaceResponse = {
+  stream_id: number
+  removed: Record<string, number>
+  created: Record<string, number>
+  skipped: ProtectionRuleDirectSkipEntry[]
+  rule_ids: Record<string, number[]>
+}
+
+/**
+ * Replace every Stream rule the Stream Wizard owns (field protection, policy, classification)
+ * in one server transaction. The server refuses when the Stream is running or has rules the
+ * wizard did not write, and then changes nothing.
+ */
+export async function replaceWizardDataProtectionRules(
+  streamId: number,
+  body: WizardDataProtectionReplaceBody,
+): Promise<WizardDataProtectionReplaceResponse> {
+  return requestJson(`${RT}/streams/${streamId}/data-protection/wizard-rules`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
