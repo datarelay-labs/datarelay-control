@@ -29,7 +29,7 @@ import {
   type WizardRouteDraft,
   type WizardState,
 } from './wizard-state'
-import { persistWizardDataProtectionIntents } from './wizard-data-protection-persist'
+import { persistWizardDataProtectionIntents, resolveWizardProtectionIntents } from './wizard-data-protection-persist'
 import { precheckWizardProtectionPaths } from './wizard-data-protection-path-resolve'
 import { mergeSchemaDriftPolicyIntoConfigJson } from './wizard-schema-drift-policy-persist'
 import { persistWizardStreamGovernance } from './wizard-governance-persist'
@@ -641,11 +641,19 @@ export async function persistWizardStreamEdits(
   errors.push(
     ...(await verifyWizardRouteTransformEffective(persistedRouteDrafts, routeIdsByDraftKey)),
   )
-  errors.push(
-    ...(await persistWizardRouteGovernanceBundles(persistedRouteDrafts, routeIdsByDraftKey)),
-  )
+  // Check the changed Data Protection paths before any route protection rule is written,
+  // so a refused change leaves every protection rule as it was (BFS F-503).
+  const preflightError = await preflightEditDataProtection(state, confirmed)
+  if (preflightError == null) {
+    errors.push(
+      ...(await persistWizardRouteGovernanceBundles(persistedRouteDrafts, routeIdsByDraftKey)),
+    )
+  }
 
-  const protection = await persistEditDataProtection(streamId, state, confirmed)
+  const protection =
+    preflightError != null
+      ? { error: preflightError, persisted: false }
+      : await persistEditDataProtection(streamId, state, confirmed)
   if (protection.error) {
     // The Stream governance document is derived from the same Data Protection intents.
     // Writing it after the rules were refused would store an intent (for example a new
@@ -770,6 +778,20 @@ export function removedDataProtectionFieldPaths(
     if (path && !kept.has(path)) removed.add(path)
   }
   return [...removed]
+}
+
+async function preflightEditDataProtection(
+  state: WizardState,
+  confirmed: WizardState | null,
+): Promise<string | null> {
+  if (confirmed != null && dataProtectionIntentKey(state) === dataProtectionIntentKey(confirmed)) return null
+  if (state.dataProtection.intents.length === 0) return null
+  const resolution = await resolveWizardProtectionIntents(state)
+  if (resolution.errors.length === 0) return null
+  return (
+    dataProtectionErrors(resolution.errors) +
+    ' Nothing in Data Protection was saved, route protection included. Use "Discard Data Protection changes" to keep the saved rules and save the rest of this draft.'
+  )
 }
 
 async function persistEditDataProtection(

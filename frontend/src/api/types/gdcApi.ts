@@ -728,6 +728,8 @@ export type RuntimeLogSearchItem = {
   delivery_disposition?: string | null
   skip_reason?: string | null
   quarantine_event_id?: number | null
+  /** Decision values a governance-stage row recorded (BFS F-502). */
+  governance_facts?: Record<string, unknown> | null
   stage: string
   level: string
   status: string | null

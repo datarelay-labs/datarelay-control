@@ -381,6 +381,18 @@ def test_disabled_enrichment_stage_applies_no_rules() -> None:
     )
     assert enabled.enrichment == {"vendor": "v"}
 
+    # BFS F-501: the Stream switch also covers a Route whose override keeps its own copy.
+    overridden = resolve_route_transform_config(
+        route_mapping=None,
+        route_enrichment={"route_id": 2, "enrichment_json": {"vendor": "v", "route_tag": "x"}, "enabled": True},
+        stream_mapping=None,
+        stream_enrichment={"enrichment_json": {"vendor": "v"}, "enabled": False},
+        stream_field_mappings={},
+        stream_enrichment_json={},
+    )
+    assert overridden.enrichment_source == "route"
+    assert overridden.enrichment == {}
+
 
 def test_loaded_stream_context_drops_rules_of_a_disabled_enrichment(db_session: Session) -> None:
     fixture = _seed_stream_runtime(db_session)

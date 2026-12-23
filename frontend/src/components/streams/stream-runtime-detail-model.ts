@@ -78,6 +78,16 @@ export type RecentLogLine = {
   duration: string
 }
 
+/** Newest timeline line that belongs to a run, skipping operator quarantine/replay actions. */
+export function newestRunTimelineLine(lines: readonly RecentLogLine[]): RecentLogLine | null {
+  for (const line of lines) {
+    const stage = String(line.stage ?? '').toLowerCase()
+    if (stage.startsWith('quarantine_event_') || stage.startsWith('replay_event_')) continue
+    return line
+  }
+  return null
+}
+
 export type RouteHealthRow = {
   routeId?: number
   destinationId?: number

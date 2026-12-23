@@ -212,9 +212,14 @@ const GOVERNANCE_FACT_LABELS: ReadonlyArray<[string, string]> = [
  */
 export function governanceDecisionFacts(row: LogExplorerRow): { label: string; value: string }[] {
   const payload = retryPayload(row)
+  // List rows carry the recorded values as governance_facts; a row with its payload
+  // sample carries them there (BFS F-502).
+  const listed = row.contextJson.governance_facts
+  const fromList =
+    listed && typeof listed === 'object' && !Array.isArray(listed) ? (listed as Record<string, unknown>) : {}
   const facts: { label: string; value: string }[] = []
   for (const [key, label] of GOVERNANCE_FACT_LABELS) {
-    const raw = payload[key] ?? row.contextJson[key]
+    const raw = fromList[key] ?? payload[key] ?? row.contextJson[key]
     if (typeof raw === 'number' && Number.isFinite(raw)) facts.push({ label, value: String(raw) })
     else if (typeof raw === 'string' && raw.trim() !== '') facts.push({ label, value: raw.trim() })
   }

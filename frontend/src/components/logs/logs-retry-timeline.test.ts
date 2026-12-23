@@ -84,3 +84,15 @@ describe('governance decision facts (BFS F-403)', () => {
     expect(governanceDecisionFacts(row({ stage: 'route_send_success' }))).toEqual([])
   })
 })
+
+describe('governance decision facts from a Logs list row (BFS F-502)', () => {
+  it('reads the values the list row carries as governance_facts', () => {
+    const facts = governanceDecisionFacts(
+      row({ stage: 'policy_complete', governance_facts: { decision: 'audit', matched_policy_count: 1 } }),
+    )
+    expect(facts).toEqual([
+      { label: 'Policy decision', value: 'audit' },
+      { label: 'Policies matched', value: '1' },
+    ])
+  })
+})

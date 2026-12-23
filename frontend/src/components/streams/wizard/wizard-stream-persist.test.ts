@@ -64,6 +64,7 @@ vi.mock('../../../api/gdcStreams', () => ({
 
 vi.mock('./wizard-data-protection-persist', () => ({
   persistWizardDataProtectionIntents: vi.fn(async () => ({ saved: true, errors: [] })),
+  resolveWizardProtectionIntents: vi.fn(async () => ({ resolved: [], errors: [], warnings: [] })),
 }))
 
 vi.mock('./wizard-schema-drift-policy-persist', async (importOriginal) => ({
@@ -155,7 +156,7 @@ vi.mock('../../../api/gdcRoutePolicy', () => ({
   patchRoutePolicyRule: vi.fn(),
 }))
 
-import { persistWizardDataProtectionIntents } from './wizard-data-protection-persist'
+import { persistWizardDataProtectionIntents, resolveWizardProtectionIntents } from './wizard-data-protection-persist'
 import { buildSchemaDriftPolicyPersistPayload, persistWizardSchemaDriftPolicy } from './wizard-schema-drift-policy-persist'
 import { saveStreamMappingUiConfigStrict } from '../../../api/gdcRuntimeUi'
 import {
@@ -1273,6 +1274,34 @@ describe('wizard-stream-persist route sync + transform', () => {
     expect(pathRefused.ok).toBe(false)
     expect(pathRefused.errors.join(' ')).toMatch(/data-protection: \$\.ssn: Protection path/)
     expect(persistWizardStreamGovernance).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing of a Data Protection change whose paths cannot be checked (BFS F-503)', async () => {
+    const intent = {
+      id: 'intent-1',
+      detectedField: 'email',
+      sensitivityClass: 'pii',
+      protectionAction: 'hash',
+      deliveryBehavior: 'deliver',
+      enabled: true,
+    }
+    const confirmed = editState((s) => {
+      s.dataProtection.intents = [intent as never]
+    })
+    const changed = editState((s) => {
+      s.dataProtection.intents = [{ ...intent, protectionAction: 'tokenize' } as never]
+    })
+    vi.mocked(persistWizardDataProtectionIntents).mockClear()
+    vi.mocked(resolveWizardProtectionIntents).mockResolvedValueOnce({
+      resolved: [],
+      errors: ['email: Protection path email cannot be checked because no sample event is loaded.'],
+      warnings: [],
+    } as never)
+    const result = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(result.ok).toBe(false)
+    expect(result.errors.join(' ')).toMatch(/no sample event is loaded/)
+    expect(result.errors.join(' ')).toMatch(/route protection included/)
+    expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
   })
 
   it('clears wizard-owned Data Protection rules when every saved intent is removed', async () => {

@@ -494,6 +494,7 @@ def _to_runtime_log_search_item(row: DeliveryLog) -> RuntimeLogSearchItem:
         delivery_disposition=row.delivery_disposition,
         skip_reason=row.skip_reason,
         quarantine_event_id=row.quarantine_event_id,
+        governance_facts=_governance_facts(row),
         stage=row.stage,
         level=row.level,
         status=row.status,
@@ -506,8 +507,50 @@ def _to_runtime_log_search_item(row: DeliveryLog) -> RuntimeLogSearchItem:
     )
 
 
+_GOVERNANCE_FACT_KEYS = (
+    "decision",
+    "matched_policy_count",
+    "audit_event_count",
+    "classification_level",
+    "matched_rule_count",
+    "rule_count",
+)
+_GOVERNANCE_FACT_STAGES = frozenset(
+    {"classification_complete", "protection_complete", "policy_complete", "policy_evaluation_complete"}
+)
+
+
+def _governance_facts(row: DeliveryLog) -> dict[str, Any] | None:
+    """The few decision values a governance-stage row recorded in its payload sample.
+
+    List rows leave the payload sample out; these values are how the browser shows that a
+    batch was delivered under an Audit only decision (BFS F-403/F-502).
+    """
+
+    if str(row.stage or "") not in _GOVERNANCE_FACT_STAGES:
+        return None
+    payload = row.payload_sample if isinstance(row.payload_sample, dict) else {}
+    facts: dict[str, Any] = {}
+    for key in _GOVERNANCE_FACT_KEYS:
+        value = payload.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int) or (isinstance(value, str) and value.strip()):
+            facts[key] = value
+    if "decision" not in facts and row.policy_action:
+        facts["decision"] = str(row.policy_action)
+    return facts or None
+
+
 def _to_logs_page_item(row: DeliveryLog) -> RuntimeLogsPageItem:
     return RuntimeLogsPageItem(
+        batch_id=row.batch_id,
+        policy_action=row.policy_action,
+        decision_reason=row.decision_reason,
+        delivery_disposition=row.delivery_disposition,
+        skip_reason=row.skip_reason,
+        quarantine_event_id=row.quarantine_event_id,
+        governance_facts=_governance_facts(row),
         id=int(row.id),
         created_at=row.created_at,
         connector_id=row.connector_id,

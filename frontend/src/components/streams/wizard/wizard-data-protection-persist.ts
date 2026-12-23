@@ -196,7 +196,12 @@ export async function resolveWizardProtectionIntents(
         ),
       })
     } else {
-      errors.push(`${intent.detectedField}: ${(result as { ok: false; error: string }).error}`)
+      let message = (result as { ok: false; error: string }).error
+      if (!message.startsWith('Ambiguous') && collectWizardSamplePaths(state).length === 0) {
+        // Without a loaded sample the path cannot be checked; it is not missing (BFS F-503).
+        message = `Protection path ${intent.detectedField} cannot be checked because no sample event is loaded. Run the API Test again so the path can be verified.`
+      }
+      errors.push(`${intent.detectedField}: ${message}`)
     }
   }
 

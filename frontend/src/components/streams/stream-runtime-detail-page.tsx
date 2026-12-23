@@ -108,7 +108,7 @@ import { StatusBadge } from '../shell/status-badge'
 import { RuntimeChartCard } from '../shell/runtime-chart-card'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
-import { latestEventTimestamp, type RecentLogLine, type RunHistoryRow } from './stream-runtime-detail-model'
+import { latestEventTimestamp, newestRunTimelineLine, type RecentLogLine, type RunHistoryRow } from './stream-runtime-detail-model'
 import { emptyStreamRuntimeDetail, runHistoryRowKeys } from './stream-runtime-detail-model'
 import { useMountAbortController } from '../../hooks/use-mount-abort-signal'
 import { isRequestAborted } from '../../lib/request-abort'
@@ -814,7 +814,9 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
   )
   const durableSourceFailure = useMemo(() => {
     if (currentRunSourceFailure) return currentRunSourceFailure
-    const newest = timelineRecentLogs?.[0]
+    // Quarantine and replay actions are operator actions outside a run; a newer one must
+    // not hide the failed run under it (BFS F-504).
+    const newest = newestRunTimelineLine(timelineRecentLogs ?? [])
     if (!newest || newest.level !== 'ERROR') return null
     if (newest.errorCode === 'SOURCE_FETCH_FAILED') return `Source fetch failed: ${newest.rawMessage ?? newest.message}`
     return currentSourceRunFailureMessage(newest.rawMessage)
