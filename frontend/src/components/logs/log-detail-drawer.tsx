@@ -460,7 +460,11 @@ export function LogDetailDrawer({
   const connId = typeof row.contextJson.connector_id === 'number' ? row.contextJson.connector_id : null
 
   const { id: streamResolveId, slug: streamSlug } = resolveStreamRouteIdentifier(row.stream)
-  const streamTarget = streamResolveId != null ? String(streamResolveId) : streamSlug
+  // The row's own stream id wins over its display label, which can be a name the
+  // stream pages cannot open (BFS F-601).
+  const ctxStreamId = typeof row.contextJson.stream_id === 'number' ? row.contextJson.stream_id : null
+  const streamTarget =
+    ctxStreamId != null ? String(ctxStreamId) : streamResolveId != null ? String(streamResolveId) : streamSlug
 
   const runtimeHref = useMemo(() => {
     const ctxSid = typeof row.contextJson.stream_id === 'number' ? row.contextJson.stream_id : null

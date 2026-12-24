@@ -83,3 +83,10 @@ describe('LogDetailDrawer governance outcome context', () => {
     expect(screen.getByTestId('log-detail-open-runtime')).toBeInTheDocument()
   })
 })
+
+describe('LogDetailDrawer stream links (BFS F-601)', () => {
+  it('opens the stream by its id, not by the name shown in the row', () => {
+    mount({ ...row('route_send_success'), stream: 'bfs8-stream-http' })
+    expect(screen.getByRole('link', { name: 'Edit workflow' })).toHaveAttribute('href', expect.stringContaining('/streams/2/'))
+  })
+})
