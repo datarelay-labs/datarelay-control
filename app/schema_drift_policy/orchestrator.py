@@ -156,6 +156,7 @@ def _unconfirmed_unknown_sensitive_fields(
     alias_map: dict[str, str],
     enriched_events: list[dict[str, Any]],
     already: list[str],
+    shared_field_mappings: dict[str, Any] | None = None,
 ) -> list[UnknownFieldMatch]:
     """Sensitive fields that are new to this Stream but not yet a confirmed drift finding.
 
@@ -164,10 +165,15 @@ def _unconfirmed_unknown_sensitive_fields(
     Protect" is on (BFS F-105). A detected sensitive path that the Stream does not map is
     protected from the first batch. A Stream without field mappings (full-event pass
     through) has no reviewed field list, so it still relies on confirmed drift findings.
+
+    ``shared_field_mappings`` is set for a Route that overrides the shared Transform:
+    fields mapped by either Transform are reviewed, and a shared full-event or
+    rules-only Transform counts as reviewed even though it names no source path.
     """
 
     known = _known_schema_paths(field_mappings=field_mappings)
-    if not known:
+    known |= _known_schema_paths(field_mappings=shared_field_mappings)
+    if not known and not shared_field_mappings:
         return []
     out: list[UnknownFieldMatch] = []
     seen = set(already)
@@ -203,6 +209,7 @@ def apply_schema_drift_policy_to_batch(
     enriched_events: list[dict[str, Any]],
     detection_context: SensitiveDetectionContext | None,
     log_fn: LogFn | None = None,
+    shared_field_mappings: dict[str, Any] | None = None,
 ) -> SchemaDriftPolicyResult:
     """Evaluate schema drift policy for one enriched batch (post-sensitive detection)."""
 
@@ -283,6 +290,7 @@ def apply_schema_drift_policy_to_batch(
                 alias_map=alias_map,
                 enriched_events=enriched_events,
                 already=[item.extracted_path for item in unknown_fields],
+                shared_field_mappings=shared_field_mappings,
             )
         )
 
@@ -475,6 +483,95 @@ def apply_schema_drift_policy_to_batch(
         return result
 
     return result
+
+
+def _route_scoped_log_fn(log_fn: LogFn | None, route_id: int) -> LogFn | None:
+    if log_fn is None:
+        return None
+
+    def _log(payload: dict[str, Any]) -> None:
+        stage = str(payload.get("stage") or "")
+        if stage == "schema_drift_policy_auto_protect_applied":
+            # The Route protection stage reports the rules it really applies.
+            return
+        if stage == "schema_drift_policy_path_resolution_failed" and not str(
+            payload.get("message") or ""
+        ).startswith("Ambiguous"):
+            # The Route's own Transform removes the field, so nothing is left to protect.
+            return
+        log_fn({**payload, "route_id": route_id})
+
+    return _log
+
+
+def _merge_route_result(
+    shared: SchemaDriftPolicyResult | None,
+    route: SchemaDriftPolicyResult,
+) -> SchemaDriftPolicyResult:
+    """Add what only the Route output shows; never weaken the shared decision."""
+
+    if shared is None:
+        return route
+    if not route.unknown_fields:
+        return shared
+    seen = {item.enriched_path for item in shared.unknown_fields}
+    rule_paths = {rule.field_path for rule in shared.ephemeral_protection_rules}
+    review_paths = {item.enriched_path for item in shared.review_fields}
+    stronger = _ACTION_STRENGTH.get(route.batch_action, -1) > _ACTION_STRENGTH.get(shared.batch_action, -1)
+    return SchemaDriftPolicyResult(
+        enabled=shared.enabled or route.enabled,
+        config=shared.config or route.config,
+        batch_action=route.batch_action if stronger else shared.batch_action,
+        unknown_fields=[
+            *shared.unknown_fields,
+            *(item for item in route.unknown_fields if item.enriched_path not in seen),
+        ],
+        unresolved_paths=list(shared.unresolved_paths),
+        should_quarantine=shared.should_quarantine or route.should_quarantine,
+        quarantine_policy_type=shared.quarantine_policy_type or route.quarantine_policy_type,
+        review_fields=[
+            *shared.review_fields,
+            *(item for item in route.review_fields if item.enriched_path not in review_paths),
+        ],
+        ephemeral_protection_rules=[
+            *shared.ephemeral_protection_rules,
+            *(rule for rule in route.ephemeral_protection_rules if rule.field_path not in rule_paths),
+        ],
+    )
+
+
+def apply_schema_drift_policy_to_route_output(
+    db: Session | None,
+    *,
+    stream_id: int,
+    route_id: int,
+    stream_config_json: dict[str, Any] | None,
+    shared_field_mappings: dict[str, Any] | None,
+    route_field_mappings: dict[str, Any] | None,
+    route_enrichment_json: dict[str, Any] | None,
+    route_events: list[dict[str, Any]],
+    detection_context: SensitiveDetectionContext | None,
+    shared_result: SchemaDriftPolicyResult | None,
+    log_fn: LogFn | None = None,
+) -> SchemaDriftPolicyResult | None:
+    """Evaluate the Stream's policy on the output of a Route that overrides the Transform.
+
+    The shared phase only sees the shared Transform output. A field which that output
+    drops or renames can still be present in the Route's own output (BFS F-1001).
+    """
+
+    route_result = apply_schema_drift_policy_to_batch(
+        db,
+        stream_id=stream_id,
+        stream_config_json=stream_config_json,
+        field_mappings=route_field_mappings,
+        enrichment_json=route_enrichment_json,
+        enriched_events=route_events,
+        detection_context=detection_context,
+        log_fn=_route_scoped_log_fn(log_fn, route_id),
+        shared_field_mappings=shared_field_mappings,
+    )
+    return _merge_route_result(shared_result, route_result)
 
 
 def merge_schema_drift_quarantine(

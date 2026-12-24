@@ -900,6 +900,10 @@ class StreamRunner(BaseRunner):
             schema_observation=schema_observation,
             sensitive_detection_result=self._sensitive_detection_context,
             schema_drift_policy_result=self._schema_drift_policy_result,
+            route_drift_policy_evaluator=self._route_drift_policy_evaluator(
+                stream_id=stream_id,
+                runtime_stream=runtime_stream,
+            ),
             checkpoint_cursor_before=checkpoint_before,
         )
         if self._route_delivery_enabled:
@@ -2622,6 +2626,36 @@ class StreamRunner(BaseRunner):
         except Exception:
             logger.exception("schema_drift_policy_failed stream_id=%s", stream_id)
             return None
+
+    def _route_drift_policy_evaluator(self, *, stream_id: int, runtime_stream: Any) -> Any:
+        """Evaluate schema drift policy on the output of Routes that override the Transform."""
+
+        shared_result = self._schema_drift_policy_result
+
+        def _evaluate(route_id: int, transform: Any, events: list[dict[str, Any]]) -> Any:
+            try:
+                from app.schema_drift_policy.orchestrator import apply_schema_drift_policy_to_route_output
+
+                return self._db_read(
+                    lambda db: apply_schema_drift_policy_to_route_output(
+                        db,
+                        stream_id=stream_id,
+                        route_id=route_id,
+                        stream_config_json=dict(_get(runtime_stream, "stream_config", {}) or {}),
+                        shared_field_mappings=dict(_get(runtime_stream, "field_mappings", {}) or {}),
+                        route_field_mappings=transform.field_mappings,
+                        route_enrichment_json=transform.enrichment,
+                        route_events=events,
+                        detection_context=self._sensitive_detection_context,
+                        shared_result=shared_result,
+                        log_fn=self._log,
+                    )
+                )
+            except Exception:
+                logger.exception("route_schema_drift_policy_failed stream_id=%s route_id=%s", stream_id, route_id)
+                return shared_result
+
+        return _evaluate
 
     def _prepare_delivery_events(
         self,

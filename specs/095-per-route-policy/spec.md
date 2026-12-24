@@ -618,7 +618,7 @@ Policy stage **must consume** outputs from prior stages and shared batch — **r
 | **Classification levels** | `classification_levels_from_events(current_events)` | **Yes** — no Classification re-run |
 | **Classification result metadata** | `RouteStageResult.classification_result` / `processing_state.classification_result` | Optional observability — decision uses event stamps |
 | **Sensitive findings** | `SharedBatchContext.sensitive_detection_result` → `findings_from_context()` | **Yes** — no re-detection |
-| **Schema drift result** | `SharedBatchContext.schema_drift_policy_result` | **Yes** — no re-run drift orchestrator per route |
+| **Schema drift result** | `SharedBatchContext.drift_policy_result_for(route_ctx)`: the shared result, extended before Protection for a Route that overrides the Transform (spec 093 §6.8) | **Yes** — the Policy stage does not run the drift orchestrator |
 | **Resolved policy rules** | `RoutePolicyConfig.rules` via dual-read | Loaded at context build or stage entry |
 | **Delivery behavior override** | `route_overrides[].delivery_behavior` for route | Governance JSON — not re-derived from protection |
 
@@ -629,7 +629,7 @@ Policy stage **must NOT**:
 - Invoke `classify_batch()`, classification `evaluate_batch()`, or `stamp_classification_level()`
 - Invoke `protect_batch()` or protection stage functions
 - Invoke `detect_hits_for_batch()` when shared findings available
-- Re-run `_apply_schema_drift_policy()` per route
+- Run the schema drift orchestrator (the Transform-override evaluation in spec 093 §6.8 happens before Protection)
 - Query `stream_policy_rules` directly on route path (use injected rules via adapter)
 
 ### 9.3 Handoff from M13.4 (normative)

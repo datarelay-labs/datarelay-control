@@ -57,6 +57,7 @@ def route_policy_stage(
     """Evaluate policy on post-classification route events; gate delivery per route."""
 
     input_events = list(route_ctx.processing_state.current_events)
+    drift_policy_result = shared_batch.drift_policy_result_for(route_ctx)
     config = resolve_route_policy_config(
         route_id=route_ctx.route_id,
         stream_id=route_ctx.stream_id,
@@ -64,7 +65,7 @@ def route_policy_stage(
         stream_policy_rules=stream_policy_rules,
         route_overrides=route_overrides,
         governance_rules=governance_rules,
-        schema_drift_policy_result=shared_batch.schema_drift_policy_result,
+        schema_drift_policy_result=drift_policy_result,
     )
     route_ctx.effective_config.policy = config
 
@@ -94,7 +95,7 @@ def route_policy_stage(
         if drift_only:
             from app.schema_drift_policy.orchestrator import merge_schema_drift_quarantine
 
-            drift = shared_batch.schema_drift_policy_result
+            drift = drift_policy_result
             policy_type = str(getattr(drift, "quarantine_policy_type", None) or "unknown_normal")
             field_paths = [
                 str(getattr(item, "enriched_path", "") or "")

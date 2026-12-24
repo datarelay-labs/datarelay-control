@@ -115,20 +115,18 @@ def route_protection_stage(
     """Apply per-route protection using resolved config and shared ephemeral rules."""
 
     input_events = list(route_ctx.processing_state.current_events)
+    ephemeral_rules = shared_batch.ephemeral_rules_for(route_ctx)
     protection_config = resolve_route_protection_config(
         route_id=route_ctx.route_id,
         stream_id=route_ctx.stream_id,
         route_protection_rules=route_protection_rules,
         stream_protection_rules=stream_protection_rules,
         route_overrides=route_overrides,
-        ephemeral_auto_protect_rules=shared_batch.ephemeral_auto_protect_rules,
+        ephemeral_auto_protect_rules=ephemeral_rules,
     )
     route_ctx.effective_config.protection = protection_config
 
-    merged_ephemeral = merge_ephemeral_for_route(
-        shared_batch.ephemeral_auto_protect_rules,
-        protection_config,
-    )
+    merged_ephemeral = merge_ephemeral_for_route(ephemeral_rules, protection_config)
 
     transform = route_ctx.effective_config.transform
     transform_key = transform_config_cache_key(transform) if transform is not None else "__raw__"

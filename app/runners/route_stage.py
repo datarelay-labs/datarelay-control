@@ -129,6 +129,29 @@ def _apply_route_transform(
     return enriched_events, timeline
 
 
+def _evaluate_route_drift_policy(
+    route_ctx: RouteRuntimeContext,
+    shared_batch: SharedBatchContext,
+    transform_config: RouteTransformConfig | None,
+    events: list[dict[str, Any]],
+) -> Any:
+    """Drift policy on a Route's own output; None keeps the shared-phase result.
+
+    A Route that inherits the whole shared Transform has the output that the shared phase
+    already evaluated. Routes with the same effective override share one evaluation.
+    """
+
+    evaluator = shared_batch.route_drift_policy_evaluator
+    if evaluator is None or transform_config is None or not events:
+        return None
+    if transform_config.mapping_source == "stream" and transform_config.enrichment_source == "stream":
+        return None
+    cache_key = transform_config_cache_key(transform_config)
+    if cache_key not in shared_batch.route_drift_policy_cache:
+        shared_batch.route_drift_policy_cache[cache_key] = evaluator(route_ctx.route_id, transform_config, events)
+    return shared_batch.route_drift_policy_cache[cache_key]
+
+
 def _route_protection_rules_from_ctx(route_ctx: RouteRuntimeContext) -> list[Any]:
     raw = route_ctx.metadata.get("_route_protection_rules")
     return list(raw) if isinstance(raw, list) else []
@@ -214,6 +237,9 @@ def process_route_pipeline(
     if preview_fn is not None:
         preview_fn("transform", current_events)
     route_ctx.processing_state.current_events = current_events
+    route_ctx.processing_state.schema_drift_policy_result = _evaluate_route_drift_policy(
+        route_ctx, shared_batch, transform_config, current_events
+    )
 
     # Preserve pre-protection transform output for checkpoint (mask delivery only).
     checkpoint_events = shallow_copy_events(current_events)
@@ -375,7 +401,7 @@ def process_route_pipeline(
         modified=modified,
         stage_timeline=timeline,
         protection_duration_ms=protection_duration_ms,
-        auto_protect_count=len(shared_batch.ephemeral_auto_protect_rules),
+        auto_protect_count=len(shared_batch.ephemeral_rules_for(route_ctx)),
         classification_result=classification_result,
         classification_duration_ms=classification_duration_ms,
         policy_result=policy_result,
