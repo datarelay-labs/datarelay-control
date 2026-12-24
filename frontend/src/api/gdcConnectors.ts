@@ -86,6 +86,7 @@ export type ConnectorRead = {
   remote_private_key_configured?: boolean | null
   remote_private_key_passphrase_configured?: boolean | null
   known_hosts_configured?: boolean | null
+  known_hosts_text?: string | null
   receiver_key?: string | null
   receiver_path?: string | null
   webhook_auth_mode?: 'no_auth' | 'shared_secret_header' | 'bearer_token' | string | null

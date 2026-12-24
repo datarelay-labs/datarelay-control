@@ -666,7 +666,7 @@ export async function persistWizardStreamEdits(
         removedRuleFieldPaths: removedDataProtectionFieldPaths(confirmed, state),
       })
       if (!governanceResult.saved) errors.push(...governanceResult.errors)
-      else if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
+      if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
     } catch (err) {
       errors.push(`governance: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -683,6 +683,16 @@ export async function persistWizardStreamEdits(
     for (const error of errors) {
       const label = error.split(':', 1)[0]?.trim()
       if (label && !notPersistedObjects.includes(label)) notPersistedObjects.push(label)
+    }
+    // This save already wrote the Stream (and possibly governance), which moved the Stream
+    // revision. Adopt the server's current revision so retrying the save, or discarding
+    // the draft, is not refused as STREAM_STALE_WRITE (BFS F-903).
+    try {
+      const fresh = await fetchStreamByIdFresh(streamId)
+      const freshToken = typeof fresh?.updated_at === 'string' ? fresh.updated_at.trim() : ''
+      if (freshToken) streamUpdatedAt = freshToken
+    } catch {
+      // Keep the last acknowledged revision; the next preflight reports a real conflict.
     }
   }
   return {

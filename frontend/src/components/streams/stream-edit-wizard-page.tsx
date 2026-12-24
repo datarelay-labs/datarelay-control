@@ -592,6 +592,35 @@ export function StreamEditWizardPage({
 
   const runtimeAllowsPlatformSave = runtimeStatus === 'STOPPED' || runtimeStatus === 'IDLE'
 
+  const reloadSavedConfiguration = useCallback(async (): Promise<WizardState | null> => {
+    if (backendStreamId == null) return null
+    const hydrated = await hydrateWizardStateFromStream(backendStreamId)
+    if (!hydrated) return null
+    const next = applySampleConfirmationToWizardState(hydrated)
+    confirmedStateRef.current = next
+    confirmedSavedSnapshotRef.current = persistedWizardConfigSnapshot(next)
+    failedAttemptSnapshotRef.current = null
+    latestStateRef.current = next
+    setState(next)
+    clearStreamEditDraft(backendStreamId)
+    setLocalDraftStatus('clean')
+    setDeliveryProjectionRevision((revision) => revision + 1)
+    return next
+  }, [backendStreamId])
+
+  /** Drop every unsaved local change and reload the saved configuration (BFS F-903). */
+  const discardAllLocalChanges = useCallback(async () => {
+    if (backendStreamId == null || isSavingRef.current) return
+    const next = await reloadSavedConfiguration()
+    if (!next) {
+      setSaveError('The saved configuration could not be reloaded. Your local draft was kept.')
+      return
+    }
+    setSaveError(null)
+    setSaveSuccess('Local changes discarded. The saved configuration was reloaded.')
+    await refreshRuntimeSnapshot()
+  }, [backendStreamId, refreshRuntimeSnapshot, reloadSavedConfiguration])
+
   const reloadAfterRevisionRestore = useCallback(async () => {
     if (backendStreamId == null) return
     const hydrated = await hydrateWizardStateFromStream(backendStreamId)
@@ -1439,6 +1468,16 @@ export function StreamEditWizardPage({
               className="inline-flex h-8 items-center rounded-md border border-amber-400/80 bg-white px-3 text-[12px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/50 dark:bg-transparent dark:text-amber-100"
             >
               Discard Data Protection changes
+            </button>
+          ) : null}
+          {canMutateWorkspace && !isSaving && saveError ? (
+            <button
+              type="button"
+              data-testid="edit-discard-local-changes"
+              onClick={() => void discardAllLocalChanges()}
+              className="inline-flex h-8 items-center rounded-md border border-amber-400/80 bg-white px-3 text-[12px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/50 dark:bg-transparent dark:text-amber-100"
+            >
+              Discard local changes
             </button>
           ) : null}
         </div>

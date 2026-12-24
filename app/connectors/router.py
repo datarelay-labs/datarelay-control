@@ -1102,6 +1102,7 @@ def _serialize(connector: Connector, source: Source | None, stream_count: int) -
             remote_private_key_configured=bool(pk not in (None, "")),
             remote_private_key_passphrase_configured=bool(pph not in (None, "")),
             known_hosts_configured=bool(kht),
+            known_hosts_text=kht or None,
         )
     elif st == "WEBHOOK_RECEIVER" and isinstance(config, dict):
         auth_dict = auth if isinstance(auth, dict) else {}

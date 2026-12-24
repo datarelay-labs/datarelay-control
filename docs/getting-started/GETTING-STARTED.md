@@ -42,7 +42,7 @@ See [`samples/http/example-api.json`](../../samples/http/example-api.json) for a
 ### Tips
 
 - Product group names appear as **Stream Groups** on the Dashboard and Streams console.
-- Store credentials in the platform — they are encrypted at rest.
+- Store credentials in the platform. The console and API never show a saved secret again (it reads as `********`). Secrets are stored in the product PostgreSQL database without application-level encryption, so restrict database access and protect database backups.
 
 ---
 

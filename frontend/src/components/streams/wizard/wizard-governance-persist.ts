@@ -215,9 +215,17 @@ function auditReadBackErrors(
   readBack: StreamGovernanceDocument,
   routeDrafts: readonly WizardRouteDraft[],
   routeIdsByDraftKey: Record<string, number>,
+  writtenOverrides: readonly GovernanceRouteOverride[] = [],
 ): string[] {
   const managed = managedProtectionRouteIds(routeDrafts, routeIdsByDraftKey)
-  const desired = new Set(wizardAuditOnlyRouteOverrides(routeDrafts, routeIdsByDraftKey).map(auditOverrideKey))
+  // Audit only rows can come from a Route Protection override (route card) or from the
+  // Stream Data Protection route overrides; both are in the written document (BFS F-903).
+  const desired = new Set([
+    ...wizardAuditOnlyRouteOverrides(routeDrafts, routeIdsByDraftKey).map(auditOverrideKey),
+    ...writtenOverrides
+      .filter((override) => override.enabled !== false && isRouteAuditOnlyOverride(override) && managed.has(override.route_id))
+      .map(auditOverrideKey),
+  ])
   const actual = new Set(
     (readBack.route_overrides ?? [])
       .filter((override) => override.enabled !== false && isRouteAuditOnlyOverride(override) && managed.has(override.route_id))
@@ -494,6 +502,7 @@ export async function persistWizardStreamGovernance(
       saved: false,
       errors: [`governance: read-back failed (${err instanceof Error ? err.message : String(err)})`],
       warnings,
+      streamUpdatedAt: governanceWrittenAt,
     }
   }
   if (readBack == null) {
@@ -501,11 +510,12 @@ export async function persistWizardStreamGovernance(
       saved: false,
       errors: ['governance: read-back returned no result'],
       warnings,
+      streamUpdatedAt: governanceWrittenAt,
     }
   }
   const readBackErrors = [
     ...policyReadBackErrors(readBack, routeDrafts, routeIdsByDraftKey),
-    ...auditReadBackErrors(readBack, routeDrafts, routeIdsByDraftKey),
+    ...auditReadBackErrors(readBack, routeDrafts, routeIdsByDraftKey, payload.route_overrides),
   ]
   const keptWizardPaths = new Set(wizardPayload.rules.map((rule) => governanceRuleKey(rule)))
   for (const rule of readBack.rules ?? []) {
@@ -515,7 +525,7 @@ export async function persistWizardStreamGovernance(
     }
   }
   if (readBackErrors.length > 0) {
-    return { saved: false, errors: readBackErrors, warnings }
+    return { saved: false, errors: readBackErrors, warnings, streamUpdatedAt: governanceWrittenAt }
   }
   return { saved: true, errors: [], warnings, streamUpdatedAt: governanceWrittenAt }
 }

@@ -165,7 +165,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         remote_private_key: row.remote_private_key_configured ? '********' : '',
         remote_private_key_passphrase: row.remote_private_key_passphrase_configured ? '********' : '',
         known_hosts_policy: row.known_hosts_policy ?? 'strict',
-        known_hosts_text: '',
+        known_hosts_text: row.known_hosts_text ?? '',
         receiver_key: row.receiver_key ?? '',
         webhook_auth_mode: row.webhook_auth_mode ?? 'no_auth',
         webhook_auth_header_name: row.webhook_auth_header_name ?? 'X-GDC-Webhook-Secret',

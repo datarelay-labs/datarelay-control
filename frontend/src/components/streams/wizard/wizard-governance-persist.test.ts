@@ -462,6 +462,75 @@ describe('wizard-governance-persist', () => {
     ])
   })
 
+  it('accepts an Audit only Data Protection route override in the governance read-back (BFS F-903)', async () => {
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [
+      {
+        key: 'r1',
+        destinationId: 10,
+        enabled: true,
+        failurePolicy: 'LOG_AND_CONTINUE',
+        rateLimitJson: {},
+        inherit: { transform: true, protection: true, classification: true, policy: true },
+        governanceLoad: { protection: 'hydrated', classification: 'inherited', policy: 'inherited' },
+      },
+    ]
+    state.dataProtection.routeOverrides = [
+      {
+        key: 'o1',
+        fieldPath: '$.email',
+        routeDraftKey: 'r1',
+        protectionAction: 'audit',
+        deliveryBehavior: 'continue',
+        enabled: true,
+      },
+    ] as typeof state.dataProtection.routeOverrides
+
+    const result = await persistWizardStreamGovernance(42, state, { r1: 900 })
+    expect(result.errors).toEqual([])
+    expect(result.saved).toBe(true)
+  })
+
+  it('returns the written Stream revision when the governance read-back check fails (BFS F-903)', async () => {
+    let stored = {
+      stream_id: 42,
+      updated_at: 'gov-1',
+      enabled: true,
+      rules: [] as Array<Record<string, unknown>>,
+      route_overrides: [] as Array<Record<string, unknown>>,
+    }
+    fetchStreamGovernance.mockImplementation(async () => stored)
+    putStreamGovernance.mockImplementation(async (_streamId: number, body: typeof stored) => {
+      // The server drops the Audit only row, so the read-back check fails after the write.
+      stored = { stream_id: 42, updated_at: 'gov-2', enabled: body.enabled, rules: body.rules, route_overrides: [] }
+      return stored
+    })
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [
+      {
+        key: 'r1',
+        destinationId: 10,
+        enabled: true,
+        failurePolicy: 'LOG_AND_CONTINUE',
+        rateLimitJson: {},
+        inherit: { transform: true, protection: false, classification: true, policy: true },
+        overrides: {
+          protection: {
+            intents: [{ key: 'a', detectedField: '$.email', protectionAction: 'audit', deliveryBehavior: 'continue' }],
+            unknownNormalFieldPolicy: 'pass_through',
+            unknownSensitiveFieldPolicy: 'auto_protect',
+          },
+        },
+        governanceLoad: { protection: 'hydrated', classification: 'inherited', policy: 'inherited' },
+      },
+    ] as typeof state.destinations.routeDrafts
+
+    const result = await persistWizardStreamGovernance(42, state, { r1: 900 })
+    expect(result.saved).toBe(false)
+    expect(result.errors.join(' ')).toContain('missing the Audit only override')
+    expect(result.streamUpdatedAt).toBe('gov-2')
+  })
+
   it('drops the governance rules of Data Protection intents removed in Edit Stream (BFS F-103)', () => {
     const state = buildInitialState()
     state.dataProtection.intents = []

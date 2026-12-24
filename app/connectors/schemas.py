@@ -304,6 +304,7 @@ class ConnectorRead(BaseModel):
     remote_private_key_configured: bool | None = None
     remote_private_key_passphrase_configured: bool | None = None
     known_hosts_configured: bool | None = None
+    known_hosts_text: str | None = None
     receiver_key: str | None = None
     receiver_path: str | None = None
     webhook_auth_mode: str | None = None
