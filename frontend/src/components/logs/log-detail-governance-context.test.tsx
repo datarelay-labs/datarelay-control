@@ -89,6 +89,6 @@ describe('LogDetailDrawer stream links (BFS F-601)', () => {
     mount({ ...row('route_send_success'), stream: 'bfs8-stream-http' })
     expect(screen.getByRole('link', { name: 'Edit workflow' })).toHaveAttribute('href', expect.stringContaining('/streams/2/'))
     expect(screen.getByTestId('log-detail-stream-edit')).toHaveAttribute('href', expect.stringContaining('/streams/2/'))
-    expect(screen.getByTestId('log-detail-stream-runtime').getAttribute('href')).not.toContain('bfs8-stream-http')
+    expect(screen.getByTestId('log-detail-stream-runtime')).toHaveAttribute('href', '/streams/2/runtime')
   })
 })

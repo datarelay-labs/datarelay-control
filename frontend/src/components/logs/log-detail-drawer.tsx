@@ -10,7 +10,6 @@ import {
   governanceWorkspacePath,
   NAV_PATH,
   routeEditPath,
-  runtimeOverviewPath,
   streamApiTestPath,
   streamEditPath,
   streamMappingPath,
@@ -380,7 +379,8 @@ function StreamDrilldownLinks({ streamName, streamId }: { streamName: string; st
   const id = streamId ?? resolved.id
   const slug = resolved.slug
   const target = id != null ? String(id) : slug
-  const runtimeHref = id != null ? runtimeOverviewPath({ stream_id: id }) : streamRuntimePath(target)
+  // The stream's own runtime page; the monitoring overview path drops the id (BFS F-801).
+  const runtimeHref = streamRuntimePath(id != null ? String(id) : target)
   return (
     <span className="flex flex-wrap items-center gap-2">
       <span className="font-medium text-slate-800 dark:text-slate-200">{trimmed}</span>
@@ -471,16 +471,10 @@ export function LogDetailDrawer({
 
   const runtimeHref = useMemo(() => {
     const ctxSid = typeof row.contextJson.stream_id === 'number' ? row.contextJson.stream_id : null
-    const ctxRid = typeof row.contextJson.route_id === 'number' ? row.contextJson.route_id : null
-    const ctxDid = typeof row.contextJson.destination_id === 'number' ? row.contextJson.destination_id : null
-    const ctxRun = typeof row.contextJson.run_id === 'string' && row.contextJson.run_id.trim() !== '' ? row.contextJson.run_id : null
     if (ctxSid != null) {
-      return runtimeOverviewPath({
-        stream_id: ctxSid,
-        route_id: ctxRid ?? undefined,
-        destination_id: ctxDid ?? undefined,
-        run_id: ctxRun ?? undefined,
-      })
+      // Open the stream's runtime page; the monitoring overview path redirects to the
+      // Streams list and loses the stream (BFS F-801).
+      return streamRuntimePath(String(ctxSid))
     }
     return streamTarget ? streamRuntimePath(streamTarget) : '/runtime'
   }, [row.contextJson, streamTarget])
