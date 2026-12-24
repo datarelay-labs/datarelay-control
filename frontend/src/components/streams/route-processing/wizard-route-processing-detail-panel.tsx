@@ -81,6 +81,10 @@ function buildRouteProtectionState(global: WizardState, draft: WizardRouteDraft)
   }
 }
 
+
+/** Destination types whose runtime paces each event by the Route EPS/Burst (BFS F-702). */
+const EVENT_RATE_PACED_DESTINATION_TYPES = new Set(['SYSLOG_UDP', 'SYSLOG_TCP'])
+
 export function WizardRouteProcessingDetailPanel({
   state,
   draft,
@@ -389,6 +393,14 @@ export function WizardRouteProcessingDetailPanel({
             <div className="space-y-2">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Rate limit</p>
               <p className="text-[11px] text-slate-600 dark:text-gdc-muted">{formatWizardRateLimitDraft(draft.rateLimitJson)}</p>
+              {destination && !EVENT_RATE_PACED_DESTINATION_TYPES.has(String(destination.destination_type ?? '').toUpperCase()) ? (
+                <p
+                  className="text-[11px] text-amber-700 dark:text-amber-200"
+                  data-testid={`route-processing-rate-not-enforced-${draft.key}`}
+                >
+                  The EPS and Burst values are saved, but only Syslog UDP and Syslog TCP routes are paced by them at runtime.
+                </p>
+              ) : null}
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="space-y-1">
                   <label className="text-[10px] font-semibold text-slate-500">EPS (optional)</label>

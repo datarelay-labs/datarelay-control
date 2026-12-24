@@ -372,10 +372,13 @@ function DetailDd({ children, className }: { children: ReactNode; className?: st
   return <dd className={cn('min-w-0 text-slate-900 dark:text-slate-100', className)}>{children}</dd>
 }
 
-function StreamDrilldownLinks({ streamName }: { streamName: string }) {
+function StreamDrilldownLinks({ streamName, streamId }: { streamName: string; streamId?: number | null }) {
   const trimmed = (streamName ?? '').trim()
   if (!trimmed) return <span className="text-slate-500 dark:text-gdc-muted">—</span>
-  const { id, slug } = resolveStreamRouteIdentifier(trimmed)
+  const resolved = resolveStreamRouteIdentifier(trimmed)
+  // The row's own stream id wins over its label, which can be a name (BFS F-601/F-701).
+  const id = streamId ?? resolved.id
+  const slug = resolved.slug
   const target = id != null ? String(id) : slug
   const runtimeHref = id != null ? runtimeOverviewPath({ stream_id: id }) : streamRuntimePath(target)
   return (
@@ -695,7 +698,10 @@ export function LogDetailDrawer({
               <DetailDd className="font-medium">{row.connector}</DetailDd>
               <DetailDt>Stream</DetailDt>
               <DetailDd>
-                <StreamDrilldownLinks streamName={row.stream} />
+                <StreamDrilldownLinks
+                  streamName={row.stream}
+                  streamId={typeof row.contextJson.stream_id === 'number' ? row.contextJson.stream_id : null}
+                />
               </DetailDd>
               <DetailDt>Route</DetailDt>
               <DetailDd>

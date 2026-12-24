@@ -302,3 +302,23 @@ def test_prior_ui_rate_shape_without_enabled_flag_still_paces(udp_lab) -> None:
     assert _send(runner, route, 12).success
     assert sent[10][0] >= 0.09
     assert len(sent) == 12
+
+
+class _StreamSocket:
+    def __init__(self, clock: Clock, sent: list[tuple[float, str]]) -> None:
+        self.clock = clock
+        self.sent = sent
+
+    def sendall(self, payload: bytes) -> None:
+        self.sent.append((self.clock.monotonic(), payload.decode("utf-8").strip()))
+
+
+def test_syslog_tcp_route_rate_paces_every_message(udp_lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    """BFS F-702: the Route event rate is enforced for Syslog TCP too, not only UDP."""
+
+    runner, clock, sent = udp_lab
+    monkeypatch.setattr(syslog_module, "_borrow_tcp_socket", lambda **_kw: _StreamSocket(clock, sent))
+    route = _route(rate={"enabled": True, "per_second": 1, "burst_size": 1})
+    route["destination"]["destination_type"] = "SYSLOG_TCP"
+    _send(runner, route, 3)
+    assert [round(at, 6) for at, _ in sent] == [0.0, 1.0, 2.0]

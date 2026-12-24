@@ -259,7 +259,7 @@ class SyslogSender:
 
         # Private, runtime-only Route pacing policy. Keep existing legacy
         # max_events/per_seconds batch gating unchanged and never persist this.
-        udp_pacing = config.get("_route_udp_event_rate") if protocol == "udp" else None
+        udp_pacing = config.get("_route_udp_event_rate") if protocol in ("udp", "tcp") else None
         udp_limiter = None
         if udp_pacing is not None:
             try:
@@ -308,6 +308,15 @@ class SyslogSender:
 
             sock = _borrow_tcp_socket(pool_key=pool_key, host=host, port=port, timeout=timeout)
             for payload in payloads:
+                if udp_limiter is not None:
+                    wait = udp_limiter.reserve_event(
+                        route_id,
+                        per_second=per_second,
+                        burst_size=burst_size,
+                        now=time.monotonic(),
+                    )
+                    if wait > 0:
+                        time.sleep(wait)
                 sock.sendall(payload + b"\n")
                 sent_payload_count += 1
         except OSError as exc:
