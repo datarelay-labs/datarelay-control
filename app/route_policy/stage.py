@@ -133,14 +133,14 @@ def route_policy_stage(
     )
     # Preview evaluates the same decision but must never persist quarantine records.
     if (decision == "quarantine" or review_hold) and input_events and not preview_only:
+        from app.schema_drift_policy.orchestrator import held_new_fields, merge_schema_drift_quarantine
+
         drift_only = (
             not review_hold
             and not should_quarantine_batch(policy_batch_result)
             and config.resolution.drift_quarantine_required
         )
         if drift_only:
-            from app.schema_drift_policy.orchestrator import merge_schema_drift_quarantine
-
             drift = drift_policy_result
             policy_type = str(getattr(drift, "quarantine_policy_type", None) or "unknown_normal")
             field_paths = [
@@ -180,6 +180,7 @@ def route_policy_stage(
                     source_batch=shared_batch.shared_runtime_data.get("quarantine_source_batch"),
                     source_fingerprints=source_fingerprints,
                     review_required=review_hold,
+                    held_fields=held_new_fields(drift_policy_result),
                 )
                 if row is None:
                     raise QuarantinePersistenceError(route_id=route_ctx.route_id)

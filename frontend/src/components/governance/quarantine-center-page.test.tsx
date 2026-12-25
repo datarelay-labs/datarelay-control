@@ -327,6 +327,29 @@ describe('QuarantineCenterPage', () => {
     await waitFor(() => expect(discardSpy).toHaveBeenCalled())
   })
 
+  it('names the new fields that wait for a decision, also before release (F-1324)', async () => {
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
+      window: '24h',
+      total: 1,
+      quarantine_events: [sampleEntry],
+    })
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineDetail').mockResolvedValue({
+      ...sampleDetail,
+      quarantine_metadata: {
+        ...sampleDetail.quarantine_metadata,
+        held_fields: [{ field_path: '$.ssn', sensitive: true, policy: 'require_review' }],
+      },
+    })
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByTestId('quarantine-row-42'))
+    expect(await screen.findByTestId('quarantine-held-fields')).toHaveTextContent('$.ssn · looks sensitive')
+    await user.click(screen.getByTestId('quarantine-action-release'))
+    expect(await screen.findByTestId('quarantine-center-release-dialog')).toHaveTextContent(
+      'Sends the new field(s) $.ssn with the value they were received with.',
+    )
+  })
+
   it('hides release and discard actions for viewer sessions', async () => {
     clearTestSession()
     persistTestSession('VIEWER', 'viewer')

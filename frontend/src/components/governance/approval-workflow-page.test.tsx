@@ -255,6 +255,28 @@ describe('ApprovalWorkflowPage', () => {
     expect(screen.queryByTestId('approval-action-activate')).not.toBeInTheDocument()
   })
 
+  it('opens the detail drawer with the keyboard', async () => {
+    persistTestSession('GOVERNANCE_REVIEWER')
+    const user = userEvent.setup()
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovals').mockResolvedValue({
+      window: '24h',
+      total: 1,
+      approvals: [sampleQueueEntry],
+    })
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovalDetail').mockResolvedValue(sampleDetail)
+
+    renderPage()
+    const row = await screen.findByTestId('approval-row-7')
+    row.focus()
+    await user.keyboard('{Enter}')
+
+    expect(await screen.findByTestId('approval-detail-drawer')).toBeInTheDocument()
+    expect(await screen.findByTestId('approval-section-policy-summary')).toHaveTextContent('Employee PII Protection')
+    expect(screen.getByTestId('approval-action-approve')).toBeInTheDocument()
+    expect(screen.getByTestId('approval-action-reject')).toBeInTheDocument()
+    expect(screen.queryByTestId('approval-action-activate')).not.toBeInTheDocument()
+  })
+
   it('lets a role that may activate retire an active policy after confirming (BFS F-204)', async () => {
     persistTestSession('GOVERNANCE_APPROVER')
     const user = userEvent.setup()

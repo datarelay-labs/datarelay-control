@@ -237,6 +237,21 @@ function InvestigationDrawer({
                 </span>
               ) : null}
             </div>
+            {detail.quarantine_metadata.held_fields?.length ? (
+              <div data-testid="quarantine-held-fields">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
+                  New fields waiting for your decision
+                </p>
+                <ul className="mt-1 space-y-1 text-sm text-slate-700 dark:text-slate-200">
+                  {detail.quarantine_metadata.held_fields.map((f) => (
+                    <li key={f.field_path}>
+                      {f.field_path}
+                      {f.sensitive ? ' · looks sensitive' : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {detail.sensitive_findings.length > 0 ? (
               <div data-testid="quarantine-sensitive-findings">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
@@ -626,9 +641,15 @@ export function QuarantineCenterPage() {
         : pendingCount > 1
           ? `Replay ${pendingCount} quarantine-linked events?`
           : 'Replay quarantine-linked event?'
+  const pendingHeldFields = (pendingAction?.ids ?? []).flatMap((id) =>
+    detail?.entry.id === id ? (detail.quarantine_metadata.held_fields ?? []).map((f) => f.field_path) : [],
+  )
   const pendingImpact =
     pendingAction?.kind === 'release'
       ? [
+          ...(pendingHeldFields.length
+            ? [`Sends the new field(s) ${pendingHeldFields.join(', ')} with the value they were received with.`]
+            : []),
           'Delivers held quarantine payload(s) to configured destinations.',
           'Release may advance stream checkpoint(s).',
           'Duplicate downstream delivery is possible; platform deduplication is not assumed.',

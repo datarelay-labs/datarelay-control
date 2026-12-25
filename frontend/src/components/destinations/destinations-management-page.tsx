@@ -1986,13 +1986,13 @@ export function DestinationsManagementPage() {
                                 Insecure mode disables certificate verification. Use only for lab/local testing.
                               </p>
                             )}
-                            <p className="text-xs text-slate-500 dark:text-gdc-muted">Certificate and key paths refer to files accessible to the API/runtime host (container), not your browser or workstation. Client certificate and key must be configured together.</p>
+                            <p className="text-xs text-slate-500 dark:text-gdc-muted">Certificate and key paths refer to files on the server that runs Data Relay Control, not your browser or workstation. Client certificate and key must be configured together.</p>
                             <div className="grid gap-3 sm:grid-cols-2">
                               {[
-                                { label: 'CA Certificate Path (optional)', key: 'tlsCaCertPath' as const, placeholder: '/etc/gdc/tls/ca.pem' },
+                                { label: 'CA Certificate Path (optional)', key: 'tlsCaCertPath' as const, placeholder: '/etc/datarelay-control/tls/ca.pem' },
                                 { label: 'SNI Server Name (optional)', key: 'tlsServerName' as const, placeholder: 'defaults to host' },
-                                { label: 'Client Certificate Path (optional)', key: 'tlsClientCertPath' as const, placeholder: '/etc/gdc/tls/client.crt' },
-                                { label: 'Client Key Path (optional)', key: 'tlsClientKeyPath' as const, placeholder: '/etc/gdc/tls/client.key' },
+                                { label: 'Client Certificate Path (optional)', key: 'tlsClientCertPath' as const, placeholder: '/etc/datarelay-control/tls/client.crt' },
+                                { label: 'Client Key Path (optional)', key: 'tlsClientKeyPath' as const, placeholder: '/etc/datarelay-control/tls/client.key' },
                               ].map(({ label, key, placeholder }) => (
                                 <label key={key} className="text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                                   {label}

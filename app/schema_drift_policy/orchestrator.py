@@ -35,10 +35,10 @@ SCHEMA_DRIFT_VIRTUAL_POLICY_ID = 0
 
 _ACTION_STRENGTH = {
     "pass_through": 0,
-    "require_review": 0,
     "drop_field": 1,
     "auto_protect": 1,
-    "quarantine": 2,
+    "require_review": 2,
+    "quarantine": 3,
 }
 
 LogFn = Callable[[dict[str, Any]], None]
@@ -319,171 +319,116 @@ def apply_schema_drift_policy_to_batch(
         )
         item.applied_policy = raw_policy
 
-    if batch_action == "pass_through":
-        if log_fn is not None:
-            log_fn(
-                {
-                    "stage": "schema_drift_policy",
-                    "stream_id": stream_id,
-                    "action": "pass_through",
-                    "unknown_normal_paths": [
-                        item.enriched_path for item in unknown_fields if not item.is_sensitive
-                    ],
-                    "unknown_sensitive_paths": [
-                        item.enriched_path for item in unknown_fields if item.is_sensitive
-                    ],
-                }
+    # Each new field follows its own policy. The batch action is only the strongest one: it
+    # must not switch off the policy of another new field in the same events (BFS F-1323).
+    existing_paths: set[str] = set()
+    if db is not None and any(item.applied_policy in ("auto_protect", "drop_field") for item in unknown_fields):
+        existing_paths = {str(rule.field_path) for rule in load_enabled_rules(db, stream_id)}
+    modes: dict[str, str] = {}
+    dropped_paths: list[str] = []
+    for item in unknown_fields:
+        if item.applied_policy not in ("auto_protect", "drop_field") or item.enriched_path in existing_paths:
+            continue
+        drop = item.applied_policy == "drop_field"
+        protection_mode = PROTECTION_MODE_DROP_FIELD if drop else auto_protect_mode_for_class(item.sensitivity_class)
+        result.ephemeral_protection_rules.append(
+            EphemeralProtectionRule(
+                stream_id=stream_id,
+                field_path=item.enriched_path,
+                protection_mode=protection_mode,
+                sensitivity_class=item.sensitivity_class,
             )
-        return result
-
-    if batch_action == "require_review":
-        review_items = [item for item in unknown_fields if item.applied_policy == "require_review"]
-        result.review_fields = review_items
-        for item in review_items:
-            policy_type = "unknown_sensitive" if item.is_sensitive else "unknown_normal"
-            if log_fn is None:
-                continue
-            log_fn(
-                {
-                    "stage": "schema_drift_policy_review_required",
-                    "stream_id": stream_id,
-                    "field_path": item.enriched_path,
-                    "extracted_path": item.extracted_path,
-                    "policy_type": policy_type,
-                    "configured_policy": item.applied_policy,
-                    "sensitive": item.is_sensitive,
-                    "sensitivity_class": item.sensitivity_class,
-                    "drift_finding_id": item.drift_finding_id,
-                }
-            )
-        return result
-
-    if batch_action == "auto_protect":
-        existing_paths: set[str] = set()
-        if db is not None:
-            existing_paths = {str(rule.field_path) for rule in load_enabled_rules(db, stream_id)}
-
-        ephemeral_rules: list[EphemeralProtectionRule] = []
-        protected_paths: list[str] = []
-        modes: dict[str, str] = {}
-
-        for item in unknown_fields:
-            if not item.is_sensitive:
-                continue
-            if config.unknown_sensitive_field_policy != "auto_protect":
-                continue
-            if item.enriched_path in existing_paths:
-                continue
-
-            protection_mode = auto_protect_mode_for_class(item.sensitivity_class)
-            ephemeral_rules.append(
-                EphemeralProtectionRule(
-                    stream_id=stream_id,
-                    field_path=item.enriched_path,
-                    protection_mode=protection_mode,
-                    sensitivity_class=item.sensitivity_class,
-                )
-            )
-            protected_paths.append(item.enriched_path)
-            modes[item.enriched_path] = protection_mode
-            if log_fn is not None:
-                log_fn(
-                    {
-                        "stage": "schema_drift_policy_auto_protect_applied",
-                        "stream_id": stream_id,
-                        "field_path": item.enriched_path,
-                        "extracted_path": item.extracted_path,
-                        "sensitivity_class": item.sensitivity_class,
-                        "protection_mode": protection_mode,
-                        "drift_finding_id": item.drift_finding_id,
-                    }
-                )
-
-        result.ephemeral_protection_rules = ephemeral_rules
-        if log_fn is not None and protected_paths:
-            log_fn(
-                {
-                    "stage": "schema_drift_policy",
-                    "stream_id": stream_id,
-                    "action": "auto_protect",
-                    "protected_paths": protected_paths,
-                    "modes": modes,
-                }
-            )
-        return result
-
-    if batch_action == "drop_field":
-        existing_paths: set[str] = set()
-        if db is not None:
-            existing_paths = {str(rule.field_path) for rule in load_enabled_rules(db, stream_id)}
-
-        ephemeral_rules: list[EphemeralProtectionRule] = []
-        dropped_paths: list[str] = []
-
-        for item in unknown_fields:
-            if item.applied_policy != "drop_field":
-                continue
-            if item.enriched_path in existing_paths:
-                continue
-            ephemeral_rules.append(
-                EphemeralProtectionRule(
-                    stream_id=stream_id,
-                    field_path=item.enriched_path,
-                    protection_mode=PROTECTION_MODE_DROP_FIELD,
-                    sensitivity_class=item.sensitivity_class,
-                )
-            )
+        )
+        if drop:
             dropped_paths.append(item.enriched_path)
-            if log_fn is not None:
-                log_fn(
-                    {
-                        "stage": "schema_drift_policy_drop_field_applied",
-                        "stream_id": stream_id,
-                        "field_path": item.enriched_path,
-                        "extracted_path": item.extracted_path,
-                        "sensitive": item.is_sensitive,
-                        "sensitivity_class": item.sensitivity_class,
-                        "drift_finding_id": item.drift_finding_id,
-                    }
-                )
+        else:
+            modes[item.enriched_path] = protection_mode
+        if log_fn is None:
+            continue
+        payload = {
+            "stage": "schema_drift_policy_drop_field_applied" if drop else "schema_drift_policy_auto_protect_applied",
+            "stream_id": stream_id,
+            "field_path": item.enriched_path,
+            "extracted_path": item.extracted_path,
+            "sensitivity_class": item.sensitivity_class,
+            "drift_finding_id": item.drift_finding_id,
+        }
+        log_fn({**payload, "sensitive": item.is_sensitive} if drop else {**payload, "protection_mode": protection_mode})
 
-        result.ephemeral_protection_rules = ephemeral_rules
-        if log_fn is not None and dropped_paths:
-            log_fn(
-                {
-                    "stage": "schema_drift_policy",
-                    "stream_id": stream_id,
-                    "action": "drop_field",
-                    "dropped_paths": dropped_paths,
-                }
-            )
-        return result
-
-    if batch_action == "quarantine":
-        quarantine_items = [
-            item
-            for item in unknown_fields
-            if item.applied_policy == "quarantine"
-        ]
-        if not quarantine_items:
-            quarantine_items = list(unknown_fields)
+    result.review_fields = [item for item in unknown_fields if item.applied_policy == "require_review"]
+    quarantine_items = [item for item in unknown_fields if item.applied_policy == "quarantine"]
+    if quarantine_items:
         dominant = next((item for item in quarantine_items if item.is_sensitive), quarantine_items[0])
         result.should_quarantine = True
         result.quarantine_policy_type = "unknown_sensitive" if dominant.is_sensitive else "unknown_normal"
-        if log_fn is not None:
-            log_fn(
-                {
-                    "stage": "schema_drift_policy",
-                    "stream_id": stream_id,
-                    "action": "quarantine",
-                    "policy_type": result.quarantine_policy_type,
-                    "field_paths": [item.enriched_path for item in quarantine_items],
-                    "drift_finding_ids": [item.drift_finding_id for item in quarantine_items],
-                }
-            )
-        return result
 
+    if log_fn is None:
+        return result
+    if modes:
+        log_fn(
+            {
+                "stage": "schema_drift_policy",
+                "stream_id": stream_id,
+                "action": "auto_protect",
+                "protected_paths": list(modes),
+                "modes": modes,
+            }
+        )
+    if dropped_paths:
+        log_fn(
+            {
+                "stage": "schema_drift_policy",
+                "stream_id": stream_id,
+                "action": "drop_field",
+                "dropped_paths": dropped_paths,
+            }
+        )
+    for item in result.review_fields:
+        log_fn(
+            {
+                "stage": "schema_drift_policy_review_required",
+                "stream_id": stream_id,
+                "field_path": item.enriched_path,
+                "extracted_path": item.extracted_path,
+                "policy_type": "unknown_sensitive" if item.is_sensitive else "unknown_normal",
+                "configured_policy": item.applied_policy,
+                "sensitive": item.is_sensitive,
+                "sensitivity_class": item.sensitivity_class,
+                "drift_finding_id": item.drift_finding_id,
+            }
+        )
+    if quarantine_items:
+        log_fn(
+            {
+                "stage": "schema_drift_policy",
+                "stream_id": stream_id,
+                "action": "quarantine",
+                "policy_type": result.quarantine_policy_type,
+                "field_paths": [item.enriched_path for item in quarantine_items],
+                "drift_finding_ids": [item.drift_finding_id for item in quarantine_items],
+            }
+        )
+    if batch_action == "pass_through":
+        log_fn(
+            {
+                "stage": "schema_drift_policy",
+                "stream_id": stream_id,
+                "action": "pass_through",
+                "unknown_normal_paths": [item.enriched_path for item in unknown_fields if not item.is_sensitive],
+                "unknown_sensitive_paths": [item.enriched_path for item in unknown_fields if item.is_sensitive],
+            }
+        )
     return result
+
+
+def held_new_fields(drift_result: Any | None) -> list[dict[str, Any]]:
+    """New fields an operator has to decide about, for the quarantine record (BFS F-1324)."""
+
+    return [
+        {"field_path": item.enriched_path, "sensitive": bool(item.is_sensitive), "policy": item.applied_policy}
+        for item in (getattr(drift_result, "unknown_fields", None) or [])
+        if item.applied_policy in ("require_review", "quarantine")
+    ]
 
 
 def _route_scoped_log_fn(log_fn: LogFn | None, route_id: int) -> LogFn | None:

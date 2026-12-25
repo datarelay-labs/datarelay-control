@@ -30,6 +30,7 @@ import {
   governanceReadOnlyReason,
 } from '../../lib/governance-rbac'
 import { getSessionUsername } from '../../auth/session'
+import { ROW_ACTIVATION_CLASS, rowActivationProps } from '../../lib/row-activation'
 import { cn } from '../../lib/utils'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
@@ -823,9 +824,9 @@ export function ApprovalWorkflowPage() {
               {approvals.map((row) => (
                 <tr
                   key={row.policy_id}
-                  className={cn(opTr, 'cursor-pointer hover:bg-slate-50 dark:hover:bg-gdc-rowHover')}
+                  className={cn(opTr, ROW_ACTIVATION_CLASS)}
                   data-testid={`approval-row-${row.policy_id}`}
-                  onClick={() => openDrawer(row.policy_id)}
+                  {...rowActivationProps(`Open ${row.policy_name}`, () => openDrawer(row.policy_id))}
                 >
                   <td className={opTd}>
                     <span className="font-medium text-slate-900 dark:text-slate-100">{row.policy_name}</span>

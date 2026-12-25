@@ -111,6 +111,9 @@ def _humanize_quarantine_reason(reason: str, *, quarantine_source: str | None = 
         return "Delivery policy — Quarantine"
     if text.startswith("policy:drift_quarantine:"):
         return "Schema drift policy — Quarantine"
+    if text.startswith("policy:require_review:"):
+        source = "Schema drift policy" if "schema_drift" in text else "Delivery policy"
+        return f"{source} — Needs review"
     if text.startswith("policy:schema_drift:"):
         label = _schema_drift_runtime_policy_label(text[len("policy:") :])
         if label:

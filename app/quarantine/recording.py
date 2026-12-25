@@ -145,6 +145,53 @@ def discarded_source_fingerprints(
     return out
 
 
+def _events_not_yet_held(
+    db: Session,
+    *,
+    stream_id: int,
+    route_id: int,
+    reason: str,
+    payload: list[dict[str, Any]],
+    fingerprints: list[str],
+) -> tuple[StreamQuarantineEvent | None, list[int]]:
+    """Positions of the events that no open record of this Route holds in the same protected form.
+
+    A held poll keeps its checkpoint, so events that arrive later come back together with the
+    held ones. Holding all of them again let one record deliver what the operator had
+    discarded in the other (BFS F-1325). A different reason or protected form is a new decision.
+    """
+
+    rows = db.execute(
+        select(StreamQuarantineEvent)
+        .where(
+            StreamQuarantineEvent.stream_id == int(stream_id),
+            StreamQuarantineEvent.route_id == int(route_id),
+            StreamQuarantineEvent.quarantine_source == QUARANTINE_SOURCE_POLICY,
+            StreamQuarantineEvent.status == QUARANTINE_STATUS_QUARANTINED,
+            StreamQuarantineEvent.quarantine_reason == reason[:256],
+        )
+        .order_by(StreamQuarantineEvent.id.desc())
+        .limit(100)
+        .with_for_update()
+    ).scalars().all()
+    held: dict[str, list[tuple[dict[str, Any], StreamQuarantineEvent]]] = {}
+    for row in rows:
+        row_fingerprints = (row.metadata_json or {}).get("source_fingerprints") or []
+        row_events = (row.protected_payload_json or {}).get("events") or []
+        if len(row_fingerprints) == len(row_events):
+            for fingerprint, event in zip(row_fingerprints, row_events):
+                held.setdefault(str(fingerprint), []).append((event, row))
+    repeated: StreamQuarantineEvent | None = None
+    new_indexes: list[int] = []
+    for index, fingerprint in enumerate(fingerprints):
+        match = next((row for event, row in held.get(fingerprint, []) if event == payload[index]), None)
+        if match is None:
+            new_indexes.append(index)
+        else:
+            repeated = match
+    return repeated, new_indexes
+
+
 def record_route_policy_quarantine_event(
     db: Session,
     *,
@@ -163,6 +210,7 @@ def record_route_policy_quarantine_event(
     source_batch: str | None = None,
     source_fingerprints: list[str] | None = None,
     review_required: bool = False,
+    held_fields: list[dict[str, Any]] | None = None,
 ) -> StreamQuarantineEvent | None:
     """Route-scoped quarantine; reuse only an open, exact held-window occurrence."""
 
@@ -243,6 +291,28 @@ def record_route_policy_quarantine_event(
             db.flush()
             return existing
         metadata["poll_occurrences"] = 1
+
+        fingerprints = list(metadata.get("source_fingerprints") or [])
+        if fingerprints:
+            repeated_row, new_indexes = _events_not_yet_held(
+                db, stream_id=stream_id, route_id=route_id, reason=reason, payload=payload, fingerprints=fingerprints
+            )
+            if repeated_row is not None and not new_indexes:
+                previous = dict(repeated_row.metadata_json or {})
+                previous["poll_occurrences"] = int(previous.get("poll_occurrences", 1)) + 1
+                repeated_row.metadata_json = previous
+                repeated_row.updated_at = now
+                db.flush()
+                return repeated_row
+            if len(new_indexes) < len(payload):
+                payload = [payload[index] for index in new_indexes]
+                metadata["event_count"] = len(payload)
+                metadata["source_fingerprints"] = [fingerprints[index] for index in new_indexes]
+                metadata["protected_batch"] = checkpoint_anchor(payload)
+
+    # Added after the lookup so that a held window recorded by an older version still matches.
+    if held_fields:
+        metadata["held_fields"] = list(held_fields)
 
     row = StreamQuarantineEvent(
         stream_id=int(stream_id),

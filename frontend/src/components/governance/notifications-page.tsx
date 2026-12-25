@@ -11,6 +11,7 @@ import {
 } from '../../api/gdcGovernanceNotifications'
 import { NAV_PATH } from '../../config/nav-paths'
 import { governanceReadOnlyReason, governanceRoleLabel } from '../../lib/governance-rbac'
+import { ROW_ACTIVATION_CLASS, rowActivationProps } from '../../lib/row-activation'
 import { cn } from '../../lib/utils'
 import { isSessionExpired, readSession } from '../../auth/session'
 import { getSessionCapabilities } from '../../lib/rbac'
@@ -141,9 +142,11 @@ function DeliveryTable({
               {rows.map((row) => (
                 <tr
                   key={row.id}
-                  className={cn(opTr, onRowClick && 'cursor-pointer hover:bg-slate-50 dark:hover:bg-gdc-rowHover')}
+                  className={cn(opTr, onRowClick && ROW_ACTIVATION_CLASS)}
                   data-testid={`notification-event-${row.id}`}
-                  onClick={() => onRowClick?.(row)}
+                  {...(onRowClick
+                    ? rowActivationProps(`Open ${row.event_type.replace(/_/g, ' ')} from ${formatTime(row.created_at)}`, () => onRowClick(row))
+                    : {})}
                 >
                   <td className={opTd}>{formatTime(row.created_at)}</td>
                   <td className={opTd}>{row.event_type.replace(/_/g, ' ')}</td>

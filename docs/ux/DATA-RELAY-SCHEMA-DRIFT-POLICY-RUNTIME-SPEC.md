@@ -531,3 +531,5 @@ Preview는 open drift DB row가 없을 수 있으므로, **시뮬레이션 모�
 `schema_drift_policy` → **신규 필드** (drift `field_added` + batch presence) 기반으로 **추가** 적용한다.
 
 동일 배치에서 intents의 quarantine policy rule과 drift quarantine이 동시에 매칭되면 **하나의 quarantine 이벤트**로 합침 (기존 `record_policy_quarantine_event` metadata에 both reasons).
+
+A batch can carry several new fields. Each field follows its own policy (normal or sensitive): Auto Protect and Drop always change the event, also when another new field in the same batch makes the Route hold it. The strongest action only decides whether the batch is held: Quarantine, then Require Review, then Drop / Auto Protect, then Pass Through. The quarantine record lists the fields that wait for a decision in `metadata.held_fields`.

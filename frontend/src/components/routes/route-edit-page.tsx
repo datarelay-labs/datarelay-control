@@ -405,7 +405,8 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     }) => {
       const delivery = applyRouteDeliveryFields(found)
       const form: RouteDeliveryFormState = {
-        routeName: found.name?.trim() || d.routeName,
+        // An unnamed Route must not be renamed to the create-form default by an unrelated save.
+        routeName: found.name?.trim() || (backendRouteId != null ? `Route #${backendRouteId}` : d.routeName),
         description: typeof found.description === 'string' ? found.description : '',
         enabled: typeof found.enabled === 'boolean' ? found.enabled : d.status === 'ENABLED',
         destinationId: typeof found.destination_id === 'number' ? found.destination_id : null,
@@ -432,7 +433,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
       setSaveError(null)
       setSaveSuccess(null)
     },
-    [applyDeliveryForm, d.routeName, d.status],
+    [applyDeliveryForm, backendRouteId, d.routeName, d.status],
   )
 
   const reloadLatestFromServer = useCallback(async () => {
@@ -782,7 +783,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
   const persistedRouteLabel = deliveryBaseline?.routeName?.trim() ?? ''
   const confirmationTargetName = isCreateMode
     ? routeName.trim() || 'New Route'
-    : `Route #${backendRouteId}${persistedRouteLabel && persistedRouteLabel !== ROUTE_EDIT_DEFAULTS.routeName ? ` — ${persistedRouteLabel}` : ''}`
+    : `Route #${backendRouteId}${persistedRouteLabel && persistedRouteLabel !== `Route #${backendRouteId}` ? ` — ${persistedRouteLabel}` : ''}`
 
   const saveStatusLabel = !canMutateWorkspace
     ? 'Read-only'

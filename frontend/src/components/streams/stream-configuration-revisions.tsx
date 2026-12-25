@@ -10,15 +10,14 @@ import type { StreamRuntimeStatus } from '../../api/streamRows'
 
 const RESTORE_BLOCKER_GUIDANCE: Record<string, string> = {
   same_revision: 'The selected revision is already current. Review a different saved revision.',
-  unsupported: 'This revision or change is not supported by configuration restore.',
-  unauthorized: 'The current session is not authorized to restore this revision.',
-  mfa_required: 'Complete the required multi-factor authentication through the authorized workflow.',
-  backup_missing: 'A required recovery backup is missing. Contact the administrator.',
-  recovery_unavailable: 'Recovery capability is unavailable. Contact the administrator.',
-  out_of_band_required: 'An authorized out-of-band recovery procedure is required.',
+  unauthorized: 'An administrator session that is authorized to restore.',
+  mfa_required: 'A session verified with multi-factor authentication.',
+  backup_missing: 'A verified recovery backup.',
+  recovery_unavailable: 'A verified recovery path.',
+  out_of_band_required: 'An authorized out-of-band recovery procedure.',
   nonreversible_field:
     'This version of the product only compares revisions. Change the setting in Edit Stream to go back to the earlier value.',
-  audit_unavailable: 'Audit recording is unavailable. Restore must wait until it is restored.',
+  audit_unavailable: 'Audit evidence for the restore itself.',
 }
 
 type Props = {
@@ -221,9 +220,17 @@ export function StreamConfigurationRevisions({
           )}
           {preview.blockers.length > 0 ? (
             <div role="status" className="text-amber-800 dark:text-amber-200">
-              <p className="font-semibold">Restore blocked by safety review</p>
+              {preview.blockers.includes('unsupported') ? (
+                <>
+                  <p className="font-semibold">This version compares revisions but cannot restore them</p>
+                  <p>To go back to an earlier value, change the setting in this editor and save.</p>
+                  <p className="mt-1">Conditions a restore would also need:</p>
+                </>
+              ) : (
+                <p className="font-semibold">Restore blocked by safety review</p>
+              )}
               <ul className="list-disc pl-5">
-                {preview.blockers.map((code) => (
+                {preview.blockers.filter((code) => code !== 'unsupported').map((code) => (
                   <li key={code}>{RESTORE_BLOCKER_GUIDANCE[code] ?? `Unrecognized safety condition (${code}). Contact the administrator.`}</li>
                 ))}
               </ul>

@@ -364,7 +364,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
               {readOnly ? 'View policy' : isEdit ? 'Edit policy' : 'New policy'}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-gdc-muted">
-              Guided Policy Builder (M18.1){readOnly ? ' — read-only' : ''}
+              Guided Policy Builder{readOnly ? ' — read-only' : ''}
             </p>
           </div>
           <button

@@ -7,6 +7,7 @@ import {
   type CurlImportDraft,
   type PostmanRequestSummary,
 } from '../../api/gdcBackup'
+import { isInternalOperatorUiEnabled } from '../../lib/feature-flags'
 import { TemplateDraftPreviewModal } from '../templates/template-draft-preview-modal'
 import { cn } from '../../lib/utils'
 import { parseApiError } from '../../lib/api-error-message'
@@ -194,6 +195,7 @@ export function CurlImportPanel({ onApprove, className }: CurlImportPanelProps) 
         </button>
         {draft ? (
           <>
+            {isInternalOperatorUiEnabled() ? (
             <button
               type="button"
               onClick={() => setDraftModalOpen(true)}
@@ -202,6 +204,7 @@ export function CurlImportPanel({ onApprove, className }: CurlImportPanelProps) 
               <Save className="h-4 w-4" aria-hidden />
               Save as Template Draft
             </button>
+            ) : null}
             <button
               type="button"
               onClick={() => onApprove(draft)}
@@ -396,6 +399,7 @@ export function PostmanImportPanel({ onApprove, className }: PostmanImportPanelP
         ) : null}
         {draft ? (
           <>
+            {isInternalOperatorUiEnabled() ? (
             <button
               type="button"
               onClick={() => setDraftModalOpen(true)}
@@ -404,6 +408,7 @@ export function PostmanImportPanel({ onApprove, className }: PostmanImportPanelP
               <Save className="h-4 w-4" aria-hidden />
               Save as Template Draft
             </button>
+            ) : null}
             <button
               type="button"
               onClick={() => onApprove(draft)}

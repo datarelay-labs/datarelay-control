@@ -1371,7 +1371,7 @@ export function AdminSettingsPage() {
             <span className="font-semibold text-slate-800 dark:text-slate-100">Host timezone</span> {systemFooter?.timezone ?? '—'}
           </span>
           <span className="tabular-nums">
-            <span className="font-semibold text-slate-800 dark:text-slate-100">Server (UTC)</span>{' '}
+            <span className="font-semibold text-slate-800 dark:text-slate-100">Server time</span>{' '}
             {systemFooter?.server_time_utc ? formatTs(systemFooter.server_time_utc) : '—'}
           </span>
         </div>

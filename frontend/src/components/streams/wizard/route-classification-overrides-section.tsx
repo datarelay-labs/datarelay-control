@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useContext, useMemo } from 'react'
+import { WizardDestinationNamesContext, wizardRouteLabel } from './wizard-destination-names'
 import {
   isDuplicateRouteClassificationOverride,
 } from './wizard-governance-persist'
@@ -39,13 +40,14 @@ export function RouteClassificationOverridesSection({
 }) {
   const overrides = state.routeClassificationOverrides
 
+  const destinationNames = useContext(WizardDestinationNamesContext)
   const routeLabels = useMemo(() => {
     const labels = new Map<string, string>()
     routeDrafts.forEach((draft, index) => {
-      labels.set(draft.key, `Route ${index + 1} (dest #${draft.destinationId})`)
+      labels.set(draft.key, wizardRouteLabel(index, draft.destinationId, destinationNames))
     })
     return labels
-  }, [routeDrafts])
+  }, [destinationNames, routeDrafts])
 
   const updateOverrides = (next: WizardRouteClassificationOverride[]) => {
     onChange({ routeClassificationOverrides: next })

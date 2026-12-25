@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useId, useMemo } from 'react'
+import { useContext, useId, useMemo } from 'react'
 import { cn } from '../../../lib/utils'
 import { computeRouteProtectionEffectivePreview } from '../../../lib/route-protection-effective-preview'
 import {
@@ -10,6 +10,7 @@ import {
   suggestLikelySensitiveFieldsFromState,
 } from './wizard-data-protection-fields'
 import { buildDataProtectionPersistPreview } from './wizard-data-protection-persist'
+import { WizardDestinationNamesContext, wizardRouteLabel } from './wizard-destination-names'
 import { isDuplicateRouteOverride } from './wizard-governance-persist'
 import { protectionActionLabel } from './wizard-data-protection-summary'
 import {
@@ -95,13 +96,14 @@ function RouteOverridesSection({
     (o) => normalizeWizardDetectedField(o.fieldPath) === fieldPath,
   )
 
+  const destinationNames = useContext(WizardDestinationNamesContext)
   const routeLabels = useMemo(() => {
     const labels = new Map<string, string>()
     routeDrafts.forEach((draft, index) => {
-      labels.set(draft.key, `Route ${index + 1} (dest #${draft.destinationId})`)
+      labels.set(draft.key, wizardRouteLabel(index, draft.destinationId, destinationNames))
     })
     return labels
-  }, [routeDrafts])
+  }, [destinationNames, routeDrafts])
 
   // Each Route resolves the field from its own configuration: its Route Protection override when
   // it has one, otherwise the shared intents (not the intent of the panel being edited).

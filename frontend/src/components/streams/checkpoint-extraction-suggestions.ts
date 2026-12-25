@@ -311,8 +311,8 @@ export function analyzeCheckpointExtractionSuggestions(parsed: unknown): Checkpo
   const warnings: string[] = []
   const notes: string[] = [
     'Suggested values are detected candidates from this sample only — not automatic configuration.',
-    'GDC only injects checkpoint variables where configured.',
-    'GDC does not infer vendor-specific incremental query semantics.',
+    'Data Relay only injects checkpoint variables where configured.',
+    'Data Relay does not infer vendor-specific incremental query semantics.',
   ]
 
   if (parsed === null || parsed === undefined) {

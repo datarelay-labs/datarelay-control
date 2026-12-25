@@ -28,6 +28,7 @@ from app.governance_quarantine.schemas import (
     GovernanceQuarantineBulkResponse,
     GovernanceQuarantineDetailResponse,
     GovernanceQuarantineEntry,
+    GovernanceQuarantineHeldField,
     GovernanceQuarantineMetadata,
     GovernanceQuarantinePolicyDecision,
     GovernanceQuarantinePolicySummary,
@@ -264,6 +265,15 @@ def _metadata_from_row(row: StreamQuarantineEvent) -> GovernanceQuarantineMetada
         updated_at=row.updated_at,
         released_at=row.released_at,
         released_by=row.released_by,
+        held_fields=[
+            GovernanceQuarantineHeldField(
+                field_path=str(item["field_path"]),
+                sensitive=bool(item.get("sensitive")),
+                policy=str(item.get("policy") or ""),
+            )
+            for item in (meta.get("held_fields") or [])
+            if isinstance(item, dict) and item.get("field_path")
+        ],
     )
 
 
