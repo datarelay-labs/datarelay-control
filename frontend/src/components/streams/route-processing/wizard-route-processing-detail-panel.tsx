@@ -302,6 +302,7 @@ export function WizardRouteProcessingDetailPanel({
                 state={routeProtectionState}
                 onChange={(patch) => patchRouteProtection(patch)}
                 sharedIntents={state.dataProtection.intents}
+                showSchemaDriftPolicy={false}
               />
             )}
             {overrideToggle('classification')}

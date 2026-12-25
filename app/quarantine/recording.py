@@ -20,6 +20,7 @@ from app.quarantine.metrics import (
 )
 from app.quarantine.models import (
     QUARANTINE_SOURCE_POLICY,
+    QUARANTINE_STATUS_DISCARDED,
     QUARANTINE_STATUS_QUARANTINED,
     StreamQuarantineEvent,
 )
@@ -116,6 +117,35 @@ def record_policy_quarantine_event(
         return None
 
 
+def discarded_source_fingerprints(
+    db: Session,
+    *,
+    stream_id: int,
+    route_id: int,
+    source_window: str,
+) -> set[str]:
+    """Source events of the held window whose quarantine an operator discarded for this Route.
+
+    Discard does not move the checkpoint, so a polled source returns the same events again.
+    They are resolved for the Route and must not be quarantined a second time (BFS F-1310).
+    """
+
+    rows = db.execute(
+        select(StreamQuarantineEvent.metadata_json).where(
+            StreamQuarantineEvent.stream_id == int(stream_id),
+            StreamQuarantineEvent.route_id == int(route_id),
+            StreamQuarantineEvent.status == QUARANTINE_STATUS_DISCARDED,
+            cast(StreamQuarantineEvent.metadata_json, JSONB).contains({"source_window": source_window}),
+        )
+    ).scalars()
+    out: set[str] = set()
+    for meta in rows:
+        fingerprints = meta.get("source_fingerprints") if isinstance(meta, dict) else None
+        if isinstance(fingerprints, list):
+            out.update(str(item) for item in fingerprints)
+    return out
+
+
 def record_route_policy_quarantine_event(
     db: Session,
     *,
@@ -132,12 +162,14 @@ def record_route_policy_quarantine_event(
     run_id: str | None = None,
     source_window: str | None = None,
     source_batch: str | None = None,
+    source_fingerprints: list[str] | None = None,
+    review_required: bool = False,
 ) -> StreamQuarantineEvent | None:
     """Route-scoped quarantine; reuse only an open, exact held-window occurrence."""
 
     matched = matched_quarantine_evaluations(policy_result)
     explicit_override_quarantine = str(override_delivery_behavior or "").strip().lower() == "quarantine"
-    if not matched and not drift_quarantine and not explicit_override_quarantine:
+    if not matched and not drift_quarantine and not explicit_override_quarantine and not review_required:
         return None
 
     payload = _snapshot_events(delivery_events)
@@ -148,6 +180,8 @@ def record_route_policy_quarantine_event(
         reason = build_quarantine_reason(policy_result)
     elif drift_quarantine:
         reason = f"policy:drift_quarantine:{decision_reason}"[:256]
+    elif review_required:
+        reason = f"policy:require_review:{decision_reason}"[:256]
     else:
         reason = f"policy:delivery_behavior_quarantine:{decision_reason}"[:256]
 
@@ -168,6 +202,15 @@ def record_route_policy_quarantine_event(
     if matched:
         metadata["policy_ids"] = [int(item.policy_id) for item in matched]
         metadata["policy_names"] = [str(item.policy_name) for item in matched]
+
+    if review_required:
+        metadata["review_required"] = True
+
+    if source_window and source_fingerprints and backfill_job_id is None and len(source_fingerprints) == len(delivery_events):
+        # What Discard resolves on the next poll of this held window. Only events that are
+        # really held: a payload cut at the size limit never marks the rest as discarded.
+        metadata["source_window"] = source_window
+        metadata["source_fingerprints"] = list(source_fingerprints[: len(payload)])
 
     # Do not fold pushes, backfills, incomplete snapshots, changed source batches,
     # changed policy decisions or already resolved records into an open quarantine.

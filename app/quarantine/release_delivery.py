@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 from app.delivery.syslog_sender import SyslogSender
 from app.delivery.webhook_sender import WebhookSender
 from app.destinations.adapters.registry import DestinationAdapterRegistry
+from app.event_metadata import without_runtime_metadata
 from app.formatters.message_prefix import build_message_prefix_context
+from app.logs.models import DeliveryLog
 from app.runners.stream_loader import load_stream_context
 
 logger = logging.getLogger(__name__)
@@ -21,6 +23,39 @@ def _get(obj: Any, key: str, default: Any = None) -> Any:
     if isinstance(obj, dict):
         return obj.get(key, default)
     return getattr(obj, key, default)
+
+
+def _log_route_send(
+    db: Session,
+    *,
+    stream_id: int,
+    route_id: int,
+    destination_id: int,
+    destination_type: str,
+    event_count: int,
+    latency_ms: int,
+    error: str | None = None,
+) -> None:
+    """Record the released delivery like any other Route send (Logs, Route and Destination counts)."""
+
+    db.add(
+        DeliveryLog(
+            stream_id=int(stream_id),
+            route_id=int(route_id),
+            destination_id=int(destination_id) or None,
+            stage="route_send_failed" if error else "route_send_success",
+            level="ERROR" if error else "INFO",
+            status="FAILED" if error else "SUCCESS",
+            message=(error or "quarantine release delivered")[:1000],
+            error_code="QUARANTINE_RELEASE_FAILED" if error else None,
+            latency_ms=latency_ms,
+            payload_sample={
+                "event_count": event_count,
+                "destination_type": destination_type,
+                "quarantine_release": True,
+            },
+        )
+    )
 
 
 def deliver_protected_events_to_routes(
@@ -50,6 +85,10 @@ def deliver_protected_events_to_routes(
         return False, "no routes configured"
     if not events:
         return False, "empty protected payload"
+
+    # Internal bookkeeping (watermarks, locators) stays in the held payload for the checkpoint;
+    # a destination never receives it, exactly as on the normal delivery path.
+    outbound = [without_runtime_metadata(event) for event in events]
 
     registry = destination_registry or DestinationAdapterRegistry(
         syslog_sender=SyslogSender(),
@@ -91,16 +130,33 @@ def deliver_protected_events_to_routes(
         send_started = time.monotonic()
         try:
             registry.get(destination_type).send(
-                events,
+                outbound,
                 destination_config,
                 formatter_override=formatter_override,
                 prefix_context=prefix_context,
             )
-            _ = max(0, int((time.monotonic() - send_started) * 1000))
+            _log_route_send(
+                db,
+                stream_id=stream_id,
+                route_id=current_route_id,
+                destination_id=destination_id,
+                destination_type=destination_type,
+                event_count=len(outbound),
+                latency_ms=max(0, int((time.monotonic() - send_started) * 1000)),
+            )
             any_send_ok = True
         except Exception as exc:
-            _ = max(0, int((time.monotonic() - send_started) * 1000))
             last_error = str(exc) or type(exc).__name__
+            _log_route_send(
+                db,
+                stream_id=stream_id,
+                route_id=current_route_id,
+                destination_id=destination_id,
+                destination_type=destination_type,
+                event_count=len(outbound),
+                latency_ms=max(0, int((time.monotonic() - send_started) * 1000)),
+                error=last_error,
+            )
             logger.warning(
                 "quarantine_release_route_failed stream_id=%s route_id=%s destination_id=%s error=%s",
                 stream_id,

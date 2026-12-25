@@ -15,6 +15,7 @@ from app.schema_observation.models import (
     DRIFT_CATEGORY_FIELD_ADDED,
     DRIFT_CATEGORY_FIELD_REMOVED,
     DRIFT_CATEGORY_FIELD_TYPE_CHANGED,
+    DRIFT_STATUS_ACKNOWLEDGED,
     DRIFT_STATUS_OPEN,
     StreamObservedSchema,
     StreamSchemaFieldDrift,
@@ -313,6 +314,26 @@ def list_open_field_drifts(db: Session, stream_id: int) -> list[StreamSchemaFiel
             .where(
                 StreamSchemaFieldDrift.stream_id == stream_id,
                 StreamSchemaFieldDrift.status == DRIFT_STATUS_OPEN,
+            )
+            .order_by(StreamSchemaFieldDrift.category, StreamSchemaFieldDrift.field_path)
+        ).scalars()
+        if not is_runtime_metadata_path(row.field_path)
+    ]
+
+
+def list_unresolved_field_drifts(db: Session, stream_id: int) -> list[StreamSchemaFieldDrift]:
+    """Findings the drift policy still applies to.
+
+    Acknowledge only records that an operator saw the finding; the field stays unknown until
+    the baseline is reset or it is resolved, so the policy must not stop (BFS F-1313).
+    """
+
+    return [
+        row for row in db.execute(
+            select(StreamSchemaFieldDrift)
+            .where(
+                StreamSchemaFieldDrift.stream_id == stream_id,
+                StreamSchemaFieldDrift.status.in_((DRIFT_STATUS_OPEN, DRIFT_STATUS_ACKNOWLEDGED)),
             )
             .order_by(StreamSchemaFieldDrift.category, StreamSchemaFieldDrift.field_path)
         ).scalars()

@@ -28,6 +28,7 @@ from fastapi import HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
+from app.audit.actor_context import publish_request_actor
 from app.auth.jwt_service import (
     AuthTokenError,
     TOKEN_TYPE_ACCESS,
@@ -313,12 +314,15 @@ async def role_guard_middleware(request: Request, call_next):
     # CORS preflight must not be rejected here: ``@app.middleware("http")`` runs
     # before ``CORSMiddleware``, so a 401 short-circuit would skip CORS handling.
     if method == "OPTIONS":
+        publish_request_actor(request)
         return await call_next(request)
 
     if _is_bypass(path, method=method):
+        publish_request_actor(request)
         return await call_next(request)
 
     if _is_public_ui_shell(request):
+        publish_request_actor(request)
         return await call_next(request)
 
     ctx = resolve_auth_context(request)
@@ -395,6 +399,7 @@ async def role_guard_middleware(request: Request, call_next):
             },
         )
 
+    publish_request_actor(request)
     return await call_next(request)
 
 

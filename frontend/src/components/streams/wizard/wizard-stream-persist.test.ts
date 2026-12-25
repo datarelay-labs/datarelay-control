@@ -1320,6 +1320,7 @@ describe('wizard-stream-persist route sync + transform', () => {
     const { persistWizardStreamGovernance } = await import('./wizard-governance-persist')
     expect(vi.mocked(persistWizardStreamGovernance).mock.calls.at(-1)?.[3]).toEqual({
       removedRuleFieldPaths: ['$.email'],
+      removedRouteOverrides: [],
     })
   })
 

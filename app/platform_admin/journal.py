@@ -12,6 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.audit.service import record_audit_log
+from app.audit.actor_context import current_actor
 from app.platform_admin.models import PlatformAuditEvent, PlatformConfigVersion
 
 logger = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ def record_config_version(
     entity_type: str,
     entity_id: int,
     entity_name: str | None = None,
-    changed_by: str = "system",
+    changed_by: str | None = None,
     summary: str | None = None,
     snapshot_before: dict[str, Any] | None = None,
     snapshot_after: dict[str, Any] | None = None,
@@ -154,7 +155,7 @@ def record_config_version(
             entity_type=entity_type,
             entity_id=entity_id,
             entity_name=entity_name,
-            changed_by=changed_by,
+            changed_by=(changed_by or current_actor())[:128],
             summary=summary,
             snapshot_before_json=copy.deepcopy(snapshot_before) if snapshot_before is not None else None,
             snapshot_after_json=copy.deepcopy(snapshot_after) if snapshot_after is not None else None,

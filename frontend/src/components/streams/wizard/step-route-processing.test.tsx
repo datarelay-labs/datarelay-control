@@ -175,7 +175,8 @@ describe('StepRouteProcessing', () => {
 
     fireEvent.click(screen.getByTestId('route-detail-tab-data_protection'))
     expect(screen.getByTestId('route-detail-data-protection')).toBeInTheDocument()
-    expect(screen.getByTestId('schema-drift-policy-section')).toBeInTheDocument()
+    // The Schema Drift Policy belongs to the Stream; a Route cannot store its own (BFS F-1305).
+    expect(screen.getByTestId('schema-drift-policy-stream-scope-note')).toBeInTheDocument()
     expect(screen.getByTestId('protection-rules-section')).toBeInTheDocument()
     expect(screen.getByTestId('route-default-delivery-behavior-section')).toBeInTheDocument()
     expect(screen.queryByTestId('route-detail-tab-protection')).not.toBeInTheDocument()

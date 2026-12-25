@@ -246,6 +246,8 @@ def _route_dict(r: Route, *, destination_name: str | None = None) -> dict[str, A
         ref["name"] = destination_name
     row: dict[str, Any] = {
         "id": r.id,
+        "name": r.name,
+        "description": r.description,
         "stream_id": r.stream_id,
         "destination_id": dest_id,
         "destination_ref": ref,

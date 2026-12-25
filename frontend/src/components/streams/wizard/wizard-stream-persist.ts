@@ -664,6 +664,7 @@ export async function persistWizardStreamEdits(
     try {
       const governanceResult = await persistWizardStreamGovernance(streamId, routeSafeState, routeIdsByDraftKey, {
         removedRuleFieldPaths: removedDataProtectionFieldPaths(confirmed, state),
+        removedRouteOverrides: removedDataProtectionRouteOverrides(confirmed, state),
       })
       if (!governanceResult.saved) errors.push(...governanceResult.errors)
       if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
@@ -788,6 +789,20 @@ export function removedDataProtectionFieldPaths(
     if (path && !kept.has(path)) removed.add(path)
   }
   return [...removed]
+}
+
+/** Route overrides shown in this editor that the operator removed or moved to another Route. */
+export function removedDataProtectionRouteOverrides(
+  confirmed: WizardState | null,
+  state: WizardState,
+): Array<{ routeDraftKey: string; fieldPath: string }> {
+  if (confirmed == null) return []
+  const identity = (o: { routeDraftKey: string; fieldPath: string }) =>
+    `${o.routeDraftKey}:${normalizeWizardDetectedField(o.fieldPath) || o.fieldPath.trim()}`
+  const kept = new Set(state.dataProtection.routeOverrides.filter((o) => o.enabled).map(identity))
+  return confirmed.dataProtection.routeOverrides
+    .filter((o) => o.enabled && !kept.has(identity(o)))
+    .map(({ routeDraftKey, fieldPath }) => ({ routeDraftKey, fieldPath }))
 }
 
 async function preflightEditDataProtection(

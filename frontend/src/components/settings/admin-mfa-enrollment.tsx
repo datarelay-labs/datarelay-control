@@ -17,7 +17,7 @@ function errorMessage(error: unknown): string {
   if (code === 'MFA_SETUP_EXPIRED') return 'MFA enrollment expired. Start setup again.'
   if (code === 'MFA_SETUP_MISSING') return 'No pending MFA enrollment. Start setup again.'
   if (code === 'MFA_KEY_UNAVAILABLE') {
-    return 'MFA encryption is not configured. The platform administrator must provision the dedicated MFA encryption key using the deployment runbook before enrollment.'
+    return 'MFA encryption is not configured. The platform administrator must provision the dedicated MFA encryption key as described in GETTING-STARTED (Multi-factor authentication) before enrollment.'
   }
   if (code === 'MFA_SECRET_UNAVAILABLE') {
     return 'MFA is unavailable. Contact your administrator.'

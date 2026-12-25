@@ -192,6 +192,20 @@ Governance is **optional** — core delivery works without configuring governanc
 
 ---
 
+## Optional — Multi-factor authentication
+
+Each local user can turn on an authenticator app under **Administration → Admin settings → Authenticator (TOTP) MFA**.
+The server first needs its own encryption key for the authenticator secrets. A native install does not create one, so
+until then the page answers "MFA encryption is not configured". On the server, as root:
+
+1. Generate a key with `openssl rand -hex 32` and keep a copy in your secret manager. Accounts with MFA cannot sign
+   in without this key, so losing it means an Administrator has to reset MFA for each of them.
+2. Add the line `GDC_MFA_ENCRYPTION_KEY_HEX=<the 64 hex characters>` to
+   `/etc/datarelay-control/datarelay-control.env`. Keep the file's owner and permissions.
+3. Restart the API: `systemctl restart datarelay-control-api`.
+
+---
+
 ## Delete and retention lifecycle
 
 Deleting active configuration is irreversible in the product UI. Review the impact dialog and use the required confirmation; cancel if the impact is not what you intend.

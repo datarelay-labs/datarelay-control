@@ -232,7 +232,10 @@ class S3ObjectPollingAdapter(SourceAdapter):
                     "error_type": type(exc).__name__,
                 },
             )
-            raise SourceFetchError("S3 ListObjectsV2 failed") from exc
+            response = getattr(exc, "response", None)
+            error = response.get("Error") if isinstance(response, dict) else None
+            code = str((error or {}).get("Code") or type(exc).__name__)
+            raise SourceFetchError(f"S3 ListObjectsV2 failed: {code}") from exc
 
         contents.sort(key=lambda it: (_object_tuple(it["LastModified"], str(it["Key"]))))
 

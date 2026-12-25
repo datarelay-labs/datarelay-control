@@ -230,6 +230,7 @@ export function SchemaDriftPanel({
                         type="button"
                         disabled={actionBusy || f.status !== 'open'}
                         onClick={() => void onAcknowledge(f.id)}
+                        title="Marks the finding as seen. The Schema Drift Policy keeps applying to this field until you reset the baseline."
                         className="rounded border border-slate-200/90 px-2 py-0.5 text-[10px] font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-gdc-border dark:hover:bg-gdc-rowHover"
                       >
                         Acknowledge

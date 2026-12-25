@@ -25,7 +25,7 @@ from app.schema_drift_policy.path_resolve import (
     resolve_protection_field_path,
 )
 from app.schema_drift_policy.schemas import SchemaDriftPolicyConfig, load_schema_drift_policy
-from app.schema_observation.drift_detection import list_open_field_drifts
+from app.schema_observation.drift_detection import list_unresolved_field_drifts
 from app.schema_observation.models import DRIFT_CATEGORY_FIELD_ADDED
 from app.sensitive_detection.context import SensitiveDetectionContext
 
@@ -161,9 +161,10 @@ def _unconfirmed_unknown_sensitive_fields(
     """Sensitive fields that are new to this Stream but not yet a confirmed drift finding.
 
     Drift findings need several observation runs, so the first events that carry a new
-    sensitive field would be delivered in clear while "Unknown Sensitive Field: Auto
-    Protect" is on (BFS F-105). A detected sensitive path that the Stream does not map is
-    protected from the first batch. A Stream without field mappings (full-event pass
+    sensitive field would be delivered in clear whatever "Unknown Sensitive Field" says
+    (BFS F-105 for Auto Protect, F-1312 for Remove field, Quarantine and Require review).
+    Unknown normal fields keep the confirmed-drift gate. A detected sensitive path that the Stream does not map is
+    handled from the first batch. A Stream without field mappings (full-event pass
     through) has no reviewed field list, so it still relies on confirmed drift findings.
 
     ``shared_field_mappings`` is set for a Route that overrides the shared Transform:
@@ -220,10 +221,10 @@ def apply_schema_drift_policy_to_batch(
 
     open_drifts = [
         row
-        for row in list_open_field_drifts(db, stream_id)
+        for row in list_unresolved_field_drifts(db, stream_id)
         if str(row.category) == DRIFT_CATEGORY_FIELD_ADDED
     ]
-    early_sensitive = config.unknown_sensitive_field_policy == "auto_protect" and detection_context is not None
+    early_sensitive = detection_context is not None
     if not open_drifts and not early_sensitive:
         return result
 

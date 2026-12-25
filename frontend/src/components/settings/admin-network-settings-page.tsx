@@ -210,6 +210,11 @@ export function AdminNetworkSettingsPage() {
       // The browser moves to a new port when the port it uses is no longer one of the listener ports.
       setAppliedPortsChanged(currentPort !== draft.http_port.trim() && currentPort !== draft.https_port.trim())
       setApplyResult(result)
+      if (applyStatusOf(result) === 'applied') {
+        // The saved ports are live now: drop the "Restart required / Next: click Apply" card.
+        setSaveResult(null)
+        setSettings((current) => (current ? { ...current, restart_required: false } : current))
+      }
     } catch (e) {
       if (isApplyNetworkInterruption(e)) {
         setApplyInterruption({

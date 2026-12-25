@@ -10,7 +10,7 @@ from typing import Any
 from app.event_metadata import without_runtime_metadata
 from app.route_delivery.config import DeliveryDisposition, RouteDeliveryResult, RouteSendOutcome
 from app.route_delivery.health import classify_route_delivery_health
-from app.route_policy.config import PolicyDecision, RoutePolicyResult
+from app.route_policy.config import QUARANTINE_DISCARDED_REASON, PolicyDecision, RoutePolicyResult
 from app.runners.route_context import RouteRuntimeContext, SharedBatchContext
 
 
@@ -116,7 +116,11 @@ def route_delivery_stage(
     elif event_count == 0:
         disposition = "delivered"
         delivery_success = True
-        skip_reason = "no_events"
+        skip_reason = (
+            QUARANTINE_DISCARDED_REASON
+            if policy_result.decision_reason == QUARANTINE_DISCARDED_REASON
+            else "no_events"
+        )
     elif send_fn is None:
         disposition = "delivered"
         delivery_success = True

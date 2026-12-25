@@ -122,6 +122,7 @@ from app.platform_admin.network_config import (
 from app.platform_admin.native_nginx_dispatch import (
     NativeApplyOutcome,
     active_listener_ports,
+    active_listener_state,
     request_native_nginx_apply,
 )
 from app.platform_admin.nginx_runtime import tls_ready_for_proxy
@@ -542,8 +543,15 @@ def read_https_settings(request: Request, db: Session = Depends(get_db)) -> Http
         and getattr(row, "proxy_last_reload_ok", None) is not False
     )
     http_listener = True
+    redirect_configured = bool(row.redirect_http_to_https)
+    native_state = active_listener_state()
+    if native_state is not None:
+        # The root helper records what nginx really serves. The installer sets the listener up
+        # without an apply request, so the saved row alone said "TLS pending" (BFS F-1320).
+        https_listener = native_state["tls_active"]
+        redirect_configured = native_state["redirect_http_to_https"]
 
-    redirect_effective = bool(row.redirect_http_to_https and https_listener)
+    redirect_effective = bool(redirect_configured and https_listener)
     proxy_status: Literal["ok", "degraded", "unknown", "not_configured"] = _compute_proxy_status(row)
     fb = "fell back" in (getattr(row, "proxy_last_reload_detail", None) or "").lower()
 
@@ -1203,6 +1211,12 @@ def read_safe_config_rollback_preview(
             "CONFIG_CURRENT_REVISION_UNKNOWN",
             "Cannot verify the authoritative live revision.",
             status.HTTP_409_CONFLICT,
+        )
+    if target == "after" and int(row.version) == current_version:
+        raise _http_error(
+            "CONFIG_REVISION_IS_CURRENT",
+            "This is the current revision. Choose an older revision to compare it with the current configuration.",
+            HTTP_422_UNPROCESSABLE_CONTENT,
         )
     try:
         current = _capture_live(db, str(row.entity_type), int(row.entity_id))

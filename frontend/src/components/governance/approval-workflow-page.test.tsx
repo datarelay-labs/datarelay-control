@@ -80,6 +80,8 @@ const draftDetail: gdcGovernanceApprovals.GovernanceApprovalDetailResponse = {
 
 vi.mock('../../api/gdcGovernancePolicies', () => ({
   createGovernancePolicy: vi.fn(),
+  updateGovernancePolicy: vi.fn(),
+  fetchGovernancePolicy: vi.fn(),
   retireGovernancePolicy: vi.fn(async () => ({ policy: {} })),
   deleteGovernancePolicy: vi.fn(async () => true),
   fetchPolicyAssignments: vi.fn(async () => ({ policy_id: 15, assignments: [] })),
@@ -144,6 +146,28 @@ describe('ApprovalWorkflowPage', () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+
+  it('F-1317 lets the author change a draft that was sent back', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovals').mockResolvedValue({
+      window: '24h', total: 1,
+      approvals: [{ ...sampleQueueEntry, policy_status: 'DRAFT', approval_status: 'DRAFT' }],
+    })
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovalDetail').mockResolvedValue(draftDetail)
+    vi.mocked(gdcGovernancePolicies.fetchGovernancePolicy).mockResolvedValue({
+      policy: {
+        id: sampleQueueEntry.policy_id, name: 'Draft to change', description: null, category: 'DATA_PROTECTION',
+        status: 'DRAFT', version: 1, assigned_stream_count: 0, assigned_stream_ids: [],
+        policy_json: { conditions: [{ field: 'classification', operator: 'equals', value: 'RESTRICTED' }],
+          actions: [{ type: 'quarantine' }] },
+        created_at: '2026-11-22T00:00:00Z', updated_at: '2026-11-22T00:00:00Z',
+      },
+    })
+    renderPage()
+    await user.click(await screen.findByTestId(`approval-row-${sampleQueueEntry.policy_id}`))
+    await user.click(await screen.findByTestId('approval-action-edit'))
+    expect(await screen.findByTestId('policy-editor-name')).toHaveValue('Draft to change')
   })
 
   it('E-069 never offers policy authoring to read-only approval roles', async () => {

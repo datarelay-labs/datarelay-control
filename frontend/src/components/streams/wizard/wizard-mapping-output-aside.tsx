@@ -1,5 +1,5 @@
 import { Copy, Loader2, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { cn } from '../../../lib/utils'
 import { resolveJsonPath } from '../mapping-jsonpath'
 import { PanelChrome } from '../mapping-json-tree'
@@ -33,6 +33,8 @@ export function WizardMappingOutputAside({
   previewScope = 'shared',
   onPreviewEvidence,
 }: WizardMappingOutputAsideProps) {
+  // One radio group per rendered editor: the shared and the Route editor can be on the page together.
+  const unmappedPolicyGroupName = useId()
   const [previewTab, setPreviewTab] = useState<'preview' | 'raw_final'>('preview')
   const [runtimePreview, setRuntimePreview] = useState<FinalEventDraftPreviewResponse | null>(null)
   const [runtimeLoading, setRuntimeLoading] = useState(false)
@@ -378,7 +380,7 @@ export function WizardMappingOutputAside({
           <label className="flex cursor-pointer items-start gap-2 text-[11px]">
             <input
               type="radio"
-              name="wizard-unmapped-fields-policy"
+              name={unmappedPolicyGroupName}
               checked={state.unmappedFieldsPolicy === 'pass_through'}
               onChange={() => onChangeUnmappedFieldsPolicy?.('pass_through')}
               className="mt-0.5"
@@ -394,7 +396,7 @@ export function WizardMappingOutputAside({
           <label className="flex cursor-pointer items-start gap-2 text-[11px]">
             <input
               type="radio"
-              name="wizard-unmapped-fields-policy"
+              name={unmappedPolicyGroupName}
               checked={state.unmappedFieldsPolicy === 'drop_unmapped'}
               onChange={() => onChangeUnmappedFieldsPolicy?.('drop_unmapped')}
               className="mt-0.5"

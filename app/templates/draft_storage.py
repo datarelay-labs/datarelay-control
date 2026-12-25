@@ -1,4 +1,4 @@
-"""Filesystem layout for Template Draft artifacts under ``templates/drafts/``."""
+"""Filesystem layout for Template Draft artifacts under the writable state directory."""
 
 from __future__ import annotations
 
@@ -7,13 +7,20 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from app.templates.registry import templates_root
+from app.connectors_registry.roots import installed_plugins_root
 
 DRAFTS_SUBDIR = "drafts"
+DRAFTS_STATE_DIRNAME = "template-drafts"
 
 
 def drafts_root() -> Path:
-    root = templates_root() / DRAFTS_SUBDIR
+    """Writable drafts directory, next to the installed plugins.
+
+    Never inside ``templates/``: that is part of the release tree, which is read-only on
+    native installs (BFS F-1301).
+    """
+
+    root = installed_plugins_root().parent / DRAFTS_STATE_DIRNAME
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -43,7 +50,7 @@ def write_draft_artifacts(
     sample_raw: Any,
     sample_normalized: Any | None,
 ) -> str:
-    """Persist sidecar files; return relative storage path from templates root."""
+    """Persist sidecar files; return the logical storage path (``drafts/<id>``)."""
 
     d = draft_dir(draft_id)
     _write_json(d / "manifest.json", manifest)

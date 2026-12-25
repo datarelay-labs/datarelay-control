@@ -893,4 +893,19 @@ describe('wizard-governance-persist', () => {
     }])
   })
 
+
+  it('F-1302 removes a stored Route override only when the operator removed it', () => {
+    const current = {
+      enabled: true,
+      rules: [],
+      route_overrides: [
+        { field_path: '$.email', route_id: 900, protection_action: 'hash', enabled: true },
+        { field_path: '$.phone', route_id: 900, protection_action: 'tokenize', enabled: true },
+      ],
+    }
+    const payload = buildStreamGovernancePayload(buildInitialState().dataProtection, new Map())
+    expect(mergeStreamGovernanceDocument(current, payload, [], {}).route_overrides).toHaveLength(2)
+    const merged = mergeStreamGovernanceDocument(current, payload, [], {}, [], new Set(['900:$.email']))
+    expect(merged.route_overrides.map((o) => o.field_path)).toEqual(['$.phone'])
+  })
 })

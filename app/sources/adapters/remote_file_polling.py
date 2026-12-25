@@ -380,6 +380,26 @@ class RemoteFilePollingAdapter(SourceAdapter):
         stream_config: dict[str, Any],
         checkpoint: dict[str, Any] | None,
     ) -> Any:
+        """Poll once; every connection, login or transfer fault is a source failure."""
+
+        try:
+            return self._fetch(source_config, stream_config, checkpoint)
+        except SourceFetchError:
+            raise
+        except paramiko.AuthenticationException as exc:
+            raise SourceFetchError("Remote file server rejected the credentials") from exc
+        except (OSError, EOFError, ValueError, paramiko.SSHException) as exc:
+            host = str(_get(source_config, "host") or "").strip()
+            port = int(_get(source_config, "port", 22) or 22)
+            detail = str(getattr(exc, "strerror", None) or exc or "").strip() or type(exc).__name__
+            raise SourceFetchError(f"Remote file source {host}:{port} failed: {detail}") from exc
+
+    def _fetch(
+        self,
+        source_config: dict[str, Any],
+        stream_config: dict[str, Any],
+        checkpoint: dict[str, Any] | None,
+    ) -> Any:
         protocol = normalize_remote_file_transfer_protocol(str(_get(source_config, "protocol") or "sftp"))
 
         host = str(_get(source_config, "host") or "").strip()

@@ -238,6 +238,22 @@ describe('AdminNetworkSettingsPage', () => {
     expect(screen.getByTestId('admin-network-workflow')).toBeInTheDocument()
   })
 
+  it('F-1320 drops the restart-required guidance once the saved ports are live', async () => {
+    const user = userEvent.setup()
+    render(<AdminNetworkSettingsPage />)
+    const http = await screen.findByLabelText('HTTP Port')
+    await waitFor(() => expect(http).not.toBeDisabled())
+    await user.clear(http)
+    await user.type(http, '19080')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByTestId('admin-network-save-result')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    expect(await screen.findByText('Nginx listeners applied')).toBeInTheDocument()
+    expect(screen.queryByTestId('admin-network-save-result')).not.toBeInTheDocument()
+    expect(screen.getByTestId('admin-network-current-state')).toHaveTextContent('Restart requiredNo')
+  })
+
   it('does not show a pending apply as success', async () => {
     vi.mocked(postAdminNetworkSettingsApply).mockResolvedValueOnce(
       applyResult({

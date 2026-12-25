@@ -15,7 +15,12 @@ import {
   type GovernanceApprovalQueueEntry,
   type PolicyStatus,
 } from '../../api/gdcGovernanceApprovals'
-import { deleteGovernancePolicy, retireGovernancePolicy } from '../../api/gdcGovernancePolicies'
+import {
+  deleteGovernancePolicy,
+  fetchGovernancePolicy,
+  retireGovernancePolicy,
+  type GovernancePolicyEntry,
+} from '../../api/gdcGovernancePolicies'
 import {
   canActivatePolicy,
   canEditPolicy,
@@ -115,6 +120,7 @@ function ApprovalDetailDrawer({
   onActivate,
   onRetire,
   onDeletePolicy,
+  onEditPolicy,
 }: {
   detail: GovernanceApprovalDetailResponse | null
   loading: boolean
@@ -127,6 +133,8 @@ function ApprovalDetailDrawer({
   onClose: () => void
   onSubmit: (comment: string) => void
   onApprove: (comment: string) => void
+  /** Present when the signed-in user may change this draft. */
+  onEditPolicy?: () => void
   onReject: (comment: string) => void
   onActivate: (comment: string) => void
   /** Present when the role may retire an active policy (BFS F-204). */
@@ -330,6 +338,17 @@ function ApprovalDetailDrawer({
               </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
+              {onEditPolicy ? (
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={onEditPolicy}
+                  data-testid="approval-action-edit"
+                  className="rounded-md border border-slate-300 px-3 py-1.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-gdc-border dark:text-slate-200 dark:hover:bg-gdc-rowHover disabled:opacity-50"
+                >
+                  Edit draft
+                </button>
+              ) : null}
               {canSubmit ? (
                 <button
                   type="button"
@@ -423,6 +442,7 @@ export function ApprovalWorkflowPage() {
   const [error, setError] = useState<string | null>(null)
   const [approvals, setApprovals] = useState<GovernanceApprovalQueueEntry[]>([])
   const [editorOpen, setEditorOpen] = useState(false)
+  const [editingDraft, setEditingDraft] = useState<GovernancePolicyEntry | null>(null)
   const [draftSavedMessage, setDraftSavedMessage] = useState<string | null>(null)
   const [selectedPolicyId, setSelectedPolicyId] = useState<number | null>(null)
   const [detail, setDetail] = useState<GovernanceApprovalDetailResponse | null>(null)
@@ -476,6 +496,27 @@ export function ApprovalWorkflowPage() {
   )
 
   const [lifecycleConfirm, setLifecycleConfirm] = useState<'retire' | 'delete' | null>(null)
+
+  // A rejected draft goes back to its author, who has to be able to change it (BFS F-1317).
+  const editSelectedDraft = useCallback(async () => {
+    if (selectedPolicyId == null) return
+    setActionLoading(true)
+    setActionError(null)
+    try {
+      const result = await fetchGovernancePolicy(selectedPolicyId)
+      if (!result) {
+        setActionError('The policy draft could not be loaded. Refresh the queue and try again.')
+        return
+      }
+      setDraftSavedMessage(null)
+      setEditingDraft(result.policy)
+      setSelectedPolicyId(null)
+    } catch (err) {
+      setActionError(err instanceof Error && err.message ? err.message : 'The policy draft could not be loaded.')
+    } finally {
+      setActionLoading(false)
+    }
+  }, [selectedPolicyId])
 
   const closeDrawer = useCallback(() => {
     setSelectedPolicyId(null)
@@ -811,6 +852,17 @@ export function ApprovalWorkflowPage() {
         </div>
       )}
 
+      {editingDraft && canAuthorDraft ? (
+        <PolicyEditorDrawer
+          open
+          policy={editingDraft}
+          onClose={() => setEditingDraft(null)}
+          onSaved={() => {
+            setDraftSavedMessage('Policy draft updated. Submit it for review again when it is ready; no policy has been activated.')
+            void loadApprovals()
+          }}
+        />
+      ) : null}
       {editorOpen && canAuthorDraft ? (
         <PolicyEditorDrawer
           open
@@ -840,6 +892,9 @@ export function ApprovalWorkflowPage() {
           onActivate={(c) => requestGatedAction('activate', c)}
           onRetire={canActivate ? () => setLifecycleConfirm('retire') : undefined}
           onDeletePolicy={canAuthorDraft ? () => setLifecycleConfirm('delete') : undefined}
+          onEditPolicy={
+            canAuthorDraft && detail?.current_status === 'DRAFT' ? () => void editSelectedDraft() : undefined
+          }
         />
       ) : null}
 

@@ -34,6 +34,7 @@ from app.destinations.repository import get_destination_by_id
 from app.formatters.message_prefix import MessagePrefixResolveContext
 from app.rate_limit.destination_limiter import DestinationRateLimiter
 from app.rate_limit.process_destination_limiter import get_process_destination_rate_limiter
+from app.logs.models import DeliveryLog
 from app.replay.metrics import (
     REPLAY_EVENT_DISCARDED_STAGE,
     REPLAY_EVENT_REPLAY_FAILED_STAGE,
@@ -688,6 +689,22 @@ def execute_replay_event(
             "prior_delivery_uncertain": bool(attempt.get("prior_delivery_uncertain")),
         },
     )
+    if row.route_id is not None:
+        # A replay is a real delivery on the Route. Without this outcome the Route, its
+        # Destination and the Stream stay in Error after the operator recovered (BFS F-1319).
+        db.add(
+            DeliveryLog(
+                stream_id=int(row.stream_id),
+                route_id=int(row.route_id),
+                destination_id=int(row.destination_id),
+                stage="route_send_success",
+                level="INFO",
+                status="SUCCESS",
+                message="replay delivered",
+                latency_ms=latency_ms,
+                payload_sample={"event_count": len(events), "replay_event_id": int(row.id)},
+            )
+        )
     db.flush()
     if is_delivery_failure_origin(row):
         # Other open jobs for the very same events (legacy duplicates, repeated recordings)

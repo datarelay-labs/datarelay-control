@@ -16,6 +16,8 @@ const RESTORE_BLOCKER_GUIDANCE: Record<string, string> = {
   backup_missing: 'A required recovery backup is missing. Contact the administrator.',
   recovery_unavailable: 'Recovery capability is unavailable. Contact the administrator.',
   out_of_band_required: 'An authorized out-of-band recovery procedure is required.',
+  nonreversible_field:
+    'This version of the product only compares revisions. Change the setting in Edit Stream to go back to the earlier value.',
   audit_unavailable: 'Audit recording is unavailable. Restore must wait until it is restored.',
 }
 
@@ -174,14 +176,18 @@ export function StreamConfigurationRevisions({
                 {' · '}
                 {version.summary || 'Saved configuration'}
               </span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void review(version)}
-                className="font-semibold text-gdc-primary hover:underline disabled:opacity-60"
-              >
-                Review v{version.version}
-              </button>
+              {version.version === currentVersion ? (
+                <span className="text-slate-500 dark:text-gdc-muted">Current revision</span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void review(version)}
+                  className="font-semibold text-gdc-primary hover:underline disabled:opacity-60"
+                >
+                  Review v{version.version}
+                </button>
+              )}
             </div>
           ))}
         </div>

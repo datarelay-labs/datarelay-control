@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useId, useMemo } from 'react'
 import { cn } from '../../../lib/utils'
 import { computeRouteProtectionEffectivePreview } from '../../../lib/route-protection-effective-preview'
 import {
@@ -34,6 +34,8 @@ export type StepDataProtectionProps = {
    * state.dataProtection.intents; set it when `state` is scoped to one Route's override.
    */
   sharedIntents?: readonly WizardDataProtectionIntent[]
+  /** False inside a Route override: the Schema Drift Policy exists only for the whole Stream. */
+  showSchemaDriftPolicy?: boolean
 }
 
 const PROTECTION_ACTIONS: ReadonlyArray<{ value: WizardProtectionAction; label: string }> = [
@@ -369,7 +371,14 @@ function SchemaDriftPolicyOptionGroup<T extends string>({
   )
 }
 
-export function StepDataProtection({ state, onChange, section = 'full', sharedIntents }: StepDataProtectionProps) {
+export function StepDataProtection({
+  state,
+  onChange,
+  section = 'full',
+  sharedIntents,
+  showSchemaDriftPolicy = true,
+}: StepDataProtectionProps) {
+  const radioGroupId = useId()
   const candidates = useMemo(() => collectWizardDetectedFieldCandidates(state), [state])
   const likelySensitive = useMemo(() => suggestLikelySensitiveFieldsFromState(state), [state])
   const preview = useMemo(() => buildDataProtectionPersistPreview(state.dataProtection), [state.dataProtection])
@@ -383,9 +392,25 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
   }
 
   const removeIntent = (key: string) => {
-    onChange({
-      intents: state.dataProtection.intents.filter((intent) => intent.key !== key),
-    })
+    const intents = state.dataProtection.intents.filter((intent) => intent.key !== key)
+    const removed = state.dataProtection.intents.find((intent) => intent.key === key)
+    const removedPath = normalizeWizardDetectedField(removed?.detectedField ?? '')
+    const stillListed = intents.some((intent) => normalizeWizardDetectedField(intent.detectedField) === removedPath)
+    // Route overrides are listed under their field; without it nobody could see or remove them.
+    const dropsOverrides =
+      sharedIntents === undefined &&
+      !stillListed &&
+      state.dataProtection.routeOverrides.some((o) => normalizeWizardDetectedField(o.fieldPath) === removedPath)
+    onChange(
+      dropsOverrides
+        ? {
+            intents,
+            routeOverrides: state.dataProtection.routeOverrides.filter(
+              (o) => normalizeWizardDetectedField(o.fieldPath) !== removedPath,
+            ),
+          }
+        : { intents },
+    )
   }
 
   const addIntent = (fieldPath?: string) => {
@@ -407,9 +432,9 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
       </p>
       <div className="mt-4 space-y-4">
         <SchemaDriftPolicyOptionGroup
-          name="unknown-normal-field-policy"
+          name={`${radioGroupId}-unknown-normal-field-policy`}
           legend="Unknown Normal Field"
-          description="When a new non-sensitive field appears"
+          description="When a new non-sensitive field is confirmed over several runs. Until then it passes through."
           value={state.dataProtection.unknownNormalFieldPolicy}
           options={UNKNOWN_NORMAL_FIELD_POLICIES}
           onChange={(next) => onChange({ unknownNormalFieldPolicy: next })}
@@ -417,9 +442,9 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
         />
         <div className="border-t border-slate-200/80 dark:border-gdc-border" role="separator" />
         <SchemaDriftPolicyOptionGroup
-          name="unknown-sensitive-field-policy"
+          name={`${radioGroupId}-unknown-sensitive-field-policy`}
           legend="Unknown Sensitive Field"
-          description="When a new field is judged sensitive"
+          description="When a new field is judged sensitive. Applied from the first event that carries it."
           value={state.dataProtection.unknownSensitiveFieldPolicy}
           options={UNKNOWN_SENSITIVE_FIELD_POLICIES}
           onChange={(next) => onChange({ unknownSensitiveFieldPolicy: next })}
@@ -439,14 +464,26 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
 
   return (
     <div className="space-y-6" data-testid="wizard-step-data-protection">
-      <p className="text-[13px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-        First choose how <span className="font-semibold text-slate-800 dark:text-slate-100">new fields</span> should be
-        handled when they appear. Then define protection for{' '}
-        <span className="font-semibold text-slate-800 dark:text-slate-100">fields you already know</span> from your
-        sample and transform output.
-      </p>
+      {showSchemaDriftPolicy ? (
+        <>
+          <p className="text-[13px] leading-relaxed text-slate-600 dark:text-gdc-muted">
+            First choose how <span className="font-semibold text-slate-800 dark:text-slate-100">new fields</span> should
+            be handled when they appear. Then define protection for{' '}
+            <span className="font-semibold text-slate-800 dark:text-slate-100">fields you already know</span> from your
+            sample and transform output.
+          </p>
 
-      {schemaDriftSection}
+          {schemaDriftSection}
+        </>
+      ) : (
+        <p
+          className="text-[12px] leading-relaxed text-slate-600 dark:text-gdc-muted"
+          data-testid="schema-drift-policy-stream-scope-note"
+        >
+          The Schema Drift Policy for new fields is set once for the whole Stream, in the shared Data Protection
+          settings. It applies to this Route too.
+        </p>
+      )}
 
       <section
         className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-gdc-border dark:bg-gdc-card"

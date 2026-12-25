@@ -564,6 +564,8 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
         row = Route(
             stream_id=new_stream,
             destination_id=new_dest,
+            name=(str(r.get("name") or "").strip()[:255] or None),
+            description=(str(r.get("description") or "").strip()[:1024] or None),
             enabled=bool(r.get("enabled", True)),
             failure_policy=str(r.get("failure_policy") or "LOG_AND_CONTINUE"),
             formatter_config_json=dict(r.get("formatter_config_json") or {}),
@@ -772,6 +774,8 @@ def clone_stream(db: Session, stream_id: int, name_suffix: str) -> int:
         new_route = Route(
             stream_id=new_id,
             destination_id=int(r.destination_id),
+            name=r.name,
+            description=r.description,
             enabled=r.enabled,
             failure_policy=r.failure_policy,
             formatter_config_json=deepcopy(r.formatter_config_json or {}),

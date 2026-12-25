@@ -6,6 +6,7 @@ source adapter -> extraction -> mapping -> enrichment -> route fan-out -> delive
 
 from __future__ import annotations
 
+import copy
 import hmac
 import json
 import logging
@@ -67,6 +68,8 @@ class WebhookInvalidPayload(WebhookReceiverError):
 class ResolvedWebhookReceiver:
     source: Source
     stream: Stream
+    # Every enabled Stream of the source; each one gets the payload (BFS F-1311).
+    active_streams: tuple[Stream, ...] = ()
 
 
 def _norm_receiver_key(value: str) -> str:
@@ -192,7 +195,74 @@ class WebhookReceiver:
             self._persist_ingest_rejection(db, resolved, exc.error_code)
             raise
 
-        context = load_stream_context(db, int(resolved.stream.id), require_enabled_stream=True)
+        # Ids first: a failed run rolls the session back and expires the rows.
+        stream_ids = [int(row.id) for row in resolved.active_streams]
+        if len(stream_ids) == 1:
+            return self._run_stream(
+                db, stream_id=stream_ids[0], receiver_key=receiver_key, payload=payload, content_type=content_type
+            )
+        summaries: list[dict[str, Any]] = []
+        first_error: Exception | None = None
+        for stream_id in stream_ids:
+            try:
+                summaries.append(
+                    self._run_stream(
+                        db,
+                        stream_id=stream_id,
+                        receiver_key=receiver_key,
+                        # Runs may change the events in place; Streams must not see each other's work.
+                        payload=copy.deepcopy(payload),
+                        content_type=content_type,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 - re-raised after the other Streams got the payload
+                logger.exception("webhook_stream_run_failed stream_id=%s", stream_id)
+                db.rollback()
+                first_error = first_error or exc
+        if first_error is not None:
+            # Nothing holds the payload for the failed Stream, so the producer must send it again.
+            raise first_error
+        return self._combine_stream_summaries(summaries)
+
+    @staticmethod
+    def _combine_stream_summaries(summaries: list[dict[str, Any]]) -> dict[str, Any]:
+        """One producer answer for a receiver that feeds several Streams."""
+
+        busy = next((item for item in summaries if str(item.get("outcome") or "") == "skipped_lock"), None)
+        combined = dict(busy or summaries[0])
+        reports = [dict(item.get("delivery") or {}) for item in summaries]
+        statuses = {str(report.get("status") or "complete") for report in reports}
+        status = statuses.pop() if len(statuses) == 1 else "partial"
+        combined["delivery"] = {
+            "status": status,
+            "resend_not_needed": any(bool(report.get("resend_not_needed")) for report in reports),
+            "message": " ".join(str(report["message"]) for report in reports if report.get("message")) or None,
+        }
+        for key in ("delivered_route_count", "failed_route_count", "held_route_count", "replay_pending_event_count"):
+            combined["delivery"][key] = sum(int(report.get(key) or 0) for report in reports)
+        for key in ("failed_route_ids", "replay_event_ids"):
+            combined["delivery"][key] = [value for report in reports for value in (report.get(key) or [])]
+        combined["streams"] = [
+            {
+                "stream_id": item.get("stream_id"),
+                "run_id": item.get("run_id"),
+                "outcome": item.get("outcome"),
+                "delivery_status": report.get("status"),
+            }
+            for item, report in zip(summaries, reports)
+        ]
+        return combined
+
+    def _run_stream(
+        self,
+        db: Session,
+        *,
+        stream_id: int,
+        receiver_key: str,
+        payload: Any,
+        content_type: str | None,
+    ) -> dict[str, Any]:
+        context = load_stream_context(db, stream_id, require_enabled_stream=True)
         context.persist_checkpoint = False
         context.checkpoint = {"type": "WEBHOOK_PUSH", "value": {}}
         source_config = dict(context.stream.get("source_config") or {})
@@ -207,7 +277,7 @@ class WebhookReceiver:
         summary["checkpoint_updated"] = False
         summary["delivery"] = self._delivery_report(
             db,
-            stream_id=int(resolved.stream.id),
+            stream_id=stream_id,
             summary=summary,
             run_started_at=run_started_at,
         )
@@ -231,8 +301,12 @@ class WebhookReceiver:
 
         failures = int(summary.get("route_delivery_failure_count") or 0)
         successes = int(summary.get("route_delivery_success_count") or 0)
+        held_routes = int(summary.get("route_policy_quarantine_count") or 0) + int(
+            summary.get("route_policy_review_count") or 0
+        )
         if str(summary.get("outcome") or "") != "completed" or failures <= 0:
-            status = "complete"
+            # "held": nothing failed, but no Route delivered because a policy keeps the events.
+            status = "held" if held_routes > 0 and successes == 0 and failures <= 0 else "complete"
         elif successes > 0:
             status = "partial"
         else:
@@ -241,13 +315,19 @@ class WebhookReceiver:
             "status": status,
             "delivered_route_count": successes,
             "failed_route_count": failures,
+            "held_route_count": held_routes,
             "failed_route_ids": [],
             "replay_pending_event_count": 0,
             "replay_event_ids": [],
             "resend_not_needed": status != "complete",
             "message": None,
         }
-        if status == "complete":
+        if status == "held":
+            report["message"] = (
+                f"A policy holds this payload on {held_routes} route(s). Do not resend it; "
+                "release or discard the held events on the Quarantine page."
+            )
+        if status in ("complete", "held"):
             return report
         try:
             rows = (
@@ -304,7 +384,9 @@ class WebhookReceiver:
         query = db.query(Stream).filter(Stream.source_id == int(source.id)).order_by(Stream.id.asc())
         if configured_stream_id is not None:
             query = query.filter(Stream.id == int(configured_stream_id))
-        stream = query.first()
+        streams = query.all()
+        active = tuple(row for row in streams if bool(row.enabled))
+        stream = active[0] if active else (streams[0] if streams else None)
         if stream is None:
             self._log_ingest_failure(
                 "webhook_stream_not_found",
@@ -313,7 +395,7 @@ class WebhookReceiver:
                 message="Webhook receiver has no stream",
             )
             raise WebhookReceiverNotFound("Webhook receiver stream not found")
-        return ResolvedWebhookReceiver(source=source, stream=stream)
+        return ResolvedWebhookReceiver(source=source, stream=stream, active_streams=active)
 
     def _validate_enabled(self, resolved: ResolvedWebhookReceiver) -> None:
         if not bool(resolved.source.enabled):

@@ -16,7 +16,7 @@ import {
   ROUTE_DELIVERY_PREVIEW_SAMPLE_EVENT,
   runRouteDeliveryPreview,
 } from '../../api/gdcRuntimePreview'
-import { ROUTE_EDIT_DEFAULTS, routeFailurePolicyToApi, type RouteDeliveryMode, type RouteFailurePolicy, type RouteRetryBackoff } from './route-edit-defaults'
+import { ROUTE_EDIT_DEFAULTS, ROUTE_RUNTIME_DEFAULT_MAX_RETRY, routeFailurePolicyToApi, type RouteDeliveryMode, type RouteFailurePolicy, type RouteRetryBackoff } from './route-edit-defaults'
 import {
   defaultsRouteDeliveryFormState,
   isRouteDeliveryDirty,
@@ -105,7 +105,7 @@ function applyRouteDeliveryFields(found: {
     rateLimitEnabled: rateEnabled,
     perSecond: typeof rate.per_second === 'number' ? rate.per_second : d.perSecond,
     burstSize: typeof rate.burst_size === 'number' ? rate.burst_size : d.burstSize,
-    maxRetry: typeof rate.max_retry === 'number' ? rate.max_retry : d.maxRetry,
+    maxRetry: typeof rate.max_retry === 'number' ? rate.max_retry : ROUTE_RUNTIME_DEFAULT_MAX_RETRY,
     retryBackoff: retryBackoffRaw.toLowerCase() === 'linear' ? 'Linear' : 'Exponential',
     initialBackoffSec: typeof rate.initial_backoff_sec === 'number' ? rate.initial_backoff_sec : d.initialBackoffSec,
     maxBackoffSec: typeof rate.max_backoff_sec === 'number' ? rate.max_backoff_sec : d.maxBackoffSec,
@@ -697,19 +697,18 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           delivery_mode: deliveryMode,
           syslog_wire_mode: selectedDestinationType === 'SYSLOG_TLS' ? syslogWireMode : 'legacy',
         },
-        rate_limit_json: rateLimitEnabled
-          ? {
-              enabled: true,
-              per_second: perSecond,
-              burst_size: burstSize,
-              max_retry: maxRetry,
-              retry_backoff: retryBackoff,
-              initial_backoff_sec: initialBackoffSec,
-              max_backoff_sec: maxBackoffSec,
-              max_delivery_time_sec: maxDeliveryTimeSec,
-              batch_size: batchSize,
-            }
-          : { enabled: false },
+        // Retry, backoff and batch settings apply whether or not the event rate is limited
+        // (BFS F-1306); only the rate itself belongs to the Rate Limit switch.
+        rate_limit_json: {
+          enabled: rateLimitEnabled,
+          ...(rateLimitEnabled ? { per_second: perSecond, burst_size: burstSize } : {}),
+          max_retry: maxRetry,
+          retry_backoff: retryBackoff,
+          initial_backoff_sec: initialBackoffSec,
+          max_backoff_sec: maxBackoffSec,
+          max_delivery_time_sec: maxDeliveryTimeSec,
+          batch_size: batchSize,
+        },
       }
       if (!isCreateMode) {
         if (!routeUpdatedAt) {
@@ -1258,7 +1257,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                   <option>Disable Route</option>
                 </select>
               </Field>
-              <Field label="Max Retry" hint="0 = unlimited">
+              <Field label="Max Retry" hint="Retries after the first attempt (0 = no retry, maximum 100)">
                 <input type="number" value={maxRetry} onChange={(e) => setMaxRetry(Number(e.target.value))} className={inputCls} />
               </Field>
               <Field label="Retry Backoff *" hint="Backoff strategy for retries">

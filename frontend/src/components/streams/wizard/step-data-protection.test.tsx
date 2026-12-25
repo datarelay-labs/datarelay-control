@@ -4,6 +4,27 @@ import { StepDataProtection } from './step-data-protection'
 import { buildInitialState } from './wizard-state'
 
 describe('StepDataProtection', () => {
+  it('F-1305 offers no Schema Drift Policy inside a Route override', () => {
+    render(<StepDataProtection state={buildInitialState()} onChange={vi.fn()} showSchemaDriftPolicy={false} />)
+    expect(screen.queryByTestId('schema-drift-policy-section')).not.toBeInTheDocument()
+    expect(screen.getByTestId('schema-drift-policy-stream-scope-note')).toHaveTextContent('whole Stream')
+  })
+
+  it('F-1302 removes the Route overrides together with their field', () => {
+    const onChange = vi.fn()
+    const state = buildInitialState()
+    state.dataProtection.intents = [
+      { key: 'row-1', detectedField: '$.email', protectionAction: 'mask_partial', deliveryBehavior: 'continue' },
+    ]
+    state.dataProtection.routeOverrides = [
+      { key: 'o1', fieldPath: '$.email', routeDraftKey: 'route-3', protectionAction: 'hash', deliveryBehavior: 'continue', enabled: true },
+      { key: 'o2', fieldPath: '$.phone', routeDraftKey: 'route-3', protectionAction: 'hash', deliveryBehavior: 'continue', enabled: true },
+    ]
+    render(<StepDataProtection state={state} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: /remove (field|row|protection)/i }))
+    expect(onChange).toHaveBeenCalledWith({ intents: [], routeOverrides: [state.dataProtection.routeOverrides[1]] })
+  })
+
   it('renders data protection step without engine terminology', () => {
     const state = buildInitialState()
     state.apiTest.analysis = {

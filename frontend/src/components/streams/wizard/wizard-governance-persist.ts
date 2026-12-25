@@ -304,6 +304,7 @@ export function mergeStreamGovernanceDocument(
   routeDrafts: readonly WizardRouteDraft[],
   routeIdsByDraftKey: Record<string, number>,
   removedRuleFieldPaths: readonly string[] = [],
+  removedRouteOverrideKeys: ReadonlySet<string> = new Set(),
 ): StreamGovernanceDocument {
   const managed = managedPolicyRouteIds(routeDrafts, routeIdsByDraftKey)
   const policyOverrides = wizardPolicyRouteOverrides(
@@ -319,7 +320,8 @@ export function mergeStreamGovernanceDocument(
   const currentField = currentOverrides.filter(
     (override) =>
       !isWizardOwnedPolicyRouteOverride(override) &&
-      !(isRouteAuditOnlyOverride(override) && managedProtection.has(override.route_id)),
+      !(isRouteAuditOnlyOverride(override) && managedProtection.has(override.route_id)) &&
+      !removedRouteOverrideKeys.has(auditOverrideKey(override)),
   )
   const wizardField = [
     ...wizard.route_overrides.filter((override) => !isWizardOwnedPolicyRouteOverride(override)),
@@ -381,12 +383,22 @@ export async function persistWizardStreamGovernance(
   streamId: number,
   state: WizardState,
   routeIdsByDraftKey: Record<string, number>,
-  options: { removedRuleFieldPaths?: readonly string[] } = {},
+  options: {
+    removedRuleFieldPaths?: readonly string[]
+    /** Route overrides that were loaded into this editor and that the operator removed. */
+    removedRouteOverrides?: ReadonlyArray<{ routeDraftKey: string; fieldPath: string }>
+  } = {},
 ): Promise<GovernancePersistResult> {
   const removedRuleFieldPaths = options.removedRuleFieldPaths ?? []
   const routeDrafts = state.destinations.routeDrafts
   const routeDraftKeyToId = buildRouteDraftKeyToIdMap(routeDrafts, routeIdsByDraftKey)
   const wizardPayload = buildStreamGovernancePayload(state.dataProtection, routeDraftKeyToId)
+  const removedRouteOverrideKeys = new Set(
+    (options.removedRouteOverrides ?? []).flatMap(({ routeDraftKey, fieldPath }) => {
+      const routeId = routeDraftKeyToId.get(routeDraftKey)
+      return routeId == null ? [] : [`${routeId}:${normalizeOverrideFieldPath(fieldPath)}`]
+    }),
+  )
   const policyTouchesDraft = routeDrafts.some(
     (draft) => routeGovernanceConcernDisposition(draft, 'policy') !== 'skip',
   )
@@ -400,6 +412,7 @@ export async function persistWizardStreamGovernance(
     !governancePayloadHasContent(wizardPayload) &&
     !policyTouchesDraft &&
     !auditTouchesDraft &&
+    removedRouteOverrideKeys.size === 0 &&
     removedRuleFieldPaths.length === 0
   ) {
     return { saved: true, errors: [], warnings: [] }
@@ -452,6 +465,7 @@ export async function persistWizardStreamGovernance(
     routeDrafts,
     routeIdsByDraftKey,
     removedRuleFieldPaths,
+    removedRouteOverrideKeys,
   )
   const removedSet = new Set(removedRuleFieldPaths.map((path) => normalizeOverrideFieldPath(path)))
   const removesExistingRule = (current.rules ?? []).some((rule) => removedSet.has(governanceRuleKey(rule)))
@@ -477,6 +491,7 @@ export async function persistWizardStreamGovernance(
     auditOverrides.length === 0 &&
     !removesExistingPolicy &&
     !removesExistingAudit &&
+    removedRouteOverrideKeys.size === 0 &&
     !removesExistingRule
   ) {
     return { saved: true, errors: [], warnings }

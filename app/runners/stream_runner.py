@@ -53,6 +53,7 @@ from app.streams.repository import update_stream_status
 from app.runners.base import BaseRunner
 from app.runners.route_context import RoutePipelineResult, RouteRuntimeContext
 from app.runners.route_context_builder import build_route_runtime_contexts, build_shared_batch_context
+from app.route_policy.config import QUARANTINE_DISCARDED_REASON
 from app.runners.route_stage import process_routes
 from app.route_delivery.config import RouteSendOutcome
 from app.runners.route_retry_policy import (
@@ -913,6 +914,7 @@ class StreamRunner(BaseRunner):
             # Reuse the existing pre-transform fingerprints. Bind the exact batch
             # to the source and held window, rather than only its protected copy.
             shared_batch.shared_runtime_data["quarantine_source_window"] = self._current_source_window()
+            shared_batch.shared_runtime_data["quarantine_source_fingerprints"] = source_fingerprints
             shared_batch.shared_runtime_data["quarantine_source_batch"] = checkpoint_anchor({
                 "source_id": _get(runtime_stream, "source_id"),
                 "events": source_fingerprints,
@@ -1016,6 +1018,7 @@ class StreamRunner(BaseRunner):
         policy_withheld: list[int] = []
         all_required_routes_succeeded = True
         any_delivery_success = False
+        operator_resolved = False
         saw_send_route = False
         failover_attempt_count = 0
         failover_success_count = 0
@@ -1032,6 +1035,12 @@ class StreamRunner(BaseRunner):
                     failover_failure_count += 1
             if not delivery.delivery_allowed:
                 policy_withheld.append(int(result.route_id))
+                continue
+            if delivery.skip_reason == QUARANTINE_DISCARDED_REASON:
+                # The operator discarded these events: nothing is left to deliver on this Route,
+                # so it no longer holds the checkpoint window (BFS F-1310).
+                saw_send_route = True
+                operator_resolved = True
                 continue
             if delivery.skip_reason in ("no_events", "rate_limited", "destination_disabled"):
                 if delivery.skip_reason == "rate_limited":
@@ -1061,7 +1070,9 @@ class StreamRunner(BaseRunner):
                 failover_processing_time_ms=failover_processing_time_ms,
             )
 
-        if all_required_routes_succeeded and any_delivery_success:
+        # A discard never turns a failed send on another Route into a success.
+        window_done = any_delivery_success or (operator_resolved and not log_continue_failed)
+        if all_required_routes_succeeded and window_done:
             return FanOutOutcome(
                 successful_events=copy_events(reference_events),
                 log_continue_failed_route_ids=tuple(log_continue_failed),
@@ -1151,6 +1162,9 @@ class StreamRunner(BaseRunner):
 
         if not self._route_delivery_enabled:
             return None
+        remaining = route_ctx.metadata.get("_delivery_source_fingerprints")
+        if isinstance(remaining, list):
+            return remaining if len(remaining) == len(route_events) else None
         shared_batch = getattr(route_ctx, "shared_batch_ref", None)
         source_events = getattr(shared_batch, "extracted_events", None)
         if not isinstance(source_events, list) or len(source_events) != len(route_events):
