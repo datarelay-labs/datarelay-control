@@ -191,6 +191,7 @@ class RetainedStage:
             path=Path(name)
             if path!=host.ROOT/"releases" and not host.same_identity(path,item["identity"]):
                 raise tx.RecoveryRequired("retained directory differs")
+        base=host.live_tls_state(base)
         for path,key in ((host.STATE/"install-state.json","state_file"),
                          (host.STATE/"tls/server.crt","tls_server_crt"),(host.STATE/"tls/server.key","tls_server_key")):
             if key=="state_file" and projection:
@@ -365,7 +366,8 @@ class RetainedActivation(RetainedStage):
     def _run(self,evidence,stage,row,b,payload,workspace):
         plan=stage["plan"]
         root=host.ROOT
-        base=tx.read_json(evidence/"retained-root"/".install-host.json")
+        # A certificate regenerated before uninstall becomes the new baseline.
+        base=host.live_tls_state(tx.read_json(evidence/"retained-root"/".install-host.json"))
         release=root/"releases"/plan["active"]["version"]
         stage_sha=upgrade.digest(stage)
         if (not host.same_identity(root,stage["root_identity"])

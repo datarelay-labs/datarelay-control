@@ -6,6 +6,8 @@ Native admission reserves the configured ports (HTTP 18080, HTTPS 18443 by defau
 
 The operator's network/HTTPS changes go through the product's existing authorization and native nginx apply protocol. The privileged helper validates the request, tests the generated configuration, and reloads only when safe; a failed configuration must preserve the previous valid configuration. Do not manually edit the generated drop-in or call the privileged apply helper to bypass the UI.
 
+Regenerating the certificate in **Settings > HTTPS** is an ordinary operation. Backup, upgrade, repair and uninstall accept the regenerated pair as long as the key belongs to the certificate and both files keep their installed owner, mode and inode; the regenerated pair is what a configuration backup then contains. Rollback keeps the live certificate. Replacing the files by hand, or a key that does not belong to the certificate, is still refused. After the HTTPS listener is turned off, the lifecycle health check uses the loopback HTTP listener.
+
 ## Read-only observations after admitted installation
 
 ```bash

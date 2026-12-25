@@ -17,7 +17,7 @@ import ssl
 import stat
 import subprocess
 import tempfile
-from http.client import HTTPSConnection
+from http.client import HTTPConnection, HTTPSConnection
 
 from install_transaction import atomic_json, protected_dir, read_json, sync_dir, RecoveryRequired
 
@@ -48,22 +48,68 @@ def active_state_body(*, http, https, site_body):
     return (json.dumps(value, sort_keys=True) + "\n").encode("utf-8")
 
 
-def live_https_port(plan):
-    """HTTPS port currently served: the helper's live state, else the plan."""
+def _live_listener():
+    """Root-owned live listener state, or None before the helper owns one."""
     try:
         fd = os.open(ACTIVE_STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
-        return plan["https_port"]
+        return None
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1:
             raise RecoveryRequired("untrusted live listener state")
         data = stream.read(4097)
     value = json.loads(data)
-    port = value.get("https_port") if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        raise RecoveryRequired("invalid live listener state")
+    return value
+
+
+def _listener_port(value, key):
+    port = value.get(key)
     if type(port) is not int or not 1 <= port <= 65535:
         raise RecoveryRequired("invalid live listener state")
     return port
+
+
+def live_https_port(plan):
+    """HTTPS port currently served: the helper's live state, else the plan."""
+    value = _live_listener()
+    return plan["https_port"] if value is None else _listener_port(value, "https_port")
+
+
+def live_http_only_port():
+    """HTTP port when an operator turned the HTTPS listener off, else None."""
+    value = _live_listener()
+    if value is None or value.get("tls_active") is not False:
+        return None
+    return _listener_port(value, "http_port")
+
+
+def tls_pair_matches(cert, key):
+    """Whether PEM bytes are one usable certificate and its private key."""
+    with tempfile.TemporaryDirectory(prefix="drc-tls-pair-") as directory:
+        paths = []
+        for name, body in (("cert", cert), ("key", key)):
+            path = Path(directory) / name
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(body)
+            paths.append(str(path))
+        try:
+            # An encrypted key must fail here instead of prompting a terminal.
+            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(*paths, password=lambda: b"")
+        except (ssl.SSLError, ValueError):
+            return False
+    return True
+
+
+def certificate_der(body):
+    """DER of the first (leaf) certificate in PEM bytes."""
+    end = "-----END CERTIFICATE-----"
+    text = body.decode("ascii")
+    start = text.index("-----BEGIN CERTIFICATE-----")
+    return ssl.PEM_cert_to_DER_cert(text[start:text.index(end, start) + len(end)])
 
 
 def generate_material(directory, *, server_name, addresses):
@@ -167,23 +213,35 @@ def remove_site(directory, journal):
     return True
 
 
-def local_https_connection(*, port, server_name, cert):
-    """Pinned loopback transport shared by native health/profile probes."""
+def local_https_connection(*, port, server_name, cert, pins=None):
+    """Pinned loopback transport shared by native health/profile probes.
+
+    ``pins`` (DER certificates) replaces name and chain verification after an
+    operator regenerated the certificate: its names are the operator's choice,
+    so the listener must present exactly one of those certificates instead.
+    """
     import socket
     host = "localhost" if server_name == "_" else server_name
-    context = ssl.create_default_context(cafile=str(cert))
+    if pins is None:
+        context = ssl.create_default_context(cafile=str(cert))
+    else:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
     class LocalConnection(HTTPSConnection):
         def connect(self):
             raw = socket.create_connection(("127.0.0.1", self.port), timeout=10)
             try:
                 self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+                if pins is not None and self.sock.getpeercert(binary_form=True) not in pins:
+                    raise ssl.SSLCertVerificationError("listener certificate is not the installed one")
             except BaseException:
                 raw.close()
                 raise
     return host, lambda: LocalConnection(host, port, context=context, timeout=10)
 
 
-def verify_profile_https(*, port, server_name, cert, issuer, enabled):
+def verify_profile_https(*, port, server_name, cert, issuer, enabled, pins=None):
     """Observe public read-only OAuth metadata on the exact TLS authority.
 
     The disabled product may return its SPA fallback, but must not expose
@@ -193,9 +251,10 @@ def verify_profile_https(*, port, server_name, cert, issuer, enabled):
     if type(enabled) is not bool or server_name == "_":
         raise ValueError("explicit MCP HTTPS authority required")
     expected = "https://" + server_name + (":" + str(port) if port != 443 else "")
-    if issuer != expected or not verify_https(port=port, server_name=server_name, cert=cert, password=None):
+    if issuer != expected or not verify_https(
+            port=port, server_name=server_name, cert=cert, password=None, pins=pins):
         return False
-    _, connect = local_https_connection(port=port, server_name=server_name, cert=cert)
+    _, connect = local_https_connection(port=port, server_name=server_name, cert=cert, pins=pins)
     for path in ("/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp"):
         connection = connect()
         try:
@@ -226,13 +285,30 @@ def verify_profile_https(*, port, server_name, cert, issuer, enabled):
     return True
 
 
-def verify_https(*, port, server_name, cert, password):
+def verify_http_only(*, port):
+    """Loopback health of a listener whose operator turned HTTPS off."""
+    for path in ("/health/live", "/health/ready"):
+        connection = HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            connection.request("GET", path)
+            result = connection.getresponse()
+            data = result.read(1048577)
+            if result.status != 200 or len(data) > 1048576 or json.loads(data).get("status") != "ok":
+                return False
+        finally:
+            connection.close()
+    return True
+
+
+def verify_https(*, port, server_name, cert, password, pins=None):
     """Real HTTPS health and login through loopback with certificate verification.
 
     Use the configured name for HTTP Host and TLS SNI, but connect only to
     loopback. Never follow redirects or expose credentials in argv/logs.
     """
-    host, connect = local_https_connection(port=port, server_name=server_name, cert=cert)
+    if password is not None and pins is not None:
+        raise ValueError("credentials require the protected certificate")
+    host, connect = local_https_connection(port=port, server_name=server_name, cert=cert, pins=pins)
     paths = ("/health/live", "/health/ready")
     if password is not None:
         paths += ("/api/v1/auth/login",)

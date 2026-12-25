@@ -85,6 +85,55 @@ def same_identity(path, expected):
     return not path.is_symlink() and identity(path) == expected
 
 
+def read_recorded_file(path, expected, *, limit=1048576):
+    """Bytes of a file that still has its recorded inode, owner and mode."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        actual = dict(device=info.st_dev, inode=info.st_ino, uid=info.st_uid,
+                      gid=info.st_gid, mode=stat.S_IMODE(info.st_mode))
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or actual != expected:
+            raise tx.RecoveryRequired("recorded file identity changed")
+        body = stream.read(limit + 1)
+    if not 0 < len(body) <= limit:
+        raise tx.RecoveryRequired("recorded file size differs")
+    return body
+
+
+def live_tls_state(state):
+    """Project the recorded TLS digests onto an operator-regenerated certificate.
+
+    Settings > HTTPS rewrites server.crt and server.key in place, so both keep
+    the installed inode, owner and mode while their bytes change. That is an
+    ordinary product operation, not install drift. The pair is accepted only
+    when both identities still match and the key belongs to the certificate;
+    anything else is refused as before. The original receipt is never changed.
+    """
+    rows = {key: state[key] for key in ("tls_server_crt", "tls_server_key")}
+    bodies = {key: read_recorded_file(STATE / "tls" / name, rows[key]["identity"])
+              for key, name in (("tls_server_crt", "server.crt"), ("tls_server_key", "server.key"))}
+    digests = {key: hashlib.sha256(body).hexdigest() for key, body in bodies.items()}
+    if all(digests[key] == rows[key]["sha256"] for key in rows):
+        return state
+    if not nginx.tls_pair_matches(bodies["tls_server_crt"], bodies["tls_server_key"]):
+        raise tx.RecoveryRequired("TLS certificate and key do not match")
+    return {**state, **{key: {**rows[key], "sha256": digests[key]} for key in rows}}
+
+
+def loopback_pins(state):
+    """Certificates the listener may present after a regeneration, else None.
+
+    The protected install-time copy stays valid for a certificate that was
+    regenerated but is not yet loaded by nginx.
+    """
+    live = live_tls_state(state)
+    if live["tls_server_crt"]["sha256"] == state["tls_trust"]["sha256"]:
+        return None
+    bodies = (read_recorded_file(STATE / "tls/server.crt", live["tls_server_crt"]["identity"]),
+              read_recorded_file(ROOT / ".install-tls.crt", state["tls_trust"]["identity"]))
+    return tuple(nginx.certificate_der(body) for body in bodies)
+
+
 def require_unmounted_tree(path):
     with open("/proc/self/mountinfo","r") as stream:
         for line in stream:
@@ -443,6 +492,7 @@ def verify_mcp_original_resources(state, *, config, dedicated):
             or (site_info.st_dev, site_info.st_ino) != (site_receipt.get("device"), site_receipt.get("inode"))
             or site_digest != site_receipt.get("sha256")):
         raise tx.RecoveryRequired("original nginx ownership differs")
+    state = live_tls_state(state)
     for path, key in ((ROOT / ".install-tls.crt", "tls_trust"),
                       (STATE / "tls/server.crt", "tls_server_crt"),
                       (STATE / "tls/server.key", "tls_server_key")):
@@ -541,7 +591,8 @@ def native_mcp_host(payload, doc, plan, preparation=None, *, operator_config, ex
 
     def health(selected):
         return nginx.verify_profile_https(port=nginx.live_https_port(plan), server_name=plan["server_name"],
-            cert=ROOT / ".install-tls.crt", issuer=issuer, enabled=selected == "mcp")
+            cert=ROOT / ".install-tls.crt", issuer=issuer, enabled=selected == "mcp",
+            pins=loopback_pins(tx.read_json(ROOT / ".install-host.json")))
 
     return profile.ProfileHost(release, ETC, ROOT, dedicated=dedicated, context=context, health=health,
                                observation_only=pending_stage is not None)
@@ -1609,8 +1660,12 @@ class FreshHost:
         return None
 
     def reinstall_health(self):
+        http_only = nginx.live_http_only_port()
+        if http_only is not None:
+            return nginx.verify_http_only(port=http_only)
         return nginx.verify_https(port=nginx.live_https_port(self.plan), server_name=self.plan["server_name"],
-                                  cert=ROOT / ".install-tls.crt", password=None)
+                                  cert=ROOT / ".install-tls.crt", password=None,
+                                  pins=loopback_pins(self.read()))
 
     def _effective_maintenance_required(self,root):
         if not exists(root/upgrade.RECEIPT):
@@ -1968,7 +2023,7 @@ class FreshHost:
 
     def backup_config_snapshot(self, *, evidence=None):
         """Capture only exact admitted configuration/TLS bytes."""
-        state = self.read() if evidence is None else evidence
+        state = live_tls_state(self.read() if evidence is None else evidence)
         paths = ((self.config, state["config_identity"], state["config_sha256"]),
                  (STATE / "tls/server.crt", state["tls_server_crt"]["identity"], state["tls_server_crt"]["sha256"]),
                  (STATE / "tls/server.key", state["tls_server_key"]["identity"], state["tls_server_key"]["sha256"]))
@@ -2171,7 +2226,9 @@ class FreshHost:
         active_snapshot=self.backup_config_snapshot(evidence=state)
         for name,path in (("var/lib/datarelay-control/tls/server.crt",STATE/"tls/server.crt"),
                           ("var/lib/datarelay-control/tls/server.key",STATE/"tls/server.key")):
-            if files[name]!=active_snapshot[str(path).lstrip("/")]:
+            # Rollback keeps the live certificate, so one regenerated after
+            # the archived upgrade is not a lineage difference.
+            if files[name]!=active_snapshot[str(path).lstrip("/")] and live_tls_state(state) is state:
                 raise tx.RecoveryRequired("rollback TLS evidence differs")
         old=database.bootstrap_module(target).parse_native_env(before.decode())
         current=database.read_config(release,self.config)
@@ -3395,7 +3452,8 @@ class FreshHost:
                 for name,path in (("var/lib/datarelay-control/tls/server.crt",STATE/"tls/server.crt"),
                                   ("var/lib/datarelay-control/tls/server.key",STATE/"tls/server.key")):
                     key=str(path).lstrip("/")
-                    if snapshot[key]!=(files[key] if key in files else files[name]):
+                    if (snapshot[key]!=(files[key] if key in files else files[name])
+                            and (row["status"]!="COMMITTED" or live_tls_state(state) is state)):
                         raise tx.RecoveryRequired("upgrade reconciliation TLS differs")
                 url=database.read_config(candidate,self.config)["DATABASE_URL"]
                 if self.dedicated:
@@ -4641,6 +4699,7 @@ class FreshHost:
         config=prior["retained_config"]
         if not same_identity(self.config,config["identity"]) or packages.digest(self.config)!=config["sha256"]:
             raise tx.RecoveryRequired("retained configuration differs")
+        base=live_tls_state(base)
         for path,key in ((STATE/"install-state.json","state_file"),
                          (STATE/"tls/server.crt","tls_server_crt"),(STATE/"tls/server.key","tls_server_key")):
             ident=base[key] if key=="state_file" else base[key]["identity"]
@@ -5006,7 +5065,8 @@ class McpCapableFreshHost(FreshHost):
             raise tx.RecoveryRequired("MCP grant fingerprint differs")
         from install_mcp_admission import https_issuer
         health = nginx.verify_profile_https(port=nginx.live_https_port(self.plan), server_name=self.plan["server_name"],
-            cert=ROOT / ".install-tls.crt", issuer=https_issuer(self.plan), enabled=False) if running else False
+            cert=ROOT / ".install-tls.crt", issuer=https_issuer(self.plan), enabled=False,
+            pins=loopback_pins(state)) if running else False
         # Do not rebind or modify any original configuration/ownership receipt.
         owned = {"product_config_identity": state["config_identity"], "product_config_sha256": state["config_sha256"],
                  "base_unit_receipt": tx.read_json(ROOT / ".install-units.json"),

@@ -1349,6 +1349,9 @@ def test_same_version_admission_checks_live_state_without_effects(tmp_path, monk
         assert kwargs["password"] is None
         return case != "https"
     monkeypatch.setattr(host.nginx, "verify_https", https)
+    monkeypatch.setattr(host.nginx, "live_http_only_port", lambda: None)
+    monkeypatch.setattr(host, "loopback_pins", lambda state: None)
+    h.read = lambda: {}
     h.begin = lambda: pytest.fail("fresh admission must not run")
     h.steps = lambda: pytest.fail("apply must not run")
     result = h.reinstall_admission()
