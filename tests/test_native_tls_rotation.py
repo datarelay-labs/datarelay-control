@@ -148,6 +148,25 @@ def test_health_follows_the_regenerated_certificate_but_no_other(installed, tmp_
         server.server_close()
 
 
+def test_reinstall_that_adopted_a_regenerated_certificate_stays_healthy(installed):
+    # A retained reinstall records the regenerated pair as its own baseline
+    # and trusted copy. Its names are still the operator's.
+    h, tls, recorded = installed
+    _generate(tls, dns=("edge.example.invalid",))
+    recorded.update(host.live_tls_state(h.read()))
+    trust = host.ROOT / ".install-tls.crt"
+    trust.write_bytes((tls / "server.crt").read_bytes())
+    recorded["tls_trust"] = _recorded(trust)
+    assert host.live_tls_state(recorded) is recorded
+    server = _serve(tls)
+    try:
+        h.plan["https_port"] = server.server_port
+        assert h.reinstall_health() is True
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_regenerated_but_not_yet_loaded_certificate_is_healthy(installed, tmp_path):
     h, tls, _ = installed
     loaded = tmp_path / "loaded"

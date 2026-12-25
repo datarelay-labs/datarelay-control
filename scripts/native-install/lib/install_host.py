@@ -108,6 +108,7 @@ def live_tls_state(state):
     ordinary product operation, not install drift. The pair is accepted only
     when both identities still match and the key belongs to the certificate;
     anything else is refused as before. The original receipt is never changed.
+    ``tls_regenerated`` marks that the certificate names are the operator's.
     """
     rows = {key: state[key] for key in ("tls_server_crt", "tls_server_key")}
     bodies = {key: read_recorded_file(STATE / "tls" / name, rows[key]["identity"])
@@ -117,17 +118,19 @@ def live_tls_state(state):
         return state
     if not nginx.tls_pair_matches(bodies["tls_server_crt"], bodies["tls_server_key"]):
         raise tx.RecoveryRequired("TLS certificate and key do not match")
-    return {**state, **{key: {**rows[key], "sha256": digests[key]} for key in rows}}
+    return {**state, "tls_regenerated": True,
+            **{key: {**rows[key], "sha256": digests[key]} for key in rows}}
 
 
 def loopback_pins(state):
     """Certificates the listener may present after a regeneration, else None.
 
     The protected install-time copy stays valid for a certificate that was
-    regenerated but is not yet loaded by nginx.
+    regenerated but is not yet loaded by nginx. A retained reinstall adopts a
+    regenerated certificate as its own, which does not change its names.
     """
     live = live_tls_state(state)
-    if live["tls_server_crt"]["sha256"] == state["tls_trust"]["sha256"]:
+    if live.get("tls_regenerated") is not True:
         return None
     bodies = (read_recorded_file(STATE / "tls/server.crt", live["tls_server_crt"]["identity"]),
               read_recorded_file(ROOT / ".install-tls.crt", state["tls_trust"]["identity"]))

@@ -412,7 +412,7 @@ class RetainedActivation(RetainedStage):
             raise tx.RecoveryRequired("retained canonical nginx configuration differs")
         def expected_base():
             keys=("account","service_uid","service_gid","cluster","pgdata_identity","pgconf_identity",
-                  "external_admitted","nginx_existed","default_site","tls_server_crt","tls_server_key","state_file")
+                  "external_admitted","nginx_existed","default_site","tls_server_crt","tls_server_key","tls_regenerated","state_file")
             state={k:base[k] for k in keys if k in base}
             state.update(schema_version=1,version=b.doc["version"],artifact_sha256=b.doc["artifact_sha256"],
                          plan_sha256=host.plan_digest(b.plan),install_plan=b.plan,
