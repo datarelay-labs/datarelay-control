@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.protection.policy_engine import PolicyBatchResult, evaluate_injected_policy_batch
 from app.quarantine.policy_integration import should_quarantine_batch
-from app.quarantine.recording import discarded_source_fingerprints, record_route_policy_quarantine_event
+from app.quarantine.recording import record_route_policy_quarantine_event
 from app.route_policy.config import (
     QUARANTINE_DISCARDED_REASON,
     PolicyDecision,
@@ -51,19 +51,18 @@ def _drop_discarded_events(
     route_ctx: RouteRuntimeContext,
     shared_batch: SharedBatchContext,
     events: list[dict[str, Any]],
-    db: Session | None,
 ) -> tuple[list[dict[str, Any]], list[str] | None]:
     """Leave out events of the held window that an operator already discarded for this Route."""
 
     data = shared_batch.shared_runtime_data
-    window = data.get("quarantine_source_window")
     fingerprints = data.get("quarantine_source_fingerprints")
-    if not window or not isinstance(fingerprints, list) or len(fingerprints) != len(events):
+    if (
+        not data.get("quarantine_source_window")
+        or not isinstance(fingerprints, list)
+        or len(fingerprints) != len(events)
+    ):
         return events, None
-    with stage_persistence_session(db, required=True) as read_db:
-        discarded = discarded_source_fingerprints(
-            read_db, stream_id=route_ctx.stream_id, route_id=route_ctx.route_id, source_window=str(window)
-        )
+    discarded = (data.get("quarantine_discarded_fingerprints") or {}).get(route_ctx.route_id)
     if not discarded:
         return events, list(fingerprints)
     kept = [index for index, item in enumerate(fingerprints) if item not in discarded]
@@ -91,7 +90,7 @@ def route_policy_stage(
     source_fingerprints: list[str] | None = None
     had_events = bool(input_events)
     if not preview_only:
-        input_events, source_fingerprints = _drop_discarded_events(route_ctx, shared_batch, input_events, db)
+        input_events, source_fingerprints = _drop_discarded_events(route_ctx, shared_batch, input_events)
     all_discarded = had_events and not input_events
     drift_policy_result = shared_batch.drift_policy_result_for(route_ctx)
     config = resolve_route_policy_config(

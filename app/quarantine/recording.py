@@ -121,28 +121,27 @@ def discarded_source_fingerprints(
     db: Session,
     *,
     stream_id: int,
-    route_id: int,
     source_window: str,
-) -> set[str]:
-    """Source events of the held window whose quarantine an operator discarded for this Route.
+) -> dict[int, set[str]]:
+    """Source events of the held window whose quarantine an operator discarded, per Route.
 
     Discard does not move the checkpoint, so a polled source returns the same events again.
     They are resolved for the Route and must not be quarantined a second time (BFS F-1310).
     """
 
     rows = db.execute(
-        select(StreamQuarantineEvent.metadata_json).where(
+        select(StreamQuarantineEvent.route_id, StreamQuarantineEvent.metadata_json).where(
             StreamQuarantineEvent.stream_id == int(stream_id),
-            StreamQuarantineEvent.route_id == int(route_id),
+            StreamQuarantineEvent.route_id.is_not(None),
             StreamQuarantineEvent.status == QUARANTINE_STATUS_DISCARDED,
             cast(StreamQuarantineEvent.metadata_json, JSONB).contains({"source_window": source_window}),
         )
-    ).scalars()
-    out: set[str] = set()
-    for meta in rows:
+    ).all()
+    out: dict[int, set[str]] = {}
+    for route_id, meta in rows:
         fingerprints = meta.get("source_fingerprints") if isinstance(meta, dict) else None
         if isinstance(fingerprints, list):
-            out.update(str(item) for item in fingerprints)
+            out.setdefault(int(route_id), set()).update(str(item) for item in fingerprints)
     return out
 
 

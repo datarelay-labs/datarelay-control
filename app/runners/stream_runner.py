@@ -913,8 +913,12 @@ class StreamRunner(BaseRunner):
             self._route_delivery_batch_fps = (id(shared_batch.extracted_events), source_fingerprints)
             # Reuse the existing pre-transform fingerprints. Bind the exact batch
             # to the source and held window, rather than only its protected copy.
-            shared_batch.shared_runtime_data["quarantine_source_window"] = self._current_source_window()
+            source_window = self._current_source_window()
+            shared_batch.shared_runtime_data["quarantine_source_window"] = source_window
             shared_batch.shared_runtime_data["quarantine_source_fingerprints"] = source_fingerprints
+            shared_batch.shared_runtime_data["quarantine_discarded_fingerprints"] = (
+                self._load_discarded_source_fingerprints(stream_id, source_window)
+            )
             shared_batch.shared_runtime_data["quarantine_source_batch"] = checkpoint_anchor({
                 "source_id": _get(runtime_stream, "source_id"),
                 "events": source_fingerprints,
@@ -2640,6 +2644,24 @@ class StreamRunner(BaseRunner):
         except Exception:
             logger.exception("schema_drift_policy_failed stream_id=%s", stream_id)
             return None
+
+    def _load_discarded_source_fingerprints(self, stream_id: int, source_window: str | None) -> dict[int, set[str]]:
+        """One lookup per polled batch: events an operator discarded from Quarantine, per Route.
+
+        If the lookup fails the events are evaluated again, which holds them instead of losing them.
+        """
+
+        if not source_window:
+            return {}
+        try:
+            from app.quarantine.recording import discarded_source_fingerprints
+
+            return self._db_read(
+                lambda db: discarded_source_fingerprints(db, stream_id=stream_id, source_window=source_window)
+            ) or {}
+        except Exception:
+            logger.exception("discarded_quarantine_lookup_failed stream_id=%s", stream_id)
+            return {}
 
     def _route_drift_policy_evaluator(self, *, stream_id: int, runtime_stream: Any) -> Any:
         """Evaluate schema drift policy on the output of Routes that override the Transform."""
