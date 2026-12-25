@@ -227,3 +227,22 @@ def test_reload_that_does_not_move_listeners_is_rolled_back(tree, monkeypatch):
     assert result["status"] == "failed"
     assert tree.site.read_bytes() == original_site and tree.active.read_bytes() == original_active
     assert not (tree.journal / "inflight.json").exists()
+
+
+@pytest.mark.parametrize("case", ["operator-off", "invalid-certificate"])
+def test_http_only_site_does_not_wait_for_the_closed_https_port(tree, monkeypatch, case):
+    # F-1322: nginx closes the HTTPS port when no TLS server block is left.
+    # Requiring that port rolled back every request to turn HTTPS off, and
+    # every HTTP-only fallback after a certificate failure.
+    monkeypatch.setattr(helper, "RELOAD_SETTLE_SECONDS", 0.3)
+    if case == "operator-off":
+        rid, fake = _publish(tree, tls_enabled=False, redirect_http_to_https=False), FakeHost()
+    else:
+        rid = _publish(tree)
+        fake = FakeHost(test_codes=(1, 0), test_output='cannot load certificate "/x/server.crt"')
+    _run(tree, fake, owners=lambda port: {"nginx"} if port == 28080 else set())
+    result = _result(tree, rid)
+    assert (result.status, result.tls_active) == ("applied", False)
+    active = _active(tree)
+    assert (active["http_port"], active["tls_active"]) == (28080, False)
+    assert "listen 28443" not in tree.site.read_text()

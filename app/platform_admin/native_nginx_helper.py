@@ -326,13 +326,14 @@ class HostAdapter:
         ``systemctl reload`` only signals the master; a listener that cannot
         be bound leaves the old configuration running. ``active.json`` holds
         the intended ports at this point (the new ones on apply, the restored
-        ones on rollback), so require nginx alone to hold both of them.
+        ones on rollback), so require nginx alone to hold them. An HTTP-only
+        site has no HTTPS listener to wait for.
         """
         if self.run(["/usr/bin/systemctl", "reload", "nginx"]).returncode != 0:
             return False
         raw, _ = _read_trusted(self.paths.active, self.paths.root_uid)
         state = active_state(raw)
-        ports = (state["http_port"], state["https_port"])
+        ports = (state["http_port"], *((state["https_port"],) if state["tls_active"] else ()))
         deadline = time.monotonic() + RELOAD_SETTLE_SECONDS
         while True:
             if all(self.owners(port) == {"nginx"} for port in ports):
