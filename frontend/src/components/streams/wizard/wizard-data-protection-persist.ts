@@ -11,7 +11,9 @@ import {
   buildWizardEnrichedEventForProtection,
   collectWizardProtectionFieldCandidatesSync,
   collectWizardSamplePaths,
+  normalizeProtectionJsonPath,
   resolveProtectionFieldPathWithFallbacks,
+  savedProtectionPathIsStillValid,
 } from './wizard-data-protection-path-resolve'
 import {
   wizardDataProtectionIntentReady,
@@ -165,6 +167,7 @@ export type ResolvedProtectionIntent = {
 
 export async function resolveWizardProtectionIntents(
   state: WizardState,
+  saved?: WizardState | null,
 ): Promise<{ resolved: ResolvedProtectionIntent[]; errors: string[]; warnings: string[] }> {
   const validIntents = state.dataProtection.intents.filter(wizardDataProtectionIntentReady)
   const fieldIntents = validIntents.filter((intent) => protectionActionNeedsFieldRule(intent.protectionAction))
@@ -179,13 +182,24 @@ export async function resolveWizardProtectionIntents(
   const errors: string[] = []
   const resolved: ResolvedProtectionIntent[] = []
 
+  const sampleLoaded = collectWizardSamplePaths(state).length > 0
   for (const intent of fieldIntents) {
-    const result = resolveProtectionFieldPathWithFallbacks(
+    let result = resolveProtectionFieldPathWithFallbacks(
       intent.detectedField,
       enriched.paths,
       fallbackPathSets,
       aliasMap,
     )
+    if (
+      result.ok === false &&
+      sampleLoaded &&
+      !result.error.startsWith('Ambiguous') &&
+      savedProtectionPathIsStillValid(intent.detectedField, state, saved)
+    ) {
+      const kept = normalizeProtectionJsonPath(intent.detectedField)
+      warnings.push(`${kept} is not in the loaded sample. Its saved protection rule was kept.`)
+      result = { ok: true, resolvedPath: kept }
+    }
     if (result.ok) {
       resolved.push({
         intent,
@@ -197,7 +211,7 @@ export async function resolveWizardProtectionIntents(
       })
     } else {
       let message = (result as { ok: false; error: string }).error
-      if (!message.startsWith('Ambiguous') && collectWizardSamplePaths(state).length === 0) {
+      if (!message.startsWith('Ambiguous') && !sampleLoaded) {
         // Without a loaded sample the path cannot be checked; it is not missing (BFS F-503).
         message = `Protection path ${intent.detectedField} cannot be checked because no sample event is loaded. Run the API Test again so the path can be verified.`
       }
@@ -215,7 +229,7 @@ export function wizardProtectionSkipWarning(fieldPath: string): string {
 export async function persistWizardDataProtectionIntents(
   streamId: number,
   state: WizardState,
-  options: { replaceExisting?: boolean } = {},
+  options: { replaceExisting?: boolean; saved?: WizardState | null } = {},
 ): Promise<DataProtectionPersistResult> {
   const validIntents = state.dataProtection.intents.filter(wizardDataProtectionIntentReady)
   const result: DataProtectionPersistResult = {
@@ -236,7 +250,7 @@ export async function persistWizardDataProtectionIntents(
 
   const preview = buildDataProtectionPersistPreview(state.dataProtection)
   const pathResolution =
-    validIntents.length > 0 ? await resolveWizardProtectionIntents(state) : { resolved: [], errors: [], warnings: [] }
+    validIntents.length > 0 ? await resolveWizardProtectionIntents(state, options.saved) : { resolved: [], errors: [], warnings: [] }
   result.errors.push(...pathResolution.errors)
   result.warnings.push(...preview.warnings, ...pathResolution.warnings)
 

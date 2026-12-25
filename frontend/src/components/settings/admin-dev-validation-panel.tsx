@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { getAdminDevValidationStatus, type DevValidationAdminStatusDto } from '../../api/gdcAdmin'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 function badgeClass(badge: string) {
   if (badge === 'OK') return 'border-emerald-500/35 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
@@ -13,7 +14,7 @@ function badgeClass(badge: string) {
 function fmtTs(iso: string | undefined) {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }

@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -14,9 +15,11 @@ from app.protection.models import PROTECTION_MODE_DROP_FIELD, PROTECTION_MODE_FU
 from app.protection.operator_workflow import load_enabled_rules
 from app.protection.policy_engine import PolicyBatchResult, PolicyEvaluationItem
 from app.sensitive_detection.models import (
+    RESOLUTION_FALSE_POSITIVE,
     SENSITIVITY_CLASS_PII,
     SENSITIVITY_CLASS_SECRET,
     SENSITIVITY_CLASS_SECURITY_METADATA,
+    StreamSensitiveFinding,
 )
 from app.schema_drift_policy.path_resolve import (
     build_protection_path_alias_map,
@@ -122,6 +125,22 @@ def _resolve_batch_action(
     if sensitive_first:
         return sensitive_first[0][1]
     return strongest[0][1]
+
+
+def _false_positive_paths(db: Session, stream_id: int) -> set[str]:
+    """Fields an operator marked as not sensitive (Violations > False positive)."""
+
+    if not hasattr(db, "execute"):
+        return set()
+    return {
+        str(path).strip()
+        for path in db.execute(
+            select(StreamSensitiveFinding.field_path).where(
+                StreamSensitiveFinding.stream_id == stream_id,
+                StreamSensitiveFinding.resolution == RESOLUTION_FALSE_POSITIVE,
+            )
+        ).scalars()
+    }
 
 
 def _known_schema_paths(
@@ -242,6 +261,9 @@ def apply_schema_drift_policy_to_batch(
 
     unknown_fields: list[UnknownFieldMatch] = []
     unresolved_paths: list[str] = []
+    # A false-positive decision answers "is it sensitive": the field then follows the policy
+    # for normal fields (BFS F-1402).
+    not_sensitive = _false_positive_paths(db, stream_id) if sensitive_by_path else set()
 
     for drift in open_drifts:
         extracted_path = str(drift.field_path or "").strip()
@@ -269,7 +291,9 @@ def apply_schema_drift_policy_to_batch(
             continue
 
         sensitivity_class = sensitive_by_path.get(enriched_path)
-        is_sensitive = enriched_path in sensitive_by_path
+        is_sensitive = enriched_path in sensitive_by_path and not ({extracted_path, enriched_path} & not_sensitive)
+        if not is_sensitive:
+            sensitivity_class = None
         unknown_fields.append(
             UnknownFieldMatch(
                 extracted_path=extracted_path,
@@ -290,10 +314,16 @@ def apply_schema_drift_policy_to_batch(
                 runtime_paths=runtime_paths,
                 alias_map=alias_map,
                 enriched_events=enriched_events,
-                already=[item.extracted_path for item in unknown_fields],
+                already=[*(item.extracted_path for item in unknown_fields), *not_sensitive],
                 shared_field_mappings=shared_field_mappings,
             )
         )
+
+    # An enabled protection rule is the operator's decision about the field: later events follow
+    # the rule instead of being held or changed again (BFS F-1402).
+    if unknown_fields:
+        decided = {str(rule.field_path) for rule in load_enabled_rules(db, stream_id)}
+        unknown_fields = [item for item in unknown_fields if item.enriched_path not in decided]
 
     if not unknown_fields:
         result.unresolved_paths = unresolved_paths
@@ -321,13 +351,10 @@ def apply_schema_drift_policy_to_batch(
 
     # Each new field follows its own policy. The batch action is only the strongest one: it
     # must not switch off the policy of another new field in the same events (BFS F-1323).
-    existing_paths: set[str] = set()
-    if db is not None and any(item.applied_policy in ("auto_protect", "drop_field") for item in unknown_fields):
-        existing_paths = {str(rule.field_path) for rule in load_enabled_rules(db, stream_id)}
     modes: dict[str, str] = {}
     dropped_paths: list[str] = []
     for item in unknown_fields:
-        if item.applied_policy not in ("auto_protect", "drop_field") or item.enriched_path in existing_paths:
+        if item.applied_policy not in ("auto_protect", "drop_field"):
             continue
         drop = item.applied_policy == "drop_field"
         protection_mode = PROTECTION_MODE_DROP_FIELD if drop else auto_protect_mode_for_class(item.sensitivity_class)

@@ -1251,7 +1251,7 @@ describe('wizard-stream-persist route sync + transform', () => {
     const replaced = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
     expect(replaced.ok).toBe(true)
     expect(replaced.dataProtectionPersisted).toBe(true)
-    expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, changed, { replaceExisting: true })
+    expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, changed, { replaceExisting: true, saved: confirmed })
     expect(persistWizardStreamGovernance).toHaveBeenCalledTimes(1)
 
     vi.mocked(persistWizardStreamGovernance).mockClear()
@@ -1290,8 +1290,10 @@ describe('wizard-stream-persist route sync + transform', () => {
     })
     const changed = editState((s) => {
       s.dataProtection.intents = [{ ...intent, protectionAction: 'tokenize' } as never]
+      s.dataProtection.unknownSensitiveFieldPolicy = 'quarantine'
     })
     vi.mocked(persistWizardDataProtectionIntents).mockClear()
+    vi.mocked(updateStream).mockClear()
     vi.mocked(resolveWizardProtectionIntents).mockResolvedValueOnce({
       resolved: [],
       errors: ['email: Protection path email cannot be checked because no sample event is loaded.'],
@@ -1301,6 +1303,11 @@ describe('wizard-stream-persist route sync + transform', () => {
     expect(result.ok).toBe(false)
     expect(result.errors.join(' ')).toMatch(/no sample event is loaded/)
     expect(result.errors.join(' ')).toMatch(/route protection included/)
+    // The drift policy of the same tab is not saved either (BFS F-1405).
+    const written = vi.mocked(updateStream).mock.calls[0]?.[1] as { config_json: { governance: { schema_drift_policy: Record<string, string> } } }
+    expect(written.config_json.governance.schema_drift_policy.unknown_sensitive_field_policy).toBe(
+      confirmed.dataProtection.unknownSensitiveFieldPolicy,
+    )
     expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
   })
 
@@ -1316,7 +1323,7 @@ describe('wizard-stream-persist route sync + transform', () => {
     vi.mocked(persistWizardDataProtectionIntents).mockClear()
     const result = await persistWizardStreamEdits(100, cleared, { confirmedState: confirmed })
     expect(result.ok).toBe(true)
-    expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, cleared, { replaceExisting: true })
+    expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, cleared, { replaceExisting: true, saved: confirmed })
     const { persistWizardStreamGovernance } = await import('./wizard-governance-persist')
     expect(vi.mocked(persistWizardStreamGovernance).mock.calls.at(-1)?.[3]).toEqual({
       removedRuleFieldPaths: ['$.email'],

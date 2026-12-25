@@ -302,10 +302,12 @@ class StreamMetricsRecentRun(BaseModel):
     run_id: str
     started_at: datetime
     duration_ms: int = 0
-    status: Literal["SUCCESS", "PARTIAL", "FAILED", "NO_EVENTS"]
+    # HELD: a policy kept every event back and no Destination refused anything.
+    status: Literal["SUCCESS", "PARTIAL", "FAILED", "HELD", "NO_EVENTS"]
     events: int = 0
     delivered: int = 0
     failed: int = 0
+    held: int = 0
 
 
 class RouteRuntimeLatencyTrendPoint(BaseModel):

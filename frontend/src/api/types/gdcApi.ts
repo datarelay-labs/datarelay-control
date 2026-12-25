@@ -595,10 +595,12 @@ export type StreamMetricsRecentRun = {
   run_id: string
   started_at: string
   duration_ms: number
-  status: 'SUCCESS' | 'PARTIAL' | 'FAILED' | 'NO_EVENTS'
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED' | 'HELD' | 'NO_EVENTS'
   events: number
   delivered: number
   failed: number
+  /** Events a policy kept back; not a delivery failure. */
+  held?: number
 }
 
 export type RouteRuntimeConnectivityState = 'HEALTHY' | 'DEGRADED' | 'ERROR' | 'DISABLED' | 'IDLE'

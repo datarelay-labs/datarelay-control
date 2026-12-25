@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from app.config import settings
 from app.db.partition_maintenance import PartitionMaintenanceResult, run_partition_maintenance
+from app.scheduler.process_state import RemoteBackgroundThread, background_thread_view
 
 logger = logging.getLogger(__name__)
 UTC = timezone.utc
@@ -117,8 +118,10 @@ def register_partition_maintenance_scheduler(scheduler: PartitionMaintenanceSche
     _partition_maintenance_scheduler = scheduler
 
 
-def get_partition_maintenance_scheduler() -> PartitionMaintenanceScheduler | None:
-    return _partition_maintenance_scheduler
+def get_partition_maintenance_scheduler() -> PartitionMaintenanceScheduler | RemoteBackgroundThread | None:
+    """The partition thread of this process or of the scheduler service."""
+
+    return background_thread_view(_partition_maintenance_scheduler, "partitions")
 
 
 __all__ = [

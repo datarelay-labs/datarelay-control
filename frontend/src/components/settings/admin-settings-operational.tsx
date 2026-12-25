@@ -37,13 +37,14 @@ import {
 import { isPlatformAlertingUiEnabled } from '../../lib/feature-flags'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const SECTION_STEP = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted'
 
 function formatTs(iso: string | null | undefined) {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }

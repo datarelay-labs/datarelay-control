@@ -250,6 +250,10 @@ function InvestigationDrawer({
                     </li>
                   ))}
                 </ul>
+                <p className="mt-1.5 text-xs text-slate-600 dark:text-gdc-muted" data-testid="quarantine-held-fields-how">
+                  Releasing sends these events only. To decide for later events, open Stream monitoring &gt; Violations and
+                  apply protection or mark the field as a false positive, or add the field to the mapping in Edit Stream.
+                </p>
               </div>
             ) : null}
             {detail.sensitive_findings.length > 0 ? (
@@ -649,7 +653,9 @@ export function QuarantineCenterPage() {
       ? [
           ...(pendingHeldFields.length
             ? [`Sends the new field(s) ${pendingHeldFields.join(', ')} with the value they were received with.`]
-            : []),
+            : pendingCount > 1
+              ? ['New fields that were waiting for a decision, sensitive ones included, are sent with the value they were received with.']
+              : []),
           'Delivers held quarantine payload(s) to configured destinations.',
           'Release may advance stream checkpoint(s).',
           'Duplicate downstream delivery is possible; platform deduplication is not assumed.',

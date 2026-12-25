@@ -108,6 +108,15 @@ export function worstOperationalSeverity(severities: readonly StreamOperationalS
   return worst
 }
 
+/**
+ * Severity of a group: the worst member, but a stopped member never hides a running one
+ * (specs/088: ERROR > DEGRADED > RUNNING > STOPPED). Its count is shown beside the status.
+ */
+export function groupOperationalSeverity(severities: readonly StreamOperationalSeverity[]): StreamOperationalSeverity {
+  const active = severities.filter((s) => s !== 'stopped')
+  return worstOperationalSeverity(active.length > 0 ? active : severities)
+}
+
 export function countOperationalIssues(rows: readonly PartialStreamSeverityInput[]): number {
   return rows.filter((r) => {
     const s = effectiveStreamSeverity(normalizeSeverityInput(r))

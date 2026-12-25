@@ -498,7 +498,7 @@ export async function saveRuntimeRouteEnabledState(
   if (!enabled && options?.disable_reason != null && String(options.disable_reason).trim() !== '') {
     body.disable_reason = String(options.disable_reason).trim()
   }
-  return safeRequestJson<RuntimeRouteEnabledSaveResponse>(`${RT}/routes/${routeId}/enabled/save`, {
+  return requestJson<RuntimeRouteEnabledSaveResponse>(`${RT}/routes/${routeId}/enabled/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -517,7 +517,7 @@ export async function saveRuntimeRouteFailurePolicy(
   routeId: number,
   failure_policy: string,
 ): Promise<RuntimeRouteFailurePolicySaveResponse | null> {
-  return safeRequestJson<RuntimeRouteFailurePolicySaveResponse>(`${RT}/routes/${routeId}/failure-policy/save`, {
+  return requestJson<RuntimeRouteFailurePolicySaveResponse>(`${RT}/routes/${routeId}/failure-policy/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ failure_policy }),

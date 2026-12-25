@@ -10,6 +10,7 @@ import {
 import { cn } from '../../lib/utils'
 import { opStateRow, opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { ValidationSeverityBadge } from './validation-severity-badge'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 export function ValidationAlertsPage() {
   const [rows, setRows] = useState<ValidationAlertRow[] | null>(null)
@@ -119,7 +120,7 @@ export function ValidationAlertsPage() {
                 </td>
                 <td className={opTd}>
                   <span className="font-mono text-[10px] text-slate-600 dark:text-gdc-mutedStrong">
-                    {new Date(a.triggered_at).toLocaleString()}
+                    {formatTimestampWithResolvedTimezone(a.triggered_at)}
                   </span>
                 </td>
                 <td className={opTd}>

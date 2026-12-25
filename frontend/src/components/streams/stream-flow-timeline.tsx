@@ -114,8 +114,9 @@ function buildGovernanceSubStatuses(params: {
   const quarantinedCount = governance?.quarantine?.quarantined_count ?? 0
   const protectedEvents = governance?.protection?.total_protected_events ?? 0
   if (quarantinedCount > 0) {
+    // Held on purpose and waiting for a decision: attention, not a failure (BFS F-1408).
     protectionStage = {
-      status: 'error',
+      status: 'warn',
       detail: `${quarantinedCount} quarantined`,
     }
   } else if (protectedEvents > 0) {
@@ -178,6 +179,8 @@ export function buildFlowTimelineStages(params: {
   governance?: StreamGovernanceSnapshot | null
   /** The latest run could not read the source, whatever earlier deliveries say. */
   sourceFailed?: boolean
+  /** Names of Destinations whose Route fails now; the saved configuration alone says "Success" (BFS F-1407). */
+  failingDestinations?: readonly string[]
 }): FlowTimelineStage[] {
   const {
     streamId,
@@ -189,6 +192,7 @@ export function buildFlowTimelineStages(params: {
     routesErr,
     governance,
     sourceFailed = false,
+    failingDestinations = [],
   } = params
 
   const connectorStep = workflow.steps.find((s) => s.key === 'connector')
@@ -209,7 +213,8 @@ export function buildFlowTimelineStages(params: {
 
   const sampleStatus = workflowStepStatus(apiTestStep?.status)
 
-  const destinationsStatus = workflowStepStatus(destinationStep?.status)
+  const destinationsFailing = failingDestinations.length > 0
+  const destinationsStatus = destinationsFailing ? 'error' : workflowStepStatus(destinationStep?.status)
 
   const governanceSubStatuses = buildGovernanceSubStatuses({ displayStatus, governance })
   const routeProcessingStatus = aggregateStageStatus([
@@ -221,7 +226,7 @@ export function buildFlowTimelineStages(params: {
   const hasDeliveryOutcomes = safeNonNeg(deliveredLastHour) + safeNonNeg(failedLastHour) > 0
   let deployStatus: FlowTimelineStageStatus = 'pending'
   if (routeStep?.status === 'complete' && savedStep?.status === 'complete') {
-    if ((routesErr ?? 0) > 0 || displayStatus === 'ERROR') deployStatus = 'error'
+    if (destinationsFailing || (routesErr ?? 0) > 0 || displayStatus === 'ERROR') deployStatus = 'error'
     else if (deliveryPct != null && deliveryPct < 85) deployStatus = 'warn'
     else if (displayStatus === 'DEGRADED') deployStatus = 'warn'
     else if (connectNotObserved || (deliveryPct == null && !hasDeliveryOutcomes)) deployStatus = 'pending'
@@ -255,6 +260,11 @@ export function buildFlowTimelineStages(params: {
       shortLabel: 'Destinations',
       status: destinationsStatus,
       href: streamEditWizardStepPath(streamId, 'destinations'),
+      detail: !destinationsFailing
+        ? undefined
+        : failingDestinations.length === 1
+          ? `${failingDestinations[0]} failing`
+          : `${failingDestinations.length} destinations failing`,
     },
     {
       key: 'route_processing',
@@ -376,7 +386,7 @@ export function StreamFlowTimeline({ stages, lastRunLabel, className }: StreamFl
                   {stageIcon(stage.status)}
                 </span>
                 <span className="text-center text-[11px] font-semibold text-slate-800 dark:text-slate-100">{stage.shortLabel}</span>
-                <span className={cn('text-center text-[10px] font-medium', stageStatusClass(stage.status, stage.detail))}>
+                <span className={cn('max-w-full break-words text-center text-[10px] font-medium', stageStatusClass(stage.status, stage.detail))}>
                   {statusLabel}
                 </span>
                 {stage.subStatuses ? <RouteProcessingSubStatusList items={stage.subStatuses} /> : null}

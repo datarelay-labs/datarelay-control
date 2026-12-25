@@ -203,9 +203,9 @@ class SyslogSender:
             if syslog_wire_mode == "rfc5425":
                 if protocol != "tls":
                     raise ValueError("RFC 5425 mode requires SYSLOG_TLS transport")
-                if formatter_override and (
-                    formatter_override.get("message_prefix_enabled") is True
-                    or "message_prefix_template" in formatter_override
+                # A switched-off prefix keeps its template and must not block the mode (BFS F-1409).
+                if formatter_override and formatter_override.get(
+                    "message_prefix_enabled", "message_prefix_template" in formatter_override
                 ):
                     raise ValueError("RFC 5425 mode cannot combine with legacy message_prefix templates")
                 stamp = (prefix_context or {}).get("timestamp_iso")

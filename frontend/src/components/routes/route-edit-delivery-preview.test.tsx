@@ -421,8 +421,24 @@ describe('RouteEditPage RFC5425 profile persistence', () => {
     const field = await screen.findByLabelText('Syslog wire format')
     fireEvent.change(field, { target: { value: 'rfc5425' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save Route' }))
-    expect(await screen.findByText(/RFC 5425 cannot use a legacy custom Message Prefix/)).toBeInTheDocument()
+    expect(await screen.findByText(/Switch off the Message Prefix of this Route in Edit Stream/)).toBeInTheDocument()
     expect(updateRoute).not.toHaveBeenCalled()
+  })
+
+  it('accepts RFC mode when the stored prefix is switched off (BFS F-1409)', async () => {
+    fetchRouteById.mockResolvedValue({
+      ...savedRoute,
+      formatter_config_json: {
+        delivery_mode: 'Reliable',
+        message_prefix_enabled: false,
+        message_prefix_template: '<134> gdc generic-connector event:',
+        syslog_wire_mode: 'legacy',
+      },
+    })
+    renderRouteEdit()
+    fireEvent.change(await screen.findByLabelText('Syslog wire format'), { target: { value: 'rfc5425' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Route' }))
+    await waitFor(() => expect(updateRoute).toHaveBeenCalled())
   })
 
   it('does not show the RFC 5425 picker for a Webhook Destination', async () => {

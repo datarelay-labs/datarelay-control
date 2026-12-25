@@ -23,6 +23,7 @@ import { cn } from '../../lib/utils'
 import { useVisibilityGate } from '../../hooks/use-visibility-gate'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { RuntimeHealthSection } from './runtime-health-section'
+import { formatMetricsBucketLabel } from '../../api/runtimeMetricsAdapter'
 
 const WINDOW_OPTIONS: readonly AnalyticsWindowToken[] = ['15m', '1h', '6h', '24h']
 
@@ -144,7 +145,7 @@ export function RuntimeAnalyticsPage() {
   const trendData = useMemo(() => {
     const rows = failures?.failure_trend ?? []
     return rows.map((b) => ({
-      t: new Date(b.bucket_start).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
+      t: formatMetricsBucketLabel(b.bucket_start),
       failures: b.failure_count,
     }))
   }, [failures])

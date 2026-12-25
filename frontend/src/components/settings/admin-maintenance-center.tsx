@@ -21,6 +21,7 @@ import { BACKUP_RESTORE_RUNBOOK_REPO_PATH, getBackupRestoreRunbookHref } from '.
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { MigrationIntegrityPanel } from '../runtime/migration-integrity-panel'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const SECTION_STEP = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted'
 
@@ -39,7 +40,7 @@ function panelBadgeClass(status: string) {
 function fmtTs(iso: string | undefined) {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }

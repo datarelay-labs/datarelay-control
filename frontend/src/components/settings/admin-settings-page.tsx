@@ -128,6 +128,7 @@ export function AdminSettingsPage() {
   const [users, setUsers] = useState<PlatformUserDto[]>(() => sessionSnapshot?.users ?? [])
   const [usersAvailable, setUsersAvailable] = useState(sessionSnapshot != null)
   const [pageMsg, setPageMsg] = useState<string | null>(null)
+  const [reconnectUrl, setReconnectUrl] = useState<string | null>(null)
   const [pageErr, setPageErr] = useState<string | null>(null)
   const [pwError, setPwError] = useState<string | null>(null)
   const [pwMessage, setPwMessage] = useState<string | null>(null)
@@ -254,6 +255,7 @@ export function AdminSettingsPage() {
 
   const onSaveHttps = async () => {
     if (!httpsDraft) return
+    setReconnectUrl(null)
     setPageErr(null)
     setPageMsg(null)
     setBusy(true)
@@ -282,6 +284,11 @@ export function AdminSettingsPage() {
         ? ' Nginx is not confirmed as reconfigured yet; refresh to check the listener state.'
         : ''
       setPageMsg(`${res.message}${extra}${restart}`)
+      if (res.reconnect_url) {
+        // This address does not answer any more; reloading from it would only show an error (BFS F-1416).
+        setReconnectUrl(res.reconnect_url)
+        return
+      }
       await refreshAll()
     } catch (e) {
       setPageErr(e instanceof Error ? e.message : String(e))
@@ -607,6 +614,15 @@ export function AdminSettingsPage() {
       {pageMsg ? (
         <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.07] px-3 py-2 text-sm text-emerald-950 dark:text-emerald-100/90">
           {pageMsg}
+          {reconnectUrl ? (
+            <p className="mt-1" data-testid="https-reconnect">
+              This page is no longer served at the address you are using. Open{' '}
+              <a href={reconnectUrl} className="font-semibold underline">
+                {reconnectUrl}
+              </a>{' '}
+              and sign in again.
+            </p>
+          ) : null}
         </div>
       ) : null}
 

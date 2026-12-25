@@ -773,6 +773,8 @@ class StreamRunner(BaseRunner):
                             "processed_events": processed_events,
                             "delivered_events": delivered_events,
                             "failed_events": failed_events,
+                            "policy_withheld_route_count": len(policy_withheld_route_ids),
+                            "route_delivery_failure_count": delivery_failures,
                             "partial_success": partial_success if successful_events else False,
                             "update_reason": complete_reason,
                             "retry_pending": retry_pending,

@@ -20,15 +20,14 @@ import { GovernanceInvestigationDrawer } from './governance-investigation-drawer
 import { Link } from 'react-router-dom'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 // Shape check only (mirrors the server rule): one "@", a dotted domain, no whitespace or list separators.
 const EMAIL_RECIPIENT_PATTERN = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/
 
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return d.toLocaleString()
+  return formatTimestampWithResolvedTimezone(iso)
 }
 
 function canManageNotificationRules(): boolean {

@@ -1,4 +1,5 @@
 import type { RuntimeLogSearchItem } from '../api/types/gdcApi'
+import { formatTimestampWithResolvedTimezone } from './platform-timestamps'
 
 export type AutoProtectActivityEntry = {
   id: number
@@ -31,14 +32,5 @@ export function parseAutoProtectActivityLogs(logs: readonly RuntimeLogSearchItem
 }
 
 export function formatAutoProtectActivityTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleTimeString(undefined, {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    })
-  } catch {
-    return iso
-  }
+  return formatTimestampWithResolvedTimezone(iso, { precision: 'second' })
 }

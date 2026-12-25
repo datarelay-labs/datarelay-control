@@ -258,6 +258,12 @@ export function StreamEditDeliveryPanel({ streamId, readOnly = false, refreshVer
     setNotice(null)
     try {
       const prev = { ...(row.formatter_config ?? {}) }
+      if (draft.enabled && prev.syslog_wire_mode === 'rfc5425') {
+        setLoadError(
+          'This Route sends RFC 5425 messages, which cannot carry a Message Prefix. Change its Syslog wire format to Legacy in the Route editor first.',
+        )
+        return
+      }
       await updateRouteWithFreshToken(routeId, {
         stream_id: streamId,
         formatter_config_json: {

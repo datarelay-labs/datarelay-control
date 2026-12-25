@@ -59,6 +59,7 @@ import {
   wizardCreateIsConfigurationIncomplete,
   wizardCreateIsStartEligible,
 } from './wizard-create-fail-closed'
+import { formatTimestampWithResolvedTimezone } from '../../../lib/platform-timestamps'
 
 export type StepDeployProps = {
   state: WizardState
@@ -93,20 +94,11 @@ function formatScheduleHuman(sec: number): string {
 
 function formatTimestamp(ms: number | null): string {
   if (ms == null) return '—'
-  try {
-    return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-  } catch {
-    return '—'
-  }
+  return Number.isFinite(ms) ? formatTimestampWithResolvedTimezone(new Date(ms).toISOString()) : '—'
 }
 
 function formatIsoDate(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  try {
-    return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
-  } catch {
-    return '—'
-  }
+  return formatTimestampWithResolvedTimezone(iso, { precision: 'second' })
 }
 
 function formatStreamDisplayId(id: number, createdIso?: string | null): string {

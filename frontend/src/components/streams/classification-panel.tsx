@@ -16,6 +16,7 @@ import {
 } from '../../api/gdcRouteClassification'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const LEVEL_ORDER: ClassificationLevel[] = ['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED']
 
@@ -201,7 +202,7 @@ export function ClassificationPanel({
           </p>
           <p className="mt-1 text-[11px] text-slate-500 dark:text-gdc-muted">
             {summary?.last_classified_at
-              ? `Last run: ${new Date(summary.last_classified_at).toLocaleString()}`
+              ? `Last run: ${formatTimestampWithResolvedTimezone(summary.last_classified_at)}`
               : isRouteScope
                 ? 'Route-scoped rules (stream metrics not shown).'
                 : 'No classification runs logged yet'}

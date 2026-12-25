@@ -36,6 +36,7 @@ import { HelpTooltip } from '../ui/help-tooltip'
 import { HELP_COPY } from '../ui/help-tooltip-copy'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 type DeliveryPreviewStatus = 'idle' | 'pending' | 'success' | 'failure'
 
@@ -674,8 +675,11 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     }
     if (syslogWireMode === 'rfc5425' &&
       (savedFormatterConfig.message_prefix_enabled === true ||
-       typeof savedFormatterConfig.message_prefix_template === 'string')) {
-      setSaveError('RFC 5425 cannot use a legacy custom Message Prefix. Disable and clear the custom prefix before changing the wire format.')
+       (savedFormatterConfig.message_prefix_enabled === undefined &&
+        typeof savedFormatterConfig.message_prefix_template === 'string'))) {
+      setSaveError(
+        'RFC 5425 messages have their own header and cannot carry a Message Prefix. Switch off the Message Prefix of this Route in Edit Stream > Destinations, then change the wire format.',
+      )
       setSaveSuccess(null)
       return
     }
@@ -1041,8 +1045,8 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           ['Route Status', enabled ? 'Enabled' : 'Disabled'],
           ['Delivery Mode', deliveryMode],
           ['Processing', transformStatus || protectionStatus || classificationStatus || policyStatus ? `Transform: ${transformStatus ?? '—'} · Protection: ${protectionStatus ?? '—'} · Classification: ${classificationStatus ?? '—'} · Policy: ${policyStatus ?? '—'}` : '—'],
-          ['Route Updated', routeUpdatedAt ? new Date(routeUpdatedAt).toLocaleString() : '—'],
-          ['Last Started', streamLastStartedAt ? new Date(streamLastStartedAt).toLocaleString() : '—'],
+          ['Route Updated', routeUpdatedAt ? formatTimestampWithResolvedTimezone(routeUpdatedAt) : '—'],
+          ['Last Started', streamLastStartedAt ? formatTimestampWithResolvedTimezone(streamLastStartedAt) : '—'],
         ].map(([label, value]) => (
           <div key={label} className="min-w-0">
             <p className="text-[10px] uppercase tracking-wide text-slate-500">{label}</p>
@@ -1197,6 +1201,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                 help={{ content: HELP_COPY.routeVsDestination.content }}
               >
                 <select
+                  aria-label="Destination"
                   value={backendDestinationId ?? ''}
                   onChange={(e) => {
                     const chosen = Number(e.target.value)
@@ -1225,7 +1230,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           <PanelChrome title="Delivery Settings">
             <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-4">
               <Field label="Delivery Mode *" hint="Guarantee at-least-once delivery">
-                <select value={deliveryMode} onChange={(e) => setDeliveryMode(e.target.value as 'Reliable' | 'Best Effort')} className={inputCls}>
+                <select aria-label="Delivery Mode" value={deliveryMode} onChange={(e) => setDeliveryMode(e.target.value as 'Reliable' | 'Best Effort')} className={inputCls}>
                   <option value="Reliable">Reliable</option>
                   <option value="Best Effort">Best Effort</option>
                 </select>
@@ -1251,7 +1256,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                   example: HELP_COPY.routeFailurePolicy.example,
                 }}
               >
-                <select value={failurePolicy} onChange={(e) => setFailurePolicy(e.target.value as typeof failurePolicy)} className={inputCls}>
+                <select aria-label="Failure Policy" value={failurePolicy} onChange={(e) => setFailurePolicy(e.target.value as typeof failurePolicy)} className={inputCls}>
                   <option>Retry</option>
                   <option>Log and Continue</option>
                   <option>Pause Stream</option>

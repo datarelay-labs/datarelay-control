@@ -926,7 +926,7 @@ describe('StreamRuntimeDetailPage M17.2 layout', () => {
     const row = link.closest('tr')
     expect(row).not.toBeNull()
     expect(within(row!).getByText('Completed')).toBeInTheDocument()
-    expect(within(row!).getAllByText('—')).toHaveLength(4)
+    expect(within(row!).getAllByText('—')).toHaveLength(5)
     expect(screen.getByTestId('stream-run-history-timeline-basis')).toHaveTextContent(/not verified by runtime metrics/i)
     expect(within(history).queryByText(/^evt-/)).not.toBeInTheDocument()
   })
@@ -1346,7 +1346,7 @@ describe('StreamRuntimeDetailPage lifecycle cleanup', () => {
       expect(governanceSpy).toHaveBeenCalledTimes(2)
     })
     expect(await screen.findByText('Schema drift detected')).toBeInTheDocument()
-    expect(screen.getAllByText(/3 field added/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText(/3 fields added/i).length).toBeGreaterThanOrEqual(1)
   })
 
   it('ignores stale governance responses after stream switch', async () => {
@@ -1401,7 +1401,7 @@ describe('StreamRuntimeDetailPage lifecycle cleanup', () => {
     )
     await Promise.resolve()
     await Promise.resolve()
-    expect(screen.queryByText(/9 field added/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/9 fields added/i)).not.toBeInTheDocument()
     expect(screen.getByText('Schema drift detected')).toBeInTheDocument()
   })
 

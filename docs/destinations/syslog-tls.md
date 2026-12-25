@@ -129,6 +129,17 @@ The probe is read-only: it never persists checkpoints, never updates
 - `DISABLE_ROUTE_ON_FAILURE` disables the route.
 - Checkpoints advance only when all required routes succeed (existing rule).
 
+## Wire format
+
+Each Route to a `SYSLOG_TLS` destination chooses its wire format in the Route
+editor (**Syslog wire format**):
+
+- **Legacy** (default): one newline-terminated line per event, with the Route's
+  message prefix when that is switched on.
+- **RFC 5424/5425**: one octet-counted RFC 5424 message per event. These
+  messages have their own header, so the Route's message prefix must be
+  switched off first (Edit Stream > Destinations).
+
 ## Troubleshooting TLS handshake errors
 
 | Symptom in test result                          | Likely cause                                                                                  |

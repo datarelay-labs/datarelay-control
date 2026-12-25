@@ -145,6 +145,12 @@ def discarded_source_fingerprints(
     return out
 
 
+def _customer_event(event: dict[str, Any]) -> dict[str, Any]:
+    """The event without Control's own ``__gdc_*`` keys, which change with Stream settings."""
+
+    return {key: value for key, value in event.items() if not str(key).startswith("__gdc_")}
+
+
 def _events_not_yet_held(
     db: Session,
     *,
@@ -184,7 +190,8 @@ def _events_not_yet_held(
     repeated: StreamQuarantineEvent | None = None
     new_indexes: list[int] = []
     for index, fingerprint in enumerate(fingerprints):
-        match = next((row for event, row in held.get(fingerprint, []) if event == payload[index]), None)
+        wanted = _customer_event(payload[index])
+        match = next((row for event, row in held.get(fingerprint, []) if _customer_event(event) == wanted), None)
         if match is None:
             new_indexes.append(index)
         else:

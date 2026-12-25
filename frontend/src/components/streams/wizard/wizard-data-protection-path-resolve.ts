@@ -123,6 +123,37 @@ export function resolveProtectionFieldPath(
   }
 }
 
+/** Output paths the mapping, transform and enrichment of a draft write by name. */
+function configuredOutputPaths(state: WizardState): Set<string> {
+  const names = [
+    ...state.mapping.map((row) => row.outputField),
+    ...state.transformRules.map((rule) => rule.outputField),
+    ...state.enrichment.map((rule) => rule.fieldName),
+  ]
+  const parsed =
+    state.mappingMode === 'full_event_regex' ? parseFullEventRegexConfigText(state.fullEventRegexConfigJson) : null
+  if (parsed?.ok) names.push(...parsed.config.rules.map((rule) => rule.output_field))
+  return new Set(names.map(normalizeProtectionJsonPath).filter(Boolean))
+}
+
+/**
+ * A saved protection field that the loaded sample happens not to contain. The rule is in force and the
+ * operator did not touch it, so a sample without a rare field must not refuse the save (BFS F-1403).
+ * A field this draft renamed or removed from the mapping is still an error.
+ */
+export function savedProtectionPathIsStillValid(
+  fieldPath: string,
+  state: WizardState,
+  saved: WizardState | null | undefined,
+): boolean {
+  if (saved == null) return false
+  const path = normalizeProtectionJsonPath(fieldPath)
+  if (!saved.dataProtection.intents.some((intent) => normalizeProtectionJsonPath(intent.detectedField) === path)) {
+    return false
+  }
+  return !configuredOutputPaths(saved).has(path) || configuredOutputPaths(state).has(path)
+}
+
 function firstWizardSampleEvent(state: WizardState): Record<string, unknown> | null {
   const sample = state.apiTest.extractedEvents[0] ?? state.apiTest.analysis?.sampleEvent ?? null
   if (!sample || typeof sample !== 'object' || Array.isArray(sample)) return null

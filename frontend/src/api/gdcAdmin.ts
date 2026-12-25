@@ -32,6 +32,8 @@ export type HttpsSettingsSaveDto = {
   proxy_reload_applied: boolean
   proxy_https_effective: boolean | null
   proxy_fallback_to_http: boolean
+  /** Where the UI answers now, when the address the browser uses no longer serves it. */
+  reconnect_url?: string | null
 }
 
 export type ManagementAccessPreviewDraft = {

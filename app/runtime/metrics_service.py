@@ -37,6 +37,7 @@ from app.runtime.visualization_contract import bucket_meta, visualization_meta_m
 from app.runtime.models import RuntimeStreamSnapshot
 from app.runtime.read_service import StreamNotFoundError
 from app.runtime.copy_utils import checkpoint_read_view
+from app.runtime.run_outcome import run_outcome
 from app.runtime.schemas import (
     RecentRouteErrorItem,
     RouteRuntimeLatencyTrendPoint,
@@ -588,29 +589,17 @@ def _build_stream_runtime_metrics(
     for row in completes:
         ps = _obs_row_payload(row.payload_sample)
         inp = _input_events_run_complete(ps)
-        succ = _payload_int(ps, "success_events")
-        if succ <= 0:
-            succ = _payload_int(ps, "delivered_event_count")
-        failed = max(0, inp - succ) if inp > 0 else 0
-        run_status: Literal["SUCCESS", "PARTIAL", "FAILED", "NO_EVENTS"]
-        if inp <= 0:
-            run_status = "NO_EVENTS"
-        elif succ >= inp:
-            run_status = "SUCCESS"
-        elif succ > 0:
-            run_status = "PARTIAL"
-        else:
-            run_status = "FAILED"
-
+        outcome = run_outcome(ps, input_events=inp)
         recent_runs.append(
             StreamMetricsRecentRun(
                 run_id=f"run-{row.id}",
                 started_at=row.created_at,
-                duration_ms=0,
-                status=run_status,
-                events=int(inp),
-                delivered=int(succ),
-                failed=int(failed),
+                duration_ms=outcome.duration_ms,
+                status=outcome.status,
+                events=outcome.events,
+                delivered=outcome.delivered,
+                failed=outcome.failed,
+                held=outcome.held,
             )
         )
 

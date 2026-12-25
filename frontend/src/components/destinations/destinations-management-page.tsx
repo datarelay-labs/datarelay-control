@@ -64,6 +64,7 @@ import {
   QueueDepthCell,
   extractCapacityConfig,
 } from './destination-mini-charts'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const DESTINATIONS_HELP: PageHelpContent = {
   docsHref: '/help/delivery',
@@ -809,6 +810,7 @@ export function DestinationsManagementPage() {
 
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
+  const [deletedMessage, setDeletedMessage] = useState<string | null>(null)
   const [sheetMode, setSheetMode] = useState<SheetMode>(
     returnToSavedWizardDraft && canMutateDestinations ? 'create' : 'closed',
   )
@@ -1087,7 +1089,7 @@ export function DestinationsManagementPage() {
     try {
       const payload = payloadFromForm(form, { forProbe: true })
       const result = await previewTestDestination(payload)
-      const testedAt = new Date().toLocaleTimeString()
+      const testedAt = formatTimestampWithResolvedTimezone(new Date().toISOString(), { precision: 'second' })
       setProbeOk(result.success)
       setProbeResult({
         udp: form.destination_type === 'SYSLOG_UDP',
@@ -1101,7 +1103,7 @@ export function DestinationsManagementPage() {
         text: `${result.success ? (form.destination_type === 'SYSLOG_UDP' ? 'Sent — receipt unconfirmed' : 'Test finished (ok)') : 'Test finished (failed)'} · ${result.message} · ${Number(result.latency_ms).toFixed(1)} ms`,
       })
     } catch (err) {
-      const testedAt = new Date().toLocaleTimeString()
+      const testedAt = formatTimestampWithResolvedTimezone(new Date().toISOString(), { precision: 'second' })
       const message = err instanceof Error ? err.message : 'Connection test request failed.'
       setProbeOk(false)
       setProbeResult({ success: false, latencyMs: 0, message, testedAt })
@@ -1244,9 +1246,11 @@ export function DestinationsManagementPage() {
     if (!canMutateDestinations || !deleteModal) return
     if (deleteModal.confirm.trim() !== deleteModal.row.name.trim() || deleteBlockReason(deleteModal.row) || deleteBusy) return
     setDeleteBusy(true)
+    setDeletedMessage(null)
     setLocalError(null)
     try {
       await deleteDestination(deleteModal.row.id)
+      setDeletedMessage(`Destination "${deleteModal.row.name}" was deleted.`)
       setDeleteModal(null)
       await refresh()
     } catch (err) {
@@ -1461,6 +1465,16 @@ export function DestinationsManagementPage() {
             </button>
           </span>
         </div>
+      ) : null}
+
+      {deletedMessage ? (
+        <p
+          role="status"
+          data-testid="destination-deleted-message"
+          className="rounded-md border border-emerald-500/25 bg-emerald-500/[0.07] px-3 py-2 text-sm text-emerald-950 dark:text-emerald-100/90"
+        >
+          {deletedMessage}
+        </p>
       ) : null}
 
       {/* Table / Card toolbar */}

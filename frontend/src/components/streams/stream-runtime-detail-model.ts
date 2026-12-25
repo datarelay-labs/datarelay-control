@@ -19,10 +19,12 @@ export type RunHistoryRow = {
   runId: string
   startedAt: string
   duration: string
-  status: 'Success' | 'Failed' | 'Partial' | 'Started' | 'Completed' | 'No events' | 'Unknown'
+  status: 'Success' | 'Failed' | 'Held' | 'Partial' | 'Started' | 'Completed' | 'No events' | 'Unknown'
   events: number
   delivered: number
   failed: number
+  /** Events a policy kept back (quarantine or block); no Destination refused them. */
+  held?: number
   /** false for timeline-only run evidence: event/delivery totals were not reported by runtime metrics. */
   countsVerified?: boolean
   /** Current metrics API labels are run_complete log references, not authoritative run_id values. */

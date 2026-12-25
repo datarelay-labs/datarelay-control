@@ -15,6 +15,7 @@ import {
   type RouteProtectionEffective,
   type RouteProtectionRule,
 } from '../../api/gdcRouteProtection'
+import { fetchStreamGovernance, type GovernanceRouteOverride } from '../../api/gdcStreamGovernance'
 import { searchRuntimeDeliveryLogs } from '../../api/gdcRuntime'
 import { notifyStreamGovernanceChanged } from '../../lib/stream-governance-events'
 import { compatibleGovernancePreload } from '../../lib/stream-governance-snapshot'
@@ -27,8 +28,9 @@ import {
 import { protectionRuleOrigin } from '../../lib/protection-rule-origin'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
-const MODES: ProtectionMode[] = ['full_mask', 'partial_mask', 'hash', 'tokenization']
+const MODES: ProtectionMode[] = ['full_mask', 'partial_mask', 'hash', 'tokenization', 'drop_field']
 
 function modeLabel(mode: string): string {
   switch (mode) {
@@ -40,9 +42,39 @@ function modeLabel(mode: string): string {
       return 'Hash'
     case 'tokenization':
       return 'Tokenization'
+    case 'drop_field':
+      return 'Remove field'
     default:
       return mode
   }
+}
+
+const OVERRIDE_ACTION_LABEL: Record<string, string> = {
+  audit: 'Audit only',
+  mask_full: 'Full mask',
+  mask_partial: 'Partial mask',
+  tokenize: 'Tokenization',
+  hash: 'Hash',
+  drop_field: 'Remove field',
+}
+
+/** Overrides of one Route, which Edit Stream keeps in the Stream's Data Protection document (BFS F-1410). */
+function overridesOfRoute(
+  governance: Awaited<ReturnType<typeof fetchStreamGovernance>>,
+  routeId: number,
+): GovernanceRouteOverride[] {
+  if (!governance) return []
+  const nested = (governance.rules ?? []).flatMap((rule) =>
+    (rule.route_overrides ?? []).map((item) => ({ ...item, field_path: item.field_path ?? rule.field_path })),
+  )
+  const seen = new Set<string>()
+  return [...nested, ...(governance.route_overrides ?? [])].filter((item) => {
+    if (item.route_id !== routeId || !item.enabled) return false
+    const key = `${item.field_path ?? ''}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 export function ProtectionPanel({
@@ -75,6 +107,7 @@ export function ProtectionPanel({
   const [summary, setSummary] = useState<StreamProtectionSummaryResponse | null>(preload ?? null)
   const [routeEffective, setRouteEffective] = useState<RouteProtectionEffective | null>(effectivePreload ?? null)
   const [rules, setRules] = useState<Array<ProtectionRule | RouteProtectionRule>>([])
+  const [routeOverrides, setRouteOverrides] = useState<GovernanceRouteOverride[]>([])
   const [autoProtectActivity, setAutoProtectActivity] = useState<AutoProtectActivityEntry[]>([])
   const [actionBusy, setActionBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -89,9 +122,10 @@ export function ProtectionPanel({
     try {
       if (isRouteScope) {
         const skipEffective = opts?.skipEffective === true && effectivePreloadRef.current != null
-        const [r, effective, logs] = await Promise.all([
+        const [r, effective, governance, logs] = await Promise.all([
           fetchRouteProtectionRules(routeId),
           skipEffective ? Promise.resolve(effectivePreloadRef.current) : fetchRouteProtectionEffective(routeId),
+          fetchStreamGovernance(streamId),
           searchRuntimeDeliveryLogs({
             stream_id: streamId,
             route_id: routeId,
@@ -102,6 +136,7 @@ export function ProtectionPanel({
         ])
         onEffectiveChange?.(effective)
         setRouteEffective(effective)
+        setRouteOverrides(overridesOfRoute(governance, routeId))
         const routeRules = r?.rules ?? []
         setRules(routeRules)
         const enabled = routeRules.filter((rule) => rule.enabled)
@@ -288,7 +323,7 @@ export function ProtectionPanel({
           <dt className="text-slate-500 dark:text-gdc-muted">Last protected</dt>
           <dd className="font-semibold text-slate-900 dark:text-slate-100">
             {summary?.last_protected_at
-              ? new Date(summary.last_protected_at).toLocaleString()
+              ? formatTimestampWithResolvedTimezone(summary.last_protected_at)
               : '—'}
           </dd>
         </div>
@@ -351,6 +386,25 @@ export function ProtectionPanel({
           </ul>
         )}
       </div>
+
+      {isRouteScope && routeOverrides.length > 0 ? (
+        <div
+          className="mt-3 rounded-md border border-violet-200/80 bg-violet-500/[0.05] px-3 py-2 text-[11px] text-slate-700 dark:border-violet-500/30 dark:text-slate-200"
+          data-testid="route-protection-overrides"
+        >
+          <p className="font-semibold">Overrides of this Route from Edit Stream &gt; Data Protection</p>
+          <ul className="mt-1 space-y-0.5">
+            {routeOverrides.map((item) => (
+              <li key={item.override_key ?? item.field_path ?? ''}>
+                <span className="font-mono text-[10px]">{item.field_path}</span>
+                {item.protection_action ? ` · ${OVERRIDE_ACTION_LABEL[item.protection_action] ?? item.protection_action}` : ''}
+                {item.delivery_behavior ? ` · delivery: ${item.delivery_behavior}` : ''}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-slate-500 dark:text-gdc-muted">They replace the Stream rule for the same field. Change them in Edit Stream.</p>
+        </div>
+      ) : null}
 
       <div className="mt-3 overflow-x-auto" data-testid="protection-rules-table">
         <table className={opTable}>

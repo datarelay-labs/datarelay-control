@@ -73,6 +73,7 @@ import {
 } from './wizard/wizard-edit-draft'
 import { useSessionCapabilities } from '../../lib/rbac'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const EDIT_NEXT_STEP_LABEL: Partial<Record<WizardStepKey, string>> = {
   connect: 'Sample & Record Selection',
@@ -1294,7 +1295,7 @@ export function StreamEditWizardPage({
                 ? 'Pending local changes · not applied'
                 : 'No pending draft changes'
   const savedLifecycleLabel = savedRevisionToken
-    ? `Saved configuration · revision ${savedRevisionToken}`
+    ? `Saved configuration · ${formatTimestampWithResolvedTimezone(savedRevisionToken, { precision: 'second' })}`
     : confirmedSavedSnapshotRef.current
       ? 'Saved configuration confirmed · revision token unavailable'
       : 'Saved configuration not verified'
@@ -1369,7 +1370,9 @@ export function StreamEditWizardPage({
             </p>
             <p data-testid="stream-lifecycle-saved">
               <span className="font-semibold text-slate-800 dark:text-slate-200">Saved</span>
-              <span className="mt-0.5 block">{savedLifecycleLabel}</span>
+              <span className="mt-0.5 block break-words" title={savedRevisionToken ? `Revision ${savedRevisionToken}` : undefined}>
+                {savedLifecycleLabel}
+              </span>
             </p>
             <p data-testid="stream-lifecycle-runtime">
               <span className="font-semibold text-slate-800 dark:text-slate-200">Runtime</span>

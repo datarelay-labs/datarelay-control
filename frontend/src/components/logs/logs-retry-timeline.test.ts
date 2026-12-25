@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { setDisplayTimezoneCache } from '../../lib/display-timezone-cache'
 import { buildRetryTimelineEntries, governanceDecisionFacts, retryTimelineSummary } from './logs-console-helpers'
 import type { LogExplorerRow } from './logs-types'
 
@@ -21,6 +22,9 @@ function row(contextJson: Record<string, unknown>): LogExplorerRow {
 // F-168: the Retry Timeline used to be synthesized from retry_count with invented 1500 ms * 2^n
 // backoff and "No retries recorded" for rows that did retry.
 describe('retry timeline shows only recorded evidence (F-168)', () => {
+  beforeEach(() => setDisplayTimezoneCache({ userTimezone: 'UTC' }))
+  afterEach(() => setDisplayTimezoneCache({ userTimezone: null }))
+
   const failed = row({
     stage: 'route_retry_failed',
     retry_count: 2,

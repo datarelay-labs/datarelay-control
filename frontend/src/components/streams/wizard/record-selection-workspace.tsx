@@ -531,7 +531,7 @@ export function RecordSelectionWorkspace({
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Record Selection</h3>
             </div>
             <p className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-gdc-muted">
-              Select record path and checkpoint before proceeding to Transform. Event Root is optional.
+              Select record path and checkpoint before the next step. Event Root is optional.
             </p>
             <div className="mt-2 inline-flex rounded-md border border-slate-200/80 bg-white p-0.5 dark:border-gdc-border dark:bg-gdc-card">
               <button
@@ -778,7 +778,7 @@ export function RecordSelectionWorkspace({
                 <span className="font-semibold">Next is blocked.</span>{' '}
                 {needsReconfirm && !eventSourceMissing && !checkpointMissing
                   ? 'Reconfirm Record Path and Checkpoint after the latest successful API Test.'
-                  : `Confirm ${missing.join(' and ')} below — Transform cannot start without ${missing.length > 1 ? 'these fields' : 'this field'}.`}
+                  : `Confirm ${missing.join(' and ')} below — the next step needs ${missing.length > 1 ? 'these fields' : 'this field'}.`}
               </span>
             </div>
           )

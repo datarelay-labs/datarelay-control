@@ -12,6 +12,7 @@ import { ValidationOutcomeTrendChart } from './validation-outcome-trend-chart'
 import { ValidationSeverityBadge } from './validation-severity-badge'
 import { DevValidationBadge } from '../shell/dev-validation-badge'
 import { isDevValidationLabEntityName } from '../../utils/devValidationLab'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const SOURCE_LAB_DEFS: { template_key: string; label: string }[] = [
   { template_key: 'dev_lab_s3_object_polling', label: 'S3 lab' },
@@ -163,7 +164,7 @@ export function ValidationOverviewPage() {
                     <td className={opTd}>{r ? <ValidationHealthPill status={r.last_status} /> : <span className="text-slate-400">—</span>}</td>
                     <td className={opTd}>
                       <span className="font-mono text-[10px] text-slate-600 dark:text-gdc-mutedStrong">
-                        {r?.last_run_at ? new Date(r.last_run_at).toLocaleString() : '—'}
+                        {r?.last_run_at ? formatTimestampWithResolvedTimezone(r.last_run_at) : '—'}
                       </span>
                     </td>
                     <td className={opTd}>
@@ -273,7 +274,7 @@ export function ValidationOverviewPage() {
                     </td>
                     <td className={opTd}>
                       <span className="font-mono text-[10px] text-slate-600 dark:text-gdc-mutedStrong">
-                        {r.last_run_at ? new Date(r.last_run_at).toLocaleString() : '—'}
+                        {r.last_run_at ? formatTimestampWithResolvedTimezone(r.last_run_at) : '—'}
                       </span>
                     </td>
                     <td className={opTd}>
@@ -376,7 +377,7 @@ export function ValidationOverviewPage() {
                 {op.latest_recoveries.map((r) => (
                   <li key={r.id} className="border-l-2 border-emerald-500/60 pl-2">
                     <span className="font-medium">{r.title}</span>
-                    <span className="block font-mono text-[10px] text-slate-500">{new Date(r.created_at).toLocaleString()}</span>
+                    <span className="block font-mono text-[10px] text-slate-500">{formatTimestampWithResolvedTimezone(r.created_at)}</span>
                   </li>
                 ))}
               </ul>

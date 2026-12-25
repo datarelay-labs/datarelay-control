@@ -40,7 +40,7 @@ import {
   deliveryStatusPresentation,
   destinationFromRouteLabel,
   formatLatencyMs,
-  formatLogTimeUtc,
+  formatLogTime,
   deliveryOutcomeCountsFromRows,
   metricsWindowFromTimeRangeLabel,
   safeCtxInt,
@@ -2137,7 +2137,7 @@ export function LogsExplorerPage() {
                       ) : null}
                       {visibleCols.time ? (
                         <td className={cn(opTd, 'whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-gdc-mutedStrong')}>
-                          {formatLogTimeUtc(row.timeIso)}
+                          {formatLogTime(row.timeIso)}
                         </td>
                       ) : null}
                       {visibleCols.level ? (

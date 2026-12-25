@@ -1,8 +1,33 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as gdcProtection from '../../api/gdcProtection'
+import * as gdcRouteProtection from '../../api/gdcRouteProtection'
 import * as gdcRuntime from '../../api/gdcRuntime'
+import * as gdcStreamGovernance from '../../api/gdcStreamGovernance'
 import { ProtectionPanel } from './protection-panel'
+
+describe('ProtectionPanel route overrides', () => {
+  it('lists the overrides that Edit Stream made for this Route only (BFS F-1410)', async () => {
+    vi.spyOn(gdcRouteProtection, 'fetchRouteProtectionRules').mockResolvedValue({
+      route_id: 6, stream_id: 10, protection_enabled: true, rules: [], rule_count: 0,
+    })
+    vi.spyOn(gdcRouteProtection, 'fetchRouteProtectionEffective').mockResolvedValue(null)
+    vi.spyOn(gdcRuntime, 'searchRuntimeDeliveryLogs').mockResolvedValue(null)
+    vi.spyOn(gdcStreamGovernance, 'fetchStreamGovernance').mockResolvedValue({
+      stream_id: 10,
+      enabled: true,
+      rules: [],
+      route_overrides: [
+        { route_id: 6, field_path: '$.email', protection_action: 'drop_field', enabled: true },
+        { route_id: 7, field_path: '$.phone', protection_action: 'hash', enabled: true },
+      ],
+    })
+    render(<ProtectionPanel streamId={10} routeId={6} canOperate />)
+    const box = await screen.findByTestId('route-protection-overrides')
+    expect(box).toHaveTextContent('$.email · Remove field')
+    expect(box).not.toHaveTextContent('$.phone')
+  })
+})
 
 describe('ProtectionPanel', () => {
   beforeEach(() => {

@@ -1,4 +1,5 @@
 import type { LogExplorerRow } from './logs-types'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 /** Never turn manually pasted URL identities into false-empty delivery evidence. */
 export function safeOperationalResourceId(raw: string | null | undefined): number | undefined {
@@ -245,7 +246,7 @@ export function buildRetryTimelineEntries(row: LogExplorerRow): RetryTimelineEnt
     const a = item as Record<string, unknown>
     const attempt = typeof a.attempt === 'number' ? a.attempt : out.length + 1
     const startedAt = typeof a.started_at === 'string' ? a.started_at : ''
-    const atLabel = startedAt ? formatLogTimeUtc(startedAt) : '—'
+    const atLabel = startedAt ? formatLogTime(startedAt) : '—'
     const delay = typeof a.delay_before_sec === 'number' ? a.delay_before_sec : null
     const outcome = a.outcome === 'succeeded' ? 'succeeded' : 'failed'
     const status = typeof a.http_status === 'number' ? `HTTP ${a.http_status}` : null
@@ -276,13 +277,13 @@ export function retryTimelineSummary(row: LogExplorerRow): RetryTimelineSummary 
   }
 }
 
-/** Show operational log time in one explicit basis; never imply a zone for an unzoned string. */
-export function formatLogTimeUtc(timeIso: string): string {
+/** Log time in the operator's display time zone, always labelled; never imply a zone for an unzoned string. */
+export function formatLogTime(timeIso: string): string {
   const raw = timeIso.trim()
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw) || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(raw)) {
     return 'Time basis unavailable'
   }
   const epoch = Date.parse(raw)
   if (!Number.isFinite(epoch)) return 'Timestamp unavailable'
-  return `${new Date(epoch).toISOString().slice(0, 23).replace('T', ' ')} UTC`
+  return formatTimestampWithResolvedTimezone(raw, { precision: 'millisecond' })
 }

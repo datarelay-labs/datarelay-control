@@ -2,7 +2,8 @@
 
 Only configuration columns travel: primary keys, finding references and
 timestamps remain local to the source. Direct clones use the same codec
-without external export masking.
+without external export masking. ``wizard_owned`` marks the rules Edit Stream may
+replace, so a cloned or imported Stream stays editable (BFS F-1421).
 """
 from __future__ import annotations
 
@@ -14,9 +15,17 @@ from sqlalchemy.orm import Session
 
 from app.classification.models import StreamClassificationRule
 from app.classification.schemas import ClassificationRuleCreateRequest
-from app.protection.models import StreamPolicyRule, StreamProtectionRule
+from app.protection.models import (
+    WIZARD_RULE_KIND_CLASSIFICATION,
+    WIZARD_RULE_KIND_POLICY,
+    WIZARD_RULE_KIND_PROTECTION,
+    StreamPolicyRule,
+    StreamProtectionRule,
+    StreamWizardRuleOwner,
+)
 from app.protection.policy_schemas import PolicyRuleCreateRequest
 from app.protection.schemas import ProtectionRuleDirectEntry
+from app.protection.wizard_rules import wizard_owned_rule_ids
 from app.security.secrets import MASKED_SECRET_SENTINEL, mask_secrets_and_pem
 
 
@@ -30,6 +39,13 @@ _RULES = (
 )
 
 
+_OWNER_KINDS = {
+    StreamProtectionRule: WIZARD_RULE_KIND_PROTECTION,
+    StreamClassificationRule: WIZARD_RULE_KIND_CLASSIFICATION,
+    StreamPolicyRule: WIZARD_RULE_KIND_POLICY,
+}
+
+
 def stream_rule_rows(
     db: Session, stream_ids: list[int], *, mask: bool
 ) -> dict[int, dict[str, Any]]:
@@ -37,11 +53,14 @@ def stream_rule_rows(
     result: dict[int, dict[str, Any]] = {}
     if not stream_ids:
         return result
+    owned = {stream_id: wizard_owned_rule_ids(db, stream_id) for stream_id in stream_ids}
     for key, model, fields in _RULES:
         for row in db.query(model).filter(model.stream_id.in_(stream_ids)).order_by(model.id).all():
             values = {field: deepcopy(getattr(row, field)) for field in fields}
             if mask:
                 values = mask_secrets_and_pem(values)
+            if int(row.id) in owned[int(row.stream_id)][_OWNER_KINDS[model]]:
+                values["wizard_owned"] = True
             result.setdefault(int(row.stream_id), {}).setdefault(key, []).append(values)
     return result
 
@@ -54,7 +73,13 @@ def add_stream_rules(db: Session, stream_id: int, data: dict[str, Any]) -> None:
             values.setdefault("enabled", True)
             if model is StreamProtectionRule:
                 values.setdefault("created_by", "import")
-            db.add(model(stream_id=stream_id, **values))
+            rule = model(stream_id=stream_id, **values)
+            db.add(rule)
+            if row.get("wizard_owned") is True:
+                db.flush()
+                db.add(
+                    StreamWizardRuleOwner(stream_id=stream_id, rule_kind=_OWNER_KINDS[model], rule_id=int(rule.id))
+                )
 
 
 def _has_mask(value: Any) -> bool:
@@ -105,6 +130,8 @@ def stream_rule_issues(data: dict[str, Any]) -> list[str]:
                 value = row["created_by"]
                 if not isinstance(value, str) or not value.strip() or len(value) > 128:
                     issues.append(f"{label}.created_by is invalid")
+            if "wizard_owned" in row and not isinstance(row["wizard_owned"], bool):
+                issues.append(f"{label}.wizard_owned must be true or false")
             if _has_mask(row):
                 issues.append(f"{label} contains a masked value; restore the rule before import")
             if model is StreamProtectionRule:

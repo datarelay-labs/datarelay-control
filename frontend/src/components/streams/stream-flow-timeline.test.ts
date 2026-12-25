@@ -191,4 +191,24 @@ describe('buildFlowTimelineStages', () => {
     })
     expect(stages.find((stage) => stage.key === 'connect')).toMatchObject({ status: 'error', detail: 'Source failed' })
   })
+
+  it('names the failing destination on the Destinations step (BFS F-1407)', () => {
+    const params = {
+      streamId: '42',
+      displayStatus: 'RUNNING' as const,
+      workflow: baseWorkflow(),
+      deliveryPct: 93.4,
+      deliveredLastHour: 10,
+      failedLastHour: 1,
+      routesErr: 0,
+      usesPushIngest: false,
+      governance: defaultGovernance(),
+    }
+    const step = (names: string[], key: string) =>
+      buildFlowTimelineStages({ ...params, failingDestinations: names }).find((s) => s.key === key)
+    expect(step([], 'destinations')).toMatchObject({ status: 'ok' })
+    expect(step(['soc-webhook'], 'destinations')).toMatchObject({ status: 'error', detail: 'soc-webhook failing' })
+    expect(step(['a', 'b'], 'destinations')).toMatchObject({ detail: '2 destinations failing' })
+    expect(step(['a'], 'deploy')).toMatchObject({ status: 'error' })
+  })
 })

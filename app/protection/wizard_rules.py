@@ -4,7 +4,9 @@ The wizard writes three kinds of Stream rule from one operator intent: field
 protection, policy and classification. Each row it writes is recorded in
 ``stream_wizard_rule_owners``. A later save from Edit Stream replaces exactly
 those rows in one transaction; when the Stream also has rules the wizard did not
-write, the save is refused and nothing changes.
+write, the save is refused and nothing changes. A rule made by "Apply protection"
+on a sensitive finding counts as the editor's: Edit Stream shows it with the other
+rules, so it must also be able to change or remove it (BFS F-1404).
 """
 
 from __future__ import annotations
@@ -62,7 +64,9 @@ def _existing_ids(db: Session, stream_id: int) -> dict[str, set[int]]:
     return out
 
 
-def _owned_ids(db: Session, stream_id: int) -> dict[str, set[int]]:
+def wizard_owned_rule_ids(db: Session, stream_id: int) -> dict[str, set[int]]:
+    """Rules of one Stream that the Stream editor may change, by rule kind."""
+
     out: dict[str, set[int]] = {kind: set() for kind in _RULE_MODELS}
     rows = db.execute(
         select(StreamWizardRuleOwner.rule_kind, StreamWizardRuleOwner.rule_id).where(
@@ -72,6 +76,14 @@ def _owned_ids(db: Session, stream_id: int) -> dict[str, set[int]]:
     for kind, rule_id in rows:
         if kind in out:
             out[kind].add(int(rule_id))
+    out[WIZARD_RULE_KIND_PROTECTION].update(
+        db.execute(
+            select(StreamProtectionRule.id).where(
+                StreamProtectionRule.stream_id == stream_id,
+                StreamProtectionRule.source_finding_id.is_not(None),
+            )
+        ).scalars()
+    )
     return out
 
 
@@ -91,7 +103,7 @@ def replace_wizard_data_protection_rules(
     """
 
     existing = _existing_ids(db, stream_id)
-    owned = _owned_ids(db, stream_id)
+    owned = wizard_owned_rule_ids(db, stream_id)
     foreign = {kind: len(existing[kind] - owned[kind]) for kind in _RULE_MODELS}
     if any(foreign.values()):
         raise WizardRulesOwnershipError(foreign)

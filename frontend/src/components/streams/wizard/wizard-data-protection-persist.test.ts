@@ -281,6 +281,23 @@ describe('wizard-data-protection-persist', () => {
       expect(result.classificationRulesCreated).toBe(0)
     })
 
+    it('keeps a saved rule whose field the loaded sample happens not to contain (BFS F-1403)', async () => {
+      const saved = stateWithSample()
+      const intent = { key: 'a', detectedField: '$.dob', protectionAction: 'mask_full' as const, deliveryBehavior: 'continue' as const }
+      saved.dataProtection.intents = [intent]
+      const edited = stateWithSample()
+      edited.dataProtection.intents = [{ ...intent, deliveryBehavior: 'quarantine' }]
+      const kept = await resolveWizardProtectionIntents(edited, saved)
+      expect(kept.errors).toEqual([])
+      expect(kept.resolved.map((item) => item.resolvedPath)).toEqual(['$.dob'])
+      expect(kept.warnings.join(' ')).toMatch(/not in the loaded sample/)
+      // A field that only this draft names is still refused.
+      expect((await resolveWizardProtectionIntents(edited, stateWithSample())).errors).toHaveLength(1)
+      // So is a field this draft removed from the mapping.
+      saved.mapping = [{ id: 'm', outputField: 'dob', sourceJsonPath: '$.user.dob' }]
+      expect((await resolveWizardProtectionIntents(edited, saved)).errors).toHaveLength(1)
+    })
+
     it('explains that no sample is loaded instead of claiming the path does not exist', async () => {
       const state = buildInitialState()
       state.dataProtection.intents = [

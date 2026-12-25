@@ -35,8 +35,10 @@ import { cn } from '../../lib/utils'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
 import { PolicyEditorDrawer } from './policy-editor-drawer'
+import { PolicyRuntimeNotice } from './policy-runtime-notice'
 import { policyStatusBadgeClass, policyStatusLabel } from './policy-lifecycle'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const WINDOWS: readonly ApprovalWindow[] = ['24h', '7d', '30d'] as const
 const POLICY_STATUSES: readonly PolicyStatus[] = ['DRAFT', 'REVIEW', 'ACTIVE', 'RETIRED'] as const
@@ -46,7 +48,7 @@ const APPROVAL_FILTER_SELECT =
 function formatTime(iso: string | null | undefined) {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }
@@ -110,6 +112,7 @@ function ApprovalDetailDrawer({
   loading,
   actionLoading,
   readOnly,
+  canSubmitRole,
   canApproveRole,
   canActivateRole,
   actionError,
@@ -127,6 +130,7 @@ function ApprovalDetailDrawer({
   loading: boolean
   actionLoading: boolean
   readOnly: boolean
+  canSubmitRole: boolean
   canApproveRole: boolean
   canActivateRole: boolean
   actionError: string | null
@@ -152,7 +156,8 @@ function ApprovalDetailDrawer({
   if (!detail && !loading) return null
 
   const policy = detail?.policy
-  const canSubmit = !readOnly && detail?.current_status === 'DRAFT'
+  const canSubmit = !readOnly && canSubmitRole && detail?.current_status === 'DRAFT'
+  const submitBlockedForRole = !readOnly && !canSubmitRole && detail?.current_status === 'DRAFT'
   const canApprove = !readOnly && canApproveRole && detail?.current_status === 'REVIEW' && !detail.is_approved
   const canReject = !readOnly && canApproveRole && detail?.current_status === 'REVIEW'
   const canActivate = !readOnly && canActivateRole && detail?.current_status === 'REVIEW' && detail.is_approved
@@ -180,6 +185,7 @@ function ApprovalDetailDrawer({
       whatHappened={
         detail && policy ? (
           <div className="space-y-3">
+            <PolicyRuntimeNotice compact />
             <div data-testid="approval-section-policy-summary">
               <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{policy.name}</p>
               {policy.description ? (
@@ -245,7 +251,7 @@ function ApprovalDetailDrawer({
                     {detail.impact.impact_matched_events ?? 0} matched events
                   </span>
                 </p>
-                <p>Affected streams: {detail.impact.affected_stream_count}</p>
+                <p>Assigned streams (preview): {detail.impact.affected_stream_count}</p>
                 {detail.simulation?.simulation_available && Object.keys(detail.simulation.action_breakdown).length ? (
                   <ul className="list-inside list-disc">
                     {Object.entries(detail.simulation.action_breakdown).map(([action, count]) => (
@@ -298,6 +304,7 @@ function ApprovalDetailDrawer({
           canRetire ||
           canDeletePolicy ||
           activationBlockedForRole ||
+          submitBlockedForRole ||
           actionError ||
           actionMessage) ? (
           <div className="space-y-2" data-testid="approval-section-actions">
@@ -320,6 +327,11 @@ function ApprovalDetailDrawer({
                 Nobody is recorded as the submitter of this review, so separation of duties cannot be checked.
                 Approving or activating it needs an explicit confirmation that is recorded in the approval history;
                 you can reject it without one.
+              </p>
+            ) : null}
+            {submitBlockedForRole ? (
+              <p data-testid="approval-submit-role-note" className="text-[12px] text-amber-800 dark:text-amber-200">
+                This policy is a draft. Only a Governance Operator or Administrator can submit it for review.
               </p>
             ) : null}
             {activationBlockedForRole ? (
@@ -681,6 +693,7 @@ export function ApprovalWorkflowPage() {
         </div>
       </div>
 
+      <PolicyRuntimeNotice compact />
       {readOnly && readOnlyReason ? <ApprovalReadOnlyBanner message={readOnlyReason} /> : null}
       {draftSavedMessage ? (
         <p role="status" data-testid="approval-draft-saved" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] text-slate-700 dark:border-gdc-border dark:bg-gdc-card dark:text-gdc-foreground">
@@ -882,6 +895,7 @@ export function ApprovalWorkflowPage() {
           loading={detailLoading}
           actionLoading={actionLoading}
           readOnly={readOnly}
+          canSubmitRole={canSubmit}
           canApproveRole={canReview}
           canActivateRole={canActivate}
           actionError={actionError}
@@ -910,7 +924,7 @@ export function ApprovalWorkflowPage() {
           impactBullets={
             lifecycleConfirm === 'retire'
               ? [
-                  'The policy stops applying to its assigned Streams at their next run.',
+                  'The policy is withdrawn from its assigned Streams. Named policies are preview only, so event delivery does not change.',
                   'It stays in the catalog as Retired and can then be deleted.',
                 ]
               : ['The retired policy definition and its assignments are removed. This cannot be undone.']
@@ -936,6 +950,9 @@ export function ApprovalWorkflowPage() {
               ? `Nobody is recorded as the submitter of this review, so separation of duties cannot be checked and ${SUBMITTER_UNKNOWN_COPY[selfConfirm.action].verb} it may skip an independent second review.`
               : `You submitted this policy for review, so ${SELF_APPROVAL_COPY[selfConfirm.action].verb} it yourself skips an independent second review.`,
             'The override is recorded in the approval history under your name.',
+            ...(selfConfirm.action === 'activate'
+              ? ['Named policies are preview only: activating one does not change event delivery.']
+              : []),
           ]}
           risk="high"
           primaryLabel={(selfConfirm.kind === 'unknown' ? SUBMITTER_UNKNOWN_COPY : SELF_APPROVAL_COPY)[selfConfirm.action].primaryLabel}

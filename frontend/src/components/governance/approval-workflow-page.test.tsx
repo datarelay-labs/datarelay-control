@@ -708,4 +708,22 @@ describe('ApprovalWorkflowPage separation of duties (F-187)', () => {
       expect(approve).toHaveBeenLastCalledWith(7, '', { allowSelfApproval: true })
     })
   })
+
+  it('does not offer a reviewer the submit action and says that named policies are preview only (BFS F-1412, F-1413)', async () => {
+    persistTestSession('GOVERNANCE_REVIEWER')
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovals').mockResolvedValue({
+      total: 1,
+      approvals: [{ ...sampleQueueEntry, approval_status: 'DRAFT', policy_status: 'DRAFT' }],
+    } as never)
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovalDetail').mockResolvedValue(draftDetail)
+    render(
+      <MemoryRouter>
+        <ApprovalWorkflowPage />
+      </MemoryRouter>,
+    )
+    await userEvent.click(await screen.findByTestId('approval-row-7'))
+    expect(await screen.findByTestId('approval-submit-role-note')).toBeInTheDocument()
+    expect(screen.queryByTestId('approval-action-submit')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('policy-runtime-notice').length).toBeGreaterThan(1)
+  })
 })

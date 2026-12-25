@@ -19,6 +19,7 @@ from app.db.orm_bootstrap import ensure_orm_models_registered
 from app.platform_admin.cleanup_service import collect_due_categories, run_cleanup
 from app.platform_admin.repository import get_retention_policy_row
 from app.retention.service import run_supplement_bundle, supplement_due
+from app.scheduler.process_state import RemoteBackgroundThread, background_thread_view
 
 logger = logging.getLogger(__name__)
 
@@ -206,8 +207,10 @@ def register_operational_retention_scheduler(scheduler: OperationalRetentionSche
     _operational_retention_scheduler = scheduler
 
 
-def get_operational_retention_scheduler() -> OperationalRetentionScheduler | None:
-    return _operational_retention_scheduler
+def get_operational_retention_scheduler() -> OperationalRetentionScheduler | RemoteBackgroundThread | None:
+    """The retention thread of this process or of the scheduler service."""
+
+    return background_thread_view(_operational_retention_scheduler, "retention")
 
 
 # Deprecated names — use OperationalRetentionScheduler / register_operational_retention_scheduler.

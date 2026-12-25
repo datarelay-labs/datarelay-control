@@ -59,6 +59,8 @@ class HttpsSettingsSaveResponse(BaseModel):
     proxy_reload_applied: bool = False
     proxy_https_effective: bool | None = None
     proxy_fallback_to_http: bool = False
+    # Address of the UI after the save, when the address the browser uses now no longer serves it.
+    reconnect_url: str | None = None
 
 
 class NetworkSettingsRead(BaseModel):

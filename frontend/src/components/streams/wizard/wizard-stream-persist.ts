@@ -483,6 +483,11 @@ export async function persistWizardStreamEdits(
     }
   }
 
+  // Check the changed Data Protection paths before anything of that tab is written: a refused
+  // change leaves every protection rule (BFS F-503) and the saved Schema Drift Policy, which
+  // travels in the Stream config, as they were (BFS F-1405).
+  const preflightError = await preflightEditDataProtection(state, confirmed)
+
   let streamUpdatedAt: string | null = null
   try {
     const existing = preflight.stream
@@ -511,7 +516,10 @@ export async function persistWizardStreamEdits(
         if (state.stream.dbCheckpointMode !== 'COMPOSITE_ORDER') delete mergedConfig.checkpoint_order_column
       }
       const eventPaths = applyExplicitEventPathClear(mergedConfig, confirmed?.stream, state.stream)
-      const config_json = mergeSchemaDriftPolicyIntoConfigJson(eventPaths.config, state.dataProtection)
+      const config_json = mergeSchemaDriftPolicyIntoConfigJson(
+        eventPaths.config,
+        (preflightError == null ? state : (confirmed ?? state)).dataProtection,
+      )
       if (
         (eventPaths.clearArray || eventPaths.clearRoot) &&
         !wizardFieldMappingsReady(state) &&
@@ -641,9 +649,6 @@ export async function persistWizardStreamEdits(
   errors.push(
     ...(await verifyWizardRouteTransformEffective(persistedRouteDrafts, routeIdsByDraftKey)),
   )
-  // Check the changed Data Protection paths before any route protection rule is written,
-  // so a refused change leaves every protection rule as it was (BFS F-503).
-  const preflightError = await preflightEditDataProtection(state, confirmed)
   if (preflightError == null) {
     errors.push(
       ...(await persistWizardRouteGovernanceBundles(persistedRouteDrafts, routeIdsByDraftKey)),
@@ -811,7 +816,7 @@ async function preflightEditDataProtection(
 ): Promise<string | null> {
   if (confirmed != null && dataProtectionIntentKey(state) === dataProtectionIntentKey(confirmed)) return null
   if (state.dataProtection.intents.length === 0) return null
-  const resolution = await resolveWizardProtectionIntents(state)
+  const resolution = await resolveWizardProtectionIntents(state, confirmed)
   if (resolution.errors.length === 0) return null
   return (
     dataProtectionErrors(resolution.errors) +
@@ -832,12 +837,12 @@ async function persistEditDataProtection(
   // wizard did not write (BFS F-003).
   const hadSavedIntents = confirmed != null && confirmed.dataProtection.intents.length > 0
   if (hadSavedIntents) {
-    const replaced = await persistWizardDataProtectionIntents(streamId, state, { replaceExisting: true })
+    const replaced = await persistWizardDataProtectionIntents(streamId, state, { replaceExisting: true, saved: confirmed })
     if (!replaced.saved) {
       return {
         error:
           (dataProtectionErrors(replaced.errors) || 'data-protection: save failed.') +
-          ' The saved Data Protection rules were left as they are. Use "Discard Data Protection changes" to keep them and save the rest of this draft.',
+          ' The saved Data Protection rules were left as they are; a changed Schema Drift Policy was saved. Use "Discard Data Protection changes" to keep them and save the rest of this draft.',
         persisted: false,
       }
     }

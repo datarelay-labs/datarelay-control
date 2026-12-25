@@ -26,6 +26,7 @@ import { useDashboardOverviewData } from './use-dashboard-overview-data'
 import { RuntimeFixtureModeBanner } from '../runtime/runtime-fixture-mode-banner'
 import { PagePurposeHeader, type PageHelpContent } from '../ui/page-purpose-header'
 import { buttonClassName } from '../ui/button-classes'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const DashboardLiveFlowsPanel = lazy(() => import('./dashboard-live-flows-panel')
   .then((module) => ({ default: module.DashboardLiveFlowsPanel })))
@@ -248,7 +249,7 @@ export function DashboardOverview() {
           <p className="min-w-0 flex-1">
             Operational snapshot last reported
             {snapshotTimestampValid ? (
-              <> at <time dateTime={snapshotUpdatedAt}>{new Date(snapshotUpdatedAt!).toLocaleString()}</time></>
+              <> at <time dateTime={snapshotUpdatedAt}>{formatTimestampWithResolvedTimezone(snapshotUpdatedAt)}</time></>
             ) : ' with an unverified timestamp'}.
             {' '}Current collection, Route delivery and configured inventory are not verified. Refresh before treating a status as live.
           </p>

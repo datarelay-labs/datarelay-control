@@ -77,7 +77,7 @@ from datetime import date
 from app.config import settings
 from app.connectors_registry.roots import installed_plugins_root
 from app.connectors.read_cache import _epoch_path, publish_connectors_catalog_epoch
-from app.runners.stream_runtime_lock import _lock_dir, try_acquire, release
+from app.runners.stream_runtime_lock import lock_directory, try_acquire, release
 from app.platform_admin.nginx_runtime import _resolve_conf_path
 from app.platform_admin.cleanup_service import _resolve_backup_dirs
 from app.db.partition_archive import PartitionArchiveTarget, export_partition_placeholder
@@ -85,7 +85,7 @@ assert Path.cwd() == Path("/")
 assert installed_plugins_root() == Path(os.environ["GDC_PLUGINS_DIR"])
 assert _resolve_conf_path() == Path(os.environ["GDC_NGINX_CONF_PATH"])
 assert _resolve_backup_dirs() == [Path(os.environ["GDC_BACKUP_TEMP_DIRS"])]
-assert _lock_dir() == Path(os.environ["GDC_STREAM_RUN_LOCK_DIR"])
+assert lock_directory() == Path(os.environ["GDC_STREAM_RUN_LOCK_DIR"])
 assert try_acquire("layout", 1)
 release("layout", 1)
 assert _epoch_path().parent == Path(os.environ["GDC_RUNTIME_DIR"])

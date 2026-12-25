@@ -917,6 +917,12 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
     [streamEntity?.stream_type],
   )
 
+  const failingRoutes = useMemo(() => deriveFailingRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
+  const failingDestinations = useMemo(
+    () => [...new Set(failingRoutes.map((route) => route.destinationName || `Route #${route.routeId}`))],
+    [failingRoutes],
+  )
+
   const flowTimelineStages = useMemo(
     () =>
       buildFlowTimelineStages({
@@ -930,8 +936,9 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         usesPushIngest: runtimeSourceUi.runtime.usesPushIngest,
         governance: governanceSnapshot,
         sourceFailed: durableSourceFailure != null,
+        failingDestinations,
       }),
-    [streamId, displayStatus, durableSourceFailure, runtimeWorkflow, deliveryPct, runtimeMetrics, routesErr, runtimeSourceUi.runtime.usesPushIngest, governanceSnapshot],
+    [failingDestinations, streamId, displayStatus, durableSourceFailure, runtimeWorkflow, deliveryPct, runtimeMetrics, routesErr, runtimeSourceUi.runtime.usesPushIngest, governanceSnapshot],
   )
 
   const lastRunLabel = useMemo(() => {
@@ -1093,7 +1100,6 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
     [runtimeMetrics],
   )
 
-  const failingRoutes = useMemo(() => deriveFailingRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
 
   const diagnosis = useMemo(
     () =>
@@ -1528,9 +1534,11 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
             status={diagnosticDisplayStatus}
             createdAt={streamEntity?.created_at ? formatTimestampWithResolvedTimezone(streamEntity.created_at) : null}
             lastRun={lastRunDisplay}
-            nextRun={nextRunDisplay}
+            nextRun={runtimeSourceUi.runtime.usesPushIngest ? null : nextRunDisplay}
             schemaVersion={schemaVersionDisplay}
-            currentCheckpoint={checkpointDisplay ? String(checkpointDisplay) : null}
+            currentCheckpoint={
+              checkpointDisplay && !runtimeSourceUi.runtime.usesPushIngest ? String(checkpointDisplay) : null
+            }
           />
         </div>
       </div>
@@ -1856,13 +1864,14 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                   <th scope="col" className={opTh}>Events</th>
                   <th scope="col" className={opTh}>Delivered</th>
                   <th scope="col" className={opTh}>Failed</th>
+                  <th scope="col" className={opTh} title="Events a protection or schema policy kept back">Held by policy</th>
                   <th scope="col" className={cn(opTh, 'text-right')}>Logs</th>
                 </tr>
               </thead>
               <tbody>
                 {!metricsLoading && runHistoryRows.length === 0 ? (
                   <tr className={opTr} data-testid="stream-run-history-unverified">
-                    <td colSpan={8} className={cn(opTd, 'px-4 py-5 text-sm text-slate-600 dark:text-gdc-muted')}>
+                    <td colSpan={9} className={cn(opTd, 'px-4 py-5 text-sm text-slate-600 dark:text-gdc-muted')}>
                       No run records verified in the loaded runtime evidence — this is not proof that no runs occurred.
                       {backendStreamId != null ? (
                         <Link
@@ -1893,7 +1902,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                       className={cn(
                         opTr,
                         row.status === 'Failed' && 'bg-red-500/[0.04] dark:bg-red-500/[0.06]',
-                        partial && 'bg-amber-500/[0.04] dark:bg-amber-500/[0.06]',
+                        (partial || row.status === 'Held') && 'bg-amber-500/[0.04] dark:bg-amber-500/[0.06]',
                       )}
                     >
                       <td className={opTd}>
@@ -1915,7 +1924,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
                           ) : row.status === 'Failed' ? (
                             <XCircle className="h-3.5 w-3.5 text-red-600 dark:text-red-400" aria-hidden />
-                          ) : row.status === 'Partial' ? (
+                          ) : row.status === 'Partial' || row.status === 'Held' ? (
                             <AlertTriangle className="h-3.5 w-3.5 text-status-warning" aria-hidden />
                           ) : (
                             <History className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden />
@@ -1928,6 +1937,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                       <td className={cn(opTd, 'tabular-nums font-semibold', failed ? 'text-red-600 dark:text-red-400' : 'text-slate-700 dark:text-gdc-mutedStrong')}>
                         {countsVerified ? row.failed.toLocaleString() : '—'}
                       </td>
+                      <td className={cn(opTd, 'tabular-nums text-slate-700 dark:text-gdc-mutedStrong')}>{countsVerified ? (row.held ?? 0).toLocaleString() : '—'}</td>
                       <td className={cn(opTd, 'text-right')}>
                         {runLogsHref ? (
                           <Link to={runLogsHref} className="inline-flex text-[11px] font-semibold text-violet-700 hover:underline dark:text-violet-300">

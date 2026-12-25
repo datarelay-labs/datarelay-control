@@ -18,6 +18,7 @@ import {
 import { RuntimeFlowDeliveryEdge } from './runtime-flow-delivery-edge'
 import { RuntimeFlowNode } from './runtime-flow-node'
 import { RuntimeFlowInspector } from './runtime-flow-inspector'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const runtimeEdgeTypes = { 'runtime-delivery': RuntimeFlowDeliveryEdge }
 const runtimeNodeTypes = {
@@ -209,7 +210,7 @@ export function RuntimeFlowTopology({
             </button>
           </nav>
         ) : null}
-        <span>Updated: {Number.isFinite(Date.parse(snapshot.updated_at)) ? new Date(snapshot.updated_at).toLocaleString() : 'Unknown'}</span>
+        <span>Updated: {Number.isFinite(Date.parse(snapshot.updated_at)) ? formatTimestampWithResolvedTimezone(snapshot.updated_at) : 'Unknown'}</span>
       </div>
       <div className="control-runtime-flow-workspace">
         <div className="control-runtime-flow-scroll" role="region" aria-label="Scrollable data flow graph"

@@ -77,11 +77,14 @@ describe('stream-console-metrics group operations', () => {
     expect(groupHealthLabelFromSeverity(stats.operationalSeverity)).toBe('Warning')
   })
 
-  it('inherits Stopped when worst stream is Stopped', () => {
-    const stats = computeGroupOperationalStats([
+  it('is Stopped only when every stream is Stopped (BFS F-1419)', () => {
+    const mixed = computeGroupOperationalStats([
       row({ id: '1', name: 'Healthy', status: 'RUNNING' }),
       row({ id: '2', name: 'Paused', status: 'STOPPED' }),
     ])
+    expect(mixed.operationalSeverity).toBe('healthy')
+    expect(mixed.stoppedCount).toBe(1)
+    const stats = computeGroupOperationalStats([row({ id: '2', name: 'Paused', status: 'STOPPED' })])
     expect(stats.operationalSeverity).toBe('stopped')
     expect(groupHealthLabelFromSeverity(stats.operationalSeverity)).toBe('Stopped')
   })

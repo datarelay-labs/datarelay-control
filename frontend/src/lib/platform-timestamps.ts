@@ -10,6 +10,8 @@ import { getDisplayTimezoneCache } from './display-timezone-cache'
 export type FormatPlatformTimestampOptions = {
   /** When true (default), append timezone abbreviation (e.g. KST). */
   withTimezoneLabel?: boolean
+  /** Finest unit shown (default: minute). */
+  precision?: 'minute' | 'second' | 'millisecond'
 }
 
 /** Parse API UTC ISO timestamp to epoch ms. Naive strings are interpreted as UTC. */
@@ -64,7 +66,7 @@ export function getTimezoneAbbreviation(timezone: string, at: Date = new Date())
   return timezone
 }
 
-function formatLocalParts(d: Date, timezone: string): string | null {
+function formatLocalParts(d: Date, timezone: string, precision: 'minute' | 'second' | 'millisecond'): string | null {
   try {
     const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: timezone,
@@ -73,6 +75,7 @@ function formatLocalParts(d: Date, timezone: string): string | null {
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
       hour12: false,
     }).formatToParts(d)
     const y = parts.find((p) => p.type === 'year')?.value
@@ -81,7 +84,11 @@ function formatLocalParts(d: Date, timezone: string): string | null {
     const h = parts.find((p) => p.type === 'hour')?.value
     const min = parts.find((p) => p.type === 'minute')?.value
     if (!y || !m || !day || !h || !min) return null
-    return `${y}-${m}-${day} ${h}:${min}`
+    const minute = `${y}-${m}-${day} ${h}:${min}`
+    if (precision === 'minute') return minute
+    const second = `${minute}:${parts.find((p) => p.type === 'second')?.value ?? '00'}`
+    // Offsets are whole seconds, so the UTC milliseconds hold in every zone.
+    return precision === 'second' ? second : `${second}.${String(d.getUTCMilliseconds()).padStart(3, '0')}`
   } catch {
     return null
   }
@@ -100,7 +107,7 @@ export function formatPlatformTimestamp(
     return trimmed && trimmed !== '—' ? trimmed : '—'
   }
   const d = new Date(t)
-  const formatted = formatLocalParts(d, timezone)
+  const formatted = formatLocalParts(d, timezone, options.precision ?? 'minute')
   if (!formatted) return '—'
   const withZone = options.withTimezoneLabel !== false
   if (!withZone) return formatted

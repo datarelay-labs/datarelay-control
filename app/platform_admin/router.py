@@ -26,6 +26,7 @@ from app.database import get_db, get_db_read_bounded
 from app.platform_admin.cert_service import (
     backup_tls_pem_files,
     generate_self_signed_certificate,
+    read_certificate_names_pem,
     read_certificate_not_after_pem,
     verify_tls_pem_pair,
 )
@@ -163,7 +164,7 @@ def _retention_read(row: object) -> RetentionPolicyRead:
     elif not bool(r.cleanup_scheduler_enabled):
         msg = "Retention cleanup scheduler is disabled in the retention policy."
     else:
-        msg = "Retention cleanup scheduler thread is not running in this process."
+        msg = "Retention cleanup scheduler is not running. Check the datarelay-control-scheduler service."
     return RetentionPolicyRead(
         logs=_retention_block(r, "logs"),
         runtime_metrics=_retention_block(r, "runtime_metrics"),
@@ -349,6 +350,21 @@ def _build_current_access_url(request: Request, *, https_enabled: bool) -> str:
     return f"{scheme}://{host}"
 
 
+def _reconnect_url(
+    request: Request, *, outcome: NativeApplyOutcome, redirect: bool, ports: NetworkPortConfig
+) -> str | None:
+    """Where the UI answers now, when the listener the browser came through is gone or redirects."""
+
+    if not outcome.applied:
+        return None
+    on_https = _build_current_access_url(request, https_enabled=False).startswith("https://")
+    if on_https and not outcome.tls_active:
+        return _browser_http_url(request, http_port=ports.http_port)
+    if not on_https and outcome.tls_active and redirect:
+        return _browser_https_url(request, https_port=ports.https_port)
+    return None
+
+
 def _effective_cert_expiry(row: object, cert_path: Path) -> datetime | None:
     if getattr(row, "cert_not_after", None):
         return row.cert_not_after
@@ -532,6 +548,10 @@ def read_https_settings(request: Request, db: Session = Depends(get_db)) -> Http
     ips = list(row.certificate_ip_addresses or [])
     dns = list(row.certificate_dns_names or [])
     cert_path, key_path = _tls_paths()
+    if not ips and not dns:
+        # The installer made the certificate; an administrator who adds a name must see the
+        # names that saving would replace.
+        ips, dns = read_certificate_names_pem(cert_path)
     current = _build_current_access_url(request, https_enabled=bool(row.enabled))
     health_ok: bool | None = None
 
@@ -638,6 +658,11 @@ def update_https_settings(payload: HttpsSettingsUpdate, request: Request, db: Se
             "regenerate_certificate": payload.regenerate_certificate,
         },
     )
+    # From here on the row is the administrator's choice. Without this mark the next read would
+    # take the live listener state again and silently undo a first "HTTPS off" (BFS F-1417).
+    row.proxy_last_reload_at = utcnow()
+    row.proxy_last_reload_ok = None
+    row.proxy_last_reload_detail = "requested: waiting for the native nginx apply helper."
     db.commit()
 
     network_row = get_network_config_row(db)
@@ -665,6 +690,9 @@ def update_https_settings(payload: HttpsSettingsUpdate, request: Request, db: Se
         proxy_reload_applied=outcome.applied,
         proxy_https_effective=outcome.tls_active if outcome.applied else None,
         proxy_fallback_to_http=fell_back,
+        reconnect_url=_reconnect_url(
+            request, outcome=outcome, redirect=bool(payload.redirect_http_to_https), ports=ports
+        ),
     )
 
 
