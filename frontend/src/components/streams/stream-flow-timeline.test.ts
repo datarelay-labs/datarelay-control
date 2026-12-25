@@ -177,4 +177,18 @@ describe('buildFlowTimelineStages', () => {
     expect(routeProcessing?.subStatuses?.find((s) => s.key === 'protection')?.detail).toBe('Active')
     expect(routeProcessing?.subStatuses?.find((s) => s.key === 'policy')?.detail).toBe('3 matched')
   })
+
+  it('does not report Connect as successful while the latest run cannot read the source', () => {
+    const stages = buildFlowTimelineStages({
+      streamId: '42',
+      displayStatus: 'RUNNING',
+      workflow: baseWorkflow(),
+      deliveryPct: 100,
+      routesErr: 0,
+      usesPushIngest: false,
+      governance: defaultGovernance(),
+      sourceFailed: true,
+    })
+    expect(stages.find((stage) => stage.key === 'connect')).toMatchObject({ status: 'error', detail: 'Source failed' })
+  })
 })

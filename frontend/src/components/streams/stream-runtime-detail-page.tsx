@@ -929,8 +929,9 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         routesErr,
         usesPushIngest: runtimeSourceUi.runtime.usesPushIngest,
         governance: governanceSnapshot,
+        sourceFailed: durableSourceFailure != null,
       }),
-    [streamId, displayStatus, runtimeWorkflow, deliveryPct, runtimeMetrics, routesErr, runtimeSourceUi.runtime.usesPushIngest, governanceSnapshot],
+    [streamId, displayStatus, durableSourceFailure, runtimeWorkflow, deliveryPct, runtimeMetrics, routesErr, runtimeSourceUi.runtime.usesPushIngest, governanceSnapshot],
   )
 
   const lastRunLabel = useMemo(() => {

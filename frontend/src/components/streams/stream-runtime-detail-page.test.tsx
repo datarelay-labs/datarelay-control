@@ -1829,7 +1829,7 @@ describe('StreamRuntimeDetailPage exact-run proof', () => {
       '502: [SOURCE_HTTP_ERROR] HTTP 404 from /known-missing-path',
     )
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'critical'))
-    expect(source).toHaveTextContent('Latest Run Now failed at the source')
+    expect(source).toHaveTextContent('The latest run failed at the source')
     expect(source).not.toHaveTextContent('No source failure is indicated')
     expect(screen.getByTestId('stream-diagnosis-summary')).toHaveTextContent('[SOURCE_HTTP_ERROR] HTTP 404')
     expect(screen.getByTestId('stream-diagnosis-step-edit-stream')).toHaveTextContent('Edit stream')

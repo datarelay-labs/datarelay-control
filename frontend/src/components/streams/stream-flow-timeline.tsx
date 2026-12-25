@@ -176,6 +176,8 @@ export function buildFlowTimelineStages(params: {
   routesErr: number | null
   usesPushIngest: boolean
   governance?: StreamGovernanceSnapshot | null
+  /** The latest run could not read the source, whatever earlier deliveries say. */
+  sourceFailed?: boolean
 }): FlowTimelineStage[] {
   const {
     streamId,
@@ -186,6 +188,7 @@ export function buildFlowTimelineStages(params: {
     failedLastHour = 0,
     routesErr,
     governance,
+    sourceFailed = false,
   } = params
 
   const connectorStep = workflow.steps.find((s) => s.key === 'connector')
@@ -199,7 +202,7 @@ export function buildFlowTimelineStages(params: {
   // IDLE / UNKNOWN is "no verdict": the Connect stage is not confirmed OK without evidence.
   const connectNotObserved = displayStatus === 'IDLE' || displayStatus === 'UNKNOWN'
   const connectStatus = aggregateStageStatus([
-    displayStatus === 'ERROR' ? 'error' : displayStatus === 'DEGRADED' ? 'warn' : connectNotObserved ? 'pending' : 'ok',
+    sourceFailed || displayStatus === 'ERROR' ? 'error' : displayStatus === 'DEGRADED' ? 'warn' : connectNotObserved ? 'pending' : 'ok',
     workflowStepStatus(connectorStep?.status),
     workflowStepStatus(apiTestStep?.status),
   ])
@@ -237,7 +240,7 @@ export function buildFlowTimelineStages(params: {
       shortLabel: 'Connect',
       status: connectStatus,
       href: streamEditWizardStepPath(streamId, 'connect'),
-      detail: displayStatus === 'STOPPED' ? 'Stopped' : undefined,
+      detail: displayStatus === 'STOPPED' ? 'Stopped' : sourceFailed ? 'Source failed' : undefined,
     },
     {
       key: 'sample',

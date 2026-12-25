@@ -128,7 +128,7 @@ describe('buildStreamDiagnosis', () => {
       tone: 'clear',
       detail: 'Latest checkpoint is cursor-42.',
     })
-    expect(diagnosis.whatHappened).toContain('Latest Run Now failed at the source')
+    expect(diagnosis.whatHappened).toContain('The latest run failed at the source')
     expect(diagnosis.nextSteps.map((step) => step.label)).toEqual(
       expect.arrayContaining(['Edit stream', 'Run Now']),
     )

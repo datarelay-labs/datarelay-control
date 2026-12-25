@@ -187,7 +187,7 @@ function buildSourceCause(input: BuildStreamDiagnosisInput): DiagnosisCause {
     return cause(
       'source',
       'critical',
-      `Latest Run Now failed at the source: ${input.currentRunFailureMessage.replace(/\.$/, '')}.`,
+      `The latest run failed at the source: ${input.currentRunFailureMessage.replace(/\.$/, '')}.`,
     )
   }
   if (!input.hasRuntimeEvidence) {
