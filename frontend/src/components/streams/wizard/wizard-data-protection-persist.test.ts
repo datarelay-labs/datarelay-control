@@ -144,11 +144,10 @@ describe('wizard-data-protection-persist', () => {
 
     const result = await persistWizardDataProtectionIntents(42, state)
     expect(result.saved).toBe(true)
-    expect(result.policyRulesCreated).toBe(2)
     expect(result.classificationRulesCreated).toBe(2)
     expect(result.protectionRulesCreated).toBe(1)
     expect(replaceWizardDataProtectionRules).toHaveBeenCalledTimes(1)
-    expect(replaceBody().policy_rules).toHaveLength(2)
+    expect(replaceBody().policy_rules).toHaveLength(4)
     expect(replaceBody().classification_rules).toHaveLength(2)
     expect(replaceBody().protection_rules).toEqual(
       expect.arrayContaining([expect.objectContaining({ field_path: '$.email', protection_mode: 'partial_mask' })]),
@@ -185,7 +184,39 @@ describe('wizard-data-protection-persist', () => {
     ]
     await persistWizardDataProtectionIntents(7, state)
     expect(replaceBody().policy_rules).toEqual([
-      expect.objectContaining({ action_type: 'quarantine', condition_json: { sensitivity_class: 'secret' } }),
+      expect.objectContaining({ action_type: 'audit_only', condition_json: { sensitivity_class: 'secret' } }),
+      expect.objectContaining({
+        action_type: 'quarantine',
+        condition_json: { sensitivity_class: 'secret', field_paths: ['$.secret'] },
+      }),
+    ])
+  })
+
+  it('holds only the field whose Delivery Behavior is Quarantine (BFS F-1802)', async () => {
+    const state = buildInitialState()
+    state.mapping = [
+      { id: 'm1', outputField: 'email', sourceJsonPath: '$.email' },
+      { id: 'm2', outputField: 'birth', sourceJsonPath: '$.dob' },
+    ]
+    state.apiTest.extractedEvents = [{ email: 'a@b.c', dob: '1990-01-01' }]
+    state.dataProtection.intents = [
+      { key: 'a', detectedField: '$.email', protectionAction: 'mask_partial', deliveryBehavior: 'continue' },
+      { key: 'b', detectedField: '$.dob', protectionAction: 'mask_partial', deliveryBehavior: 'quarantine' },
+    ]
+    await persistWizardDataProtectionIntents(7, state)
+    expect(replaceBody().policy_rules).toEqual([
+      {
+        name: 'Wizard: personal data delivery',
+        enabled: true,
+        condition_json: { sensitivity_class: 'pii' },
+        action_type: 'audit_only',
+      },
+      {
+        name: 'Wizard: personal data delivery ($.dob)',
+        enabled: true,
+        condition_json: { sensitivity_class: 'pii', field_paths: ['$.dob', '$.birth'] },
+        action_type: 'quarantine',
+      },
     ])
   })
 

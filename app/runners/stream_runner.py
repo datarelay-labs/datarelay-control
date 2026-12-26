@@ -45,7 +45,7 @@ from app.schema_drift_policy.delivery_log_stages import (
 )
 from app.http.shared_request_builder import build_runtime_checkpoint_template_context
 from app.runtime.copy_utils import copy_event_dict, copy_events, copy_json_value, slim_checkpoint_for_log
-from app.routes.repository import disable_route
+from app.routes.repository import disable_route, failure_policy_disable_reason
 from app.runtime.errors import MappingError, ProtectionApplicationError, QuarantinePersistenceError, SourceFetchError
 from app.runtime.stream_context import StreamContext
 from app.runtime.manual_run_attempt import ManualRunAttempt, ManualRunRejected, stage_manual_run_reservation
@@ -191,7 +191,8 @@ class StreamRunner(BaseRunner):
         self._pending_delivery_log_rows: list[DeliveryLog] = []
         self._pending_log_payloads: list[dict[str, Any]] = []
         self._pending_stream_status: dict[int, str] = {}
-        self._pending_disabled_routes: set[int] = set()
+        self._pending_disabled_routes: dict[int, str | None] = {}
+        self._pending_failure_policy_audits: list[dict[str, Any]] = []
         self._pending_checkpoint: dict[str, Any] | None = None
         self._dedup_summary: Any = None
         self._events_outside_window = 0
@@ -255,7 +256,8 @@ class StreamRunner(BaseRunner):
         self._pending_delivery_log_rows = []
         self._pending_log_payloads = []
         self._pending_stream_status = {}
-        self._pending_disabled_routes = set()
+        self._pending_disabled_routes = {}
+        self._pending_failure_policy_audits = []
         self._pending_checkpoint = None
         self._numeric_cursor_batch = None
         self._dedup_summary = None
@@ -793,6 +795,7 @@ class StreamRunner(BaseRunner):
             self._pending_route_delivery_state = None
             self._pending_stream_status.clear()
             self._pending_disabled_routes.clear()
+            self._pending_failure_policy_audits.clear()
             self._pending_delivery_log_rows.clear()
             should_commit = False
             # Deliveries that already happened stay true even if the run failed later;
@@ -2456,10 +2459,12 @@ class StreamRunner(BaseRunner):
 
         if policy == "PAUSE_STREAM_ON_FAILURE":
             self._set_stream_status(stream, "PAUSED")
+            self._queue_failure_policy_audit("STREAM_PAUSED", stream, route, policy=policy, error=error)
             return False
 
         if policy == "DISABLE_ROUTE_ON_FAILURE":
-            self._set_route_enabled(route, False)
+            self._set_route_enabled(route, False, reason=failure_policy_disable_reason(str(error)))
+            self._queue_failure_policy_audit("ROUTE_DISABLED", stream, route, policy=policy, error=error)
             return False
 
         if policy == "RETRY_AND_BACKOFF":
@@ -2493,10 +2498,44 @@ class StreamRunner(BaseRunner):
         elif not is_backfill:
             setattr(stream, "status", status)
 
-    def _set_route_enabled(self, route: Any, enabled: bool) -> None:
+    def _queue_failure_policy_audit(
+        self, action: str, stream: Any, route: Any, *, policy: str, error: Exception
+    ) -> None:
+        """Remember that the system, not an operator, changed the configuration (BFS F-1806)."""
+
+        if self._run_opts.backfill_job_id is not None:
+            return
+        self._pending_failure_policy_audits.append(
+            {
+                "action": action,
+                "stream_id": int(_get(stream, "id")),
+                "stream_name": str(_get(stream, "name", "") or "") or None,
+                "route_id": int(_get(route, "id", 0)),
+                "destination_id": _get(_get(route, "destination", {}) or {}, "id"),
+                "failure_policy": policy,
+                "reason": str(error)[:500],
+            }
+        )
+
+    def _write_failure_policy_audits(self, db: Session) -> None:
+        from app.platform_admin import journal
+
+        for item in self._pending_failure_policy_audits:
+            on_route = item["action"] == "ROUTE_DISABLED"
+            journal.record_audit_event(
+                db,
+                action=item["action"],
+                actor_username="system",
+                entity_type="ROUTE" if on_route else "STREAM",
+                entity_id=item["route_id"] if on_route else item["stream_id"],
+                entity_name=item["stream_name"],
+                details={key: value for key, value in item.items() if key not in {"action", "stream_name"}},
+            )
+
+    def _set_route_enabled(self, route: Any, enabled: bool, *, reason: str | None = None) -> None:
         is_backfill = self._run_opts.backfill_job_id is not None
         if enabled is False and not is_backfill:
-            self._pending_disabled_routes.add(int(_get(route, "id")))
+            self._pending_disabled_routes[int(_get(route, "id"))] = reason
         if isinstance(route, dict):
             route["enabled"] = enabled
         elif not is_backfill:
@@ -3451,8 +3490,10 @@ class StreamRunner(BaseRunner):
             if hasattr(db, "query"):
                 for sid, status in self._pending_stream_status.items():
                     update_stream_status(db, int(sid), status)
-                for route_id in self._pending_disabled_routes:
-                    disable_route(db, int(route_id))
+                for route_id, reason in self._pending_disabled_routes.items():
+                    disable_route(db, int(route_id), reason=reason)
+            if isinstance(db, Session):
+                self._write_failure_policy_audits(db)
             if self._pending_checkpoint is not None:
                 pc = self._pending_checkpoint
                 self.checkpoint_service.update_checkpoint_after_success(
@@ -3494,6 +3535,7 @@ class StreamRunner(BaseRunner):
         self._pending_log_payloads.clear()
         self._pending_stream_status.clear()
         self._pending_disabled_routes.clear()
+        self._pending_failure_policy_audits.clear()
         self._pending_checkpoint = None
         self._pending_route_delivery_state = None
         self._emit_obs({"stage": "transaction_committed", "stream_id": stream_id})

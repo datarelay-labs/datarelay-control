@@ -314,7 +314,7 @@ export type RuntimeLogSearchParams = {
   error_code?: string
   partial_success?: boolean
   limit?: number
-  window?: MetricsWindow
+  window?: ExtendedMetricsWindow
   snapshot_id?: string
 }
 

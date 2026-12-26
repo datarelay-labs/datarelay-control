@@ -165,6 +165,30 @@ def _known_schema_paths(
     return known
 
 
+def _audit_only_paths(
+    stream_config_json: dict[str, Any] | None,
+    runtime_paths: Any,
+    alias_map: dict[str, str],
+) -> set[str]:
+    """Fields with an "Audit only" rule. No protection rule is stored for them (BFS F-1803)."""
+
+    governance = (stream_config_json or {}).get("governance")
+    if not isinstance(governance, dict) or not bool(governance.get("enabled", True)):
+        return set()
+    out: set[str] = set()
+    for rule in governance.get("rules") or []:
+        if not isinstance(rule, dict) or not bool(rule.get("enabled", True)):
+            continue
+        if str(rule.get("default_protection_action") or "").strip().lower() != "audit":
+            continue
+        path = str(rule.get("field_path") or "").strip()
+        if not path:
+            continue
+        resolved = resolve_protection_field_path(path, runtime_paths, alias_map)
+        out.add(resolved.resolved_path if resolved.ok else path)
+    return out
+
+
 def _unconfirmed_unknown_sensitive_fields(
     db: Session,
     *,
@@ -323,6 +347,7 @@ def apply_schema_drift_policy_to_batch(
     # the rule instead of being held or changed again (BFS F-1402).
     if unknown_fields:
         decided = {str(rule.field_path) for rule in load_enabled_rules(db, stream_id)}
+        decided |= _audit_only_paths(stream_config_json, runtime_paths, alias_map)
         unknown_fields = [item for item in unknown_fields if item.enriched_path not in decided]
 
     if not unknown_fields:

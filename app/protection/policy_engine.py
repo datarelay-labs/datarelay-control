@@ -72,6 +72,15 @@ def _finding_classes(findings: list[dict[str, Any]]) -> set[str]:
     return classes
 
 
+def condition_field_paths(condition_json: Any) -> frozenset[str]:
+    """Field paths a policy condition is limited to; empty means every field of the class."""
+
+    raw = condition_json.get("field_paths") if isinstance(condition_json, dict) else None
+    if not isinstance(raw, (list, tuple)):
+        return frozenset()
+    return frozenset(str(path).strip() for path in raw if str(path or "").strip())
+
+
 def _findings_from_text(text: str) -> list[dict[str, Any]]:
     from app.sensitive_detection.detection import findings_from_text
 
@@ -83,6 +92,7 @@ def _condition_matches(
     *,
     finding_classes: set[str],
     classification_levels: set[str],
+    findings: list[dict[str, Any]] | None = None,
 ) -> bool:
     if not isinstance(condition_json, dict):
         return False
@@ -98,7 +108,16 @@ def _condition_matches(
     required_str = str(required)
     if required_str not in _SUPPORTED_CONDITION_CLASSES:
         return False
-    return required_str in finding_classes
+    field_paths = condition_field_paths(condition_json)
+    if not field_paths:
+        return required_str in finding_classes
+    # The operator chose the delivery behavior per field: another field of the same class
+    # must not trigger it (BFS F-1802).
+    return any(
+        str(item.get("sensitivity_class")) == required_str and str(item.get("field_path")) in field_paths
+        for item in findings or []
+        if isinstance(item, dict)
+    )
 
 
 def evaluate_event(
@@ -119,6 +138,7 @@ def evaluate_event(
             rule.condition_json,
             finding_classes=finding_classes,
             classification_levels=classification_levels,
+            findings=findings,
         )
         out.append({"policy_id": int(rule.id), "matched": matched})
     return out
@@ -158,6 +178,7 @@ def evaluate_injected_policy_batch(
             rule.condition_json,
             finding_classes=finding_classes,
             classification_levels=classification_levels,
+            findings=findings,
         )
         evaluations.append(
             PolicyEvaluationItem(

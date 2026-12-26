@@ -216,6 +216,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
   const [staleConflict, setStaleConflict] = useState(false)
   const [routeUpdatedAt, setRouteUpdatedAt] = useState<string | null>(null)
+  const [disableReason, setDisableReason] = useState<string | null>(null)
   const [streamLastStartedAt, setStreamLastStartedAt] = useState<string | null>(null)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [refreshConfirmOpen, setRefreshConfirmOpen] = useState(false)
@@ -404,6 +405,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
       formatter_config_json?: Record<string, unknown> | null
       rate_limit_json?: Record<string, unknown> | null
       updated_at?: string | null
+      disable_reason?: string | null
     }) => {
       const delivery = applyRouteDeliveryFields(found)
       const form: RouteDeliveryFormState = {
@@ -430,6 +432,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
       applyDeliveryForm(form)
       setDeliveryBaseline(form)
       setRouteUpdatedAt(typeof found.updated_at === 'string' ? found.updated_at : null)
+      setDisableReason(found.enabled === false ? found.disable_reason?.trim() || null : null)
       setTransformDirty(false)
       setStaleConflict(false)
       setSaveError(null)
@@ -818,6 +821,16 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
         >
           Read-only session: delivery and transform changes, save, and protection, classification, and policy mutations
           are unavailable. Preview and inspection remain available.
+        </p>
+      ) : null}
+      {!isCreateMode && !enabled && disableReason ? (
+        <p
+          role="status"
+          data-testid="route-disable-reason"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-100"
+        >
+          <span className="font-semibold">This Route is off.</span> {disableReason.replace(/\.$/, '')}. To deliver new
+          events again, fix the cause, set Status to Enabled and save.
         </p>
       ) : null}
       <header className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-200/70 bg-white/80 p-3 dark:border-gdc-border dark:bg-gdc-card">

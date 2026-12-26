@@ -36,6 +36,12 @@ def is_stream_scheduler_runnable(*, enabled: bool, status: str | None) -> bool:
     return bool(enabled) and str(status or "") == "RUNNING"
 
 
+def push_ingest_paused(status: str | None) -> bool:
+    """A failure policy paused the Stream: push receivers refuse events until it is started (BFS F-1807)."""
+
+    return str(status or "").strip().upper() == "PAUSED"
+
+
 def stream_row_is_scheduler_runnable(stream: Any) -> bool:
     """ORM / mapping helper for Stream-like objects."""
 

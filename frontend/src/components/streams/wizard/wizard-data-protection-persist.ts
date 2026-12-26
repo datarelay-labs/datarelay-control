@@ -132,6 +132,42 @@ function policyRuleName(sensitivityClass: WizardSensitivityClass): string {
   }
 }
 
+/**
+ * One audit rule per sensitivity class, plus one holding rule for each field whose own Delivery
+ * Behavior is Quarantine or Block. A holding rule names its field, so an event that only contains
+ * another field of the same class is still delivered (BFS F-1802).
+ */
+export function buildDeliveryPolicyRules(
+  intents: readonly WizardDataProtectionIntent[],
+  resolved: readonly ResolvedProtectionIntent[],
+): { name: string; enabled: boolean; condition_json: { sensitivity_class: string; field_paths?: string[] }; action_type: PolicyActionType }[] {
+  const resolvedPathByField = new Map(resolved.map((item) => [item.intent.detectedField.trim(), item.resolvedPath]))
+  const ready = intents.filter(wizardDataProtectionIntentReady)
+  const classes = [...new Set(ready.map((intent) => inferWizardSensitivityClass(intent.detectedField.trim())))]
+  const audit = classes.map((sensitivityClass) => ({
+    name: policyRuleName(sensitivityClass),
+    enabled: true,
+    condition_json: { sensitivity_class: sensitivityClass },
+    action_type: deliveryBehaviorToPolicyAction('continue'),
+  }))
+  const holding = ready
+    .filter((intent) => intent.deliveryBehavior !== 'continue')
+    .map((intent) => {
+      const field = intent.detectedField.trim()
+      const sensitivityClass = inferWizardSensitivityClass(field)
+      return {
+        name: `${policyRuleName(sensitivityClass)} (${field})`.slice(0, 128),
+        enabled: true,
+        condition_json: {
+          sensitivity_class: sensitivityClass,
+          field_paths: [...new Set([field, resolvedPathByField.get(field) ?? field])],
+        },
+        action_type: deliveryBehaviorToPolicyAction(intent.deliveryBehavior),
+      }
+    })
+  return [...audit, ...holding]
+}
+
 function classificationRuleName(sensitivityClass: WizardSensitivityClass): string {
   switch (sensitivityClass) {
     case 'secret':
@@ -270,12 +306,7 @@ export async function persistWizardDataProtectionIntents(
         protection_mode: item.protectionMode,
         enabled: true,
       })),
-      policy_rules: preview.aggregated.map((group) => ({
-        name: policyRuleName(group.sensitivityClass),
-        enabled: true,
-        condition_json: { sensitivity_class: group.sensitivityClass },
-        action_type: deliveryBehaviorToPolicyAction(group.deliveryBehavior),
-      })),
+      policy_rules: buildDeliveryPolicyRules(validIntents, pathResolution.resolved),
       classification_rules: preview.aggregated
         .filter((group) => group.classificationLevel != null)
         .map((group) => ({

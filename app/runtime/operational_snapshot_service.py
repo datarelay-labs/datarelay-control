@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from app.routes.models import Route
+from app.routes.repository import AUTO_DISABLE_REASON_PREFIX
 from app.runtime.operational_snapshot_repository import (
     LastOutcomeRow,
     OperationalSnapshotBulkData,
@@ -321,7 +323,7 @@ def build_operational_snapshot(db: Session) -> OperationalSnapshotResponse:
     else:
         bulk = load_operational_snapshot_bulk_data(db)
         snapshot = _assemble_snapshot(bulk)
-    return _with_source_failure_problems(db, snapshot)
+    return _with_failure_policy_problems(db, _with_source_failure_problems(db, snapshot))
 
 
 _SOURCE_HTTP_STATUS_RE = re.compile(r"\bHTTP\s+(\d{3})\b")
@@ -417,6 +419,74 @@ def _with_source_failure_problems(
     if not extra:
         return snapshot
     return snapshot.model_copy(update={"problems": [*extra, *snapshot.problems]})
+
+
+def _with_failure_policy_problems(
+    db: Session, snapshot: OperationalSnapshotResponse
+) -> OperationalSnapshotResponse:
+    """Additive: a failure policy paused a Stream or turned a Route off (BFS F-1806, F-1807).
+
+    Neither state is a health verdict, but events stop until an operator acts.
+    """
+
+    problems: list[OperationalProblem] = []
+    paused = {s.stream_id: s for s in snapshot.streams if s.enabled and str(s.status or "").upper() == "PAUSED"}
+    for stream in paused.values():
+        cause = max(
+            (
+                r
+                for r in snapshot.routes
+                if r.stream_id == stream.stream_id
+                and str(r.failure_policy or "").upper() == "PAUSE_STREAM_ON_FAILURE"
+                and r.last_error_at is not None
+            ),
+            key=lambda r: r.last_error_at,
+            default=None,
+        )
+        if cause is None:
+            where = "A Route with the Pause Stream failure policy could not deliver."
+        else:
+            detail = f": {cause.last_error_message}" if cause.last_error_message else ""
+            where = f"Route #{cause.route_id} to {cause.destination_name} could not deliver{detail}".rstrip(".") + "."
+        problems.append(
+            OperationalProblem(
+                severity="critical",
+                scope="stream",
+                stream_id=stream.stream_id,
+                title=f"Stream {stream.stream_name} was paused by a failure policy",
+                message=f"{where} No events are processed until you start the Stream again.",
+                last_seen_at=cause.last_error_at if cause is not None else stream.last_error_at,
+            )
+        )
+    if any(not r.enabled for r in snapshot.routes):
+        by_id = {r.route_id: r for r in snapshot.routes}
+        rows = (
+            db.query(Route.id, Route.disable_reason, Route.updated_at)
+            .filter(Route.enabled.is_(False), Route.disable_reason.like(f"{AUTO_DISABLE_REASON_PREFIX}%"))
+            .order_by(Route.id.asc())
+            .all()
+        )
+        for route_id, reason, updated_at in rows:
+            route = by_id.get(int(route_id))
+            if route is None:
+                continue
+            problems.append(
+                OperationalProblem(
+                    severity="critical",
+                    scope="route",
+                    stream_id=route.stream_id,
+                    route_id=route.route_id,
+                    title=f"Route {route.route_id} to {route.destination_name} was turned off by its failure policy",
+                    message=(
+                        f"{str(reason).rstrip('.')}. New events are not delivered on this Route "
+                        "until you turn it on again."
+                    ),
+                    last_seen_at=route.last_error_at or updated_at,
+                )
+            )
+    if not problems:
+        return snapshot
+    return snapshot.model_copy(update={"problems": [*problems, *snapshot.problems]})
 
 
 def _assemble_snapshot_from_physical(rows: PhysicalOperationalRows) -> OperationalSnapshotResponse:

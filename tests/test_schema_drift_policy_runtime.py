@@ -913,3 +913,25 @@ def test_mapped_or_pass_through_streams_do_not_auto_protect_unconfirmed_fields(
         },
     )
     assert passed.ephemeral_protection_rules == []
+
+
+@pytest.mark.parametrize("action,masked", [("audit", False), ("mask_partial", True)])
+def test_audit_only_field_is_not_handled_as_a_new_field(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, action: str, masked: bool
+) -> None:
+    """BFS F-1803: "Audit only" is a decision about the field; Auto Protect must not mask its value."""
+
+    monkeypatch.setattr("app.config.settings.GDC_SCHEMA_DRIFT_POLICY_ENABLED", True)
+    stream_id = _seed_stream_runtime(db_session)["stream_id"]
+    result = apply_schema_drift_policy_to_batch(
+        db_session,
+        stream_id=stream_id,
+        stream_config_json={
+            "governance": {"enabled": True, "rules": [{"field_path": "$.ssn", "default_protection_action": action}]}
+        },
+        field_mappings={"event_id": "$.id", "message": "$.message"},
+        enrichment_json={},
+        enriched_events=[{"event_id": "1", "message": "hi", "ssn": "000-00-0001"}],
+        detection_context=_ssn_context(stream_id),
+    )
+    assert bool(result.ephemeral_protection_rules) is masked

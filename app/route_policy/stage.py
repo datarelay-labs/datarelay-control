@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.protection.policy_engine import PolicyBatchResult, evaluate_injected_policy_batch
+from app.protection.policy_engine import PolicyBatchResult, condition_field_paths, evaluate_injected_policy_batch
 from app.quarantine.policy_integration import should_quarantine_batch
 from app.quarantine.recording import record_route_policy_quarantine_event
 from app.route_policy.config import (
@@ -18,6 +18,8 @@ from app.route_policy.config import (
     RoutePolicyResult,
 )
 from app.route_policy.decision import delivery_allowed_for_decision, merge_route_policy_decision
+from app.route_policy.field_presence import STREAM_FIELD_SOURCES_KEY, field_sources, present_governed_paths
+from app.route_policy.governance_behavior import governed_field_path
 from app.route_policy.resolver import resolve_route_policy_config
 from app.runners.route_context import RouteRuntimeContext, SharedBatchContext
 from app.runners.stream_runner_db import stage_persistence_session
@@ -33,6 +35,53 @@ def _findings_from_shared_batch(shared_batch: SharedBatchContext) -> list[dict[s
     if ctx is None:
         return []
     return findings_from_context(ctx)
+
+
+def _with_governed_fields(
+    route_ctx: RouteRuntimeContext,
+    shared_batch: SharedBatchContext,
+    *,
+    findings: list[dict[str, Any]],
+    events: list[dict[str, Any]],
+    policy_rules: list[Any],
+    governance_entries: list[Any],
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Findings plus the fields that policy rules name, and every governed field of the batch."""
+
+    paths = {path for path in map(governed_field_path, governance_entries) if path}
+    named: dict[tuple[str, str], str] = {}
+    for rule in policy_rules:
+        condition = getattr(rule, "condition_json", None)
+        for path in condition_field_paths(condition):
+            named[(path, str(condition.get("sensitivity_class")))] = str(getattr(rule, "name", ""))
+    paths |= {path for path, _ in named}
+    if not paths:
+        return findings, set()
+    transform = route_ctx.effective_config.transform
+    present = present_governed_paths(
+        paths,
+        findings=findings,
+        extracted_events=shared_batch.extracted_events,
+        route_events=events,
+        sources=[
+            shared_batch.shared_runtime_data.get(STREAM_FIELD_SOURCES_KEY) or {},
+            field_sources(field_mappings=transform.field_mappings, enrichment_json=transform.enrichment)
+            if transform is not None
+            else {},
+        ],
+    )
+    known = {(str(item.get("field_path")), str(item.get("sensitivity_class"))) for item in findings}
+    declared = [
+        {
+            "field_path": path,
+            "sensitivity_class": sensitivity_class,
+            "detection_method": "declared_policy_field",
+            "matched_rule": name,
+        }
+        for (path, sensitivity_class), name in named.items()
+        if path in present and (path, sensitivity_class) not in known
+    ]
+    return [*findings, *declared], present
 
 
 def _policy_log_stage(decision: PolicyDecision) -> str:
@@ -93,6 +142,14 @@ def route_policy_stage(
         input_events, source_fingerprints = _drop_discarded_events(route_ctx, shared_batch, input_events)
     all_discarded = had_events and not input_events
     drift_policy_result = shared_batch.drift_policy_result_for(route_ctx)
+    findings, present_paths = _with_governed_fields(
+        route_ctx,
+        shared_batch,
+        findings=_findings_from_shared_batch(shared_batch),
+        events=input_events,
+        policy_rules=[*(route_policy_rules or []), *(stream_policy_rules or [])],
+        governance_entries=[*(route_overrides or []), *(governance_rules or [])],
+    )
     config = resolve_route_policy_config(
         route_id=route_ctx.route_id,
         stream_id=route_ctx.stream_id,
@@ -101,11 +158,11 @@ def route_policy_stage(
         route_overrides=route_overrides,
         governance_rules=governance_rules,
         schema_drift_policy_result=drift_policy_result,
+        present_paths=present_paths,
     )
     route_ctx.effective_config.policy = config
 
     started = time.monotonic()
-    findings = _findings_from_shared_batch(shared_batch)
     engine_rules = config.rules_as_engine_types()
 
     policy_batch_result = PolicyBatchResult(duration_ms=0)

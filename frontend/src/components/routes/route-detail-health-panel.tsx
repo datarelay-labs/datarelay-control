@@ -11,6 +11,7 @@ import { HealthScoreCard } from '../runtime/operational-health/health-score-card
 import { HealthTrendMiniChart } from '../runtime/operational-health/health-trend-mini-chart'
 import { RetryPressureIndicator } from '../runtime/operational-health/retry-pressure-indicator'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const DEFAULT_WINDOW: AnalyticsWindowToken = '24h'
 
@@ -25,7 +26,9 @@ export function RouteDetailHealthPanel({ routeId, streamId }: RouteHealthPanelPr
 }
 
 function timestamp(value: string | null | undefined): string {
-  return value && value.includes('T') && Number.isFinite(Date.parse(value)) ? value : 'Unknown'
+  return value && value.includes('T') && Number.isFinite(Date.parse(value))
+    ? formatTimestampWithResolvedTimezone(value, { precision: 'second' })
+    : 'Unknown'
 }
 
 function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
@@ -99,8 +102,9 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
 
   const observationWindow = detail?.time ?? scopedFailures?.time
   const generatedAt = timestamp(observationWindow?.generated_at)
-  const snapshotTime = generatedAt !== 'Unknown' ? generatedAt : timestamp(observationWindow?.snapshot_id)
-  const snapshotAgeMs = snapshotTime === 'Unknown' || displayedAt == null ? null : displayedAt - Date.parse(snapshotTime)
+  const snapshotIso = generatedAt !== 'Unknown' ? observationWindow?.generated_at : observationWindow?.snapshot_id
+  const snapshotTime = timestamp(snapshotIso)
+  const snapshotAgeMs = snapshotTime === 'Unknown' || displayedAt == null ? null : displayedAt - Date.parse(String(snapshotIso))
   const successCount = detail?.score?.metrics?.success_count
   const failureCount = detail?.score?.metrics?.failure_count
   const scoreCountsKnown = typeof successCount === 'number' && Number.isFinite(successCount) && successCount >= 0

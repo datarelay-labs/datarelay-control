@@ -1098,7 +1098,7 @@ def _vendor_jwt_connector_auth_test(
             }
 
             if not ok_tok:
-                msg = f"Token exchange failed: {token_method_u} {tok_bundle['token_request_url']} returned HTTP {code} ({short_tok}). See token_response_body_masked."
+                msg = f"Token exchange failed: {token_method_u} {tok_bundle['token_request_url']} returned HTTP {code} ({short_tok}). See the token response below."
                 return ConnectorAuthTestResponse(
                     ok=False,
                     auth_type=auth_label,
@@ -1123,7 +1123,7 @@ def _vendor_jwt_connector_auth_test(
             try:
                 tjson = tr.json()
             except Exception:
-                msg = f"Token exchange succeeded with HTTP {code} but response body is not JSON. See token_response_body_masked."
+                msg = f"Token exchange succeeded with HTTP {code} but response body is not JSON. See the token response below."
                 return ConnectorAuthTestResponse(
                     ok=False,
                     auth_type=auth_label,
@@ -1152,7 +1152,7 @@ def _vendor_jwt_connector_auth_test(
             if not access_token:
                 tb = json.dumps(mask_secrets(tdict), ensure_ascii=False)[:8000]
                 tb_bundle = {**tok_bundle, "token_response_body": tb, "token_response_body_masked": tb}
-                msg = "access token not found at token_path (see token_response_body_masked)."
+                msg = "access token not found at token_path. See the token response below."
                 return ConnectorAuthTestResponse(
                     ok=False,
                     auth_type=auth_label,

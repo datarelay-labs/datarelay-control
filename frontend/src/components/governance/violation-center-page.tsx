@@ -11,6 +11,7 @@ import {
   type ViolationWindow,
 } from '../../api/gdcGovernanceViolations'
 import { fetchGovernancePolicies, type GovernancePolicyEntry } from '../../api/gdcGovernancePolicies'
+import { searchRuntimeDeliveryLogs } from '../../api/gdcRuntime'
 import { NAV_PATH, logsExplorerPath } from '../../config/nav-paths'
 import { governanceAccessDeniedMessage, governanceReadOnlyReason } from '../../lib/governance-rbac'
 import { humanizeQuarantineReason } from '../../lib/humanize-quarantine-reason'
@@ -292,6 +293,41 @@ function ViolationDetailDrawer({
   )
 }
 
+const BLOCKED_LIMIT = 100
+
+/** Events dropped by "Block delivery" create no violation, so the feed alone would hide them (BFS F-1804). */
+function BlockedDeliveryNote({ window }: { window: ViolationWindow }) {
+  const [count, setCount] = useState<number | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    setCount(null)
+    void searchRuntimeDeliveryLogs({ stage: 'policy_blocked', window, limit: BLOCKED_LIMIT })
+      .then((resp) => {
+        if (!cancelled) setCount(resp?.total_returned ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setCount(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [window])
+  if (!count) return null
+  return (
+    <p
+      role="status"
+      data-testid="violation-blocked-note"
+      className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-100"
+    >
+      Block delivery dropped events {count === 1 ? 'once' : `${count}${count >= BLOCKED_LIMIT ? '+' : ''} times`} in the last{' '}
+      {window}. These events are not in the list below and cannot be released or replayed.{' '}
+      <Link to={logsExplorerPath({ stage: 'policy_blocked' })} className="font-semibold underline underline-offset-2">
+        View them in Logs
+      </Link>
+    </p>
+  )
+}
+
 export function ViolationCenterPage() {
   const readOnlyReason = governanceReadOnlyReason()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -454,6 +490,8 @@ export function ViolationCenterPage() {
           {error}
         </div>
       ) : null}
+
+      <BlockedDeliveryNote window={window} />
 
       <section
         aria-label="Violation scan summary"

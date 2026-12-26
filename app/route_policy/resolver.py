@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+from dataclasses import replace
 from typing import Any
 
+from app.protection.models import POLICY_ACTION_AUDIT_ONLY, POLICY_ACTION_QUARANTINE
+from app.protection.policy_engine import condition_field_paths
 from app.route_policy.config import (
     PersistedSource,
     RoutePolicyConfig,
@@ -14,6 +18,7 @@ from app.route_policy.drift_gates import derive_drift_gates
 from app.route_policy.governance_behavior import (
     normalize_delivery_behavior,
     resolve_effective_delivery_behavior,
+    route_field_overrides,
 )
 
 
@@ -33,6 +38,7 @@ def _extract_delivery_behavior(
     *,
     route_id: int,
     governance_rules: list[dict[str, Any]] | None = None,
+    present_paths: Collection[str] | None = None,
 ) -> str | None:
     """Effective delivery_behavior: route override, else stream default."""
 
@@ -40,7 +46,19 @@ def _extract_delivery_behavior(
         route_id=route_id,
         route_overrides=route_overrides,
         governance_rules=governance_rules,
+        present_paths=present_paths,
     )
+
+
+def _apply_field_overrides(entry: RoutePolicyRuleEntry, field_overrides: dict[str, str]) -> RoutePolicyRuleEntry:
+    """A Route that chose something else than Quarantine for the field only audits the match."""
+
+    if entry.action_type != POLICY_ACTION_QUARANTINE:
+        return entry
+    chosen = {field_overrides[path] for path in condition_field_paths(entry.condition_json) if path in field_overrides}
+    if not chosen or "quarantine" in chosen:
+        return entry
+    return replace(entry, action_type=POLICY_ACTION_AUDIT_ONLY)
 
 
 def _count_delivery_behavior_overrides(
@@ -68,6 +86,7 @@ def resolve_route_policy_config(
     route_overrides: list[dict[str, Any]] | None = None,
     governance_rules: list[dict[str, Any]] | None = None,
     schema_drift_policy_result: Any | None = None,
+    present_paths: Collection[str] | None = None,
 ) -> RoutePolicyConfig:
     """Dual-read persisted base; drift gates + delivery_behavior resolved at stage."""
 
@@ -85,10 +104,14 @@ def resolve_route_policy_config(
         persisted = []
         persisted_source = "empty"
 
+    field_overrides = route_field_overrides(route_overrides, route_id=route_id)
+    if field_overrides:
+        persisted = [_apply_field_overrides(entry, field_overrides) for entry in persisted]
     override_delivery_behavior = _extract_delivery_behavior(
         route_overrides,
         route_id=route_id,
         governance_rules=governance_rules,
+        present_paths=present_paths,
     )
     drift_review, drift_quarantine = derive_drift_gates(schema_drift_policy_result)
 

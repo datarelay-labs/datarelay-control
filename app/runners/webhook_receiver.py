@@ -27,12 +27,19 @@ from app.runners.webhook_turns import RETRY_AFTER_SECONDS, NoTurn, turn
 from app.sources.adapters.webhook_receiver import WEBHOOK_PAYLOAD_CONFIG_KEY
 from app.sources.models import Source
 from app.streams.models import Stream
+from app.streams.runtime_eligibility import push_ingest_paused
 
 logger = logging.getLogger(__name__)
+
+STREAM_PAUSED_MESSAGE = "Webhook receiver stream is paused. Start the Stream, then send the payload again."
 
 DEFAULT_MAX_REQUEST_BYTES = 1_048_576
 DEFAULT_SHARED_SECRET_HEADER = "X-GDC-Webhook-Secret"
 WEBHOOK_SOURCE_TYPES = {"WEBHOOK_RECEIVER", "WEBHOOK", "WEBHOOK_PUSH"}
+
+
+# Key of the stored rejection; producers get the published WEBHOOK_RECEIVER_DISABLED code.
+PAUSED_REJECTION = "WEBHOOK_STREAM_PAUSED"
 
 
 class WebhookReceiverError(Exception):
@@ -48,6 +55,10 @@ class WebhookReceiverNotFound(WebhookReceiverError):
 class WebhookReceiverDisabled(WebhookReceiverError):
     status_code = 409
     error_code = "WEBHOOK_RECEIVER_DISABLED"
+
+
+class WebhookReceiverPaused(WebhookReceiverDisabled):
+    """A failure policy paused the Stream."""
 
 
 class WebhookAuthFailed(WebhookReceiverError):
@@ -204,6 +215,7 @@ class WebhookReceiver:
             self._persist_ingest_rejection(db, resolved, exc.error_code)
             raise
 
+        self._refuse_paused(db, resolved)
         # Ids first: a failed run rolls the session back and expires the rows.
         stream_ids = [int(row.id) for row in resolved.active_streams]
         # A post may wait for its turn; it must not keep a pooled connection meanwhile.
@@ -215,6 +227,9 @@ class WebhookReceiver:
                 )
             except WebhookStreamBusy as exc:
                 self._persist_ingest_rejection(db, resolved, exc.error_code)
+                raise
+            except WebhookReceiverPaused:
+                self._persist_ingest_rejection(db, resolved, PAUSED_REJECTION)
                 raise
         summaries: list[dict[str, Any]] = []
         first_error: Exception | None = None
@@ -307,9 +322,12 @@ class WebhookReceiver:
 
     @staticmethod
     def _push_context(db: Session, *, stream_id: int, payload: Any, content_type: str | None) -> Any:
-        if not db.query(Stream.enabled).filter(Stream.id == stream_id).scalar():
+        state = db.query(Stream.enabled, Stream.status).filter(Stream.id == stream_id).first()
+        if state is None or not state[0]:
             # Stopped or deleted while the post waited for its turn.
             raise WebhookReceiverDisabled("Webhook receiver stream is disabled")
+        if push_ingest_paused(state[1]):
+            raise WebhookReceiverPaused(STREAM_PAUSED_MESSAGE)
         context = load_stream_context(db, stream_id, require_enabled_stream=True)
         context.persist_checkpoint = False
         context.checkpoint = {"type": "WEBHOOK_PUSH", "value": {}}
@@ -422,8 +440,9 @@ class WebhookReceiver:
         if configured_stream_id is not None:
             query = query.filter(Stream.id == int(configured_stream_id))
         streams = query.all()
-        active = tuple(row for row in streams if bool(row.enabled))
-        stream = active[0] if active else (streams[0] if streams else None)
+        enabled = tuple(row for row in streams if bool(row.enabled))
+        active = tuple(row for row in enabled if not push_ingest_paused(row.status))
+        stream = next(iter((*active, *enabled, *streams)), None)
         if stream is None:
             self._log_ingest_failure(
                 "webhook_stream_not_found",
@@ -451,6 +470,15 @@ class WebhookReceiver:
                 message="Webhook receiver stream is disabled",
             )
             raise WebhookReceiverDisabled("Webhook receiver stream is disabled")
+
+    def _refuse_paused(self, db: Session, resolved: ResolvedWebhookReceiver) -> None:
+        """Every Stream of the receiver is paused: refuse, and leave a trace for the operator."""
+
+        if resolved.active_streams:
+            return
+        exc = WebhookReceiverPaused(STREAM_PAUSED_MESSAGE)
+        self._persist_ingest_rejection(db, resolved, PAUSED_REJECTION)
+        raise exc
 
     def _authenticate(self, resolved: ResolvedWebhookReceiver, headers: Mapping[str, str]) -> None:
         cfg = resolved.source.config_json or {}
@@ -509,6 +537,11 @@ class WebhookReceiver:
         The only persisted text comes from a fixed allowlist, never producer input.
         """
         failures = {
+            PAUSED_REJECTION: (
+                "webhook_stream_paused",
+                "Webhook payload was not accepted because the Stream is paused",
+                409,
+            ),
             "WEBHOOK_AUTH_FAILED": ("webhook_auth_failed", "Webhook authentication rejected", 401),
             "WEBHOOK_PAYLOAD_TOO_LARGE": ("webhook_payload_too_large", "Webhook payload exceeds the configured size limit", 413),
             "WEBHOOK_INVALID_PAYLOAD": ("webhook_invalid_payload", "Webhook payload is invalid", 400),
@@ -525,7 +558,9 @@ class WebhookReceiver:
                 connector_id=int(resolved.source.connector_id),
                 stream_id=stream_id if stream_id is not None else int(resolved.stream.id),
                 stage=stage, level="WARN", status="REJECTED",
-                message=message, error_code=error_code, http_status=http_status,
+                message=message,
+                error_code=WebhookReceiverDisabled.error_code if error_code == PAUSED_REJECTION else error_code,
+                http_status=http_status,
                 payload_sample={},
             ))
             db.commit()

@@ -180,6 +180,8 @@ def stage_route_update(db: Session, route_id: int, payload: RouteUpdate, request
     try:
         for key, value in update.items():
             setattr(row, key, value)
+        if bool(row.enabled):
+            row.disable_reason = None
         # Ensure concurrency token advances even when SQLAlchemy onupdate is skipped in tests.
         row.updated_at = utcnow()
         # Queries and journal helpers may autoflush the mutated Route; keep the whole

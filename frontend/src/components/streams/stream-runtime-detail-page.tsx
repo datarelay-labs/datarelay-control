@@ -48,6 +48,7 @@ import {
   fetchStreamRuntimeTimeline,
   invalidateStreamRuntimeReadCache,
   saveRuntimeRouteEnabledState,
+  searchRuntimeDeliveryLogs,
   startRuntimeStream,
   stopRuntimeStream,
 } from '../../api/gdcRuntime'
@@ -97,7 +98,14 @@ import { StreamDetailTabNav, useStreamDetailTab } from './stream-detail-tab-nav'
 import { StreamRecentIssuesPanel } from './stream-recent-issues-panel'
 import { StreamWhyPanel } from './stream-why-panel'
 import { StreamInformationPanel } from './stream-information-panel'
-import { buildStreamDiagnosis, deriveFailingRoutes, deriveSourceObserved, isCheckpointBehindDelivery } from './stream-runtime-diagnosis'
+import {
+  buildStreamDiagnosis,
+  deriveAutoDisabledRoutes,
+  deriveFailingRoutes,
+  derivePausedByFailurePolicy,
+  deriveSourceObserved,
+  isCheckpointBehindDelivery,
+} from './stream-runtime-diagnosis'
 import { StreamRuntimeDiagnosisOverview } from './stream-runtime-diagnosis-overview'
 import { formatRelativeShort } from '../../lib/stream-console-metrics'
 import { StreamDetailDeliveryPanel } from './stream-detail-delivery-panel'
@@ -948,6 +956,27 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
   )
 
   const failingRoutes = useMemo(() => deriveFailingRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
+  const pausedByFailurePolicy = useMemo(
+    () => derivePausedByFailurePolicy(runtimeMetrics?.stream.status ?? streamEntity?.status, observedRuntimeRoutes),
+    [runtimeMetrics?.stream.status, streamEntity?.status, observedRuntimeRoutes],
+  )
+  const autoDisabledRoutes = useMemo(() => deriveAutoDisabledRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
+  const [blockedLastHour, setBlockedLastHour] = useState<number | null>(null)
+  const deliveredLastHour = runtimeMetrics?.kpis.delivered_last_hour ?? null
+  useEffect(() => {
+    if (backendStreamId == null) return
+    let cancelled = false
+    void searchRuntimeDeliveryLogs({ stream_id: backendStreamId, stage: 'policy_blocked', window: '1h', limit: 100 })
+      .then((resp) => {
+        if (!cancelled) setBlockedLastHour(resp?.total_returned ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setBlockedLastHour(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [backendStreamId, deliveredLastHour, failedLastHour])
   const failingDestinations = useMemo(
     () => [...new Set(failingRoutes.map((route) => route.destinationName || `Route #${route.routeId}`))],
     [failingRoutes],
@@ -1154,6 +1183,10 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         canBackfill,
         logsHref: logsExplorerDrilldown,
         failingRoutes,
+        pausedByFailurePolicy,
+        autoDisabledRoutes,
+        failedDeliveriesLastHour: failedLastHour,
+        blockedLastHour,
       }),
     [
       streamId,
@@ -1174,6 +1207,10 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       canBackfill,
       logsExplorerDrilldown,
       failingRoutes,
+      pausedByFailurePolicy,
+      autoDisabledRoutes,
+      failedLastHour,
+      blockedLastHour,
     ],
   )
 

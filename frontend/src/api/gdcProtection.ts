@@ -192,7 +192,12 @@ export async function createProtectionRulesDirect(
 
 export type WizardDataProtectionReplaceBody = {
   protection_rules: ProtectionRuleDirectEntry[]
-  policy_rules: { name: string; enabled: boolean; condition_json: { sensitivity_class: string }; action_type: string }[]
+  policy_rules: {
+    name: string
+    enabled: boolean
+    condition_json: { sensitivity_class: string; field_paths?: string[] }
+    action_type: string
+  }[]
   classification_rules: {
     name: string
     enabled: boolean

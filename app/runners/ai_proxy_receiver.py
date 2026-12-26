@@ -24,6 +24,7 @@ from app.runners.stream_runner import StreamRunner
 from app.sources.adapters.ai_proxy_receiver import AI_PROXY_PAYLOAD_CONFIG_KEY
 from app.sources.models import Source
 from app.streams.models import Stream
+from app.streams.runtime_eligibility import push_ingest_paused
 
 logger = logging.getLogger(__name__)
 
@@ -325,7 +326,7 @@ class AiProxyReceiver:
             raise AiProxyStreamDisabled("AI stream is disabled")
         if not bool(resolved.source.enabled):
             raise AiProxyStreamDisabled("AI proxy source is disabled")
-        if not bool(resolved.stream.enabled):
+        if not bool(resolved.stream.enabled) or push_ingest_paused(resolved.stream.status):
             raise AiProxyStreamDisabled("AI proxy stream is disabled")
         if not bool(resolved.provider.enabled):
             raise AiProxyStreamDisabled("AI provider is disabled")

@@ -743,6 +743,8 @@ def save_runtime_route_ui_config(
 
     if payload.route_enabled is not None:
         route.enabled = bool(payload.route_enabled)
+        if route.enabled:
+            route.disable_reason = None
     if payload.route_formatter_config is not None:
         route.formatter_config_json = dict(payload.route_formatter_config)
     if payload.route_rate_limit is not None:
