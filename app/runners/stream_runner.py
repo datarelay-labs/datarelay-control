@@ -194,6 +194,7 @@ class StreamRunner(BaseRunner):
         self._pending_disabled_routes: set[int] = set()
         self._pending_checkpoint: dict[str, Any] | None = None
         self._dedup_summary: Any = None
+        self._events_outside_window = 0
         self._reset_route_delivery_state()
 
     def _reset_route_delivery_state(self) -> None:
@@ -258,6 +259,7 @@ class StreamRunner(BaseRunner):
         self._pending_checkpoint = None
         self._numeric_cursor_batch = None
         self._dedup_summary = None
+        self._events_outside_window = 0
         self._reset_route_delivery_state()
         should_commit = False
         persist_to_db = True
@@ -463,6 +465,8 @@ class StreamRunner(BaseRunner):
                 summary["extracted_event_count"] = tx_stats.get("extracted_count")
                 summary["mapped_event_count"] = tx_stats.get("mapped_count")
                 summary["enriched_event_count"] = tx_stats.get("enriched_count")
+                if self._events_outside_window:
+                    summary["events_outside_window"] = self._events_outside_window
 
                 if not events:
                     self._emit_obs(
@@ -3144,6 +3148,14 @@ class StreamRunner(BaseRunner):
             values = numeric.values(events,after=numeric.position(fetch_checkpoint))
             if values:
                 self._numeric_cursor_batch = (len(values),values[-1])
+        if source_type == "HTTP_API_POLLING" and run_opts.replay_start is not None and run_opts.replay_end is not None:
+            from app.backfill.http_window import events_in_window
+
+            in_window = events_in_window(
+                events, stream_config=stream_config, start=run_opts.replay_start, end=run_opts.replay_end
+            )
+            self._events_outside_window = len(events) - len(in_window)
+            events = in_window
         raw_extracted = events
 
         def _dedup(db: Session | None) -> tuple[list[dict[str, Any]], Any]:

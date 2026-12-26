@@ -60,6 +60,8 @@ import {
   wizardCreateIsStartEligible,
 } from './wizard-create-fail-closed'
 import { formatTimestampWithResolvedTimezone } from '../../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
+import { PUSH_SOURCE_RUN_NOTE, resolveSourceTypePresentation } from '../../../utils/sourceTypePresentation'
 
 export type StepDeployProps = {
   state: WizardState
@@ -743,6 +745,7 @@ function DeployCreatedPanel({
     }
   }, [displayId])
 
+  const pushSource = resolveSourceTypePresentation(state.connector.sourceType).runtime.usesPushIngest
   const displayedRunBusy = sharedRunOnce ? sharedRunOnce.busy : runBusy
   const displayedRunError = sharedRunOnce ? sharedRunOnce.error : runError
   const displayedProof = sharedRunOnce ? sharedRunOnce.proof : deliveryProof
@@ -762,7 +765,7 @@ function DeployCreatedPanel({
       setDeliveryProof(proof)
     } catch (e) {
       setDeliveryProof(null)
-      setRunError(e instanceof Error ? e.message : String(e))
+      setRunError(formatApiErrorMessage(e))
     } finally {
       setRunBusy(false)
     }
@@ -895,7 +898,7 @@ function DeployCreatedPanel({
                       : 'Start Stream'}
               </button>
             ) : null}
-            {canRuntimeControl ? (
+            {canRuntimeControl && !pushSource ? (
               <button
                 type="button"
                 onClick={() => void handleRunOnce()}
@@ -956,6 +959,11 @@ function DeployCreatedPanel({
               Gateway status does not confirm receiver ingestion; check Runtime and delivery logs for evidence.
             </p>
           ) : null}
+          {canRuntimeControl && pushSource ? (
+            <p className="text-[11px] leading-5 text-slate-600 dark:text-gdc-mutedStrong" data-testid="deploy-push-source-note">
+              {PUSH_SOURCE_RUN_NOTE}
+            </p>
+          ) : null}
           {displayedRunError ? (
             <p className="text-[11px] font-medium text-red-700 dark:text-red-300">{displayedRunError}</p>
           ) : null}
@@ -975,7 +983,9 @@ function DeployCreatedPanel({
               </p>
               <p>{displayedProof.reason}</p>
               <p>Run id: {displayedProof.runtimeRunId ?? '—'}</p>
-              <p>Evidence: {displayedProof.evidenceAt ?? 'none'}</p>
+              {displayedProof.status === 'held' || displayedProof.status === 'no_events' ? null : (
+                <p>Evidence: {displayedProof.evidenceAt ?? 'none'}</p>
+              )}
               {displayedProof.routes.map((route) => (
                 <p
                   key={`${route.routeId ?? 'none'}-${route.destinationId ?? 'none'}`}

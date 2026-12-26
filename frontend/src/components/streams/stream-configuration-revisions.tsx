@@ -7,6 +7,7 @@ import {
   type ConfigVersionDto,
 } from '../../api/gdcAdmin'
 import type { StreamRuntimeStatus } from '../../api/streamRows'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const RESTORE_BLOCKER_GUIDANCE: Record<string, string> = {
   same_revision: 'The selected revision is already current. Review a different saved revision.',
@@ -58,7 +59,7 @@ export function StreamConfigurationRevisions({
     } catch (cause) {
       if (request !== historyRequestRef.current) return
       setVersions([])
-      setHistoryError(cause instanceof Error ? cause.message : String(cause))
+      setHistoryError(formatApiErrorMessage(cause))
     }
   }, [streamId])
 
@@ -100,7 +101,7 @@ export function StreamConfigurationRevisions({
     } catch (cause) {
       if (request !== previewRequestRef.current) return
       setPreview(null)
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(formatApiErrorMessage(cause))
     } finally {
       if (request === previewRequestRef.current) setBusy(false)
     }
@@ -125,7 +126,7 @@ export function StreamConfigurationRevisions({
       await onRestored()
     } catch (cause) {
       if (request !== previewRequestRef.current) return
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(formatApiErrorMessage(cause))
     } finally {
       if (request === previewRequestRef.current) setBusy(false)
     }

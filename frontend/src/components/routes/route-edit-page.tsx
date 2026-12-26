@@ -37,6 +37,7 @@ import { HELP_COPY } from '../ui/help-tooltip-copy'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type DeliveryPreviewStatus = 'idle' | 'pending' | 'success' | 'failure'
 
@@ -637,7 +638,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     } catch (err) {
       if (requestToken !== previewRequestToken.current) return
       setSafeFormattedPreview(null)
-      const message = err instanceof Error ? err.message : 'Delivery preview failed.'
+      const message = formatApiErrorMessage(err, 'Delivery preview failed.')
       setDeliveryPreviewStatus('failure')
       setDeliveryPreviewMessage(`Delivery preview failed: ${message}`)
     }
@@ -775,7 +776,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
         setSaveSuccess(null)
         return
       }
-      const message = err instanceof Error ? err.message : 'Route save failed.'
+      const message = formatApiErrorMessage(err, 'Route save failed.')
       setSaveError(`API save failed: ${message}`)
       setSaveSuccess(null)
     } finally {

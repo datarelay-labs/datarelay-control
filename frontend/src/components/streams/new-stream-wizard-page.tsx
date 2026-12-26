@@ -94,6 +94,7 @@ import {
   normalizeEventRootPath,
 } from '../../utils/eventExtractionPaths'
 import { normalizeCheckpointRelativePath } from '../../utils/recordSelectionPaths'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const NEXT_STEP_LABEL: Partial<Record<WizardStepKey, string>> = {
   connect: 'Sample & Record Selection',
@@ -663,7 +664,7 @@ export function NewStreamWizardPage() {
             outcome.enrichmentSaved = hasEnrichment
           } catch (err) {
             outcome.errors.push(
-              `mapping-ui/save failed: ${err instanceof Error ? err.message : String(err)}`,
+              `mapping-ui/save failed: ${formatApiErrorMessage(err)}`,
             )
           }
         }
@@ -693,7 +694,7 @@ export function NewStreamWizardPage() {
             outcome.errors.push(
               label(
                 target.streamId,
-                `data-protection persist failed: ${err instanceof Error ? err.message : String(err)}`,
+                `data-protection persist failed: ${formatApiErrorMessage(err)}`,
               ),
             )
           }
@@ -721,7 +722,7 @@ export function NewStreamWizardPage() {
           outcome.errors.push(
             label(
               target.streamId,
-              `schema-drift-policy persist failed: ${err instanceof Error ? err.message : String(err)}`,
+              `schema-drift-policy persist failed: ${formatApiErrorMessage(err)}`,
             ),
           )
         }
@@ -742,7 +743,7 @@ export function NewStreamWizardPage() {
             outcome.errors.push(
               label(
                 target.streamId,
-                `union-schema persist failed: ${err instanceof Error ? err.message : String(err)}`,
+                `union-schema persist failed: ${formatApiErrorMessage(err)}`,
               ),
             )
           }
@@ -768,7 +769,7 @@ export function NewStreamWizardPage() {
               outcome.errors.push(
                 label(
                   target.streamId,
-                  `POST /routes/ failed (destination_id=${routePayload.destination_id}): ${err instanceof Error ? err.message : String(err)}`,
+                  `POST /routes/ failed (destination_id=${routePayload.destination_id}): ${formatApiErrorMessage(err)}`,
                 ),
               )
             }
@@ -818,7 +819,7 @@ export function NewStreamWizardPage() {
           outcome.errors.push(
             label(
               target.streamId,
-              `governance persist failed: ${err instanceof Error ? err.message : String(err)}`,
+              `governance persist failed: ${formatApiErrorMessage(err)}`,
             ),
           )
         }
@@ -835,7 +836,7 @@ export function NewStreamWizardPage() {
         }
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = formatApiErrorMessage(err)
       outcome.errors.push(
         useTemplateMaterialization ? `Template materialization failed: ${message}` : `POST /streams/ failed: ${message}`,
       )

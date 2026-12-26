@@ -20,6 +20,7 @@ import { cn } from '../../lib/utils'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOWS: readonly ViolationWindow[] = ['24h', '7d', '30d'] as const
 const STATUSES: readonly ViolationStatus[] = ['OPEN', 'QUARANTINED', 'RELEASED', 'REPLAYED', 'DISCARDED'] as const
@@ -326,7 +327,7 @@ export function ViolationCenterPage() {
       setTotal(data?.total ?? data?.violations?.length ?? 0)
       if (data == null) setError(governanceAccessDeniedMessage('Governance violations') ?? 'Violation APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -361,7 +362,7 @@ export function ViolationCenterPage() {
         setDetail(d)
         if (d == null) setError('Violation detail unavailable.')
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setDetailLoading(false)
       }

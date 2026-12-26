@@ -34,6 +34,7 @@ import {
   type ExtractionValidateResponse,
   type HttpApiTestResponse,
 } from '../../api/gdcRuntimePreview'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WIZARD_STEPS = [
   { key: 'connector', title: 'Select Connector', subtitle: 'Choose a connector' },
@@ -447,7 +448,7 @@ export function StreamApiTestPage() {
         setHttpResult(null)
         setSendError(null)
       } catch (e) {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Loading failed')
+        if (!cancelled) setLoadError(formatApiErrorMessage(e, 'Loading failed'))
       } finally {
         if (!cancelled) setConfigLoading(false)
       }
@@ -563,7 +564,7 @@ export function StreamApiTestPage() {
       })
       .catch((err) => {
         setPathValidated(false)
-        setExtractionValidationMessage(`Validation request failed: ${err instanceof Error ? err.message : String(err)}`)
+        setExtractionValidationMessage(`Validation request failed: ${formatApiErrorMessage(err)}`)
       })
       .finally(() => setValidatingExtraction(false))
   }, [checkpointPathInput, eventPath, eventRootPathInput, extractionMode, httpResult?.response?.parsed_json, previewRoot])
@@ -597,7 +598,7 @@ export function StreamApiTestPage() {
       try {
         await persistDedup()
       } catch (e) {
-        setSendError(e instanceof Error ? e.message : 'Could not save the deduplication setting.')
+        setSendError(formatApiErrorMessage(e, 'Could not save the deduplication setting.'))
         return
       } finally {
         setContinueBusy(false)
@@ -660,7 +661,7 @@ export function StreamApiTestPage() {
         setSendError(res.message ?? res.error_type ?? 'Request failed')
       }
     } catch (e) {
-      setSendError(e instanceof Error ? e.message : 'Request failed')
+      setSendError(formatApiErrorMessage(e, 'Request failed'))
     } finally {
       setRequestBusy(false)
     }

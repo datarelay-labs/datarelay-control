@@ -6,6 +6,7 @@ import { sessionRoleLabel } from '../../auth/role-labels'
 import { cn } from '../../lib/utils'
 import { useDisplayTimezoneOptional } from '../../contexts/display-timezone-context'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const PAGE_SIZE = 100
 
@@ -93,7 +94,7 @@ export function AuditLogsPage() {
       setTotal(res.total)
       setOffset(nextOffset)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load audit logs')
+      setError(formatApiErrorMessage(e, 'Failed to load audit logs'))
     } finally {
       setBusy(false)
     }

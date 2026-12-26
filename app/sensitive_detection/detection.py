@@ -304,9 +304,39 @@ def persist_sensitive_hits(
     }
 
 
-def is_api_visible(finding: StreamSensitiveFinding, *, include_resolved: bool = False) -> bool:
+def held_field_paths(db: Session, stream_id: int) -> frozenset[str]:
+    """Fields that hold at least one event in quarantine until an operator decides about them."""
+
+    from app.quarantine.models import QUARANTINE_STATUS_QUARANTINED, StreamQuarantineEvent
+
+    rows = db.execute(
+        select(StreamQuarantineEvent.metadata_json).where(
+            StreamQuarantineEvent.stream_id == int(stream_id),
+            StreamQuarantineEvent.status == QUARANTINE_STATUS_QUARANTINED,
+        )
+    ).scalars()
+    return frozenset(
+        str(item[key])
+        for metadata in rows
+        if isinstance(metadata, dict)
+        for item in (metadata.get("held_fields") or [])
+        if isinstance(item, dict)
+        for key in ("field_path", "source_path")
+        if item.get(key)
+    )
+
+
+def is_confirmed(finding: StreamSensitiveFinding, *, held: frozenset[str] = frozenset()) -> bool:
+    """Seen in enough runs, or already holding an event: the operator is asked to decide about it (F-1501)."""
+
+    return int(finding.confirm_run_count or 0) >= _confirm_runs() or str(finding.field_path) in held
+
+
+def is_api_visible(
+    finding: StreamSensitiveFinding, *, include_resolved: bool = False, held: frozenset[str] = frozenset()
+) -> bool:
     """Apply confirm gate for open/acknowledged; resolved only in ``all`` listings."""
 
     if finding.status == FINDING_STATUS_RESOLVED:
         return include_resolved
-    return int(finding.confirm_run_count or 0) >= _confirm_runs()
+    return is_confirmed(finding, held=held)

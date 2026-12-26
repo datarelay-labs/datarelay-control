@@ -1,3 +1,4 @@
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 /** Wizard-only regex config parsing and preview payload builders (not persisted). */
 
 export type FullEventRegexRuleDocument = {
@@ -69,7 +70,7 @@ export function parseFullEventRegexConfigText(text: string): ParseFullEventRegex
   try {
     parsed = JSON.parse(trimmed) as unknown
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : 'Invalid JSON' }
+    return { ok: false, error: formatApiErrorMessage(e, 'Invalid JSON') }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, error: 'Config must be a JSON object.' }
@@ -94,7 +95,7 @@ export function parseFullEventRegexConfigText(text: string): ParseFullEventRegex
     })
     return { ok: true, config: { preserve_source, rules } }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : 'Invalid rule entry' }
+    return { ok: false, error: formatApiErrorMessage(e, 'Invalid rule entry') }
   }
 }
 

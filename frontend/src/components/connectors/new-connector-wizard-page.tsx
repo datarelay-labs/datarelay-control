@@ -22,6 +22,7 @@ import { RemoteFileConnectorFields } from './remote-file-connector-fields'
 import { WebhookReceiverFields } from './webhook-receiver-fields'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
 import { FormErrorBanner } from '../ui/form-error-banner'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function initialConnectorForm(): ConnectorWritePayload {
   return {
@@ -376,7 +377,7 @@ export function NewConnectorWizardPage({
       setSuccess('Connector saved.')
       navigate(`/connectors/${created.id}`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
       setErrorSeq((n) => n + 1)
     } finally {
       setBusy(false)

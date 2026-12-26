@@ -29,6 +29,7 @@ import { protectionRuleOrigin } from '../../lib/protection-rule-origin'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const MODES: ProtectionMode[] = ['full_mask', 'partial_mask', 'hash', 'tokenization', 'drop_field']
 
@@ -206,7 +207,7 @@ export function ProtectionPanel({
         setError('Protection APIs unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -232,7 +233,7 @@ export function ProtectionPanel({
       await load()
       if (!isRouteScope) notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -252,7 +253,7 @@ export function ProtectionPanel({
       await load()
       if (!isRouteScope) notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }

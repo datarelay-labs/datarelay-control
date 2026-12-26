@@ -26,6 +26,7 @@ import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operati
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOWS: readonly ReplayWindow[] = ['24h', '7d', '30d'] as const
 const STATUSES: readonly ReplayDisplayStatus[] = ['PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'DISCARDED'] as const
@@ -388,7 +389,7 @@ export function ReplayCenterPage() {
       setRecentCount(resp?.recent_count ?? 0)
       if (resp == null) setError(governanceAccessDeniedMessage('Governance replay') ?? 'Replay APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -432,7 +433,7 @@ export function ReplayCenterPage() {
         setDetail(d)
         if (d == null) setError('Replay detail unavailable.')
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setDetailLoading(false)
       }
@@ -516,7 +517,7 @@ export function ReplayCenterPage() {
       closeDetail()
       await load()
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e))
+      setActionError(formatApiErrorMessage(e))
     } finally {
       setActionLoading(false)
     }
@@ -579,7 +580,7 @@ export function ReplayCenterPage() {
       closeDetail()
       await load()
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const msg = formatApiErrorMessage(e)
       setActionError(msg)
       setError(msg)
     } finally {

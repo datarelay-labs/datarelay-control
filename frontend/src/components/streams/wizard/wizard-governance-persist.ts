@@ -22,6 +22,7 @@ import {
   type WizardRouteProtectionOverride,
   type WizardState,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type RouteDraftKeyToIdMap = Map<string, number>
 
@@ -440,7 +441,7 @@ export async function persistWizardStreamGovernance(
   } catch (err) {
     return {
       saved: false,
-      errors: [`governance: could not read current governance; refusing to replace (${err instanceof Error ? err.message : String(err)})`],
+      errors: [`governance: could not read current governance; refusing to replace (${formatApiErrorMessage(err)})`],
       warnings,
     }
   }
@@ -504,7 +505,7 @@ export async function persistWizardStreamGovernance(
   } catch (err) {
     return {
       saved: false,
-      errors: [`governance: ${err instanceof Error ? err.message : String(err)}`],
+      errors: [`governance: ${formatApiErrorMessage(err)}`],
       warnings,
     }
   }
@@ -515,7 +516,7 @@ export async function persistWizardStreamGovernance(
   } catch (err) {
     return {
       saved: false,
-      errors: [`governance: read-back failed (${err instanceof Error ? err.message : String(err)})`],
+      errors: [`governance: read-back failed (${formatApiErrorMessage(err)})`],
       warnings,
       streamUpdatedAt: governanceWrittenAt,
     }

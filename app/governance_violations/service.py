@@ -427,6 +427,13 @@ def _matches_filters(
     return True
 
 
+# Violation statuses that map to one stored quarantine status (REPLAYED and RELEASED are derived).
+_STORED_STATUS = {
+    VIOLATION_STATUS_QUARANTINED: QUARANTINE_STATUS_QUARANTINED,
+    VIOLATION_STATUS_DISCARDED: QUARANTINE_STATUS_DISCARDED,
+}
+
+
 def list_governance_violations(
     db: Session,
     *,
@@ -450,6 +457,10 @@ def list_governance_violations(
     )
     if stream_id is not None:
         stmt = stmt.where(StreamQuarantineEvent.stream_id == int(stream_id))
+    stored_status = _STORED_STATUS.get(str(status or "").strip().upper())
+    if stored_status is not None:
+        # Filter before the limit; otherwise many resolved rows hide an older open one.
+        stmt = stmt.where(StreamQuarantineEvent.status == stored_status)
 
     rows = list(db.execute(stmt.limit(lim * 3)).scalars())
     if not rows:

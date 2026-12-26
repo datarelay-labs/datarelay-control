@@ -118,7 +118,7 @@ describe('M5-01 honest empty and partial evidence', () => {
     retries.mockResolvedValue(null)
     logs.mockResolvedValue({ logs: [] })
     render(node(1))
-    expect(await screen.findByTestId('route-health-empty')).toHaveTextContent('health is not established')
+    expect(await screen.findByTestId('route-health-empty')).toHaveTextContent('no health score yet')
     expect(screen.queryByTestId('score')).not.toBeInTheDocument()
   })
 

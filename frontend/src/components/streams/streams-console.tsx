@@ -105,6 +105,7 @@ import { useMountAbortController } from '../../hooks/use-mount-abort-signal'
 import { isRequestAborted } from '../../lib/request-abort'
 import { deriveStreamHealthMatrix } from '../dashboard/dashboard-charter-metrics'
 import { StreamHealthMatrix } from '../dashboard/dashboard-visual-panels'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const STREAMS_CONNECTOR_ENRICH_CONCURRENCY = 12
 
@@ -634,7 +635,7 @@ export function StreamsConsole() {
       } catch (e) {
         if (isRequestAborted(e)) return
         if (loadGenRef.current === gen) {
-          setStreamsListError(e instanceof Error ? e.message : 'Failed to load streams.')
+          setStreamsListError(formatApiErrorMessage(e, 'Failed to load streams.'))
           setDisplayRows([])
           setWorkflowExtrasByStreamId({})
         }
@@ -911,10 +912,6 @@ export function StreamsConsole() {
                     Create First Stream
                   </Link>
                 ) : null}
-                <div className="max-w-xl rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-left text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
-                  <p className="font-semibold">Optional demo learning path</p>
-                  <p className="mt-1">Development installs can load the bundled <span className="font-semibold">Sample Alerts Stream</span> with the documented seed command. Demo rows are create-only, explicitly labeled <span className="font-semibold">Demo seed</span>, and never overwrite operator data. Production UI never creates demo data automatically.</p>
-                </div>
               </div>
             ) : null}
           </div>

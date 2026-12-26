@@ -9,6 +9,7 @@ import {
   type TemplateDraftRequestStructure,
 } from '../../api/gdcTemplateDrafts'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type TemplateDraftPreviewModalProps = {
   open: boolean
@@ -86,7 +87,7 @@ export function TemplateDraftPreviewModal({
         setEventArrayPath(result.event_array_path)
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -144,7 +145,7 @@ export function TemplateDraftPreviewModal({
       onSaved?.(saved.id)
       onClose()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setSaving(false)
     }

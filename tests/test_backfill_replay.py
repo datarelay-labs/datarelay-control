@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +15,18 @@ from app.checkpoints.models import Checkpoint
 from app.database import get_db
 from app.logs.models import DeliveryLog
 from app.main import app
-from tests.test_stream_runner_e2e import _seed_stream_runtime
+from app.streams.models import Stream
+from tests.test_stream_runner_e2e import _seed_stream_runtime as _seed_plain_stream
+
+
+def _seed_stream_runtime(db: Session, **options: Any) -> dict[str, Any]:
+    """An HTTP Stream whose request takes the time window a backfill selects."""
+
+    seeded = _seed_plain_stream(db, **options)
+    stream = db.get(Stream, seeded["stream_id"])
+    stream.config_json = {**stream.config_json, "params": {"since": "{{start_ts}}", "until": "{{end_ts}}"}}
+    db.flush()
+    return seeded
 
 
 @pytest.fixture(autouse=True)

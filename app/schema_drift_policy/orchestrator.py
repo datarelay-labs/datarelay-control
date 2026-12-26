@@ -452,7 +452,12 @@ def held_new_fields(drift_result: Any | None) -> list[dict[str, Any]]:
     """New fields an operator has to decide about, for the quarantine record (BFS F-1324)."""
 
     return [
-        {"field_path": item.enriched_path, "sensitive": bool(item.is_sensitive), "policy": item.applied_policy}
+        {
+            "field_path": item.enriched_path,
+            "source_path": item.extracted_path,
+            "sensitive": bool(item.is_sensitive),
+            "policy": item.applied_policy,
+        }
         for item in (getattr(drift_result, "unknown_fields", None) or [])
         if item.applied_policy in ("require_review", "quarantine")
     ]

@@ -42,7 +42,7 @@ import { isDevValidationLabUiEnabled } from '../../lib/feature-flags'
 import { gdcUi, isAdminUiReadOnly, readAdminUiRole } from '../../lib/gdc-ui-tokens'
 import { isGovernanceOnlyRole } from '../../lib/governance-rbac'
 import { cn } from '../../lib/utils'
-import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { formatApiErrorMessage, isForbiddenApiError } from '../../lib/api-error-message'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { AdminDevValidationPanel } from './admin-dev-validation-panel'
 import { AdminDisplayTimezoneSettings } from './admin-display-timezone-settings'
@@ -291,7 +291,7 @@ export function AdminSettingsPage() {
       }
       await refreshAll()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPageErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -465,7 +465,7 @@ export function AdminSettingsPage() {
       setPageMsg(`Authenticator MFA reset for ${name}. Existing sessions were revoked; the user must enroll again.`)
       await refreshAll()
     } catch (err) {
-      setMfaResetError(err instanceof Error ? err.message : 'Failed to reset authenticator MFA.')
+      setMfaResetError(formatApiErrorMessage(err, 'Failed to reset authenticator MFA.'))
     } finally {
       setBusy(false)
     }
@@ -489,7 +489,7 @@ export function AdminSettingsPage() {
       await downloadAdminSupportBundle()
       setPageMsg('Support bundle download started.')
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPageErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -601,9 +601,9 @@ export function AdminSettingsPage() {
           role="alert"
           className="rounded-lg border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-sm text-amber-950 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100"
         >
-          {effectiveRole !== 'ADMINISTRATOR' && /403|ROLE_FORBIDDEN|may only access/i.test(loadError)
+          {effectiveRole !== 'ADMINISTRATOR' && (isForbiddenApiError(loadError) || /may only access/i.test(loadError))
             ? 'Some admin settings (HTTPS, platform users, system information) are visible to Administrators only, so your role cannot view them.'
-            : `Could not load admin settings: ${loadError}`}
+            : `Could not load admin settings: ${formatApiErrorMessage(loadError)}`}
         </div>
       ) : null}
       {pageErr ? (

@@ -151,6 +151,9 @@ class BackfillWorker:
         unavailable_routes = int(summary.get("backfill_unavailable_route_count") or 0)
         dynamic_failures = int(summary.get("backfill_dynamic_failure_count") or 0)
         confirmed = summary.get("backfill_confirmed_route_event_count")
+        # Why fewer events than expected were sent; without these the operator only sees zeros (F-1503).
+        duplicates = int((summary.get("dedup_summary") or {}).get("duplicate_events") or 0)
+        outside_window = int(summary.get("events_outside_window") or 0)
         incomplete = (
             outcome not in ("completed", "no_events", "dry_run")
             or (outcome == "completed" and (
@@ -189,6 +192,8 @@ class BackfillWorker:
             "sent": sent,
             "failed": failed,
             "skipped": skipped,
+            "duplicates": duplicates,
+            "outside_window": outside_window,
             "failed_routes": failed_routes,
             "successful_routes": successful_routes,
             "withheld_routes": withheld_routes,

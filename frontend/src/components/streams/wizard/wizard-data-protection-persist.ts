@@ -24,6 +24,7 @@ import {
   type WizardSensitivityClass,
   type WizardState,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type DataProtectionPersistResult = {
   policyRulesCreated: number
@@ -291,7 +292,7 @@ export async function persistWizardDataProtectionIntents(
       result.warnings.push(skip.reason || wizardProtectionSkipWarning(skip.field_path))
     }
   } catch (err) {
-    result.errors.push(`data-protection: ${err instanceof Error ? err.message : String(err)}`)
+    result.errors.push(`data-protection: ${formatApiErrorMessage(err)}`)
     return result
   }
 

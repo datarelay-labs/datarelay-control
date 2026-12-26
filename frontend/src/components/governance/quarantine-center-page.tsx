@@ -31,6 +31,7 @@ import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestam
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type PendingQuarantineCenterAction = {
   kind: 'release' | 'discard' | 'replay'
@@ -454,7 +455,7 @@ export function QuarantineCenterPage() {
       setTotal(data?.total ?? data?.quarantine_events?.length ?? 0)
       if (data == null) setError(governanceAccessDeniedMessage('Governance quarantine') ?? 'Quarantine APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -490,7 +491,7 @@ export function QuarantineCenterPage() {
         setDetail(d)
         if (d == null) setError('Quarantine detail unavailable.')
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setDetailLoading(false)
       }
@@ -587,7 +588,7 @@ export function QuarantineCenterPage() {
       closeDetail()
       await load()
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const msg = formatApiErrorMessage(e)
       setActionError(msg)
       setError(msg)
     } finally {

@@ -197,6 +197,43 @@ def build_runtime_checkpoint_template_context(
     if "last_timestamp_ms" in context:
         context["last_timestamp_ms"] = normalize_checkpoint_timestamp_ms(context["last_timestamp_ms"])
 
+    return _with_backfill_window(context)
+
+
+# Set by the runner for a backfill: the window the operator selected (ISO UTC).
+BACKFILL_START_KEY = "gdc_backfill_start_iso"
+BACKFILL_END_KEY = "gdc_backfill_end_iso"
+
+
+def _backfill_bounds(context: dict[str, Any]) -> tuple[str, int, str, int] | None:
+    start_iso, end_iso = context.get(BACKFILL_START_KEY), context.get(BACKFILL_END_KEY)
+    start_ms, end_ms = checkpoint_timestamp_ms(start_iso), checkpoint_timestamp_ms(end_iso)
+    if start_ms is None or end_ms is None:
+        return None
+    return str(start_iso), start_ms, str(end_iso), end_ms
+
+
+def _in_notation_of(stored: Any, *, iso: str, epoch_ms: int) -> Any:
+    """The same instant in the notation of the stored checkpoint value (ISO, epoch seconds or epoch ms)."""
+
+    is_number = isinstance(stored, int | float) and not isinstance(stored, bool)
+    if not is_number and not _NUMERIC_TEXT.match(str(stored or "").strip()):
+        return iso
+    return epoch_ms if float(stored) >= _CHECKPOINT_EPOCH_MS_MIN else epoch_ms // 1000
+
+
+def _with_backfill_window(context: dict[str, Any]) -> dict[str, Any]:
+    """During a backfill the request starts at the selected window, not at the saved checkpoint (F-1503)."""
+
+    bounds = _backfill_bounds(context)
+    if bounds is None:
+        return context
+    start_iso, start_ms, _end_iso, _end_ms = bounds
+    for key in ("cursor", "value", "last_seen", "next_cursor"):
+        if checkpoint_timestamp_ms(context.get(key)) is not None:
+            context[key] = _in_notation_of(context[key], iso=start_iso, epoch_ms=start_ms)
+    context["last_timestamp"] = _in_notation_of(context.get("last_timestamp"), iso=start_iso, epoch_ms=start_ms)
+    context["last_timestamp_ms"] = start_ms
     return context
 
 
@@ -289,6 +326,7 @@ def time_template_replacements(checkpoint: dict[str, Any] | None = None) -> dict
       ``last_timestamp_ms``) in ISO UTC form. When there is no usable checkpoint timestamp yet (first run, cursor-only
       checkpoint, unparseable value) it falls back to ``end_ts`` minus 24 hours, the same default window as
       ``{{start_ms}}``, so the request never carries the literal placeholder or an open-ended lower bound.
+    * During a backfill all of them come from the window the operator selected.
     """
 
     now = _utc_now_seconds()
@@ -296,6 +334,18 @@ def time_template_replacements(checkpoint: dict[str, Any] | None = None) -> dict
     window_ms = _DEFAULT_TIME_WINDOW_MS
     now_iso = datetime.fromtimestamp(now, timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     ctx = checkpoint if isinstance(checkpoint, dict) else {}
+    bounds = _backfill_bounds(ctx)
+    if bounds is not None:
+        start_iso, start_ms, end_iso, end_ms = bounds
+        return {
+            "{{now}}": end_iso,
+            "{{runtime.now_ms}}": str(end_ms),
+            "{{runtime.now_iso}}": end_iso,
+            "{{start_ms}}": str(start_ms),
+            "{{end_ms}}": str(end_ms),
+            "{{end_ts}}": end_iso,
+            "{{start_ts}}": start_iso,
+        }
     start_ts = _canonical_start_ts(ctx.get("last_timestamp")) or _canonical_start_ts(ctx.get("last_timestamp_ms"))
     if start_ts is None:
         start_ts = _iso_z_from_seconds((now_ms - window_ms) / 1000)

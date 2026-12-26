@@ -5,6 +5,7 @@ import { connectorStreamsFilterPath, type ConnectorDashboardRow } from '../../li
 import { connectorDetailPath } from '../../config/nav-paths'
 import { runConnectorAuthCheck, runConnectorQueryTest } from '../../api/gdcConnectorsOperations'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type ConnectorRowActionsProps = {
   row: ConnectorDashboardRow
@@ -56,7 +57,7 @@ export function ConnectorRowActions({ row, onAuthCheckStart, onAuthCheckEnd, onA
       })
       setToast(res.success ? 'Auth test succeeded' : res.last_auth_error ?? 'Auth test failed')
     } catch (e) {
-      setToast(e instanceof Error ? e.message : String(e))
+      setToast(formatApiErrorMessage(e))
     } finally {
       setBusy(null)
       onAuthCheckEnd?.()
@@ -71,7 +72,7 @@ export function ConnectorRowActions({ row, onAuthCheckStart, onAuthCheckEnd, onA
       const res = await runConnectorQueryTest(row.id)
       setToast(res.message)
     } catch (e) {
-      setToast(e instanceof Error ? e.message : String(e))
+      setToast(formatApiErrorMessage(e))
     } finally {
       setBusy(null)
     }

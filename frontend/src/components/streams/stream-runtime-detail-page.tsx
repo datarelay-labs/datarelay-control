@@ -75,7 +75,8 @@ import { useSessionCapabilities } from '../../lib/rbac'
 import { governanceWorkspacePath, logsExplorerPath, logsPath, NAV_PATH, streamEditPath, streamMappingPath } from '../../config/nav-paths'
 import { useGovernanceCapabilities } from '../../lib/governance-rbac'
 import { computeStreamWorkflow } from '../../utils/streamWorkflow'
-import { resolveSourceTypePresentation } from '../../utils/sourceTypePresentation'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { PUSH_SOURCE_RUN_NOTE, resolveSourceTypePresentation } from '../../utils/sourceTypePresentation'
 import { operationalRunControlTooltipSupplement } from '../../utils/streamOperationalBadges'
 import { deliveryProofLines, nextDeliveryProofPrior, type ExactRunDeliveryProof, type PriorDeliveryProof } from './wizard/deploy-delivery-proof'
 import { proveStreamRunOnce } from './wizard/prove-stream-run-once'
@@ -154,7 +155,29 @@ function isUnobservedCheckpointValue(value: unknown): boolean {
 
 function currentSourceRunFailureMessage(message: string | null): string | null {
   if (!message) return null
-  return /\[(?:SOURCE_[A-Z0-9_]+|RESOURCE_HTTP_ERROR)\]/i.test(message) ? message : null
+  return /\[(?:SOURCE_[A-Z0-9_]+|RESOURCE_HTTP_ERROR)\]/i.test(message) ? formatApiErrorMessage(message) : null
+}
+
+/** Zone of the datetime-local inputs: the browser's, which can differ from the display time zone. */
+const backfillInputZone = `your browser's time, ${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local'}`
+
+function backfillOutcomeLabel(status: unknown): string {
+  switch (status) {
+    case 'completed':
+      return 'Delivered'
+    case 'no_events':
+      return 'No events to send'
+    case 'dry_run':
+      return 'Dry run, nothing sent'
+    case 'partial_failure':
+      return 'Partly delivered'
+    case 'failed':
+      return 'Not delivered'
+    case 'skipped_lock':
+      return 'Not run: the stream was busy'
+    default:
+      return status == null ? '—' : String(status)
+  }
 }
 
 function runtimeAuthorityRevision(
@@ -365,7 +388,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         if (isRequestAborted(e)) return
         if (gen !== streamMetaGenRef.current) return
         setStreamEntity(null)
-        setStreamMetaError(e instanceof Error ? e.message : 'Failed to load stream metadata.')
+        setStreamMetaError(formatApiErrorMessage(e, 'Failed to load stream metadata.'))
         setStreamMetaReady(true)
       }
     })()
@@ -419,7 +442,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
     } catch (e) {
       if (isRequestAborted(e)) return
       if (!isCurrent()) return
-      setMetricsError(e instanceof Error ? e.message : 'Metrics API unavailable')
+      setMetricsError(formatApiErrorMessage(e, 'Metrics API unavailable'))
     } finally {
       if (isCurrent()) setMetricsLoading(false)
     }
@@ -546,7 +569,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         .catch((e) => {
           if (isRequestAborted(e)) return
           if (!isCurrent()) return
-          setMetricsError(e instanceof Error ? e.message : 'Metrics API unavailable')
+          setMetricsError(formatApiErrorMessage(e, 'Metrics API unavailable'))
         })
         .finally(() => {
           if (isCurrent()) setMetricsLoading(false)
@@ -727,7 +750,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       setBfLastWasDryRun(bfDryRun)
       setBfLiveConfirmOpen(false)
     } catch (e) {
-      setBfError(e instanceof Error ? e.message : String(e))
+      setBfError(formatApiErrorMessage(e))
     } finally {
       setBfBusy(false)
     }
@@ -750,7 +773,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       await downloadBackupUrl(url, `stream-${backendStreamId}-export.json`)
       setBackupMsg('Export downloaded.')
     } catch (e) {
-      setBackupMsg(e instanceof Error ? e.message : String(e))
+      setBackupMsg(formatApiErrorMessage(e))
     } finally {
       setBackupBusy(false)
     }
@@ -764,7 +787,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       const r = await postCloneStream(backendStreamId)
       navigate(r.redirect_path, { state: { operationNotice: 'Stream cloned successfully. Review the copy before starting it.' } })
     } catch (e) {
-      setBackupMsg(e instanceof Error ? e.message : String(e))
+      setBackupMsg(formatApiErrorMessage(e))
     } finally {
       setBackupBusy(false)
     }
@@ -1026,6 +1049,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
     [operationalIssues, issueCtx, governanceSnapshot],
   )
 
+  const pushSource = runtimeSourceUi.runtime.usesPushIngest
   const showCheckpointObservability = runtimeSourceUi.runtime.showCheckpointObservability
   const schemaDriftPolicyLabels = useMemo(
     () => schemaDriftPolicyLabelsFromStreamConfig(streamEntity?.config_json),
@@ -1262,7 +1286,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
               onToggle={(nextActive) => void runStreamControl(nextActive ? 'start' : 'stop')}
             />
           ) : null}
-          {canRuntimeControl ? (
+          {canRuntimeControl && !pushSource ? (
             <button
               type="button"
               disabled={backendStreamId == null || runOnceBusy || controlBusy}
@@ -1279,13 +1303,18 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
             </button>
           ) : null}
           </div>
-          {canRuntimeControl && displayStatus === 'STOPPED' && !streamStopping ? (
+          {canRuntimeControl && pushSource ? (
+            <p className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-runtime-push-source-note">
+              {PUSH_SOURCE_RUN_NOTE}
+            </p>
+          ) : null}
+          {canRuntimeControl && !pushSource && displayStatus === 'STOPPED' && !streamStopping ? (
             <p className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-runtime-manual-run-note">
               Run Now executes the saved pipeline even while the scheduler is stopped. Successful delivery can advance the live checkpoint; the scheduler remains stopped.
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2" aria-label="Secondary actions" data-testid="stream-runtime-secondary-actions">
-          {canBackfill ? (
+          {canBackfill && !pushSource ? (
             <button
               type="button"
               data-testid="stream-run-backfill-open"
@@ -1386,7 +1415,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       ) : null}
       {runOnceError ? (
         <p className="text-[11px] font-medium text-red-700 dark:text-red-300" role="alert">
-          {runOnceError}
+          {formatApiErrorMessage(runOnceError)}
         </p>
       ) : null}
       {metricsError ? (
@@ -1411,7 +1440,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
           data-status={runOnceStatus ?? 'unverified'}
           className={cn(
             'rounded-md border px-2 py-1.5 text-[11px]',
-            runOnceStatus === 'proven' || runOnceStatus === 'recovered'
+            runOnceStatus === 'proven' || runOnceStatus === 'recovered' || runOnceStatus === 'no_events'
               ? 'border-emerald-300/70 bg-emerald-500/[0.06] text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100'
               : runOnceStatus === 'failed'
                 ? 'border-red-300/70 bg-red-500/[0.06] text-red-950 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-100'
@@ -1444,8 +1473,8 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
             numericId={backendStreamId}
             controlBusy={controlBusy}
             runOnceBusy={runOnceBusy}
-            onRunOnce={() => void executeRunOnce()}
-            onStop={() => void runStreamControl('stop')}
+            onRunOnce={canRuntimeControl && !pushSource ? () => void executeRunOnce() : undefined}
+            onStop={canRuntimeControl ? () => void runStreamControl('stop') : undefined}
           />
           {backendStreamId != null ? (
             <StreamViolationsDrilldown
@@ -1461,8 +1490,8 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       <StreamRuntimeDiagnosisOverview
         diagnosis={diagnosis}
         onStart={() => void runStreamControl('start')}
-        onRunOnce={() => void executeRunOnce()}
-        onBackfill={() => setBackfillOpen(true)}
+        onRunOnce={pushSource ? undefined : () => void executeRunOnce()}
+        onBackfill={pushSource ? undefined : () => setBackfillOpen(true)}
         checkpointRawNotObserved={checkpointRawNotObserved}
         evidence={
       <>
@@ -2006,8 +2035,8 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
               Historical replay (backfill)
             </h3>
             <p className="mt-1 text-[12px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-              Replays the selected time window through this stream&apos;s mapping, enrichment, and routes. Production checkpoint is not advanced
-              by this job.
+              Reads the selected time window from the source again and runs it through this stream&apos;s mapping, enrichment, and routes. The
+              live checkpoint is not advanced. Events that Deduplication has already processed are skipped.
             </p>
             <div
               className={cn(
@@ -2032,7 +2061,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
             </div>
             <div className="mt-4 space-y-3">
               <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200" htmlFor="bf-start">
-                Start (local)
+                Start ({backfillInputZone})
               </label>
               <input
                 id="bf-start"
@@ -2042,7 +2071,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                 className="h-9 w-full rounded-md border border-slate-200 px-2 text-[12px] text-slate-900 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-100 dark:[color-scheme:dark]"
               />
               <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200" htmlFor="bf-end">
-                End (local)
+                End ({backfillInputZone})
               </label>
               <input
                 id="bf-end"
@@ -2093,7 +2122,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                   <ul className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-slate-800 dark:text-slate-100 dark:border-gdc-divider">
                     <li className="flex justify-between gap-2">
                       <span className="text-slate-600 dark:text-gdc-muted">Delivery outcome</span>
-                      <span className="font-mono font-semibold">{String(bfResult.delivery_summary_json.status ?? '—')}</span>
+                      <span className="font-semibold">{backfillOutcomeLabel(bfResult.delivery_summary_json.status)}</span>
                     </li>
                     <li className="flex justify-between gap-2 tabular-nums">
                       <span className="text-slate-600 dark:text-gdc-muted">Sent</span>
@@ -2106,9 +2135,23 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                       </span>
                     </li>
                     <li className="flex justify-between gap-2 tabular-nums">
-                      <span className="text-slate-600 dark:text-gdc-muted">Skipped</span>
+                      <span className="text-slate-600 dark:text-gdc-muted">
+                        {bfResult.delivery_summary_json.status === 'dry_run' ? 'Would be processed (dry run)' : 'Skipped'}
+                      </span>
                       <span>{String(bfResult.delivery_summary_json.skipped ?? '—')}</span>
                     </li>
+                    {Number(bfResult.delivery_summary_json.duplicates ?? 0) > 0 ? (
+                      <li className="flex justify-between gap-2 tabular-nums" data-testid="stream-backfill-duplicates">
+                        <span className="text-slate-600 dark:text-gdc-muted">Already processed (Deduplication)</span>
+                        <span>{String(bfResult.delivery_summary_json.duplicates)}</span>
+                      </li>
+                    ) : null}
+                    {Number(bfResult.delivery_summary_json.outside_window ?? 0) > 0 ? (
+                      <li className="flex justify-between gap-2 tabular-nums" data-testid="stream-backfill-outside-window">
+                        <span className="text-slate-600 dark:text-gdc-muted">Outside the selected window</span>
+                        <span>{String(bfResult.delivery_summary_json.outside_window)}</span>
+                      </li>
+                    ) : null}
                   </ul>
                 ) : (
                   <p className="mt-2 text-[11px] text-slate-600 dark:text-gdc-muted">Delivery summary unavailable.</p>

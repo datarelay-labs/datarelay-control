@@ -14,6 +14,7 @@ import { compatibleGovernancePreload } from '../../lib/stream-governance-snapsho
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function formatDriftTime(iso: string | null | undefined): string {
   if (!iso) return '—'
@@ -86,7 +87,7 @@ export function SchemaDriftPanel({
         setError('Schema drift findings unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -108,7 +109,7 @@ export function SchemaDriftPanel({
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -126,7 +127,7 @@ export function SchemaDriftPanel({
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }

@@ -3879,6 +3879,23 @@ def _run_stream_once_blocking(stream_id: int, request: Request, db: Session) -> 
         except ValueError as exc:
             raise ContextUnavailable(str(exc)) from exc
 
+    from sqlalchemy import select
+
+    from app.streams.models import Stream
+    from app.streams.runtime_eligibility import PUSH_SOURCE_RUN_MESSAGE, is_push_only_stream_type
+
+    stream_type = db.scalar(select(Stream.stream_type).where(Stream.id == int(stream_id)))
+    if is_push_only_stream_type(stream_type):
+        # Running it would record a failed source fetch and raise a false alarm (BFS F-1504).
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "STREAM_RUN_NOT_APPLICABLE",
+                "message": PUSH_SOURCE_RUN_MESSAGE,
+                "stream_id": stream_id,
+            },
+        )
+
     runner = StreamRunner()
     try:
         summary = runner.run({"id": stream_id}, db=db, context_loader=load_current_context)
@@ -4026,6 +4043,7 @@ def _run_stream_once_blocking(stream_id: int, request: Request, db: Session) -> 
         route_delivery_blocked_count=summary.get("route_delivery_blocked_count"),
         route_delivery_review_count=summary.get("route_delivery_review_count"),
         route_delivery_quarantine_count=summary.get("route_delivery_quarantine_count"),
+        duplicate_event_count=(summary.get("dedup_summary") or {}).get("duplicate_events"),
         checkpoint_updated=bool(summary.get("checkpoint_updated")),
         transaction_committed=bool(summary.get("transaction_committed")),
         runtime_run_id=str(runtime_run_id) if runtime_run_id else None,

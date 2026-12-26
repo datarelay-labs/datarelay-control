@@ -21,6 +21,7 @@ import { Link } from 'react-router-dom'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 // Shape check only (mirrors the server rule): one "@", a dotted domain, no whitespace or list separators.
 const EMAIL_RECIPIENT_PATTERN = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/
@@ -250,7 +251,7 @@ export function NotificationsPage() {
       setFailed(failedResp.events)
       setRecentSent(sentResp.events)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load notification settings')
+      setError(formatApiErrorMessage(e, 'Failed to load notification settings'))
     } finally {
       setLoading(false)
     }
@@ -300,7 +301,7 @@ export function NotificationsPage() {
       setDraft(updated)
       setMessage('Notification rules saved.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save notification rules')
+      setError(formatApiErrorMessage(e, 'Failed to save notification rules'))
     } finally {
       setSaving(false)
     }
@@ -317,7 +318,7 @@ export function NotificationsPage() {
       if (result.success) setMessage(result.message)
       else setError(result.message || 'Test notification was not accepted by the configured transport.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Test notification failed')
+      setError(formatApiErrorMessage(e, 'Test notification failed'))
     } finally {
       setTesting(null)
     }

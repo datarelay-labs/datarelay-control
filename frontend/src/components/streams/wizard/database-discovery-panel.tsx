@@ -10,6 +10,7 @@ import {
   parseDatabaseSelectionQuery,
   type DatabaseFilterOperator,
 } from './database-query-builder'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 type Props = {
   connectorId: number
@@ -109,7 +110,7 @@ export function DatabaseDiscoveryPanel({
       setSchema(next.schemas.includes('public') ? 'public' : next.schemas[0] ?? '')
     } catch (err) {
       setResult(null)
-      setError(err instanceof Error ? err.message : 'Database discovery failed.')
+      setError(formatApiErrorMessage(err, 'Database discovery failed.'))
     } finally {
       setBusy(false)
     }
@@ -156,7 +157,7 @@ export function DatabaseDiscoveryPanel({
       })
       setBuilderError(null)
     } catch (err) {
-      setBuilderError(err instanceof Error ? err.message : 'Could not build the SELECT query.')
+      setBuilderError(formatApiErrorMessage(err, 'Could not build the SELECT query.'))
     }
   }
 

@@ -66,7 +66,7 @@ from app.replay.models import (
     StreamReplayEvent,
 )
 from app.sensitive_detection.models import StreamSensitiveFinding
-from app.sensitive_detection.operator_workflow import is_api_visible
+from app.sensitive_detection.detection import held_field_paths, is_api_visible
 
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 200
@@ -162,9 +162,10 @@ def _load_sensitive_findings(db: Session, stream_id: int, *, limit: int = 10) ->
         )
         .scalars()
     )
+    held = held_field_paths(db, stream_id)
     out: list[GovernanceQuarantineSensitiveFinding] = []
     for row in rows:
-        if not is_api_visible(row):
+        if not is_api_visible(row, held=held):
             continue
         out.append(
             GovernanceQuarantineSensitiveFinding(

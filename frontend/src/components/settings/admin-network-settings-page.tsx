@@ -12,6 +12,7 @@ import {
 } from '../../api/gdcAdmin'
 import { gdcUi, isAdminUiReadOnly, readAdminUiRole } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type Draft = {
   http_port: string
@@ -51,7 +52,7 @@ export function validateNetworkPortDraft(draft: Draft): { errors: FieldErrors; f
 }
 
 function cleanApiError(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e)
+  const raw = formatApiErrorMessage(e)
   return raw.replace(/^\d+:\s+(?:\[[^\]]+\]\s*)?/, '')
 }
 
@@ -70,7 +71,7 @@ function reconnectUrls(draft: Draft): { httpUrl: string; httpsUrl: string } {
 
 function isApplyNetworkInterruption(e: unknown): boolean {
   if (e instanceof TypeError) return true
-  const message = e instanceof Error ? e.message : String(e)
+  const message = formatApiErrorMessage(e)
   return /failed to fetch|networkerror|load failed|connection.*(reset|closed|aborted)/i.test(message)
 }
 

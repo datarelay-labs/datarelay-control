@@ -13,6 +13,7 @@ import {
 } from '../../api/gdcTemplateDrafts'
 import { navigateToConnectorWizardWithDraft } from '../../utils/httpImportDraft'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 export function TemplateDraftsPanel() {
   const navigate = useNavigate()
@@ -30,7 +31,7 @@ export function TemplateDraftsPanel() {
     try {
       setRows(await fetchTemplateDraftsList())
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -62,7 +63,7 @@ export function TemplateDraftsPanel() {
         }
         await reload()
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setBusyId(null)
       }
@@ -78,7 +79,7 @@ export function TemplateDraftsPanel() {
         await reload()
         await openDetail(cloned.id)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setBusyId(null)
       }
@@ -100,7 +101,7 @@ export function TemplateDraftsPanel() {
         } as CurlImportDraft
         navigateToConnectorWizardWithDraft(navigate, draft)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setBusyId(null)
       }

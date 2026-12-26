@@ -13,6 +13,7 @@ import { compatibleGovernancePreload } from '../../lib/stream-governance-snapsho
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type PendingReplayAction = {
   kind: 'replay' | 'discard'
@@ -84,7 +85,7 @@ export function ReplayPanel({
         setError('Replay APIs unavailable.')
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(formatApiErrorMessage(err))
     } finally {
       setLoading(false)
     }
@@ -109,7 +110,7 @@ export function ReplayPanel({
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
+      setActionError(formatApiErrorMessage(err))
     } finally {
       setActionBusy(false)
     }

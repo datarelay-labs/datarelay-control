@@ -23,6 +23,7 @@ import {
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { StatusBadge, type StatusTone } from '../shell/status-badge'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type ProcessingStatus = GovernanceProcessingStatus
 
@@ -155,7 +156,7 @@ export function GovernanceWorkspacePage() {
     } catch (e) {
       if (abort.signal.aborted) return
       if (gen !== snapshotsLoadGenRef.current) return
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       if (gen === snapshotsLoadGenRef.current) {
         setSnapshotsLoading(false)
@@ -214,7 +215,7 @@ export function GovernanceWorkspacePage() {
       setRoutesByStream({})
       setSelectedStreamId(null)
       setContext({ kind: 'none' })
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }

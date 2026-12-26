@@ -26,6 +26,7 @@ from app.route_protection.models import RouteProtectionRule
 from app.route_transform.models import RouteEnrichment, RouteMapping
 from app.routes.models import Route
 from app.security.secrets import (
+    MASKED_SECRET_SENTINEL,
     collect_secret_literals,
     is_template_placeholder,
     mask_config_payload,
@@ -82,11 +83,15 @@ def _mask_source_auth_json(auth: dict[str, Any], source_type: str | None = None)
 
 def _source_dict(s: Source) -> dict[str, Any]:
     auth = _mask_source_auth_json(dict(s.auth_json or {}), s.source_type)
+    config = mask_embedded_body_fields(mask_source_config_json(s.source_type, dict(s.config_json or {})))
+    if config.get("receiver_key"):
+        # Part of the webhook URL, and its only protection in "No auth" mode (BFS F-1506).
+        config["receiver_key"] = MASKED_SECRET_SENTINEL
     return {
         "id": s.id,
         "connector_id": s.connector_id,
         "source_type": s.source_type,
-        "config_json": mask_embedded_body_fields(mask_source_config_json(s.source_type, dict(s.config_json or {}))),
+        "config_json": config,
         "auth_json": auth,
         "enabled": s.enabled,
         "created_at": _iso(s.created_at),

@@ -22,6 +22,7 @@ import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { MigrationIntegrityPanel } from '../runtime/migration-integrity-panel'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const SECTION_STEP = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted'
 
@@ -89,7 +90,7 @@ export function AdminMaintenanceCenter({ backendRole, busy, setBusy: _setBusy }:
       setData(await getAdminMaintenanceHealth())
     } catch (e) {
       setData(null)
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(formatApiErrorMessage(e))
     }
   }, [backendRole])
 

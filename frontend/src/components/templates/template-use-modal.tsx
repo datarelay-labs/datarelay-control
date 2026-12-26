@@ -5,6 +5,7 @@ import { instantiateTemplate } from '../../api/gdcTemplates'
 import type { TemplateSummaryRead } from '../../api/types/gdcApi'
 import type { DestinationListItem } from '../../api/gdcDestinations'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function buildCredentials(fields: Record<string, string>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -138,7 +139,7 @@ export function TemplateUseModal({
       onCreated(res.redirect_path)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(formatApiErrorMessage(err))
     } finally {
       setBusy(false)
     }

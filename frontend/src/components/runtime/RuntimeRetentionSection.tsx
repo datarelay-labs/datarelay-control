@@ -4,6 +4,7 @@ import { fetchRetentionPreview, fetchRetentionStatus, postRetentionRun } from '.
 import type { RetentionPreviewResponse, RetentionRunResponse, RetentionStatusResponse } from '../../api/types/gdcApi'
 import { useSessionCapabilities } from '../../lib/rbac'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function formatShortTs(iso: string | null | undefined): string {
   return formatTimestampWithResolvedTimezone(iso)
@@ -27,7 +28,7 @@ export function RuntimeRetentionSection() {
       setStatus(s)
     } catch (e) {
       if (signal?.cancelled) return
-      setErr(e instanceof Error ? e.message : 'Failed to load retention.')
+      setErr(formatApiErrorMessage(e, 'Failed to load retention.'))
     }
   }, [])
 
@@ -47,7 +48,7 @@ export function RuntimeRetentionSection() {
       const r = await postRetentionRun({ dry_run: true })
       setLastRun(r)
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -63,7 +64,7 @@ export function RuntimeRetentionSection() {
       setLastRun(r)
       await load()
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }

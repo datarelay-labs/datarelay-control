@@ -20,6 +20,7 @@ import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestam
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOWS: readonly AuditWindow[] = ['24h', '7d', '30d'] as const
 const EVENT_TYPES: readonly AuditEventType[] = [
@@ -381,7 +382,7 @@ export function AuditTrailPage() {
       setEvents(data?.events ?? [])
       if (data == null) setError(governanceAccessDeniedMessage('the Governance audit trail', 'governance_audit_read') ?? 'Governance audit APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -417,7 +418,7 @@ export function AuditTrailPage() {
         setDetail(d)
         if (d == null) setError('Audit detail unavailable.')
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setDetailLoading(false)
       }

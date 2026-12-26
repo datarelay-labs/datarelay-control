@@ -19,6 +19,7 @@ import {
 } from '../../utils/advancedTransformConfig'
 import { PanelChrome } from '../streams/mapping-json-tree'
 import { TimestampUtcTransformGuide } from './timestamp-utc-transform-guide'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const GUIDANCE_LINES = [
   'Paste JSONata or Regex written in another tool and check it with Preview.',
@@ -241,7 +242,7 @@ export function AdvancedTransformWorkspace({
     } catch (e) {
       setPreview(null)
       setRuntimeEvidence([])
-      setPreviewError(e instanceof Error ? e.message : 'Preview request failed')
+      setPreviewError(formatApiErrorMessage(e, 'Preview request failed'))
     } finally {
       setPreviewLoading(false)
     }

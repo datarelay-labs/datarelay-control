@@ -38,6 +38,7 @@ import {
   type WizardRouteProtectionOverrideState,
   type WizardSensitivityClass,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type RouteGovernanceConcern = 'protection' | 'classification' | 'policy'
 
@@ -56,7 +57,7 @@ type ClassificationRuleBody = {
 }
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return formatApiErrorMessage(err)
 }
 
 function routeProtectionIntents(draft: WizardRouteDraft): WizardDataProtectionIntent[] {

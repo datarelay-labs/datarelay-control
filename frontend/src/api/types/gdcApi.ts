@@ -933,6 +933,8 @@ export type RuntimeStreamRunOnceResponse = {
   route_delivery_blocked_count?: number | null
   route_delivery_review_count?: number | null
   route_delivery_quarantine_count?: number | null
+  /** Events the source returned that Deduplication had already processed. */
+  duplicate_event_count?: number | null
   checkpoint_updated: boolean
   transaction_committed: boolean
   runtime_run_id?: string | null

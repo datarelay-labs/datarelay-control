@@ -24,6 +24,7 @@ import { fieldMappingsFromRows } from '../../utils/mappingValidation'
 import { MappingWorkspace } from '../mappings/mapping-workspace'
 import { PanelChrome } from './mapping-json-tree'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function enrichmentRecordToRows(rec: Record<string, unknown>): EnrichmentRowModel[] {
   return Object.entries(rec)
@@ -285,7 +286,7 @@ export function StreamMappingPage() {
       baselineEventRootPathRef.current = eventRootPath
       setSaveSuccess(`API-backed · ${result.message}`)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Mapping save failed.'
+      const message = formatApiErrorMessage(err, 'Mapping save failed.')
       setSaveError(`API save failed: ${message}`)
     } finally {
       setIsSaving(false)

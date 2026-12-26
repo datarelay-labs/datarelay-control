@@ -13,6 +13,7 @@ import { logsExplorerPath } from '../../config/nav-paths'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { HealthBadge } from './operational-health/health-badge'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 export { HealthBadge } from './operational-health/health-badge'
 
@@ -183,7 +184,7 @@ export function RuntimeHealthSection({ query, enabled = true }: { query: HealthQ
           setError('Could not load health data (API unavailable or unauthorized).')
         }
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+        if (!cancelled) setError(formatApiErrorMessage(e))
       } finally {
         setLoading(false)
       }

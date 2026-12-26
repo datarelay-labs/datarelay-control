@@ -5,6 +5,7 @@ import {
   streamDeduplicationConfigWithKey,
   type StreamDeduplicationConfig,
 } from '../../api/gdcRuntimeUi'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 /** The key currently persisted on the stream ('' = deduplication off). */
 function persistedKey(config: StreamDeduplicationConfig | null): string {
@@ -85,7 +86,7 @@ export function StreamDeduplicationCard({ streamId, running, readOnly = false, o
       setMessage({ tone: 'ok', text: wanted.enabled ? 'Deduplication saved and confirmed.' : 'Deduplication turned off.' })
       await onSaved?.()
     } catch (error) {
-      setMessage({ tone: 'err', text: error instanceof Error ? error.message : 'Could not save deduplication.' })
+      setMessage({ tone: 'err', text: formatApiErrorMessage(error, 'Could not save deduplication.') })
     } finally {
       setBusy(false)
     }

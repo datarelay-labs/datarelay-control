@@ -10,6 +10,7 @@ import { FailureRateIndicator } from '../runtime/operational-health/failure-rate
 import { HealthScoreCard } from '../runtime/operational-health/health-score-card'
 import { HealthTrendMiniChart } from '../runtime/operational-health/health-trend-mini-chart'
 import { RetryPressureIndicator } from '../runtime/operational-health/retry-pressure-indicator'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const DEFAULT_WINDOW: AnalyticsWindowToken = '24h'
 
@@ -86,7 +87,7 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
           setError('Route health is unavailable. A failed read is not a healthy or empty result.')
         }
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+        if (!cancelled) setError(formatApiErrorMessage(e))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -177,7 +178,7 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
 
       {!loading && !error && !hasScoreEvidence ? (
         <p className="text-sm text-slate-600 dark:text-gdc-muted" data-testid="route-health-empty">
-          {scoreCountsKnown ? 'No committed Route delivery outcomes in the returned score; health is not established.' : 'Health score evidence is unavailable; missing outcome counts are not zero.'}
+          {scoreCountsKnown ? 'This Route has no deliveries in this time window, so it has no health score yet.' : 'Health score evidence is unavailable; missing outcome counts are not zero.'}
         </p>
       ) : !loading && !error && hasScoreEvidence && detail?.score ? (
         <HealthScoreCard score={detail.score} dense />

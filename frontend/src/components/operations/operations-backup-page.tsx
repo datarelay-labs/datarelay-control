@@ -21,6 +21,7 @@ import { navigateToConnectorWizardWithDraft } from '../../utils/httpImportDraft'
 import { parseImportBundleText } from '../../utils/importBundleText'
 import { CurlImportPanel, PostmanImportPanel } from '../connectors/http-import-panel'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const MODE_HELP: Record<ImportMode, { title: string; body: string }> = {
   additive: {
@@ -101,7 +102,7 @@ export function OperationsBackupPage() {
         setPageInfo('Workspace snapshot downloaded. Its masking report could not be read; review the file before sharing it.')
       }
     } catch (e) {
-      setPageError(e instanceof Error ? e.message : String(e))
+      setPageError(formatApiErrorMessage(e))
     } finally {
       setWsBusy(false)
     }
@@ -136,7 +137,7 @@ export function OperationsBackupPage() {
       setPreview(res)
       setNameConflictChoice('skip')
     } catch (e) {
-      setPageError(e instanceof Error ? e.message : String(e))
+      setPageError(formatApiErrorMessage(e))
     } finally {
       setPreviewBusy(false)
     }
@@ -200,7 +201,7 @@ export function OperationsBackupPage() {
         )
       }
     } catch (e) {
-      setPageError(e instanceof Error ? e.message : String(e))
+      setPageError(formatApiErrorMessage(e))
     } finally {
       setApplyBusy(false)
     }

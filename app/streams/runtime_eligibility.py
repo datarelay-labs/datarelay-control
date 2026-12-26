@@ -17,6 +17,13 @@ from typing import Any
 PUSH_ONLY_SCHEDULER_STREAM_TYPES = frozenset({"WEBHOOK_RECEIVER", "WEBHOOK", "WEBHOOK_PUSH"})
 
 
+# Same wording as PUSH_SOURCE_RUN_NOTE in the frontend.
+PUSH_SOURCE_RUN_MESSAGE = (
+    "This Stream processes events when the sender posts them to the webhook URL, so there is nothing to run by "
+    "hand or to backfill. To check it, send an event to that URL."
+)
+
+
 def is_push_only_stream_type(stream_type: str | None) -> bool:
     """True for push ingest types the scheduler must never poll."""
 

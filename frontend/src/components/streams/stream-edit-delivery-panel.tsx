@@ -15,6 +15,7 @@ import { DELIVERY_PREVIEW_SAMPLE_EVENT } from '../../utils/deliveryPreviewSample
 import { MessagePrefixDeliveryPreview } from './message-prefix-delivery-preview'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { mergeMessagePrefixDrafts, type MessagePrefixDraft } from '../routes/route-delivery-dirty'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const FAILURE_POLICIES = ['LOG_AND_CONTINUE', 'RETRY_AND_BACKOFF', 'PAUSE_STREAM_ON_FAILURE', 'DISABLE_ROUTE_ON_FAILURE'] as const
 
@@ -23,7 +24,7 @@ function formatDeliveryPanelApiError(e: unknown, context: string): string {
   if (e instanceof Error && e.message === 'Failed to fetch') {
     return `${context}: Could not reach the API (network, TLS, mixed content, or proxy blocking). Confirm API base URL (build env or localStorage gdc.apiBaseUrlOverride), that DELETE is allowed for /api/v1/routes/, and the backend is reachable.`
   }
-  if (e instanceof Error) return `${context}: ${e.message}`
+  if (e instanceof Error) return `${context}: ${formatApiErrorMessage(e)}`
   return `${context} failed.`
 }
 
@@ -400,6 +401,7 @@ export function StreamEditDeliveryPanel({ streamId, readOnly = false, refreshVer
                     <label className="inline-flex items-center gap-2 text-[11px] text-slate-800 dark:text-slate-200">
                       <input
                         type="checkbox"
+                        aria-label={`Message prefix for ${r.destination_name ?? `Route ${r.route_id}`}`}
                         checked={prefixDraft[r.route_id]?.enabled ?? defaultMessagePrefixEnabled(r.destination_type ?? '')}
                         disabled={readOnly || routeBusyId === r.route_id}
                         onChange={(e) =>
@@ -496,6 +498,7 @@ export function StreamEditDeliveryPanel({ streamId, readOnly = false, refreshVer
                     <label className="inline-flex items-center gap-2 text-[12px] font-medium text-slate-800 dark:text-slate-200">
                       <input
                         type="checkbox"
+                        aria-label={`Route to ${r.destination_name ?? `Route ${r.route_id}`} enabled`}
                         checked={r.route_enabled}
                         disabled={readOnly || routeBusyId === r.route_id}
                         onChange={(e) => void onToggleRoute(r.route_id, e.target.checked)}

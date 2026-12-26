@@ -19,7 +19,7 @@ import {
   operationalRunControlTooltipSupplement,
 } from '../../utils/streamOperationalBadges'
 import { formatRunOnceErrorLines } from '../../utils/formatRunOnceSummary'
-import { wizardStepsWithSourcePresentation } from '../../utils/sourceTypePresentation'
+import { resolveSourceTypePresentation, wizardStepsWithSourcePresentation } from '../../utils/sourceTypePresentation'
 import { StepConnect } from './wizard/step-connect'
 import { StepSample } from './wizard/step-sample'
 import { StepDelivery } from './wizard/step-delivery'
@@ -984,7 +984,7 @@ export function StreamEditWizardPage({
         }
       } catch (error) {
         setControlMessage(
-          `Runtime ${action} failed · ${error instanceof Error ? error.message : String(error)}`,
+          `Runtime ${action} failed · ${formatApiErrorMessage(error)}`,
         )
       } finally {
         setControlBusy(false)
@@ -1001,6 +1001,8 @@ export function StreamEditWizardPage({
     ],
   )
 
+  const pushSource = resolveSourceTypePresentation(state?.connector.sourceType).runtime.usesPushIngest
+
   const executeRunOnce = useCallback(async () => {
     if (!canRuntimeControl || backendStreamId == null || runOnceBusy || controlBusy || isStarting || runtimeVerificationBlockedNow()) return
     setRunOnceBusy(true)
@@ -1015,7 +1017,7 @@ export function StreamEditWizardPage({
         proof,
       )
       setEditDeliveryProof(proof)
-      const proven = proof.status === 'proven' || proof.status === 'recovered'
+      const proven = proof.status === 'proven' || proof.status === 'recovered' || proof.status === 'no_events'
       setRunOnceNotice({
         variant: proven ? 'success' : 'error',
         lines: deliveryProofLines(proof),
@@ -1023,7 +1025,7 @@ export function StreamEditWizardPage({
       await refreshRuntimeSnapshot()
     } catch (error) {
       setEditDeliveryProof(null)
-      setEditRunOnceError(error instanceof Error ? error.message : String(error))
+      setEditRunOnceError(formatApiErrorMessage(error))
       setRunOnceNotice({ variant: 'error', lines: formatRunOnceErrorLines(error) })
     } finally {
       setRunOnceBusy(false)
@@ -1045,7 +1047,7 @@ export function StreamEditWizardPage({
       }
     } catch (error) {
       setControlMessage(
-        `Runtime start failed · ${error instanceof Error ? error.message : String(error)}`,
+        `Runtime start failed · ${formatApiErrorMessage(error)}`,
       )
     } finally {
       setIsStarting(false)
@@ -1399,7 +1401,7 @@ export function StreamEditWizardPage({
               onToggle={(nextActive) => void runStreamControl(nextActive ? 'start' : 'stop')}
             />
           ) : null}
-          {canRuntimeControl ? (
+          {canRuntimeControl && !pushSource ? (
             <button
               type="button"
               disabled={controlBusy || runOnceBusy || isStarting || runtimeVerificationBlocked}

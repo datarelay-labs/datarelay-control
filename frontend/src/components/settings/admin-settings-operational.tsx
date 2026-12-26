@@ -38,6 +38,7 @@ import { isPlatformAlertingUiEnabled } from '../../lib/feature-flags'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const SECTION_STEP = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted'
 
@@ -144,7 +145,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
         const ah = await getAdminAlertHistory({ limit: 10, offset: 0 })
         setAlertHistory(ah)
       } catch (e) {
-        setPageErr(e instanceof Error ? e.message : String(e))
+        setPageErr(formatApiErrorMessage(e))
       } finally {
         setBusy(false)
       }
@@ -167,7 +168,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
     try {
       setAuditFull(await getAdminAuditLog({ limit: 100, offset: 0 }))
     } catch (e) {
-      setAuditErr(e instanceof Error ? e.message : String(e))
+      setAuditErr(formatApiErrorMessage(e))
       setAuditFull({ total: 0, items: [] })
     }
   }
@@ -223,7 +224,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
       setPageMsg('Alert settings saved.')
       void load()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPageErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }

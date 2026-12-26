@@ -4,6 +4,7 @@ import { getAdminDevValidationStatus, type DevValidationAdminStatusDto } from '.
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function badgeClass(badge: string) {
   if (badge === 'OK') return 'border-emerald-500/35 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
@@ -35,7 +36,7 @@ export function AdminDevValidationPanel({ backendRole }: Props) {
       setData(await getAdminDevValidationStatus())
     } catch (e) {
       setData(null)
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(formatApiErrorMessage(e))
     }
   }, [backendRole])
 

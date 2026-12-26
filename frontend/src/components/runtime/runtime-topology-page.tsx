@@ -32,6 +32,7 @@ import { cn } from '../../lib/utils'
 import { StatusBadge, type StatusTone } from '../shell/status-badge'
 import { HealthBadge } from './operational-health/health-badge'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOW_OPTIONS = ['15m', '1h', '6h', '24h'] as const
 type WindowToken = (typeof WINDOW_OPTIONS)[number]
@@ -264,7 +265,7 @@ export function RuntimeTopologyPage() {
       }
       setTopology(body)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }

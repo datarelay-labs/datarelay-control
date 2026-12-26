@@ -14,6 +14,7 @@ import {
   collectTopLevelSourceFieldPaths,
   type StellarSuggestion,
 } from './wizard-mapping-merge'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 /**
  * Compact dropdown menu for applying schema-targeted metadata mapping
@@ -211,7 +212,7 @@ export function MetadataMappingMenu({ state, onChangeMapping }: MetadataMappingM
       setSuggestions(nextSuggestions)
       setSelectedSuggestionKeys(new Set(nextSuggestions.filter((item) => item.confidence >= 0.85).map((item) => `${item.sourceJsonPath}→${item.outputField}`)))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate output field suggestions.')
+      setError(formatApiErrorMessage(err, 'Failed to generate output field suggestions.'))
       setSuggestions(null)
     } finally {
       setBusy(false)

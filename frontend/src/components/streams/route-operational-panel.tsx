@@ -16,6 +16,7 @@ import type {
   StreamMetricsRouteHealthRow,
   StreamRuntimeMetricsResponse,
 } from '../../api/types/gdcApi'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function MiniSparkline({ values, className }: { values: readonly number[]; className?: string }) {
   const w = 44
@@ -174,7 +175,7 @@ export function RouteOperationalPanel({
       const ok = r?.success === true
       setTestHint(`${ok ? 'OK' : 'Fail'} · ${String(r?.message ?? '').slice(0, 120)}`)
     } catch (e) {
-      setTestHint(e instanceof Error ? e.message : String(e))
+      setTestHint(formatApiErrorMessage(e))
     } finally {
       setTestBusyId(null)
     }

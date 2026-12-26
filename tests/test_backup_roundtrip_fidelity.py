@@ -142,7 +142,7 @@ def test_restore_keeps_source_enabled_and_auth_shape_and_names_the_secrets_to_re
     assert len(reentry) >= 1
     conn_item = next(i for i in reentry if i["entity_type"] == "connector")
     assert conn_item["entity_id"] == applied["created"]["connector_ids"][0]
-    assert conn_item["fields"] == ["Shared secret"]
+    assert conn_item["fields"] == ["Shared secret", "Webhook URL (new)"]
     assert conn_item["blocks_operation"] is True
     assert conn_item["edit_path"] == f"/connectors/{conn_item['entity_id']}"
     assert SHARED_SECRET not in str(applied)
@@ -169,11 +169,12 @@ def test_disabled_source_stays_disabled_after_restore(client: TestClient, db_ses
     _seed_webhook_workspace(db_session, auth_mode="no_auth", enabled=False)
     bundle = client.get("/api/v1/backup/workspace/export").json()
     prev = _preview(client, bundle)
-    assert not [w for w in prev["warnings"] if w["code"] == "MASKED_AUTH_IN_BUNDLE"]
+    assert [w["message"] for w in prev["warnings"] if w["code"] == "MASKED_AUTH_IN_BUNDLE" and "new URL" not in w["message"]] == []
     applied = _apply(client, bundle, prev["preview_token"])
     assert db_session.get(Source, applied["created"]["source_ids"][0]).enabled is False
-    # Only the destination header (Authorization) is masked here; the no_auth receiver needs no secret.
-    assert [i for i in applied["secrets_to_reenter"] if i["entity_type"] == "connector"] == []
+    # The no_auth receiver needs no secret, but its URL holds a key that the export does not carry (F-1506).
+    fields = [i["fields"] for i in applied["secrets_to_reenter"] if i["entity_type"] == "connector"]
+    assert fields == [["Webhook URL (new)"]]
 
 
 def test_bearer_receiver_restore_names_the_bearer_token(client: TestClient, db_session: Session) -> None:
@@ -182,7 +183,7 @@ def test_bearer_receiver_restore_names_the_bearer_token(client: TestClient, db_s
     prev = _preview(client, bundle)
     applied = _apply(client, bundle, prev["preview_token"])
     item = next(i for i in applied["secrets_to_reenter"] if i["entity_type"] == "connector")
-    assert item["fields"] == ["Bearer token"]
+    assert item["fields"] == ["Bearer token", "Webhook URL (new)"]
     new_source = db_session.get(Source, applied["created"]["source_ids"][0])
     assert new_source.auth_json == {"auth_mode": "bearer_token"}
 

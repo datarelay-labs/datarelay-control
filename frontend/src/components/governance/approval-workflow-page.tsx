@@ -39,6 +39,7 @@ import { PolicyRuntimeNotice } from './policy-runtime-notice'
 import { policyStatusBadgeClass, policyStatusLabel } from './policy-lifecycle'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOWS: readonly ApprovalWindow[] = ['24h', '7d', '30d'] as const
 const POLICY_STATUSES: readonly PolicyStatus[] = ['DRAFT', 'REVIEW', 'ACTIVE', 'RETIRED'] as const
@@ -477,7 +478,7 @@ export function ApprovalWorkflowPage() {
       })
       setApprovals(resp.approvals)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load approvals')
+      setError(formatApiErrorMessage(err, 'Failed to load approvals'))
       setApprovals([])
     } finally {
       setLoading(false)
@@ -566,7 +567,7 @@ export function ApprovalWorkflowPage() {
         }
         setActionError(
           err instanceof Error && err.message
-            ? `Action failed: ${err.message}`
+            ? `Action failed: ${formatApiErrorMessage(err)}`
             : 'Action failed. Your role may not be allowed to perform it.',
         )
       } finally {
@@ -599,7 +600,7 @@ export function ApprovalWorkflowPage() {
       setDraftSavedMessage(`Policy "${name}" was deleted.`)
       await loadApprovals()
     } catch (err) {
-      setActionError(err instanceof Error && err.message ? `Delete failed: ${err.message}` : 'Delete failed.')
+      setActionError(err instanceof Error && err.message ? `Delete failed: ${formatApiErrorMessage(err)}` : 'Delete failed.')
     } finally {
       setActionLoading(false)
     }

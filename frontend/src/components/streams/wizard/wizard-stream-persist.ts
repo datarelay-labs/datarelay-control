@@ -38,6 +38,7 @@ import {
   persistWizardRouteGovernanceBundles,
   verifyWizardRouteGovernanceEffective,
 } from './wizard-route-governance-bundle'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type WizardStreamPersistResult = {
   ok: boolean
@@ -198,7 +199,7 @@ export async function syncRoutes(
         persistedObjects.push(`Route #${created.id}`)
       }
     } catch (err) {
-      errors.push(`route ${draft.destinationId}: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(`route ${draft.destinationId}: ${formatApiErrorMessage(err)}`)
       notPersistedObjects.push(routeId == null ? `Route for Destination #${draft.destinationId}` : `Route #${routeId}`)
     }
   }
@@ -239,7 +240,7 @@ export async function syncRoutes(
         })
       }
     } catch (err) {
-      errors.push(`disable route ${priorId}: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(`disable route ${priorId}: ${formatApiErrorMessage(err)}`)
       notPersistedObjects.push(`Route #${priorId} removal`)
       continue
     }
@@ -247,7 +248,7 @@ export async function syncRoutes(
       await deleteRoute(priorId)
       persistedObjects.push(`Route #${priorId} removal`)
     } catch (err) {
-      errors.push(`delete route ${priorId}: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(`delete route ${priorId}: ${formatApiErrorMessage(err)}`)
       notPersistedObjects.push(`Route #${priorId} removal`)
     }
   }
@@ -342,7 +343,7 @@ export async function persistWizardRouteTransformOverrides(
       }
     } catch (err) {
       errors.push(
-        `route ${plan.routeId} mapping: ${err instanceof Error ? err.message : String(err)}`,
+        `route ${plan.routeId} mapping: ${formatApiErrorMessage(err)}`,
       )
     }
     try {
@@ -361,7 +362,7 @@ export async function persistWizardRouteTransformOverrides(
       }
     } catch (err) {
       errors.push(
-        `route ${plan.routeId} enrichment: ${err instanceof Error ? err.message : String(err)}`,
+        `route ${plan.routeId} enrichment: ${formatApiErrorMessage(err)}`,
       )
     }
   }
@@ -403,7 +404,7 @@ export async function verifyWizardRouteTransformEffective(
       effective = await fetchRouteTransformEffective(routeId)
     } catch (err) {
       errors.push(
-        `route ${routeId} transform effective: ${err instanceof Error ? err.message : String(err)}`,
+        `route ${routeId} transform effective: ${formatApiErrorMessage(err)}`,
       )
       continue
     }
@@ -542,7 +543,7 @@ export async function persistWizardStreamEdits(
       persistedObjects.push(`Stream #${streamId}`)
     }
   } catch (err) {
-    errors.push(`stream: ${err instanceof Error ? err.message : String(err)}`)
+    errors.push(`stream: ${formatApiErrorMessage(err)}`)
     notPersistedObjects.push(`Stream #${streamId}`)
   }
 
@@ -623,7 +624,7 @@ export async function persistWizardStreamEdits(
       })
       persistedObjects.push(`Stream #${streamId} Mapping/Enrichment`)
     } catch (err) {
-      errors.push(`mapping-ui: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(`mapping-ui: ${formatApiErrorMessage(err)}`)
       notPersistedObjects.push(`Stream #${streamId} Mapping/Enrichment`)
     }
   }
@@ -674,7 +675,7 @@ export async function persistWizardStreamEdits(
       if (!governanceResult.saved) errors.push(...governanceResult.errors)
       if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
     } catch (err) {
-      errors.push(`governance: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(`governance: ${formatApiErrorMessage(err)}`)
     }
     errors.push(
       ...(await verifyWizardRouteGovernanceEffective(

@@ -14,6 +14,7 @@ import { useSessionCapabilities } from '../../lib/rbac'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type Props = {
   reloadToken: number
@@ -86,7 +87,7 @@ export function AdminRetentionSettings({
     try {
       setRetention(await getAdminRetentionPolicy())
     } catch (e) {
-      setRetentionErr(e instanceof Error ? e.message : String(e))
+      setRetentionErr(formatApiErrorMessage(e))
     }
   }, [])
 
@@ -109,7 +110,7 @@ export function AdminRetentionSettings({
         setPageMsg(`Cleanup ${dryRun ? '(dry-run) ' : ''}completed: ${summary || 'no work'}.`)
         void load()
       } catch (e) {
-        const message = e instanceof Error ? e.message : String(e)
+        const message = formatApiErrorMessage(e)
         setPageErr(message)
         setActionErr(`Cleanup ${dryRun ? '(dry-run) ' : ''}failed: ${message}`)
       } finally {
@@ -144,7 +145,7 @@ export function AdminRetentionSettings({
       setPageMsg('Retention policy saved.')
       void load()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPageErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from copy import deepcopy
 from typing import Any
 
@@ -54,6 +55,7 @@ from app.route_transform.models import RouteEnrichment, RouteMapping
 from app.routes.models import Route
 from app.sources.models import Source
 from app.platform_admin import journal
+from app.runners.webhook_receiver import WEBHOOK_SOURCE_TYPES
 from app.security.secrets import restore_stripped_secrets
 from app.streams.models import Stream
 
@@ -108,6 +110,21 @@ def _acquire_import_name_gate_lock(db: Session) -> None:
     if dialect != "postgresql":
         return
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"), {"lock_key": "import_apply_name_gate"})
+
+
+def _unused_receiver_key(db: Session, exported: Any) -> str:
+    """The key of an older export when it is still free, otherwise a new one.
+
+    Exports do not carry the key (it is a secret in the webhook URL). Two receivers with the same key would
+    also compete for the same requests: only the older one gets them.
+    """
+
+    key = str(exported or "").strip()
+    if key:
+        taken = db.query(Source.id).filter(Source.config_json["receiver_key"].as_string() == key).first()
+        if taken is None:
+            return key
+    return secrets.token_urlsafe(24)
 
 
 def _strip_mask_placeholders(value: Any) -> Any:
@@ -424,10 +441,14 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
             auth_json = {"auth_type": "no_auth"}
         # Streams are always imported STOPPED/disabled, which is the safety gate. The Source flag is restored as
         # exported so push receivers do not answer 409 WEBHOOK_RECEIVER_DISABLED after a restore.
+        source_type = str(s.get("source_type") or "HTTP_API_POLLING")
+        config_json = _reset_imported_operational_state(_strip_mask_placeholders(dict(s.get("config_json") or {})))
+        if source_type in WEBHOOK_SOURCE_TYPES:
+            config_json["receiver_key"] = _unused_receiver_key(db, config_json.get("receiver_key"))
         row = Source(
             connector_id=new_cid,
-            source_type=str(s.get("source_type") or "HTTP_API_POLLING"),
-            config_json=_reset_imported_operational_state(_strip_mask_placeholders(dict(s.get("config_json") or {}))),
+            source_type=source_type,
+            config_json=config_json,
             auth_json=auth_json,
             enabled=bool(s.get("enabled", True)),
         )

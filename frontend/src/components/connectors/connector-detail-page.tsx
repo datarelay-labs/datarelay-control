@@ -387,7 +387,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         })
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -402,7 +402,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
       setDeleteOpen(false)
       navigate('/connectors', { state: { operationNotice: 'Connector deleted.' } })
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setDeleteBusy(false)
     }
@@ -418,7 +418,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
       await downloadBackupUrl(url, `connector-${id}-export.json`)
       setSuccess('Export downloaded.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setBackupBusy(false)
     }
@@ -433,7 +433,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
       const res = await postCloneConnector(id)
       navigate(res.redirect_path, { state: { operationNotice: 'Connector cloned successfully. Review the copy before starting its streams.' } })
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setBackupBusy(false)
     }

@@ -30,6 +30,7 @@ import {
 import { governanceOutcomePresentation } from './delivery-log-stages'
 import { LevelBadge } from './logs-level-badge'
 import { getEventPreview, getHost, getRequestId, getWorker, pipelineStageLabel, type LogExplorerRow } from './logs-types'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 export type LogDetailTab = 'overview' | 'payload' | 'trace' | 'retry' | 'checkpoint'
 
@@ -535,7 +536,7 @@ export function LogDetailDrawer({
       setReplayError(
         /REPLAY_PAYLOAD_INSUFFICIENT/.test(msg)
           ? 'This log row did not store the failed events, so it cannot be replayed from here. Use Governance > Replay to re-send the recorded events.'
-          : msg,
+          : formatApiErrorMessage(msg),
       )
     } finally {
       setReplayBusy(false)

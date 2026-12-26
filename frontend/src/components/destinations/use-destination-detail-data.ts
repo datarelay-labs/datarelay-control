@@ -206,7 +206,7 @@ export function useDestinationDetailData(destinationId: number | null): Destinat
     } catch (err) {
       if (abort.signal.aborted || gen !== loadGenRef.current) return
       if (!isRequestAborted(err)) {
-        setError(err instanceof Error ? err.message : 'Failed to load destination detail.')
+        setError(formatApiErrorMessage(err, 'Failed to load destination detail.'))
         setDestination(null)
         setListRow(null)
         setSnapshotDest(null)

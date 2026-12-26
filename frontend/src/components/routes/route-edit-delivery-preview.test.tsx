@@ -297,7 +297,7 @@ describe('RouteEditPage delivery preview', () => {
     const status = await screen.findByTestId('route-edit-delivery-preview-status')
     await waitFor(() => {
       expect(status).toHaveTextContent(/Delivery preview failed/)
-      expect(status).toHaveTextContent(/ROUTE_DISABLED/)
+      expect(status).toHaveTextContent(/route is disabled/)
     })
     expect(runRouteDeliveryPreview).toHaveBeenCalledTimes(1)
   })

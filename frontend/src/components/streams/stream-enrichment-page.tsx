@@ -42,6 +42,7 @@ import {
 } from '../../utils/advancedTransformConfig'
 import { loadMappingWorkspaceContext } from '../../utils/mappingSourceSample'
 import { HelpTooltip } from '../ui/help-tooltip'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 const WIZARD_STEPS = [
   { key: 'connector', title: 'Select Connector', subtitle: 'Choose a connector' },
   { key: 'endpoint', title: 'Configure Endpoint', subtitle: 'Define API endpoint' },
@@ -370,7 +371,7 @@ export function StreamEnrichmentPage() {
           if (cancelled || requestId !== runtimePreviewRequestRef.current) return
           setRuntimePreviewRecord(null)
           setRuntimeMappedEvents([])
-          setRuntimePreviewError(error instanceof Error ? error.message : 'Runtime Mapping → Enrichment preview failed')
+          setRuntimePreviewError(formatApiErrorMessage(error, 'Runtime Mapping → Enrichment preview failed'))
         })
         .finally(() => {
           if (cancelled || requestId !== runtimePreviewRequestRef.current) return
@@ -531,7 +532,7 @@ export function StreamEnrichmentPage() {
       setSaveSuccess(`Saved · ${result.message}`)
       return true
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to save transform rules.'
+      const message = formatApiErrorMessage(err, 'Unable to save transform rules.')
       setSaveError(`Unable to save changes: ${message}`)
       return false
     } finally {

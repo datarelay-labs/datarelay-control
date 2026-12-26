@@ -24,6 +24,7 @@ import {
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { GovernanceActionQueuePanel } from './governance-action-queue-panel'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function formatCount(value: number): string {
   if (!Number.isFinite(value) || value < 0) return '0'
@@ -241,7 +242,7 @@ export function OperationsCenterPage() {
       setSummary(summaryResp)
       setQueue(queueResp)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load operations data')
+      setError(formatApiErrorMessage(err, 'Failed to load operations data'))
     } finally {
       setLoading(false)
     }

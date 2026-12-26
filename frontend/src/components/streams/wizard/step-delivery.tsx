@@ -47,6 +47,7 @@ import {
   type WizardRouteDraft,
   type WizardState,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 function normalizeWebhookPayloadMode(raw: unknown): 'SINGLE_EVENT_OBJECT' | 'BATCH_JSON_ARRAY' {
   if (raw === 'BATCH_JSON_ARRAY') return 'BATCH_JSON_ARRAY'
@@ -617,7 +618,7 @@ export function StepDelivery({
     try {
       payload = inlineDestinationPayload(inlineDraft)
     } catch (error) {
-      setInlineCreateError(error instanceof Error ? error.message : 'Check the destination fields and retry.')
+      setInlineCreateError(formatApiErrorMessage(error, 'Check the destination fields and retry.'))
       return
     }
 

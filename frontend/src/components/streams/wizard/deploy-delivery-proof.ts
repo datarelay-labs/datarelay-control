@@ -18,7 +18,7 @@ export const DELIVERY_BLOCKED_STAGES = new Set([
   'dynamic_route_rate_limited',
 ])
 
-export type DeliveryProofStatus = 'proven' | 'unverified' | 'failed' | 'partial' | 'recovered'
+export type DeliveryProofStatus = 'proven' | 'unverified' | 'failed' | 'partial' | 'recovered' | 'held' | 'no_events'
 export type DeliveryEvidenceScope = 'route' | 'dynamic' | 'failover'
 
 export function deliveryProofStatusLabel(status: DeliveryProofStatus): string {
@@ -33,6 +33,10 @@ export function deliveryProofStatusLabel(status: DeliveryProofStatus): string {
       return 'Partial delivery'
     case 'recovered':
       return 'Delivery recovered'
+    case 'held':
+      return 'Held by policy'
+    case 'no_events':
+      return 'No new events'
   }
 }
 
@@ -82,6 +86,10 @@ export type RunDeliveryAggregates = {
   reviewCount?: number | null
   quarantineCount?: number | null
   attemptCount?: number | null
+  /** Runtime outcome of the run (`completed` or `no_events`). */
+  outcome?: string | null
+  /** Events the source returned that Deduplication had already processed. */
+  duplicateCount?: number | null
 }
 
 export function deliveryEvidenceScope(stage: string): DeliveryEvidenceScope | null {
@@ -202,6 +210,8 @@ export function evaluateExactRunDelivery(input: {
   const evidenceAt = latestTimestamp(routes.map((route) => route.evidenceAt))
 
   if (routes.length === 0) {
+    const quiet = undeliveredRunVerdict(input.aggregates)
+    if (quiet) return { ...base, ...quiet }
     return {
       ...base,
       status: 'unverified',
@@ -255,6 +265,44 @@ export function evaluateExactRunDelivery(input: {
   reason = skipVerdict.reason
 
   return { ...base, status, evidenceAt, routes: settledRoutes, reason }
+}
+
+/** Why a run without any send evidence sent nothing: the source had nothing new, or a policy held the events. */
+function undeliveredRunVerdict(
+  aggregates: RunDeliveryAggregates | null | undefined,
+): { status: DeliveryProofStatus; reason: string } | null {
+  if (!aggregates) return null
+  if (aggregates.outcome === 'no_events') {
+    const duplicates = numericAggregate(aggregates.duplicateCount) ?? 0
+    return {
+      status: 'no_events',
+      reason:
+        duplicates > 0
+          ? `The source returned ${duplicates} event${duplicates === 1 ? '' : 's'} that Deduplication had already processed, so there was nothing new to deliver.`
+          : 'The source returned no new events, so there was nothing to deliver.',
+    }
+  }
+  const sent = (numericAggregate(aggregates.successCount) ?? 0) + (numericAggregate(aggregates.failureCount) ?? 0)
+  const held = heldRouteCount(aggregates)
+  if (sent === 0 && held > 0) {
+    return {
+      status: 'held',
+      reason: `A policy held the events on ${routeCountText(held)}, so nothing was delivered. Review them in Governance > Quarantine.`,
+    }
+  }
+  return null
+}
+
+function heldRouteCount(aggregates: RunDeliveryAggregates | null | undefined): number {
+  return (
+    (numericAggregate(aggregates?.blockedCount) ?? 0) +
+    (numericAggregate(aggregates?.reviewCount) ?? 0) +
+    (numericAggregate(aggregates?.quarantineCount) ?? 0)
+  )
+}
+
+function routeCountText(count: number): string {
+  return `${count} Route${count === 1 ? '' : 's'}`
 }
 
 function dynamicSkipVerdict(
@@ -381,6 +429,13 @@ function reconcileAggregates(
     }
     return reasonFor(status, successReason)
   }
+  const held = blockedCount + reviewCount + quarantineCount
+  if (held > 0 && successCount === baseProven && failureCount === baseFailed) {
+    return reasonFor(
+      'partial',
+      `Delivered on ${routeCountText(successCount)}. A policy held the events on ${routeCountText(held)}; review them in Governance > Quarantine.`,
+    )
+  }
   if (successCount !== baseProven || failureDispositions !== baseFailed) {
     return reasonFor(
       'unverified',
@@ -409,7 +464,8 @@ export function nextDeliveryProofPrior(
 ): PriorDeliveryProof {
   const unresolved =
     prior != null && prior.streamId === streamId && (prior.status === 'failed' || prior.status === 'partial')
-  if (proof.status === 'unverified' && unresolved && prior) return prior
+  const undecided = proof.status === 'unverified' || proof.status === 'held' || proof.status === 'no_events'
+  if (undecided && unresolved && prior) return prior
   if (proof.status === 'proven' || proof.status === 'recovered') {
     return { streamId, runtimeRunId: proof.runtimeRunId, status: 'proven' }
   }
@@ -426,7 +482,7 @@ export function deliveryProofLines(proof: ExactRunDeliveryProof): string[] {
     proof.reason,
     ...receiverBoundary,
     `Run id: ${proof.runtimeRunId ?? '—'}`,
-    `Evidence: ${proof.evidenceAt ?? 'none'}`,
+    ...(proof.status === 'held' || proof.status === 'no_events' ? [] : [`Evidence: ${proof.evidenceAt ?? 'none'}`]),
     ...proof.routes.map(
       (route) =>
         `${route.scope === 'dynamic' ? 'Dynamic target' : `Route ${route.routeId ?? '—'}`} · ${route.destinationLabel} · ${route.status}`,

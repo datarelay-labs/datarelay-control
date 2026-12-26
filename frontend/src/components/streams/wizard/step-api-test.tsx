@@ -22,6 +22,7 @@ import { buildApiTestSuccessPatch } from '../../../utils/wizardUnionSchema'
 import { resolveHttpApiTestResult } from './wizard-step-gates'
 import type { OperationalSampleId } from './wizard-operational-samples'
 import { resolveSourceTypePresentation } from '../../../utils/sourceTypePresentation'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 type StepApiTestProps = {
   state: WizardState
   onChange: (next: WizardApiTestState) => void
@@ -477,7 +478,7 @@ export function StepApiTest({
           s3ConnectivityPassed: true,
         })
       } catch (err) {
-        const message = err instanceof Error ? err.message : connectivityPassed ? 'S3 sample fetch failed.' : 'S3 probe failed.'
+        const message = formatApiErrorMessage(err, connectivityPassed ? 'S3 sample fetch failed.' : 'S3 probe failed.')
         commitApiTest(gen, {
           status: 'error',
           ok: false,
@@ -707,7 +708,7 @@ export function StepApiTest({
           remoteProbe: probe,
         })
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Remote file sample fetch failed.'
+        const message = formatApiErrorMessage(err, 'Remote file sample fetch failed.')
         if (lastProbe?.ok) {
           commitApiTest(gen, {
             status: 'error',
@@ -866,7 +867,7 @@ export function StepApiTest({
           remoteProbe: null,
         })
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Webhook sample preview is invalid.'
+        const message = formatApiErrorMessage(error, 'Webhook sample preview is invalid.')
         commitApiTest(gen, {
           status: 'error',
           ok: false,
@@ -1008,7 +1009,7 @@ export function StepApiTest({
         s3ConnectivityPassed: false,
       })
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'API test failed.'
+      const message = formatApiErrorMessage(err, 'API test failed.')
       type ErrDetail = {
         error_type?: string
         error_code?: string

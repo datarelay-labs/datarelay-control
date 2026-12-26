@@ -930,6 +930,7 @@ class RuntimeStreamRunOnceResponse(BaseModel):
     route_delivery_blocked_count: int | None = None
     route_delivery_review_count: int | None = None
     route_delivery_quarantine_count: int | None = None
+    duplicate_event_count: int | None = None
     checkpoint_updated: bool = False
     transaction_committed: bool = False
     runtime_run_id: str | None = None

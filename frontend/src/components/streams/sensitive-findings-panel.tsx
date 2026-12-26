@@ -18,6 +18,7 @@ import { compatibleGovernancePreload } from '../../lib/stream-governance-snapsho
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return '—'
@@ -117,7 +118,7 @@ export function SensitiveFindingsPanel({
         setError('Sensitive findings APIs unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -138,7 +139,7 @@ export function SensitiveFindingsPanel({
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -178,7 +179,7 @@ export function SensitiveFindingsPanel({
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -194,7 +195,7 @@ export function SensitiveFindingsPanel({
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }

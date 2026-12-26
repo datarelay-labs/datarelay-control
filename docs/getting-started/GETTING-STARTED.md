@@ -171,7 +171,7 @@ Confirm the pipeline is healthy and events are flowing.
 
 - Start / Stop / Run Once controls
 - Metrics, health, routes, delivery logs, checkpoint
-- Backfill (where supported)
+- Backfill (not for webhook receivers; an HTTP request needs a time placeholder such as `{{start_ts}}`)
 
 **Screen to open:** Stream runtime — overview tab with metrics.
 

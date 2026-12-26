@@ -1104,7 +1104,7 @@ export function DestinationsManagementPage() {
       })
     } catch (err) {
       const testedAt = formatTimestampWithResolvedTimezone(new Date().toISOString(), { precision: 'second' })
-      const message = err instanceof Error ? err.message : 'Connection test request failed.'
+      const message = formatApiErrorMessage(err, 'Connection test request failed.')
       setProbeOk(false)
       setProbeResult({ success: false, latencyMs: 0, message, testedAt })
       setProbeBanner({ tone: 'error', text: message })
@@ -1188,7 +1188,7 @@ export function DestinationsManagementPage() {
           'This destination changed since you started editing. Your unsaved changes are still preserved. Refresh/review the latest destination before saving again.',
         )
       } else {
-        setLocalError(err instanceof Error ? err.message : 'Save failed.')
+        setLocalError(formatApiErrorMessage(err, 'Save failed.'))
       }
     } finally {
       setSaving(false)
@@ -1290,7 +1290,7 @@ export function DestinationsManagementPage() {
         tlsDetail: extractTlsDetail(result.detail ?? null),
       })
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Test request failed.'
+      const errMsg = formatApiErrorMessage(err, 'Test request failed.')
       setTestResultById((prev) => {
         const next = new Map(prev)
         next.set(row.id, { time: testTime, success: false, latencyMs: 0, message: errMsg })
@@ -1321,7 +1321,7 @@ export function DestinationsManagementPage() {
       await updateDestinationWithFreshToken(row.id, { enabled: true })
       await refresh()
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Update failed.')
+      setLocalError(formatApiErrorMessage(err, 'Update failed.'))
     } finally {
       setActionBusyId(null)
     }
@@ -1336,7 +1336,7 @@ export function DestinationsManagementPage() {
       setDisableDialogRow(null)
       await refresh()
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Update failed.')
+      setLocalError(formatApiErrorMessage(err, 'Update failed.'))
     } finally {
       setActionBusyId(null)
     }

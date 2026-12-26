@@ -36,6 +36,8 @@ function formatHttpErrorBody(status: number, body: unknown): string {
           if (item === null || typeof item !== 'object') return String(item)
           const entry = item as Record<string, unknown>
           const msg = typeof entry.msg === 'string' ? entry.msg : ''
+          // Our own validators write complete sentences; the framework adds "Value error, " in front.
+          if (msg.startsWith('Value error, ')) return msg.slice('Value error, '.length)
           const where = Array.isArray(entry.loc)
             ? entry.loc.filter((part) => part !== 'body' && part !== 'query').map(String).join('.')
             : ''

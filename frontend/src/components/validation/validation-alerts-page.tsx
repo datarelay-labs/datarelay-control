@@ -11,6 +11,7 @@ import { cn } from '../../lib/utils'
 import { opStateRow, opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { ValidationSeverityBadge } from './validation-severity-badge'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 export function ValidationAlertsPage() {
   const [rows, setRows] = useState<ValidationAlertRow[] | null>(null)
@@ -37,7 +38,7 @@ export function ValidationAlertsPage() {
       await postValidationAlertAcknowledge(id)
       await load()
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Ack failed')
+      setErr(formatApiErrorMessage(e, 'Ack failed'))
     } finally {
       setBusyId(null)
     }
@@ -49,7 +50,7 @@ export function ValidationAlertsPage() {
       await postValidationAlertResolve(id)
       await load()
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Resolve failed')
+      setErr(formatApiErrorMessage(e, 'Resolve failed'))
     } finally {
       setBusyId(null)
     }

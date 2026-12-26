@@ -1544,6 +1544,10 @@ describe('StreamRuntimeDetailPage diagnosis overview', () => {
     const checkpoint = await screen.findByTestId('stream-diagnosis-cause-checkpoint')
     expect(checkpoint).toHaveAttribute('data-tone', 'not_applicable')
     expect(checkpoint).toHaveTextContent('Push ingest does not use a checkpoint.')
+    // F-1504: a push source has nothing to run by hand or to backfill.
+    expect(screen.getByTestId('stream-runtime-push-source-note')).toHaveTextContent('send an event to that URL')
+    expect(screen.queryByRole('button', { name: 'Run Now' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('stream-run-backfill-open')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('stream-detail-tab-metrics'))
     expect(screen.getByTestId('stream-monitoring-observability')).toBeInTheDocument()
     expect(screen.queryByTestId('stream-diagnosis-overview')).not.toBeInTheDocument()
@@ -1825,13 +1829,11 @@ describe('StreamRuntimeDetailPage exact-run proof', () => {
 
     await user.click(screen.getByRole('button', { name: 'Run Now' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      '502: [SOURCE_HTTP_ERROR] HTTP 404 from /known-missing-path',
-    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^HTTP 404 from \/known-missing-path$/)
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'critical'))
     expect(source).toHaveTextContent('The latest run failed at the source')
     expect(source).not.toHaveTextContent('No source failure is indicated')
-    expect(screen.getByTestId('stream-diagnosis-summary')).toHaveTextContent('[SOURCE_HTTP_ERROR] HTTP 404')
+    expect(screen.getByTestId('stream-diagnosis-summary')).toHaveTextContent('HTTP 404 from /known-missing-path')
     expect(screen.getByTestId('stream-diagnosis-step-edit-stream')).toHaveTextContent('Edit stream')
     expect(screen.getByTestId('stream-diagnosis-step-run-once')).toHaveTextContent('Run Now')
     expect(screen.getAllByText('ERROR', { exact: true }).length).toBeGreaterThan(0)
@@ -1850,7 +1852,7 @@ describe('StreamRuntimeDetailPage exact-run proof', () => {
     expect(recovered).toHaveAttribute('data-status', 'proven')
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'clear'))
     expect(source).toHaveTextContent('No source failure is indicated by the current runtime status.')
-    expect(screen.queryByText('502: [SOURCE_HTTP_ERROR] HTTP 404 from /known-missing-path')).not.toBeInTheDocument()
+    expect(screen.queryByText('HTTP 404 from /known-missing-path')).not.toBeInTheDocument()
   })
 
 
@@ -1893,13 +1895,13 @@ describe('StreamRuntimeDetailPage exact-run proof', () => {
     await user.click(screen.getByRole('button', { name: 'Run Now' }))
 
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'critical'))
-    expect(screen.getByRole('alert')).toHaveTextContent('[SOURCE_HTTP_ERROR] HTTP 404')
+    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 404 from /known-missing-path')
 
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
 
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'clear'))
     expect(source).toHaveTextContent('No source failure is indicated by the current runtime status.')
-    expect(screen.queryByText(/SOURCE_HTTP_ERROR/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/HTTP 404 from/)).not.toBeInTheDocument()
   })
 
   it('shows proven, failed, partial, and unverified tones with the exact run id', async () => {

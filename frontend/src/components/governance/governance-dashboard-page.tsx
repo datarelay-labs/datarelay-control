@@ -36,6 +36,7 @@ import {
   GovernanceDashboardPostureOverview,
 } from './governance-dashboard-posture-overview'
 import { PagePurposeHeader, type PageHelpContent } from '../ui/page-purpose-header'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const governanceCardClass = 'rounded-lg border border-default bg-surface-card px-4 py-3'
 
@@ -163,7 +164,7 @@ export function GovernanceDashboardPage() {
       setSummary(summaryResp)
     } catch (e) {
       setSummary(null)
-      setSummaryError(e instanceof Error ? e.message : 'Failed to load governance dashboard summary')
+      setSummaryError(formatApiErrorMessage(e, 'Failed to load governance dashboard summary'))
     } finally {
       setSummaryLoading(false)
     }
@@ -176,7 +177,7 @@ export function GovernanceDashboardPage() {
       const violationsResp = await fetchGovernanceViolations({ window, limit: 5, status: 'QUARANTINED' })
       setViolations(violationsResp?.violations ?? [])
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load governance dashboard')
+      setError(formatApiErrorMessage(e, 'Failed to load governance dashboard'))
     } finally {
       setLoading(false)
     }

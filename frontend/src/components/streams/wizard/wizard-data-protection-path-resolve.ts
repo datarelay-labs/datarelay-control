@@ -9,6 +9,7 @@ import {
   enrichmentDictFromRows,
   type WizardState,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type ProtectionPathResolveResult =
   | { ok: true; resolvedPath: string }
@@ -293,7 +294,7 @@ export async function buildWizardEnrichedEventForProtection(
     return {
       event: mapped,
       paths: collectRuntimeEventFieldPaths(mapped),
-      error: err instanceof Error ? err.message : String(err),
+      error: formatApiErrorMessage(err),
     }
   }
 }

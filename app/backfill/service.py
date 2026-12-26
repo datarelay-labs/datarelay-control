@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.backfill.http_window import http_backfill_refusal
 from app.backfill.models import BackfillJob, BackfillProgressEvent
 from app.backfill.repository import (
     acquire_stream_backfill_xact_lock,
@@ -29,6 +30,7 @@ from app.database import utcnow
 from app.audit.service import audit_actor_from_request
 from app.platform_admin import journal
 from app.security.secrets import mask_config_payload
+from app.streams.runtime_eligibility import PUSH_SOURCE_RUN_MESSAGE, is_push_only_stream_type
 
 _ALLOWED_MODES = frozenset(
     {
@@ -156,7 +158,7 @@ def replay_stream_backfill(db: Session, payload: BackfillReplayRequest, *, reque
     if payload.start_time >= payload.end_time:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="start_time must be before end_time",
+            detail="The start of the window must be before its end.",
         )
     create_payload = BackfillJobCreate(
         stream_id=int(payload.stream_id),
@@ -180,8 +182,25 @@ def create_backfill_job(db: Session, payload: BackfillJobCreate, *, request: Any
     if stream is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="stream not found")
 
+    if is_push_only_stream_type(stream.stream_type):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": "STREAM_RUN_NOT_APPLICABLE", "message": PUSH_SOURCE_RUN_MESSAGE},
+        )
+
     coord = get_coordinator()
     ck_snap = coord.capture_checkpoint_snapshot(db, int(stream.id))
+    window_selected = bool((payload.runtime_options_json or {}).get("start_time"))
+    if window_selected and str(stream.stream_type) == "HTTP_API_POLLING":
+        refusal = http_backfill_refusal(
+            stream.config_json if isinstance(stream.config_json, dict) else {},
+            (ck_snap or {}).get("checkpoint_value_json"),
+        )
+        if refusal is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error_code": "BACKFILL_WINDOW_UNSUPPORTED", "message": refusal},
+            )
 
     row = BackfillJob(
         stream_id=int(stream.id),

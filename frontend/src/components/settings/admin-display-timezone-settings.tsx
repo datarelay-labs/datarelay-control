@@ -5,6 +5,7 @@ import { useDisplayTimezone } from '../../contexts/display-timezone-context'
 import { listIanaTimezones, timezoneSelectOptions } from '../../lib/iana-timezones'
 import { cn } from '../../lib/utils'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const IANA_TIMEZONES = listIanaTimezones()
 
@@ -90,7 +91,7 @@ export function AdminDisplayTimezoneSettings({
       await setPlatformDefaultTimezone(platformDraft.trim() || 'UTC')
       setPageMsg('Platform default timezone saved.')
     } catch (err) {
-      setPageErr(err instanceof Error ? err.message : 'Failed to save platform timezone.')
+      setPageErr(formatApiErrorMessage(err, 'Failed to save platform timezone.'))
     } finally {
       setBusy(false)
     }
@@ -105,7 +106,7 @@ export function AdminDisplayTimezoneSettings({
       await setUserTimezone(next)
       setPageMsg(next ? 'Your display timezone was updated.' : 'Your display timezone preference was cleared.')
     } catch (err) {
-      setPageErr(err instanceof Error ? err.message : 'Failed to save your timezone.')
+      setPageErr(formatApiErrorMessage(err, 'Failed to save your timezone.'))
     } finally {
       setBusy(false)
     }

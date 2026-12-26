@@ -58,6 +58,7 @@ import { RuntimeFixtureModeBanner } from '../runtime/runtime-fixture-mode-banner
 import { ROUTES_TABLE_ROW_HEIGHT, ROUTES_VIRTUAL_SCROLL_THRESHOLD, RoutesTableRow } from './routes-table-row'
 import { PagePurposeHeader, type PageHelpContent } from '../ui/page-purpose-header'
 import { RoutesArchitectureWorkspace } from './routes-architecture-workspace'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const ROUTES_HELP: PageHelpContent = {
   docsHref: '/help/delivery',
@@ -272,7 +273,7 @@ export function RoutesOverviewPage() {
         logOperationalSnapshotRefresh(reason, snapshot.updated_at)
       } catch (e) {
         if (!isCurrent()) return
-        setLoadError(e instanceof Error ? e.message : 'Failed to load routes console.')
+        setLoadError(formatApiErrorMessage(e, 'Failed to load routes console.'))
       } finally {
         if (isCurrent()) setLoading(false)
         loadInFlightRef.current = false
@@ -469,7 +470,7 @@ export function RoutesOverviewPage() {
     } catch (e) {
       setToast({
         tone: 'err',
-        message: e instanceof Error ? e.message : 'Destination test failed.',
+        message: formatApiErrorMessage(e, 'Destination test failed.'),
       })
     } finally {
       setTestBusyId(null)

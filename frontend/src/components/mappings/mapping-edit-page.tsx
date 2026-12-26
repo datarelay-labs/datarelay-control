@@ -15,6 +15,7 @@ import type { AdvancedTransformRuleDraft } from '../../types/advancedTransform'
 import { StatusBadge } from '../shell/status-badge'
 import type { MappingRowModel } from '../streams/stream-mapping-model'
 import { MappingWorkspace } from './mapping-workspace'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type MappingMeta = {
   connector: string
@@ -96,7 +97,7 @@ export function MappingEditPage() {
         setRunStatus(String(cfg.stream_status || stream.status || 'RUNNING'))
       })
       .catch((e) => {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Load failed')
+        if (!cancelled) setLoadError(formatApiErrorMessage(e, 'Load failed'))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -147,7 +148,7 @@ export function MappingEditPage() {
       })
       setSaveMessage(res.message)
     } catch (e) {
-      setSaveMessage(e instanceof Error ? e.message : 'Save failed')
+      setSaveMessage(formatApiErrorMessage(e, 'Save failed'))
     } finally {
       setIsSaving(false)
     }

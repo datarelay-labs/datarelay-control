@@ -71,6 +71,7 @@ import {
 } from './sample-field-coverage'
 import { checkpointModeFromFieldType } from './wizard-stream-config-sync'
 import type { WizardCheckpointFieldType, WizardConfigState, WizardState } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 type RecordSelectionWorkspaceProps = {
   state: WizardState
@@ -404,7 +405,7 @@ export function RecordSelectionWorkspace({
         customExtractionValidatedForApiTestAt: null,
         customExtractionValidationOk: false,
       })
-      setValidationMessage(`Validation request failed: ${err instanceof Error ? err.message : String(err)}`)
+      setValidationMessage(`Validation request failed: ${formatApiErrorMessage(err)}`)
     } finally {
       setValidationBusy(false)
     }

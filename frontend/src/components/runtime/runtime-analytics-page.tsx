@@ -24,6 +24,7 @@ import { useVisibilityGate } from '../../hooks/use-visibility-gate'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { RuntimeHealthSection } from './runtime-health-section'
 import { formatMetricsBucketLabel } from '../../api/runtimeMetricsAdapter'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOW_OPTIONS: readonly AnalyticsWindowToken[] = ['15m', '1h', '6h', '24h']
 
@@ -132,7 +133,7 @@ export function RuntimeAnalyticsPage() {
       setRetryRank(rk)
     } catch (e) {
       if (!isCurrent()) return
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       if (isCurrent()) setLoading(false)
     }

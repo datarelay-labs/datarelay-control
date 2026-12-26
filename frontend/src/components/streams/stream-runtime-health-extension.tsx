@@ -16,6 +16,7 @@ import { HealthBadge } from '../runtime/operational-health/health-badge'
 import { HealthScoreCard } from '../runtime/operational-health/health-score-card'
 import { HealthTrendMiniChart } from '../runtime/operational-health/health-trend-mini-chart'
 import { RetryPressureIndicator } from '../runtime/operational-health/retry-pressure-indicator'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const DEFAULT_WINDOW: AnalyticsWindowToken = '24h'
 
@@ -72,7 +73,7 @@ export function StreamRuntimeHealthExtension({ backendStreamId }: { backendStrea
           setError('Health and analytics APIs unavailable for this stream.')
         }
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+        if (!cancelled) setError(formatApiErrorMessage(e))
       } finally {
         if (!cancelled) setLoading(false)
       }

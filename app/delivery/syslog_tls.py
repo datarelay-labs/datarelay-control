@@ -46,6 +46,10 @@ class TlsPeerRejectedError(ssl.SSLError):
     untrusted. The alert is only visible on the first read after the handshake.
     """
 
+    def __str__(self) -> str:
+        # ``ssl.SSLError`` with one argument prints the argument tuple.
+        return str(self.args[0]) if len(self.args) == 1 else super().__str__()
+
 
 def normalize_syslog_tls_config(config: dict[str, Any]) -> SyslogTlsConfig:
     """Convert ``destinations.config_json`` into a normalized TLS config dataclass."""

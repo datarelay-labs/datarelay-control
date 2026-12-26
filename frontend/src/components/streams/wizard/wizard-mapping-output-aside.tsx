@@ -17,6 +17,7 @@ import {
   summarizeTransformFailures,
   TRANSFORM_ENGINE_UNAVAILABLE_HINT,
 } from './route-processing-transform-failures'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type WizardMappingOutputAsideProps = {
   state: WizardState
@@ -88,7 +89,7 @@ export function WizardMappingOutputAside({
           if (cancelled || requestId !== requestIdRef.current) return
           setRuntimePreview(null)
           onPreviewEvidence?.(previewScope, null)
-          setRuntimeError(error instanceof Error ? error.message : 'Runtime preview failed')
+          setRuntimeError(formatApiErrorMessage(error, 'Runtime preview failed'))
         })
         .finally(() => {
           if (cancelled || requestId !== requestIdRef.current) return
