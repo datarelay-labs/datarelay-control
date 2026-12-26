@@ -206,11 +206,11 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
           </p>
           <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Last successful delivery</p>
           <p className="font-mono text-sm text-slate-800 dark:text-slate-200">
-            {timestamp(scopedFailures?.last_success_at)}
+            {scopedFailures && !scopedFailures.last_success_at ? 'None in this window' : timestamp(scopedFailures?.last_success_at)}
           </p>
           <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Last failed delivery</p>
           <p className="font-mono text-sm text-slate-800 dark:text-slate-200">
-            {timestamp(scopedFailures?.last_failure_at)}
+            {scopedFailures && !scopedFailures.last_failure_at ? 'None in this window' : timestamp(scopedFailures?.last_failure_at)}
           </p>
         </div>
         <div className="rounded-lg border border-slate-200/80 bg-white p-3 dark:border-gdc-border dark:bg-gdc-card">

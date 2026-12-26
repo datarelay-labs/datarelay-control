@@ -125,12 +125,27 @@ export function WizardRouteProcessingDetailPanel({
   // "Override for this Route" only reveals the per-section override toggles; each concern is
   // overridden independently. Keyed by route so the choice does not leak to another Route.
   const [overrideRequestedKey, setOverrideRequestedKey] = useState<string | null>(null)
-  const usesShared = routeDraftUsesSharedProcessing(draft) && overrideRequestedKey !== draft.key
+  // A Classification floor is stored without Route rules, so `inherit` alone does not show it.
+  const routeFloors = state.dataProtection.routeClassificationOverrides.filter((o) => o.routeDraftKey === draft.key)
+  const isOverridden = (concern: RouteProcessingConcernKey) =>
+    draft.inherit[concern] === false || (concern === 'classification' && routeFloors.length > 0)
+  const usesShared =
+    routeDraftUsesSharedProcessing(draft) && routeFloors.length === 0 && overrideRequestedKey !== draft.key
   const routeMode: RouteProcessingMode = usesShared ? 'shared' : 'override'
+
+  const patchRouteFloors = (floors: WizardDataProtectionState['routeClassificationOverrides']) => {
+    onChangeDataProtection({
+      routeClassificationOverrides: [
+        ...state.dataProtection.routeClassificationOverrides.filter((o) => o.routeDraftKey !== draft.key),
+        ...floors,
+      ],
+    })
+  }
 
   const patchRouteMode = (mode: RouteProcessingMode) => {
     if (mode === 'shared') {
       setOverrideRequestedKey(null)
+      if (routeFloors.length > 0) patchRouteFloors([])
       patchRoute({
         inherit: { transform: true, protection: true, classification: true, policy: true },
       })
@@ -142,6 +157,7 @@ export function WizardRouteProcessingDetailPanel({
   const setConcernOverride = (concern: RouteProcessingConcernKey, override: boolean) => {
     const inherit = { ...draft.inherit, [concern]: !override }
     if (!override) {
+      if (concern === 'classification' && routeFloors.length > 0) patchRouteFloors([])
       patchRoute({ inherit })
       return
     }
@@ -171,7 +187,7 @@ export function WizardRouteProcessingDetailPanel({
     >
       <input
         type="checkbox"
-        checked={draft.inherit[concern] === false}
+        checked={isOverridden(concern)}
         onChange={(e) => setConcernOverride(concern, e.target.checked)}
         className="accent-violet-600"
         data-testid={`route-override-toggle-${concern}`}
@@ -306,13 +322,13 @@ export function WizardRouteProcessingDetailPanel({
               />
             )}
             {overrideToggle('classification')}
-            {draft.inherit.classification !== false ? (
+            {!isOverridden('classification') ? (
               inheritedNote('classification')
             ) : (
               <RouteClassificationOverridesSection
-                state={state.dataProtection}
+                state={{ routeClassificationOverrides: routeFloors }}
                 routeDrafts={[draft]}
-                onChange={onChangeDataProtection}
+                onChange={(patch) => patchRouteFloors(patch.routeClassificationOverrides ?? [])}
               />
             )}
             {overrideToggle('policy')}

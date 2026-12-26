@@ -49,10 +49,12 @@ def _decide(
     policy_rules: list[Any] | None = None,
     governance: list[dict[str, Any]] | None = None,
     mappings: dict[str, Any] | None = None,
+    finding_type: str = "string",
 ) -> str:
     source_event = extracted if extracted is not None else event
     hits = [
-        {"field_path": path, "sensitivity_class": "pii", "detection_method": "field_name", "matched_rule": "x"}
+        {"field_path": path, "sensitivity_class": "pii", "detection_method": "field_name", "matched_rule": "x",
+         "inferred_type": finding_type}
         for path in findings
         if path[2:] in source_event
     ]
@@ -109,6 +111,39 @@ def test_quarantine_holds_only_events_with_its_field() -> None:
     assert _decide({"id": 1}) == "allow"
     assert _decide({"id": 1, "dob": "1990-01-01"}) == "quarantine"
     assert _decide({"id": 1, "email": "a@b.c", "dob": "1990-01-01"}) == "quarantine"
+
+
+def test_a_mapped_field_without_a_value_is_not_present() -> None:
+    """The Mapping writes null for a missing source field and the detector reports it (BFS F-1901)."""
+
+    mappings = {"id": "$.id", "dob": "$.person.birth"}
+    null_dob = {"id": 1, "dob": None}
+    assert _decide(null_dob, extracted={"id": 1}, mappings=mappings) == "allow"
+    block = [{"route_id": 7, "field_path": "$.dob", "delivery_behavior": "block", "enabled": True}]
+    assert _decide(null_dob, extracted={"id": 1}, mappings=mappings, overrides=block) == "allow"
+    filled = {"id": 1, "person": {"birth": "1990-01-01"}}
+    assert _decide({"id": 1, "dob": "1990-01-01"}, extracted=filled, mappings=mappings) == "quarantine"
+    # Protection removed the value from this Route's event; the source still has it.
+    assert _decide(null_dob, extracted=filled, mappings=mappings) == "quarantine"
+
+    null_finding = [{"field_path": "$.dob", "sensitivity_class": "pii", "inferred_type": "null"}]
+    args = {"extracted_events": [{"id": 1}], "route_events": [null_dob], "sources": []}
+    assert present_governed_paths(["$.dob"], findings=null_finding, **args) == set()
+    assert present_governed_paths(["$.dob"], findings=[{**null_finding[0], "inferred_type": "string"}], **args)
+
+
+def test_a_finding_on_a_null_value_does_not_match_the_rule_of_its_field() -> None:
+    event = {"id": 1, "dob": None}
+    assert _decide(event, findings=["$.dob"], governance=[], finding_type="null") == "allow"
+    assert _decide({"id": 1, "dob": "1990-01-01"}, findings=["$.dob"], governance=[]) == "quarantine"
+
+
+def test_array_items_count_when_one_has_a_value() -> None:
+    args = {"findings": [], "route_events": [], "sources": []}
+    events = [{"users": [{"email": None}, {"email": "a@b.c"}]}]
+    assert present_governed_paths(["$.users[].email"], extracted_events=events, **args) == {"$.users[].email"}
+    events = [{"users": [{"email": None}]}]
+    assert present_governed_paths(["$.users[].email"], extracted_events=events, **args) == set()
 
 
 def test_route_override_replaces_the_default_of_its_own_field_only() -> None:

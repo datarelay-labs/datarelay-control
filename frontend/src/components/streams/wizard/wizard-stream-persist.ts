@@ -797,7 +797,10 @@ export function removedDataProtectionFieldPaths(
   return [...removed]
 }
 
-/** Route overrides shown in this editor that the operator removed or moved to another Route. */
+/**
+ * Route overrides shown in this editor that the operator removed or moved to another Route.
+ * A removed Classification floor has an empty field path (BFS F-1907).
+ */
 export function removedDataProtectionRouteOverrides(
   confirmed: WizardState | null,
   state: WizardState,
@@ -806,9 +809,17 @@ export function removedDataProtectionRouteOverrides(
   const identity = (o: { routeDraftKey: string; fieldPath: string }) =>
     `${o.routeDraftKey}:${normalizeWizardDetectedField(o.fieldPath) || o.fieldPath.trim()}`
   const kept = new Set(state.dataProtection.routeOverrides.filter((o) => o.enabled).map(identity))
-  return confirmed.dataProtection.routeOverrides
-    .filter((o) => o.enabled && !kept.has(identity(o)))
-    .map(({ routeDraftKey, fieldPath }) => ({ routeDraftKey, fieldPath }))
+  const keptFloors = new Set(
+    state.dataProtection.routeClassificationOverrides.filter((o) => o.enabled).map((o) => o.routeDraftKey),
+  )
+  return [
+    ...confirmed.dataProtection.routeOverrides
+      .filter((o) => o.enabled && !kept.has(identity(o)))
+      .map(({ routeDraftKey, fieldPath }) => ({ routeDraftKey, fieldPath })),
+    ...confirmed.dataProtection.routeClassificationOverrides
+      .filter((o) => o.enabled && !keptFloors.has(o.routeDraftKey))
+      .map(({ routeDraftKey }) => ({ routeDraftKey, fieldPath: '' })),
+  ]
 }
 
 async function preflightEditDataProtection(

@@ -491,6 +491,81 @@ describe('wizard-governance-persist', () => {
     expect(result.saved).toBe(true)
   })
 
+  const cardDraft = (deliveryBehavior: 'continue' | 'quarantine' | 'block') => ({
+    key: 'r1',
+    destinationId: 10,
+    enabled: true,
+    failurePolicy: 'LOG_AND_CONTINUE' as const,
+    rateLimitJson: {},
+    inherit: { transform: true, protection: false, classification: true, policy: true },
+    overrides: {
+      protection: {
+        intents: [{ key: 'a', detectedField: '$.dob', protectionAction: 'hash' as const, deliveryBehavior }],
+        unknownNormalFieldPolicy: 'pass_through' as const,
+        unknownSensitiveFieldPolicy: 'auto_protect' as const,
+      },
+    },
+  })
+  const memoryGovernance = (route_overrides: Array<Record<string, unknown>> = []) => {
+    let stored = { stream_id: 42, updated_at: 'gov-1', enabled: true, rules: [] as unknown[], route_overrides }
+    fetchStreamGovernance.mockImplementation(async () => stored)
+    putStreamGovernance.mockImplementation(async (_id: number, body: typeof stored) => {
+      stored = { ...stored, updated_at: 'gov-2', rules: body.rules, route_overrides: body.route_overrides }
+      return stored
+    })
+    return () => stored.route_overrides
+  }
+
+  it('stores the delivery behavior of a Route Protection override (BFS F-1904)', async () => {
+    const stored = memoryGovernance()
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [cardDraft('block')]
+    expect(await persistWizardStreamGovernance(42, state, { r1: 900 })).toMatchObject({ saved: true, errors: [] })
+    expect(stored()).toEqual([{ field_path: '$.dob', route_id: 900, delivery_behavior: 'block', enabled: true }])
+
+    // "Continue" is a choice of its own when the shared rule holds the event.
+    state.dataProtection.intents = [
+      { key: 's', detectedField: '$.dob', protectionAction: 'mask_full', deliveryBehavior: 'quarantine' },
+    ]
+    state.destinations.routeDrafts = [cardDraft('continue')]
+    expect(await persistWizardStreamGovernance(42, state, { r1: 900 })).toMatchObject({ saved: true, errors: [] })
+    expect(stored()).toEqual([{ field_path: '$.dob', route_id: 900, delivery_behavior: 'continue', enabled: true }])
+  })
+
+  it('reports a delivery behavior that the server did not store', async () => {
+    memoryGovernance()
+    putStreamGovernance.mockImplementation(async () => ({ updated_at: 'gov-2' }))
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [cardDraft('block')]
+    const result = await persistWizardStreamGovernance(42, state, { r1: 900 })
+    expect(result.saved).toBe(false)
+    expect(result.errors.join(' ')).toContain('missing the Delivery Behavior override')
+  })
+
+  it('removes the Classification floor of a Route (BFS F-1907)', async () => {
+    const stored = memoryGovernance([
+      { field_path: null, route_id: 900, classification_level: 'RESTRICTED', enabled: true },
+      { field_path: null, route_id: 900, delivery_behavior: 'block', enabled: true },
+      { field_path: null, route_id: 901, classification_level: 'RESTRICTED', enabled: true },
+    ])
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [
+      {
+        ...cardDraft('continue'),
+        inherit: { transform: true, protection: true, classification: true, policy: false },
+        overrides: { policy: { deliveryBehavior: 'block' } },
+      },
+    ]
+    const result = await persistWizardStreamGovernance(42, state, { r1: 900 }, {
+      removedRouteOverrides: [{ routeDraftKey: 'r1', fieldPath: '' }],
+    })
+    expect(result).toMatchObject({ saved: true, errors: [] })
+    expect(stored()).toEqual([
+      { field_path: null, route_id: 901, classification_level: 'RESTRICTED', enabled: true },
+      { field_path: null, route_id: 900, delivery_behavior: 'block', enabled: true },
+    ])
+  })
+
   it('returns the written Stream revision when the governance read-back check fails (BFS F-903)', async () => {
     let stored = {
       stream_id: 42,

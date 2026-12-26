@@ -694,7 +694,8 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     try {
       const policy = routeFailurePolicyToApi(failurePolicy)
       const routePayload = {
-        name: routeName,
+        // The editor shows "Route #6" for a Route without a name; that label is not a name.
+        name: !isCreateMode && routeName.trim() === `Route #${backendRouteId}` ? null : routeName,
         description,
         enabled,
         stream_id: backendStreamId,

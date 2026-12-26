@@ -2519,16 +2519,19 @@ class StreamRunner(BaseRunner):
 
     def _write_failure_policy_audits(self, db: Session) -> None:
         from app.platform_admin import journal
+        from app.streams.models import Stream
 
         for item in self._pending_failure_policy_audits:
             on_route = item["action"] == "ROUTE_DISABLED"
+            # The runtime snapshot of a Stream has no name (BFS F-1908).
+            name = item["stream_name"] or getattr(db.get(Stream, item["stream_id"]), "name", None)
             journal.record_audit_event(
                 db,
                 action=item["action"],
                 actor_username="system",
                 entity_type="ROUTE" if on_route else "STREAM",
                 entity_id=item["route_id"] if on_route else item["stream_id"],
-                entity_name=item["stream_name"],
+                entity_name=name,
                 details={key: value for key, value in item.items() if key not in {"action", "stream_name"}},
             )
 

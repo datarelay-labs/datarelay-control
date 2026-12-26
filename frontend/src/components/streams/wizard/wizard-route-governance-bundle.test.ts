@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { inferWizardSensitivityClass } from './wizard-data-protection-fields'
 import { buildInitialState, DEFAULT_ROUTE_PROCESSING_INHERIT, type WizardRouteDraft } from './wizard-state'
 
 const fetchRouteProtectionRules = vi.fn()
@@ -34,9 +35,11 @@ vi.mock('../../../api/gdcStreamGovernance', () => ({
 
 import {
   applyRouteGovernanceHydration,
+  expectedRouteGovernanceProcessingStatus,
   hydrateRouteGovernanceDrafts,
   persistWizardRouteGovernanceBundles,
   routeGovernanceConcernDisposition,
+  sharedDeliveryByField,
   verifyWizardRouteGovernanceEffective,
 } from './wizard-route-governance-bundle'
 
@@ -154,6 +157,7 @@ describe('wizard route governance bundles', () => {
     expect(fetchRouteProtectionRules).toHaveBeenCalledWith(22)
 
     fetchRouteProtectionEffective.mockImplementation(async (routeId: number) => effective(routeId, 'Overridden'))
+    fetchRoutePolicyEffective.mockResolvedValue(effective(22, 'Mixed'))
     const verifyErrors = await verifyWizardRouteGovernanceEffective(
       [protectionBundleDraft('wr-b')],
       { 'wr-b': 22 },
@@ -249,6 +253,7 @@ describe('wizard route governance bundles', () => {
 
   it('fails closed when protection Effective mismatches or is missing', async () => {
     fetchRouteProtectionEffective.mockResolvedValue(effective(22, 'Inherited'))
+    fetchRoutePolicyEffective.mockResolvedValue(effective(22, 'Mixed'))
     const mismatch = await verifyWizardRouteGovernanceEffective(
       [protectionBundleDraft('wr-b')],
       { 'wr-b': 22 },
@@ -527,6 +532,51 @@ describe('wizard route governance bundles', () => {
         }),
       ]),
     )
+  })
+
+  it('restores the delivery behavior of each Route rule from Governance (BFS F-1904)', () => {
+    const rule = (id: number, field_path: string) => ({
+      id, route_id: 22, stream_id: 100, field_path, sensitivity_class: inferWizardSensitivityClass(field_path),
+      protection_mode: 'hash' as const, enabled: true, source_finding_id: null,
+    })
+    const input = {
+      routeId: 22,
+      protectionReadOk: true,
+      protectionRules: [rule(1, '$.dob'), rule(2, '$.email'), rule(3, '$.phone')] as never,
+      classificationReadOk: true,
+      classificationRules: [],
+      policyReadOk: true,
+      policyOverrides: [
+        { field_path: '$.dob', route_id: 22, delivery_behavior: 'block', enabled: true },
+        { field_path: '$.dob', route_id: 23, delivery_behavior: 'continue', enabled: true },
+        { field_path: '$.note', route_id: 22, protection_action: 'audit', delivery_behavior: 'quarantine', enabled: true },
+      ],
+      sharedDelivery: sharedDeliveryByField([{ fieldPath: '$.email', behavior: 'quarantine' }]),
+    }
+    const hydrated = applyRouteGovernanceHydration(draft({ key: 'route-22' }), input)
+    expect(
+      hydrated.overrides?.protection?.intents.map((i) => [i.detectedField, i.protectionAction, i.deliveryBehavior]),
+    ).toEqual([
+      ['$.dob', 'hash', 'block'],
+      ['$.email', 'hash', 'quarantine'],
+      ['$.phone', 'hash', 'continue'],
+      ['$.note', 'audit', 'quarantine'],
+    ])
+    // A row for a field without a Route rule was not written by this card: keep it untouched.
+    const foreign = applyRouteGovernanceHydration(draft({ key: 'route-22' }), { ...input, protectionRules: [] })
+    expect(foreign.governanceLoad?.protection).toBe('passthrough')
+    expect(routeGovernanceConcernDisposition(foreign, 'protection')).toBe('skip')
+  })
+
+  it('expects a policy override after a Route rule with its own delivery behavior', () => {
+    const state = buildInitialState()
+    const card = protectionBundleDraft('r1') // Quarantine on $.email
+    expect(expectedRouteGovernanceProcessingStatus('policy', card, state.dataProtection)).toBe('governance_retained')
+    expect(expectedRouteGovernanceProcessingStatus('protection', card, state.dataProtection)).toBe('Overridden')
+    card.overrides!.protection!.intents = [{ ...emailIntent, deliveryBehavior: 'continue' }]
+    expect(expectedRouteGovernanceProcessingStatus('policy', card, state.dataProtection)).toBe('Inherited')
+    state.dataProtection.intents = [emailIntent]
+    expect(expectedRouteGovernanceProcessingStatus('policy', card, state.dataProtection)).toBe('governance_retained')
   })
 
   it('keeps an unreadable concern unchanged and does not treat a read failure as inherited', async () => {

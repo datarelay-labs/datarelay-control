@@ -79,16 +79,37 @@ function defaultRouteOverride(fieldPath: string): WizardRouteProtectionOverride 
   }
 }
 
+/** On a Route card: the shared step already overrides this field on this Route, and that row wins. */
+function SharedRouteOverrideNote({
+  intent,
+  overrides,
+}: {
+  intent: WizardDataProtectionIntent
+  overrides: readonly WizardRouteProtectionOverride[]
+}) {
+  const fieldPath = normalizeWizardDetectedField(intent.detectedField)
+  const shared = overrides.find((o) => o.enabled && normalizeWizardDetectedField(o.fieldPath) === fieldPath)
+  if (!fieldPath || !shared) return null
+  const delivery = DELIVERY_BEHAVIORS.find((opt) => opt.value === shared.deliveryBehavior)?.label
+  return (
+    <p
+      className="text-[11px] text-amber-700 dark:text-amber-200 md:col-span-4"
+      data-testid={`shared-route-override-note-${intent.key}`}
+    >
+      The shared Data Protection step has a Route override for this field ({protectionActionLabel(shared.protectionAction)}
+      {delivery ? `, ${delivery}` : ''}). It replaces this rule. Change or remove it there.
+    </p>
+  )
+}
+
 function RouteOverridesSection({
   intent,
   state,
   onChange,
-  sharedIntents,
 }: {
   intent: WizardDataProtectionIntent
   state: WizardState
   onChange: (patch: Partial<WizardDataProtectionState>) => void
-  sharedIntents?: readonly WizardDataProtectionIntent[]
 }) {
   const fieldPath = normalizeWizardDetectedField(intent.detectedField)
   const routeDrafts = state.destinations.routeDrafts
@@ -106,8 +127,8 @@ function RouteOverridesSection({
   }, [destinationNames, routeDrafts])
 
   // Each Route resolves the field from its own configuration: its Route Protection override when
-  // it has one, otherwise the shared intents (not the intent of the panel being edited).
-  const sharedAction = (sharedIntents ?? state.dataProtection.intents).find(
+  // it has one, otherwise the shared intents.
+  const sharedAction = state.dataProtection.intents.find(
     (candidate) => normalizeWizardDetectedField(candidate.detectedField) === fieldPath,
   )?.protectionAction
 
@@ -639,12 +660,11 @@ export function StepDataProtection({
                       Category: {sensitivityClassLabel(sensitivityClass)}
                     </p>
                   ) : null}
-                  <RouteOverridesSection
-                    intent={intent}
-                    state={state}
-                    onChange={onChange}
-                    sharedIntents={sharedIntents}
-                  />
+                  {sharedIntents === undefined ? (
+                    <RouteOverridesSection intent={intent} state={state} onChange={onChange} />
+                  ) : (
+                    <SharedRouteOverrideNote intent={intent} overrides={state.dataProtection.routeOverrides} />
+                  )}
                 </div>
               )
             })}

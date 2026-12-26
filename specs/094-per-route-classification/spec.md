@@ -307,7 +307,7 @@ empty config (engine default from findings)
 | Override type | Mechanism | Semantics |
 |---------------|-----------|-----------|
 | **Full route rule set** | `route_classification_rules` rows for `route_id` | Replaces stream rule set as base (Step 1) — other routes unaffected |
-| **Route classification floor** | `route_overrides[].classification_level` for matching `route_id` | After rule resolution, `effective_level = max_level(resolved, override_levels)` |
+| **Route classification floor** | `route_overrides[].classification_level` for matching `route_id` | After rule resolution, `effective_level = max_level(resolved, override_levels)`. It replaces the level that this stage stamped, so an event carries one level; `classification_level_gdc` is only for events that bring their own `classification_level` (BFS F-1906) |
 | **Empty override** | No route rules, no override levels | Stream rules or engine defaults apply |
 
 Override **does not** mutate stream defaults. Other routes continue using stream base unless they have their own rules or overrides.

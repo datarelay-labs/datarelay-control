@@ -80,12 +80,67 @@ export function routeAuditOnlyFieldPaths(draft: WizardRouteDraft): string[] {
   return paths
 }
 
-/** A field-level Governance route override that only marks the field Audit only. */
-export function isRouteAuditOnlyOverride(override: GovernanceRouteOverride): boolean {
-  const field = (override.field_path ?? '').trim()
+/** Delivery behavior that the shared Data Protection rules set, by field path. */
+export type SharedDeliveryByField = ReadonlyMap<string, WizardDeliveryBehavior>
+
+export function sharedDeliveryByField(
+  rules: ReadonlyArray<{ fieldPath: string; behavior: string | null | undefined; enabled?: boolean }>,
+): SharedDeliveryByField {
+  const byField = new Map<string, WizardDeliveryBehavior>()
+  for (const rule of rules) {
+    const path = normalizeWizardDetectedField(rule.fieldPath)
+    const behavior = String(rule.behavior ?? '').trim().toLowerCase() as WizardDeliveryBehavior
+    if (rule.enabled === false || !path || !POLICY_DELIVERY_BEHAVIORS.has(behavior)) continue
+    byField.set(path, behavior)
+  }
+  return byField
+}
+
+/**
+ * What a Route Protection override needs in Governance next to its field rules: the Audit only
+ * mark, and the Delivery Behavior that the operator chose for the field on this Route. Without
+ * it Save reported success and the Route followed the shared behavior (BFS F-1904). "Continue"
+ * is written only when it replaces another shared behavior.
+ */
+export function routeCardGovernanceRows(
+  draft: WizardRouteDraft,
+  shared: SharedDeliveryByField,
+): Array<{ fieldPath: string; audit: boolean; delivery: WizardDeliveryBehavior | null }> {
+  if (draft.inherit?.protection !== false) return []
+  const rows: Array<{ fieldPath: string; audit: boolean; delivery: WizardDeliveryBehavior | null }> = []
+  for (const intent of routeProtectionIntents(draft)) {
+    if (!wizardDataProtectionIntentReady(intent)) continue
+    const fieldPath = normalizeWizardDetectedField(intent.detectedField)
+    if (!fieldPath || rows.some((row) => row.fieldPath === fieldPath)) continue
+    const sharedBehavior = shared.get(fieldPath) ?? 'continue'
+    const delivery =
+      intent.deliveryBehavior !== 'continue' || sharedBehavior !== 'continue' ? intent.deliveryBehavior : null
+    rows.push({ fieldPath, audit: intent.protectionAction === 'audit', delivery })
+  }
+  return rows.filter((row) => row.audit || row.delivery != null)
+}
+
+/** A field-level Governance route override that a Route card writes: Audit only, or delivery only. */
+export function isRouteCardOverride(override: GovernanceRouteOverride): boolean {
+  if ((override.field_path ?? '').trim() === '' || (override.classification_level ?? '').trim() !== '') return false
   const action = (override.protection_action ?? '').trim().toLowerCase()
-  const classification = (override.classification_level ?? '').trim()
-  return field.length > 0 && (action === 'audit' || action === 'audit_only') && classification.length === 0
+  return action === 'audit' || action === 'audit_only' || isDeliveryOnlyOverride(override)
+}
+
+function isDeliveryOnlyOverride(override: GovernanceRouteOverride): boolean {
+  return (override.protection_action ?? '').trim() === '' && (override.delivery_behavior ?? '').trim() !== ''
+}
+
+function fieldDeliveryForRoute(overrides: GovernanceRouteOverride[], routeId: number): SharedDeliveryByField {
+  return sharedDeliveryByField(
+    overrides
+      .filter((override) => override.route_id === routeId && isRouteCardOverride(override))
+      .map((override) => ({
+        fieldPath: override.field_path ?? '',
+        behavior: override.delivery_behavior,
+        enabled: override.enabled !== false,
+      })),
+  )
 }
 
 function auditOnlyIntentsForRoute(
@@ -94,7 +149,8 @@ function auditOnlyIntentsForRoute(
 ): WizardRouteProtectionOverrideState['intents'] {
   const intents: WizardRouteProtectionOverrideState['intents'] = []
   for (const override of overrides) {
-    if (override.route_id !== routeId || override.enabled === false || !isRouteAuditOnlyOverride(override)) continue
+    if (override.route_id !== routeId || override.enabled === false || !isRouteCardOverride(override)) continue
+    if (isDeliveryOnlyOverride(override)) continue
     const fieldPath = normalizeWizardDetectedField(override.field_path ?? '')
     if (!fieldPath || intents.some((intent) => intent.detectedField === fieldPath)) continue
     intents.push({
@@ -280,9 +336,19 @@ export function hasGovernanceOverrideForConcern(
   draft: WizardRouteDraft,
   dataProtection: WizardDataProtectionState,
 ): boolean {
-  if (concern === 'protection') return hasProtectionGovernanceOverride(dataProtection, draft.key)
+  const cardRows = routeCardGovernanceRows(
+    draft,
+    sharedDeliveryByField(
+      dataProtection.intents
+        .filter(wizardDataProtectionIntentReady)
+        .map((intent) => ({ fieldPath: intent.detectedField, behavior: intent.deliveryBehavior })),
+    ),
+  )
+  if (concern === 'protection') {
+    return hasProtectionGovernanceOverride(dataProtection, draft.key) || cardRows.some((row) => row.audit)
+  }
   if (concern === 'classification') return hasClassificationGovernanceOverride(dataProtection, draft.key)
-  return hasPolicyGovernanceOverride(dataProtection, draft.key)
+  return hasPolicyGovernanceOverride(dataProtection, draft.key) || cardRows.some((row) => row.delivery != null)
 }
 
 /**
@@ -643,6 +709,7 @@ export type RouteGovernanceHydrationInput = {
   classificationRules: RouteClassificationRule[]
   policyReadOk: boolean
   policyOverrides: GovernanceRouteOverride[]
+  sharedDelivery?: SharedDeliveryByField
 }
 
 /** Apply a successful or failed governance read onto one route draft. */
@@ -661,7 +728,15 @@ export function applyRouteGovernanceHydration(
   if (input.protectionReadOk) {
     const interpreted = protectionRulesReconstruct(input.protectionRules)
     const auditIntents = input.policyReadOk ? auditOnlyIntentsForRoute(input.policyOverrides, input.routeId) : []
-    if (interpreted.kind === 'inherited' && auditIntents.length === 0) {
+    const ownDelivery = input.policyReadOk ? fieldDeliveryForRoute(input.policyOverrides, input.routeId) : new Map()
+    const cardFields = new Set([
+      ...auditIntents.map((intent) => intent.detectedField),
+      ...(interpreted.kind === 'hydrated' ? interpreted.protection.intents.map((intent) => intent.detectedField) : []),
+    ])
+    if ([...ownDelivery.keys()].some((field) => !cardFields.has(field))) {
+      // A delivery behavior without a Route rule for its field: this card cannot show it.
+      load.protection = 'passthrough'
+    } else if (interpreted.kind === 'inherited' && auditIntents.length === 0) {
       load.protection = 'inherited'
       inherit.protection = true
       delete overrides.protection
@@ -677,7 +752,13 @@ export function applyRouteGovernanceHydration(
       inherit.protection = false
       overrides.protection = {
         ...base,
-        intents: [...base.intents.filter((intent) => !auditFields.has(intent.detectedField)), ...auditIntents],
+        intents: [...base.intents.filter((intent) => !auditFields.has(intent.detectedField)), ...auditIntents].map(
+          (intent) => ({
+            ...intent,
+            deliveryBehavior:
+              ownDelivery.get(intent.detectedField) ?? input.sharedDelivery?.get(intent.detectedField) ?? 'continue',
+          }),
+        ),
       }
     } else {
       load.protection = 'passthrough'
@@ -738,6 +819,13 @@ export async function hydrateRouteGovernanceDrafts(
   }
   const policyReadOk = governance != null
   const policyOverrides = governance?.route_overrides ?? []
+  const sharedDelivery = sharedDeliveryByField(
+    (governance?.rules ?? []).map((rule) => ({
+      fieldPath: rule.field_path,
+      behavior: rule.default_delivery_behavior,
+      enabled: rule.enabled !== false,
+    })),
+  )
   const next: WizardRouteDraft[] = []
   for (const draft of drafts) {
     const routeId = Number(/^route-(\d+)$/.exec(draft.key)?.[1] ?? NaN)
@@ -758,6 +846,7 @@ export async function hydrateRouteGovernanceDrafts(
         classificationRules: classificationResult?.rules ?? [],
         policyReadOk,
         policyOverrides,
+        sharedDelivery,
       }),
     )
   }

@@ -71,4 +71,14 @@ describe('BFS F-1302 Route overrides in Edit Stream', () => {
     ])
     expect(removedDataProtectionRouteOverrides(null, next)).toEqual([])
   })
+
+  it('reports a removed Classification floor with an empty field path (BFS F-1907)', () => {
+    const floor = { key: 'f', routeDraftKey: 'route-1', classificationLevel: 'RESTRICTED' as const, enabled: true }
+    const confirmed = buildInitialState()
+    confirmed.dataProtection.routeClassificationOverrides = [floor]
+    const next = buildInitialState()
+    expect(removedDataProtectionRouteOverrides(confirmed, next)).toEqual([{ routeDraftKey: 'route-1', fieldPath: '' }])
+    next.dataProtection.routeClassificationOverrides = [{ ...floor, classificationLevel: 'CONFIDENTIAL' }]
+    expect(removedDataProtectionRouteOverrides(confirmed, next)).toEqual([])
+  })
 })

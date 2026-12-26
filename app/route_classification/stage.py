@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.classification.engine import classification_enabled, classify_batch
-from app.classification.field_keys import stamp_classification_levels
+from app.classification.field_keys import CLASSIFICATION_LEVEL_FIELD, stamp_classification_levels
 from app.classification.levels import max_level
 from app.route_classification.config import RouteClassificationConfig, RouteClassificationResult
 from app.route_classification.resolver import resolve_route_classification_config
@@ -25,7 +25,12 @@ def _findings_from_shared_batch(shared_batch: SharedBatchContext) -> list[dict[s
     return findings_from_context(ctx)
 
 
-def _restamp_events(events: list[dict[str, Any]], level: str) -> None:
+def _restamp_events(events: list[dict[str, Any]], level: str, *, own_level: list[bool]) -> None:
+    """Replace the level that this stage stamped; an event's own field stays (BFS F-1906)."""
+
+    for event, keeps_own in zip(events, own_level, strict=True):
+        if not keeps_own and isinstance(event, dict):
+            event.pop(CLASSIFICATION_LEVEL_FIELD, None)
     stamp_classification_levels(events, level)
 
 
@@ -58,6 +63,7 @@ def route_classification_stage(
     findings = _findings_from_shared_batch(shared_batch)
     engine_rules = config.rules_as_engine_types()
 
+    own_level = [isinstance(event, dict) and CLASSIFICATION_LEVEL_FIELD in event for event in input_events]
     started = time.monotonic()
     batch_result = classify_batch(
         input_events,
@@ -71,7 +77,7 @@ def route_classification_stage(
         effective_level = max_level([effective_level, *config.override_levels])
         override_applied = effective_level != batch_result.classification_level
         if override_applied:
-            _restamp_events(input_events, effective_level)
+            _restamp_events(input_events, effective_level, own_level=own_level)
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
 

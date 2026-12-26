@@ -60,6 +60,7 @@ def test_a_paused_stream_refuses_posts_until_it_is_started(
     assert (row.http_status, row.error_code, row.payload_sample) == (409, "WEBHOOK_RECEIVER_DISABLED", {})
     audit = db_session.query(AuditLog).filter_by(action="STREAM_PAUSED", entity_id=stream_id).one()
     assert audit.actor_username == "system"
+    assert audit.metadata_json["entity_name"] == db_session.get(Stream, stream_id).name
     problem = next(p for p in build_operational_snapshot(db_session).problems if "paused" in p.title)
     assert problem.stream_id == stream_id
     assert "start the Stream again" in problem.message
@@ -104,6 +105,7 @@ def test_a_route_that_is_turned_off_automatically_says_so(
     assert route.disable_reason == "Turned off by its failure policy after a failed delivery: Connection refused"
     audit = db_session.query(AuditLog).filter_by(action="ROUTE_DISABLED", entity_id=route.id).one()
     assert audit.actor_username == "system"
+    assert audit.metadata_json["entity_name"] == db_session.get(Stream, route.stream_id).name
     assert audit.metadata_json["failure_policy"] == "DISABLE_ROUTE_ON_FAILURE"
     problem = next(p for p in build_operational_snapshot(db_session).problems if "turned off" in p.title)
     assert problem.route_id == route.id

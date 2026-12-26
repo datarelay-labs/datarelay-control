@@ -1,7 +1,9 @@
 """Which governed fields a Route batch contains (BFS F-1802).
 
-A delivery behavior belongs to one field. It must count only when an event has that field,
+A delivery behavior belongs to one field. It must count only when an event has a value there,
 and a field that the Transform renamed or that Protection removed is still there for policy.
+The Mapping writes ``null`` for a source field that the event does not have, so ``null`` is
+not a value (BFS F-1901).
 """
 
 from __future__ import annotations
@@ -10,10 +12,8 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.mappers.mapping_rules import normalize_field_mappings
-from app.schema_drift_policy.path_resolve import (
-    normalize_protection_json_path,
-    path_exists_in_batch,
-)
+from app.runtime.dataplane import find_values
+from app.schema_drift_policy.path_resolve import normalize_protection_json_path
 
 STREAM_FIELD_SOURCES_KEY = "stream_field_sources"
 
@@ -44,6 +44,20 @@ def field_sources(
     return out
 
 
+def _has_value(events: Iterable[Any], path: str) -> bool:
+    lookup = path.replace("[]", "[*]")  # detection writes array items as ``[]``
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        try:
+            values = find_values(event, lookup)
+        except Exception:
+            return False
+        if any(value is not None for value in values):
+            return True
+    return False
+
+
 def present_governed_paths(
     paths: Iterable[str],
     *,
@@ -54,13 +68,16 @@ def present_governed_paths(
 ) -> set[str]:
     """The subset of ``paths`` (as given) that this batch contains."""
 
-    known = {normalize_protection_json_path(str(item.get("field_path"))) for item in findings if isinstance(item, dict)}
+    # The detector also reports a field whose value is null in every event.
+    known = {
+        normalize_protection_json_path(str(item.get("field_path")))
+        for item in findings
+        if isinstance(item, dict) and item.get("inferred_type") != "null"
+    }
     source_maps = list(sources)
 
     def _exists(path: str) -> bool:
-        return (
-            path in known or path_exists_in_batch(extracted_events, path) or path_exists_in_batch(route_events, path)
-        )
+        return path in known or _has_value(extracted_events, path) or _has_value(route_events, path)
 
     out: set[str] = set()
     for raw in paths:

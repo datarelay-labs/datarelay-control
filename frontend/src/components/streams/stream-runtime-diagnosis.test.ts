@@ -387,5 +387,11 @@ describe('failure policy and blocked evidence (BFS F-1801, F-1804, F-1806, F-180
       tone: 'attention',
       detail: expect.stringContaining('dropped events 2 times in the last hour'),
     })
+    // Also while something waits in quarantine (BFS F-1902).
+    const governance = { ...base.governance!, quarantine: { ...base.governance!.quarantine!, quarantined_count: 3 } }
+    const both = causeOf({ ...base, governance, blockedLastHour: 2 }, 'protection')
+    expect(both?.tone).toBe('critical')
+    expect(both?.detail).toContain('3 events in quarantine')
+    expect(both?.detail).toContain('dropped events 2 times')
   })
 })

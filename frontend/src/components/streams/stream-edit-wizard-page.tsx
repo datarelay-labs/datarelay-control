@@ -177,6 +177,7 @@ export function StreamEditWizardPage({
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
   const [localDraftStatus, setLocalDraftStatus] = useState<'clean' | 'saving' | 'saved' | 'restored' | 'stale' | 'failed'>('clean')
   const [exitNavigationBlocked, setExitNavigationBlocked] = useState(false)
+  const [discardAsked, setDiscardAsked] = useState(false)
   const [runtimeStatusRaw, setRuntimeStatusRaw] = useState<string>('UNKNOWN')
   const runtimeStatus: StreamRuntimeStatus = mapBackendStreamStatus(runtimeStatusRaw)
   const [controlBusy, setControlBusy] = useState(false)
@@ -1420,10 +1421,40 @@ export function StreamEditWizardPage({
             data-testid="stream-configuration-lifecycle"
             className="grid gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 text-[11px] text-slate-600 dark:border-gdc-border dark:bg-gdc-card dark:text-gdc-mutedStrong sm:grid-cols-3"
           >
-            <p data-testid="stream-lifecycle-draft">
+            <div data-testid="stream-lifecycle-draft">
               <span className="font-semibold text-slate-800 dark:text-slate-200">Draft</span>
               <span className="mt-0.5 block">{draftLifecycleLabel}</span>
-            </p>
+              {canMutateWorkspace && !isSaving && !saveError && runtimeVerificationBlocked ? (
+                // Also while the Stream runs: a draft that is not wanted must not need a Save (BFS F-1903).
+                discardAsked ? (
+                  <span className="mt-1 flex flex-wrap items-center gap-2" data-testid="edit-discard-draft-confirm">
+                    <span>Drop every unsaved change of this draft?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiscardAsked(false)
+                        void discardAllLocalChanges()
+                      }}
+                      className="font-semibold text-red-700 hover:underline dark:text-red-300"
+                    >
+                      Discard draft
+                    </button>
+                    <button type="button" onClick={() => setDiscardAsked(false)} className="font-semibold hover:underline">
+                      Keep editing
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="edit-discard-draft"
+                    onClick={() => setDiscardAsked(true)}
+                    className="mt-1 font-semibold text-violet-700 hover:underline dark:text-violet-300"
+                  >
+                    Discard local changes
+                  </button>
+                )
+              ) : null}
+            </div>
             <p data-testid="stream-lifecycle-saved">
               <span className="font-semibold text-slate-800 dark:text-slate-200">Saved</span>
               <span className="mt-0.5 block break-words" title={savedRevisionToken ? `Revision ${savedRevisionToken}` : undefined}>

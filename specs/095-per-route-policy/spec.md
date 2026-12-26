@@ -343,7 +343,7 @@ empty config (no named rules — drift + delivery_behavior still apply)
 | Override type | Mechanism | Semantics |
 |---------------|-----------|-----------|
 | **Full route rule set** | `route_policy_rules` rows for `route_id` | Replaces stream rule set as base (Step 1) — other routes unaffected |
-| **Route delivery behavior** | `route_overrides[].delivery_behavior` for matching `route_id` | Gates delivery after policy + drift merge. Without `field_path` it is Route-wide. With `field_path` it counts only for batches that contain that field and replaces the Stream default of that field only (BFS F-1802) |
+| **Route delivery behavior** | `route_overrides[].delivery_behavior` for matching `route_id` | Gates delivery after policy + drift merge. Without `field_path` it is Route-wide. With `field_path` it counts only for batches that contain that field and replaces the Stream default of that field only (BFS F-1802). A field whose value is `null` in every event of the batch, for example because the Mapping found no source value, is not contained (BFS F-1901) |
 | **Classification floor (M13.4)** | `route_overrides[].classification_level` | **Not** policy override — consumed in Classification stage only |
 | **Protection override (M13.3)** | `route_overrides[].protection_action` + `field_path` | **Not** policy override — consumed in Protection stage only |
 
@@ -597,7 +597,7 @@ If the current `evaluate_batch()` implementation is typed or coupled to `StreamP
 | `route_id` | Yes | Route this override applies to |
 | `enabled` | Yes | When `false`, entry ignored |
 | `delivery_behavior` | No | Route-level delivery gate — see §10 |
-| `protection_action` | No | M13.3 — not consumed by Policy |
+| `protection_action` | No | M13.3 — not consumed by Policy. An entry with `field_path` and `delivery_behavior` only is valid: the Route's own field rule holds the protection (BFS F-1904) |
 | `classification_level` | No | M13.4 — not consumed by Policy |
 | `field_path` | Yes, for `delivery_behavior` | Scopes the gate to batches that contain the field (section 5.3) |
 

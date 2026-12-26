@@ -727,6 +727,22 @@ describe('StreamEditWizardPage workspace capability visibility', () => {
     expect(persistWizardStreamEdits).not.toHaveBeenCalled()
   })
 
+  it('discards an unwanted local draft after a confirmation (BFS F-1903)', async () => {
+    const draft = hydratedStream()
+    draft.stream.name = 'Unwanted local name'
+    saveStreamEditDraft(10, draft, 'destinations')
+    signIn('OPERATOR')
+    renderStreamEdit()
+    fireEvent.click(await screen.findByTestId('edit-discard-draft'))
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(loadStreamEditDraft(10)).not.toBeNull()
+    fireEvent.click(screen.getByTestId('edit-discard-draft'))
+    fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }))
+    await waitFor(() => expect(loadStreamEditDraft(10)).toBeNull())
+    await waitFor(() => expect(screen.queryByTestId('edit-discard-draft')).not.toBeInTheDocument())
+    expect(persistWizardStreamEdits).not.toHaveBeenCalled()
+  })
+
   it('does not write a dirty running Stream and keeps the local draft while Stop remains available', async () => {
     const user = userEvent.setup()
     signIn('OPERATOR')

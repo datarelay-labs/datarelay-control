@@ -70,7 +70,14 @@ def _with_governed_fields(
             else {},
         ],
     )
-    known = {(str(item.get("field_path")), str(item.get("sensitivity_class"))) for item in findings}
+    named_paths = {path for path, _ in named}
+    # A finding on a null value must not match a rule that names the field (BFS F-1901).
+    kept = [
+        item
+        for item in findings
+        if str(item.get("field_path")) not in named_paths or str(item.get("field_path")) in present
+    ]
+    known = {(str(item.get("field_path")), str(item.get("sensitivity_class"))) for item in kept}
     declared = [
         {
             "field_path": path,
@@ -81,7 +88,7 @@ def _with_governed_fields(
         for (path, sensitivity_class), name in named.items()
         if path in present and (path, sensitivity_class) not in known
     ]
-    return [*findings, *declared], present
+    return [*kept, *declared], present
 
 
 def _policy_log_stage(decision: PolicyDecision) -> str:

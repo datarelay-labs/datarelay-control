@@ -188,7 +188,7 @@ describe('StepDataProtection', () => {
 
   // C4: on the old code every Route row showed the panel's own intent action ("Mask (full)
   // (default)") for both Routes; Route 1 inherits the shared mask_partial rule.
-  it('shows each Route its own effective protection in a Route-scoped panel', () => {
+  it('shows the effective protection of each Route, and no Route list on a Route card', () => {
     const shared = buildInitialState()
     shared.dataProtection.intents = [
       { key: 'shared-1', detectedField: '$.email', protectionAction: 'mask_partial', deliveryBehavior: 'continue' },
@@ -224,12 +224,26 @@ describe('StepDataProtection', () => {
     // Route 2's panel: state scoped to Route 2's intents, as WizardRouteProcessingDetailPanel does.
     const routeScoped = { ...shared, dataProtection: { ...shared.dataProtection, intents: routeIntents } }
 
-    render(<StepDataProtection state={routeScoped} onChange={vi.fn()} sharedIntents={shared.dataProtection.intents} />)
-    const preview = screen.getByTestId('route-override-effective-preview-row-1')
+    const view = render(<StepDataProtection state={shared} onChange={vi.fn()} />)
+    const preview = screen.getByTestId('route-override-effective-preview-shared-1')
     const items = within(preview).getAllByRole('listitem').map((li) => li.textContent)
     expect(items).toEqual([
       'Route 1 (dest #10): Mask (partial) (default)',
       'Route 2 (dest #20): Mask (full) (route)',
     ])
+    view.unmount()
+
+    // A Route card edits one Route: it offers no overrides for other Routes (BFS F-1904).
+    const sharedIntents = shared.dataProtection.intents
+    const card = render(<StepDataProtection state={routeScoped} onChange={vi.fn()} sharedIntents={sharedIntents} />)
+    expect(screen.queryByTestId('route-overrides-row-1')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('shared-route-override-note-row-1')).not.toBeInTheDocument()
+    card.unmount()
+
+    routeScoped.dataProtection.routeOverrides = [
+      { key: 'o', fieldPath: '$.email', routeDraftKey: 'r2', protectionAction: 'hash', deliveryBehavior: 'block', enabled: true },
+    ]
+    render(<StepDataProtection state={routeScoped} onChange={vi.fn()} sharedIntents={sharedIntents} />)
+    expect(screen.getByTestId('shared-route-override-note-row-1')).toHaveTextContent('It replaces this rule.')
   })
 })

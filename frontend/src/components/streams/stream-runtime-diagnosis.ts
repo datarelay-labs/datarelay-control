@@ -328,24 +328,32 @@ function buildProtectionCause(input: BuildStreamDiagnosisInput): DiagnosisCause 
   if (!gov || (gov.protection == null && gov.sensitive == null && gov.quarantine == null)) {
     return cause('protection', 'unknown', 'Protection summary is not available.')
   }
+  // Dropped events are gone, so they are named next to whatever else is open (BFS F-1902).
+  const blocked = input.blockedLastHour ?? 0
+  const dropped =
+    blocked > 0
+      ? `Block delivery dropped events ${blocked === 1 ? 'once' : `${blocked} times`} in the last hour. Dropped events cannot be released or replayed.`
+      : null
+  const withDropped = (detail: string) => (dropped ? `${detail} ${dropped}` : detail)
   const quarantined = gov.quarantine?.quarantined_count ?? 0
   if (quarantined > 0) {
     const issue = issueByKey(input.issues, 'quarantine')
-    return cause('protection', 'critical', issue?.detail ?? `${quarantined} event${quarantined === 1 ? '' : 's'} in quarantine.`)
+    return cause(
+      'protection',
+      'critical',
+      withDropped(issue?.detail ?? `${quarantined} event${quarantined === 1 ? '' : 's'} in quarantine.`),
+    )
   }
   const sensitive = gov.sensitive?.open_count ?? 0
   if (sensitive > 0) {
     const issue = issueByKey(input.issues, 'sensitive')
-    return cause('protection', 'attention', issue?.detail ?? `${sensitive} open sensitive finding${sensitive === 1 ? '' : 's'}.`)
-  }
-  const blocked = input.blockedLastHour ?? 0
-  if (blocked > 0) {
     return cause(
       'protection',
       'attention',
-      `Block delivery dropped events ${blocked === 1 ? 'once' : `${blocked} times`} in the last hour. Dropped events cannot be released or replayed.`,
+      withDropped(issue?.detail ?? `${sensitive} open sensitive finding${sensitive === 1 ? '' : 's'}.`),
     )
   }
+  if (dropped) return cause('protection', 'attention', dropped)
   return cause('protection', 'clear', 'No quarantine or open sensitive findings in the current summary.')
 }
 

@@ -202,7 +202,8 @@ def _effective_action_for_field_route(
     elif stream_default:
         delivery_behavior = stream_default.delivery_behavior
 
-    if override_ref and override_ref.enabled:
+    # An override without an action only sets the delivery behavior (BFS F-1904).
+    if override_ref and override_ref.enabled and override_ref.protection_action:
         action = override_ref.protection_action
         if action == "audit":
             return EffectiveProtectionAction(
