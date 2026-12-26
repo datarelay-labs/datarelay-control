@@ -4,7 +4,7 @@ export const INCREMENTAL_FETCH_CHECKPOINT_HELPER =
   'Checkpoint variables are only injected where you place them. If no checkpoint variable is configured, the stream will call the API as-is and may fetch the API default range or full dataset.'
 
 export const INCREMENTAL_FETCH_GDC_NOTE =
-  'GDC does not automatically know each API’s incremental query format. It only substitutes checkpoint and runtime variables in the request params, body, headers, and path you configure.'
+  'Data Relay does not automatically know each API’s incremental query format. It only substitutes checkpoint and runtime variables in the request params, body, headers, and path you configure.'
 
 export const CHECKPOINT_TEMPLATE_VARIABLES = [
   '{{checkpoint.last_timestamp}}',

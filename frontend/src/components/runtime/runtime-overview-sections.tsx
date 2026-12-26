@@ -50,7 +50,7 @@ function GlobalHealthStrip() {
         className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-6 dark:border-gdc-border dark:bg-gdc-card"
       >
         <Loader2 className="h-4 w-4 animate-spin text-violet-500" aria-hidden />
-        <span className="text-[12px] text-slate-500">Loading operational snapshot…</span>
+        <span className="text-[12px] text-slate-500 dark:text-gdc-muted">Loading operational snapshot…</span>
       </section>
     )
   }
@@ -150,7 +150,7 @@ function StreamFlowGrid({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-2 dark:border-gdc-border">
         <h2 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">Stream flow</h2>
-        <label className="flex items-center gap-1 text-[10px] font-medium text-slate-500">
+        <label className="flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-gdc-muted">
           <span className="sr-only">Group by</span>
           <select
             value={groupMode}
@@ -204,12 +204,12 @@ function StreamFlowGrid({
         ))}
       </div>
       {loading && streams.length === 0 ? (
-        <div className="flex items-center justify-center gap-2 py-12 text-[12px] text-slate-500">
+        <div className="flex items-center justify-center gap-2 py-12 text-[12px] text-slate-500 dark:text-gdc-muted">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
           Loading streams…
         </div>
       ) : filtered.length === 0 ? (
-        <p className="py-8 text-center text-[12px] text-slate-500">No streams match filters.</p>
+        <p className="py-8 text-center text-[12px] text-slate-500 dark:text-gdc-muted">No streams match filters.</p>
       ) : (
         <VirtualizedStreamGrid
           streams={filtered}
@@ -234,11 +234,11 @@ const ProblemRow = memo(function ProblemRow({ problem }: { problem: OperationalP
     <li className={cn('rounded-lg border px-2.5 py-2', tone)} data-testid={`runtime-problem-${problem.severity}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[10px] font-bold uppercase tracking-wide text-slate-600 dark:text-gdc-muted">{problem.severity}</span>
-        <span className="text-[10px] font-semibold uppercase text-slate-500">{problem.scope}</span>
+        <span className="text-[10px] font-semibold uppercase text-slate-500 dark:text-gdc-muted">{problem.scope}</span>
         <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">{problem.title}</span>
       </div>
       <p className="mt-0.5 text-[11px] text-slate-700 dark:text-gdc-mutedStrong">{problem.message}</p>
-      <p className="mt-1 text-[10px] text-slate-500">{formatShortTs(problem.last_seen_at)}</p>
+      <p className="mt-1 text-[10px] text-slate-500 dark:text-gdc-muted">{formatShortTs(problem.last_seen_at)}</p>
     </li>
   )
 })
@@ -255,11 +255,11 @@ function ProblemInsightPanel({ onFocusProblem }: { onFocusProblem: (problem: Ope
     >
       <div className="flex items-center justify-between border-b border-slate-200/80 px-3 py-2 dark:border-gdc-border">
         <h2 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">Problem insight</h2>
-        <span className="text-[11px] font-medium text-slate-500">{problems.length} active</span>
+        <span className="text-[11px] font-medium text-slate-500 dark:text-gdc-muted">{problems.length} active</span>
       </div>
       <ul className="max-h-[280px] space-y-2 overflow-y-auto p-3">
         {problems.length === 0 ? (
-          <li className="text-[12px] text-slate-500">No operational problems in this snapshot.</li>
+          <li className="text-[12px] text-slate-500 dark:text-gdc-muted">No operational problems in this snapshot.</li>
         ) : (
           problems.slice(0, 24).map((p, i) => (
             <button key={`${p.title}-${i}`} type="button" className="block w-full text-left" onClick={() => onFocusProblem(p)}>
@@ -293,21 +293,21 @@ function RouteDestinationHealthSummary() {
       </div>
       <div className="grid gap-3 p-3 sm:grid-cols-2">
         <div>
-          <p className="text-[10px] font-semibold uppercase text-slate-500">{OP_LABEL.deliveryPaths}</p>
+          <p className="text-[10px] font-semibold uppercase text-slate-500 dark:text-gdc-muted">{OP_LABEL.deliveryPaths}</p>
           <p className="mt-1 text-[12px] tabular-nums text-slate-800 dark:text-slate-100">
             {routeCounts.healthy} healthy · {routeCounts.degraded} degraded · {routeCounts.error} error · {routeCounts.idle}{' '}
             idle
           </p>
         </div>
         <div>
-          <p className="text-[10px] font-semibold uppercase text-slate-500">Destinations</p>
+          <p className="text-[10px] font-semibold uppercase text-slate-500 dark:text-gdc-muted">Destinations</p>
           <p className="mt-1 text-[12px] tabular-nums text-slate-800 dark:text-slate-100">
             {destCounts.healthy} healthy · {destCounts.degraded} degraded · {destCounts.error} error · {destCounts.idle}{' '}
             idle
           </p>
         </div>
         <div className="sm:col-span-2">
-          <p className="text-[10px] font-semibold uppercase text-slate-500">Destination types</p>
+          <p className="text-[10px] font-semibold uppercase text-slate-500 dark:text-gdc-muted">Destination types</p>
           <p className="mt-1 text-[11px] text-slate-700 dark:text-gdc-mutedStrong">
             {typeDist.length
               ? typeDist.map((d) => `${d.type} (${d.count})`).join(' · ')
@@ -408,23 +408,23 @@ function LazyAnalyticsSection({
       </div>
       <div className="p-3">
         {!requested ? (
-          <p className="text-[12px] text-slate-500">
+          <p className="text-[12px] text-slate-500 dark:text-gdc-muted">
             Select a stream and load analytics for timeline charts. Initial command center view uses the operational snapshot
             only.
           </p>
         ) : focusStreamId == null ? (
-          <p className="text-[12px] text-slate-500">Select a stream to load analytics.</p>
+          <p className="text-[12px] text-slate-500 dark:text-gdc-muted">Select a stream to load analytics.</p>
         ) : (
           <>
             <p className="mb-2 text-[11px] text-slate-600 dark:text-gdc-muted">{streamName} · window {metricsWindow}</p>
             <div className="h-[200px] w-full">
               {loading ? (
-                <div className="flex h-full items-center justify-center gap-2 text-[12px] text-slate-500">
+                <div className="flex h-full items-center justify-center gap-2 text-[12px] text-slate-500 dark:text-gdc-muted">
                   <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                   Loading metrics…
                 </div>
               ) : chartData.length === 0 ? (
-                <p className="flex h-full items-center justify-center text-[12px] text-slate-500">No timeline data.</p>
+                <p className="flex h-full items-center justify-center text-[12px] text-slate-500 dark:text-gdc-muted">No timeline data.</p>
               ) : chartsReady ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={chartData.slice(0, 120)} margin={{ top: 8, right: 8, left: -8, bottom: 4 }}>
@@ -435,7 +435,7 @@ function LazyAnalyticsSection({
                   </LineChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="flex h-full items-center justify-center text-[12px] text-slate-500">Preparing chart…</div>
+                <div className="flex h-full items-center justify-center text-[12px] text-slate-500 dark:text-gdc-muted">Preparing chart…</div>
               )}
             </div>
           </>
@@ -589,7 +589,7 @@ export function RuntimeStreamFocusAside({
         </div>
         <dl className="mt-2 grid grid-cols-2 gap-2 text-[11px]">
           <div>
-            <dt className="flex items-center gap-1 text-slate-500">
+            <dt className="flex items-center gap-1 text-slate-500 dark:text-gdc-muted">
               EPS 1m / 5m
               <HelpTooltip content={HELP_COPY.runtimeEps.content} ariaLabel="EPS help" />
             </dt>
@@ -598,20 +598,20 @@ export function RuntimeStreamFocusAside({
             </dd>
           </div>
           <div>
-            <dt className="text-slate-500">Success / fail</dt>
+            <dt className="text-slate-500 dark:text-gdc-muted">Success / fail</dt>
             <dd className="font-medium tabular-nums">
               {formatPercent(stream.success_rate_5m)} / {formatPercent(stream.failure_rate_5m)}
             </dd>
           </div>
           <div>
-            <dt className="flex items-center gap-1 text-slate-500">
+            <dt className="flex items-center gap-1 text-slate-500 dark:text-gdc-muted">
               Sync position lag
               <HelpTooltip content={HELP_COPY.runtimeCheckpoint.content} ariaLabel="Sync position help" />
             </dt>
             <dd className="font-medium tabular-nums">{stream.checkpoint_lag_seconds != null ? `${stream.checkpoint_lag_seconds}s` : '—'}</dd>
           </div>
           <div>
-            <dt className="flex items-center gap-1 text-slate-500">
+            <dt className="flex items-center gap-1 text-slate-500 dark:text-gdc-muted">
               {OP_LABEL.deliveryPaths}
               <HelpTooltip content={HELP_COPY.runtimeRouteFailure.content} ariaLabel="Delivery path failure help" />
             </dt>
@@ -668,7 +668,7 @@ export function RuntimeUrlFilterChips({
   if (queryStreamId == null && queryRouteId == null && queryDestinationId == null) return null
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Context</span>
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Context</span>
       {queryStreamId != null ? (
         <span className="inline-flex items-center gap-1 rounded-md border border-slate-300/40 bg-slate-500/[0.06] py-0.5 pl-2 pr-1 text-[11px] font-medium">
           Stream · {streamName ?? `#${queryStreamId}`}

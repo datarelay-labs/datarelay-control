@@ -64,7 +64,7 @@ These are **“demo seed”** in **origin** only — they are not a separate exe
 
 | Lab area | Typical `source_type` | Runtime? |
 |----------|----------------------|----------|
-| HTTP WireMock streams | `HTTP_API_POLLING` | Supported; depends on lab network (e.g. WireMock container). |
+| HTTP WireMock streams | `HTTP_API_POLLING` | Supported; depends on a reachable local WireMock fixture. |
 | S3 / MinIO (if enabled) | `S3_OBJECT_POLLING` | Supported when `ENABLE_DEV_VALIDATION_S3` + credentials; extended adapter. |
 | DB query (if enabled) | `DATABASE_QUERY` | Supported when `ENABLE_DEV_VALIDATION_DATABASE_QUERY` + DB config; extended adapter. |
 | Remote file (if enabled) | `REMOTE_FILE_POLLING` | Supported when `ENABLE_DEV_VALIDATION_REMOTE_FILE` + SSH; extended adapter. |

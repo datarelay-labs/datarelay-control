@@ -528,13 +528,25 @@ export function StepMappingCombined({
             data-testid="wizard-transform-enrichment-editor"
           />
           {state.enrichmentEnabled === false ? (
-            <p
-              className="rounded-md border border-amber-200/80 bg-amber-500/[0.06] px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-500/30 dark:text-amber-100"
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200/80 bg-amber-500/[0.06] px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-500/30 dark:text-amber-100"
               data-testid="wizard-transform-enrichment-disabled"
             >
-              Enrichment is disabled for runtime delivery. Rules remain editable, but rule execution evidence is hidden
-              until the stage is enabled.
-            </p>
+              <p>
+                Enrichment is disabled for runtime delivery. Rules remain editable, but they are not applied to
+                delivered events until the stage is enabled.
+              </p>
+              {onEnableEnrichment ? (
+                <button
+                  type="button"
+                  onClick={onEnableEnrichment}
+                  className="rounded-md border border-amber-300 bg-white px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-50 dark:border-amber-500/40 dark:bg-transparent dark:text-amber-100"
+                  data-testid="wizard-transform-enrichment-enable"
+                >
+                  Enable enrichment
+                </button>
+              ) : null}
+            </div>
           ) : (
             <TransformRuleDebugger
               loadMappedEvents={loadDebuggerMappedEvents}

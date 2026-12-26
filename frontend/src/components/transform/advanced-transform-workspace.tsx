@@ -19,10 +19,11 @@ import {
 } from '../../utils/advancedTransformConfig'
 import { PanelChrome } from '../streams/mapping-json-tree'
 import { TimestampUtcTransformGuide } from './timestamp-utc-transform-guide'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const GUIDANCE_LINES = [
-  '외부 도구에서 작성한 JSONata/Regex를 붙여넣고 Preview로 검증할 수 있습니다.',
-  '제품 내부에서는 AI 호출을 수행하지 않습니다.',
+  'Paste JSONata or Regex written in another tool and check it with Preview.',
+  'The product does not call any AI service here.',
 ] as const
 
 export type AdvancedTransformWorkspaceProps = {
@@ -195,13 +196,13 @@ export function AdvancedTransformWorkspace({
       : rules
     const apiRules = previewRules.map(ruleDraftToApiPayload)
     if (apiRules.length === 0) {
-      setPreviewError('Preview할 규칙이 없습니다. 출력 필드와 표현식을 입력하세요.')
+      setPreviewError('There is no rule to preview. Enter an output field and an expression.')
       return
     }
 
     const evidenceSamples = (sampleEvents.length > 0 ? sampleEvents : sampleEvent ? [sampleEvent] : []).slice(0, 20)
     if (evidenceSamples.length === 0) {
-      setPreviewError('샘플 이벤트가 없습니다. 소스 샘플을 먼저 불러오세요.')
+      setPreviewError('There is no sample event. Load a source sample first.')
       return
     }
 
@@ -241,7 +242,7 @@ export function AdvancedTransformWorkspace({
     } catch (e) {
       setPreview(null)
       setRuntimeEvidence([])
-      setPreviewError(e instanceof Error ? e.message : 'Preview request failed')
+      setPreviewError(formatApiErrorMessage(e, 'Preview request failed'))
     } finally {
       setPreviewLoading(false)
     }
@@ -345,12 +346,12 @@ export function AdvancedTransformWorkspace({
       </div>
 
       {visibleRules.length === 0 ? (
-        <p className="rounded-md border border-dashed border-slate-200/90 px-3 py-6 text-center text-[12px] text-slate-500 dark:border-gdc-border">
+        <p className="rounded-md border border-dashed border-slate-200/90 px-3 py-6 text-center text-[12px] text-slate-500 dark:text-gdc-muted dark:border-gdc-border">
           {filterUiMode === 'expert'
-            ? 'Regex extract 규칙을 추가하세요. message 등 문자열 필드에서 값을 추출합니다.'
+            ? 'Add a Regex extract rule. It takes a value out of a text field such as message.'
             : filterUiMode === 'advanced'
-              ? 'JSONata 표현식으로 필드를 조합하거나 조건식을 적용하세요.'
-              : 'Advanced 또는 Expert 규칙을 추가하세요.'}
+              ? 'Combine fields or apply conditions with a JSONata expression.'
+              : 'Add an Advanced or Expert rule.'}
         </p>
       ) : (
         <div className="space-y-2">
@@ -374,7 +375,7 @@ export function AdvancedTransformWorkspace({
                   type="button"
                   onClick={() => removeRule(rule.id)}
                   disabled={readOnly}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-red-500/10 hover:text-red-600 disabled:opacity-40"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 dark:text-gdc-muted hover:bg-red-500/10 hover:text-red-600 disabled:opacity-40"
                   aria-label="Remove rule"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -503,7 +504,7 @@ export function AdvancedTransformWorkspace({
 
             {preview.save_blocked ? (
               <p className="rounded-md border border-red-200/80 bg-red-500/[0.06] px-2 py-1.5 text-[11px] font-medium text-red-800 dark:border-red-500/30 dark:text-red-200">
-                저장이 차단되었습니다. 설정 오류를 수정한 뒤 다시 Preview 하세요.
+                Saving is blocked. Fix the settings and run Preview again.
               </p>
             ) : null}
 
@@ -639,7 +640,7 @@ export function AdvancedTransformWorkspace({
             ) : null}
 
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Transformed result</p>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Transformed result</p>
               <pre className="mt-1 max-h-[200px] overflow-auto rounded-md border border-slate-200/70 bg-slate-950 p-2 font-mono text-[10px] leading-relaxed text-slate-100">
                 {previewJson || '{}'}
               </pre>

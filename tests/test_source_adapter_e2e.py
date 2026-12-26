@@ -2,8 +2,8 @@
 
 Exercises WEBHOOK_POST (WireMock) and direct SYSLOG_UDP / SYSLOG_TCP / SYSLOG_TLS delivery.
 
-Requires docker-compose.test.yml services (see docs/testing/source-adapter-e2e.md).
-Run: ./scripts/test/run-source-e2e-tests.sh or pytest -m source_e2e
+Requires the native fixtures started by scripts/test/run-native-backend.sh in ``source`` mode
+(scripts/test/native-source-fixtures.sh; see docs/testing/source-adapter-e2e.md).
 """
 
 from __future__ import annotations

@@ -20,8 +20,6 @@ resource_limits:
   default_eps_per_stream: 0.2
   collector_history_max_events: 500
   evidence_retention_hours: 72
-  docker_log_max_size: 10m
-  docker_log_max_files: 3
   fixture_object_max_count: 50
   db_row_max_per_table: 200
 

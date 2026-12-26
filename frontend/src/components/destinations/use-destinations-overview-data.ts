@@ -11,6 +11,7 @@ import {
   type DestinationListRuntimeMetrics,
 } from './destination-runtime-metrics'
 import { readDestinationsListSnapshot, writeDestinationsListSnapshot } from './destinations-list-cache'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 export type DestinationOverviewRow = DestinationListItem & {
   runtime: DestinationListRuntimeMetrics
@@ -76,7 +77,7 @@ export function useDestinationsOverviewData({
     } catch (err) {
       if (abort.signal.aborted || gen !== catalogGenRef.current) return
       if (!isRequestAborted(err)) {
-        setCatalogError(err instanceof Error ? err.message : 'Failed to load destinations.')
+        setCatalogError(formatApiErrorMessage(err, 'Failed to load destinations.'))
         if (!background) setCatalogRows([])
       }
     } finally {
@@ -120,7 +121,7 @@ export function useDestinationsOverviewData({
     } catch (err) {
       if (abort.signal.aborted || gen !== runtimeGenRef.current) return
       if (!isRequestAborted(err)) {
-        setRuntimeError(err instanceof Error ? err.message : 'Failed to load destination runtime data.')
+        setRuntimeError(formatApiErrorMessage(err, 'Failed to load destination runtime data.'))
         setOperationalSnapshot(null)
         setRuntimeLookup(buildDestinationRuntimeLookup(null))
         setHealthByDestinationId(new Map())

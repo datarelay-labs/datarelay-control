@@ -28,6 +28,7 @@ from fastapi import HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
+from app.audit.actor_context import publish_request_actor
 from app.auth.jwt_service import (
     AuthTokenError,
     TOKEN_TYPE_ACCESS,
@@ -77,6 +78,8 @@ _BYPASS_POST_PATHS = frozenset({
 })
 _BYPASS_GET_PATHS = frozenset({
     "/health",
+    "/health/live",
+    "/health/ready",
     "/api/openapi.json",
     "/docs",
     "/docs/oauth2-redirect",
@@ -132,6 +135,45 @@ def _is_bypass(path: str, method: str) -> bool:
         slug, sep, suffix = path[len(ai_prefix):].partition("/")
         return bool(slug) and bool(sep) and suffix == "v1/chat/completions"
 
+    return False
+
+
+# The installed native product serves the static React shell from this same
+# ASGI app. The shell, its hashed assets and logo files carry no product data; every API
+# call they make still requires a bearer token. Public access is decided by
+# the endpoint that will actually run, not by a path prefix, so no unknown
+# path can borrow the exemption.
+_PUBLIC_UI_ENDPOINTS = frozenset({"ui_root", "ui_favicon", "ui-assets", "ui-logo"})
+# Client-side routes (``/streams``...) reach ``spa_fallback``; only a browser
+# document navigation (Accept: text/html) receives the shell anonymously, so
+# automated clients probing unknown paths still get ``401 AUTH_REQUIRED``.
+_PUBLIC_UI_NAVIGATION_ENDPOINTS = frozenset({"spa_fallback"})
+
+
+def _is_public_ui_shell(request: Request) -> bool:
+    """True only for GET/HEAD requests resolved to the static UI shell."""
+
+    if request.method.upper() not in {"GET", "HEAD"}:
+        return False
+    path = request.url.path
+    if path in {"/api", _API} or path.startswith(("/api/", f"{_API}/")):
+        return False
+    router = getattr(request.scope.get("app"), "router", None)
+    if router is None:
+        return False
+    from starlette.routing import Match
+
+    for route in router.routes:
+        match, _child = route.matches(request.scope)
+        if match is not Match.FULL:
+            continue
+        name = getattr(route, "name", None)
+        if name in _PUBLIC_UI_ENDPOINTS:
+            return True
+        if name in _PUBLIC_UI_NAVIGATION_ENDPOINTS:
+            accept = request.headers.get("accept", "").lower()
+            return "text/html" in accept
+        return False
     return False
 
 
@@ -272,9 +314,15 @@ async def role_guard_middleware(request: Request, call_next):
     # CORS preflight must not be rejected here: ``@app.middleware("http")`` runs
     # before ``CORSMiddleware``, so a 401 short-circuit would skip CORS handling.
     if method == "OPTIONS":
+        publish_request_actor(request)
         return await call_next(request)
 
     if _is_bypass(path, method=method):
+        publish_request_actor(request)
+        return await call_next(request)
+
+    if _is_public_ui_shell(request):
+        publish_request_actor(request)
         return await call_next(request)
 
     ctx = resolve_auth_context(request)
@@ -351,6 +399,7 @@ async def role_guard_middleware(request: Request, call_next):
             },
         )
 
+    publish_request_actor(request)
     return await call_next(request)
 
 

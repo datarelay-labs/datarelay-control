@@ -31,6 +31,7 @@ def normalize_connector_auth(source_config: dict[str, Any]) -> dict[str, Any]:
         "username": _lookup(merged, ["basic_username", "username"]),
         "password": _lookup(merged, ["basic_password", "password"]),
         "token": _lookup(merged, ["bearer_token", "token"]),
+        "bearer_token": _lookup(merged, ["bearer_token", "token"]),
         "api_key_name": _lookup(merged, ["api_key_name", "key_name"]),
         "api_key_value": _lookup(merged, ["api_key_value", "key_value"]),
         "api_key_location": str(_lookup(merged, ["api_key_location", "location"], "headers")).lower(),

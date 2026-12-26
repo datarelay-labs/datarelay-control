@@ -21,6 +21,8 @@ import { BACKUP_RESTORE_RUNBOOK_REPO_PATH, getBackupRestoreRunbookHref } from '.
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { MigrationIntegrityPanel } from '../runtime/migration-integrity-panel'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const SECTION_STEP = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted'
 
@@ -39,7 +41,7 @@ function panelBadgeClass(status: string) {
 function fmtTs(iso: string | undefined) {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }
@@ -88,7 +90,7 @@ export function AdminMaintenanceCenter({ backendRole, busy, setBusy: _setBusy }:
       setData(await getAdminMaintenanceHealth())
     } catch (e) {
       setData(null)
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(formatApiErrorMessage(e))
     }
   }, [backendRole])
 
@@ -545,7 +547,7 @@ export function AdminMaintenanceCenter({ backendRole, busy, setBusy: _setBusy }:
                       Backup & Restore Runbook
                     </h4>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-                      PostgreSQL backup and restore procedures, Docker examples, and safety checks. Read-only backup;
+                      PostgreSQL backup and restore procedures for native installs, and safety checks. Read-only backup;
                       restore requires explicit shell confirmation and never runs from this UI.
                     </p>
                     <div className="mt-2">

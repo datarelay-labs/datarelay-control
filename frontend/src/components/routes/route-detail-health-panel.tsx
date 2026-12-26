@@ -10,6 +10,8 @@ import { FailureRateIndicator } from '../runtime/operational-health/failure-rate
 import { HealthScoreCard } from '../runtime/operational-health/health-score-card'
 import { HealthTrendMiniChart } from '../runtime/operational-health/health-trend-mini-chart'
 import { RetryPressureIndicator } from '../runtime/operational-health/retry-pressure-indicator'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const DEFAULT_WINDOW: AnalyticsWindowToken = '24h'
 
@@ -24,7 +26,9 @@ export function RouteDetailHealthPanel({ routeId, streamId }: RouteHealthPanelPr
 }
 
 function timestamp(value: string | null | undefined): string {
-  return value && value.includes('T') && Number.isFinite(Date.parse(value)) ? value : 'Unknown'
+  return value && value.includes('T') && Number.isFinite(Date.parse(value))
+    ? formatTimestampWithResolvedTimezone(value, { precision: 'second' })
+    : 'Unknown'
 }
 
 function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
@@ -86,7 +90,7 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
           setError('Route health is unavailable. A failed read is not a healthy or empty result.')
         }
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+        if (!cancelled) setError(formatApiErrorMessage(e))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -98,8 +102,9 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
 
   const observationWindow = detail?.time ?? scopedFailures?.time
   const generatedAt = timestamp(observationWindow?.generated_at)
-  const snapshotTime = generatedAt !== 'Unknown' ? generatedAt : timestamp(observationWindow?.snapshot_id)
-  const snapshotAgeMs = snapshotTime === 'Unknown' || displayedAt == null ? null : displayedAt - Date.parse(snapshotTime)
+  const snapshotIso = generatedAt !== 'Unknown' ? observationWindow?.generated_at : observationWindow?.snapshot_id
+  const snapshotTime = timestamp(snapshotIso)
+  const snapshotAgeMs = snapshotTime === 'Unknown' || displayedAt == null ? null : displayedAt - Date.parse(String(snapshotIso))
   const successCount = detail?.score?.metrics?.success_count
   const failureCount = detail?.score?.metrics?.failure_count
   const scoreCountsKnown = typeof successCount === 'number' && Number.isFinite(successCount) && successCount >= 0
@@ -177,7 +182,7 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
 
       {!loading && !error && !hasScoreEvidence ? (
         <p className="text-sm text-slate-600 dark:text-gdc-muted" data-testid="route-health-empty">
-          {scoreCountsKnown ? 'No committed Route delivery outcomes in the returned score; health is not established.' : 'Health score evidence is unavailable; missing outcome counts are not zero.'}
+          {scoreCountsKnown ? 'This Route has no deliveries in this time window, so it has no health score yet.' : 'Health score evidence is unavailable; missing outcome counts are not zero.'}
         </p>
       ) : !loading && !error && hasScoreEvidence && detail?.score ? (
         <HealthScoreCard score={detail.score} dense />
@@ -199,13 +204,13 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
             <span className="text-slate-400"> · </span>
             avg {scopedFailures?.latency_ms_avg != null ? `${Math.round(scopedFailures.latency_ms_avg)} ms` : '—'}
           </p>
-          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500">Last successful delivery</p>
+          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Last successful delivery</p>
           <p className="font-mono text-sm text-slate-800 dark:text-slate-200">
-            {timestamp(scopedFailures?.last_success_at)}
+            {scopedFailures && !scopedFailures.last_success_at ? 'None in this window' : timestamp(scopedFailures?.last_success_at)}
           </p>
-          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500">Last failed delivery</p>
+          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Last failed delivery</p>
           <p className="font-mono text-sm text-slate-800 dark:text-slate-200">
-            {timestamp(scopedFailures?.last_failure_at)}
+            {scopedFailures && !scopedFailures.last_failure_at ? 'None in this window' : timestamp(scopedFailures?.last_failure_at)}
           </p>
         </div>
         <div className="rounded-lg border border-slate-200/80 bg-white p-3 dark:border-gdc-border dark:bg-gdc-card">
@@ -229,7 +234,7 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
               />
             </div>
             <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Failure trend</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Failure trend</p>
               <HealthTrendMiniChart values={failureTrendValues} strokeClassName="text-rose-500 dark:text-rose-400" />
             </div>
           </div>

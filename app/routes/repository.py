@@ -29,7 +29,17 @@ def update_route_status(db: Session, route_id: int, status: str) -> Route | None
     return route
 
 
-def disable_route(db: Session, route_id: int) -> Route | None:
+# Start of ``Route.disable_reason`` when the failure policy, not an operator, turned the Route off.
+AUTO_DISABLE_REASON_PREFIX = "Turned off by its failure policy"
+
+
+def failure_policy_disable_reason(error: str) -> str:
+    """Operator-facing reason for an automatic disable, within the column length."""
+
+    return f"{AUTO_DISABLE_REASON_PREFIX} after a failed delivery: {' '.join(str(error).split())}"[:512]
+
+
+def disable_route(db: Session, route_id: int, *, reason: str | None = None) -> Route | None:
     """Disable route and set DISABLED status."""
 
     route = db.query(Route).filter(Route.id == route_id).first()
@@ -39,5 +49,7 @@ def disable_route(db: Session, route_id: int) -> Route | None:
     route.enabled = False
     if hasattr(route, "status"):
         route.status = "DISABLED"
+    if reason:
+        route.disable_reason = reason
     db.add(route)
     return route

@@ -211,8 +211,8 @@ class NotificationService:
                 success=ok,
                 message=(
                     "SMTP relay accepted the test message; inbox delivery is not verified."
-                    if ok else "SMTP test not accepted. Email delivery needs the platform SMTP transport "
-                    "(GDC_NOTIFICATION_SMTP_* server settings); check that it is configured and the relay is reachable."
+                    if ok else "SMTP test not accepted. Ask your platform administrator to verify the SMTP "
+                    "transport configuration and relay connectivity."
                 ),
             )
 

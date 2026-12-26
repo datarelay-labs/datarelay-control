@@ -41,10 +41,23 @@ def _enrichment_json(row: Any) -> dict[str, Any]:
     if row is None:
         return {}
     if isinstance(row, dict):
+        if row.get("enabled", True) is False:
+            return {}
         raw = row.get("enrichment_json", row.get("enrichment", {}))
     else:
+        # A disabled Enrichment stage keeps its rules but applies none (BFS F-101).
+        if getattr(row, "enabled", True) is False:
+            return {}
         raw = getattr(row, "enrichment_json", None)
     return dict(raw or {})
+
+
+def _stage_disabled(row: Any) -> bool:
+    if row is None:
+        return False
+    if isinstance(row, dict):
+        return row.get("enabled", True) is False
+    return getattr(row, "enabled", True) is False
 
 
 def _override_policy(row: Any, *, stream_default: str) -> str:
@@ -82,6 +95,10 @@ def resolve_route_transform_config(
     enrichment = _enrichment_json(effective_enrichment_row)
     if enrichment_source == "stream" and not enrichment and stream_enrichment_json:
         enrichment = dict(stream_enrichment_json)
+    if _stage_disabled(stream_enrichment):
+        # The Stream's Enrichment stage switch covers every Route, including one whose
+        # Transform override keeps its own copy of the rules (BFS F-501).
+        enrichment = {}
 
     override_policy = _override_policy(
         effective_enrichment_row,

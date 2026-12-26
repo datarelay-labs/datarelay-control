@@ -117,7 +117,7 @@ export function MappingBuilderTable({
           <tbody>
             {filteredRows.length === 0 ? (
               <tr className={opTr}>
-                <td colSpan={6} className={cn(opTd, 'text-center text-slate-500')}>
+                <td colSpan={6} className={cn(opTd, 'text-center text-slate-500 dark:text-gdc-muted')}>
                   {rows.length === 0 ? 'No mappings yet. Click a field in the source tree to add one.' : 'No rows match search.'}
                 </td>
               </tr>
@@ -206,7 +206,7 @@ export function MappingBuilderTable({
                       </button>
                       <button
                         type="button"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-red-500/10 hover:text-red-700 disabled:opacity-40"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 dark:text-gdc-muted hover:bg-red-500/10 hover:text-red-700 disabled:opacity-40"
                         aria-label="Delete row"
                         disabled={readOnly}
                         onClick={() => onDeleteRow(row.id)}

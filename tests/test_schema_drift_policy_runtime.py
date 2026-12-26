@@ -842,3 +842,96 @@ def test_quarantine_persists_schema_drift_delivery_log(
     assert summary_rows[0].payload_sample.get("action") == "quarantine"
     assert summary_rows[0].payload_sample.get("policy_type") == "unknown_normal"
     assert "$.nickname" in summary_rows[0].payload_sample.get("field_paths", [])
+
+
+def _ssn_context(stream_id: int) -> Any:
+    return build_sensitive_detection_context(
+        stream_id=stream_id,
+        events=[{"id": "1", "message": "hi", "ssn": "000-00-0001"}],
+        findings=[
+            {
+                "field_path": "$.ssn",
+                "sensitivity_class": "pii",
+                "detection_method": "field_name",
+                "matched_rule": "pii.leaf.ssn",
+            }
+        ],
+    )
+
+
+def test_new_unmapped_sensitive_field_is_auto_protected_before_drift_is_confirmed(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BFS F-105: the first events that carry a new sensitive field are protected."""
+
+    monkeypatch.setattr("app.config.settings.GDC_SCHEMA_DRIFT_POLICY_ENABLED", True)
+    stream_id = _seed_stream_runtime(db_session)["stream_id"]
+    logs: list[dict[str, Any]] = []
+    result = apply_schema_drift_policy_to_batch(
+        db_session,
+        stream_id=stream_id,
+        stream_config_json={},
+        field_mappings={"event_id": "$.id", "message": "$.message"},
+        enrichment_json={},
+        enriched_events=[{"event_id": "1", "message": "hi", "ssn": "000-00-0001"}],
+        detection_context=_ssn_context(stream_id),
+        log_fn=logs.append,
+    )
+    assert result.batch_action == "auto_protect"
+    assert [(rule.field_path, rule.protection_mode) for rule in result.ephemeral_protection_rules] == [
+        ("$.ssn", "partial_mask")
+    ]
+    assert any(log.get("stage") == "schema_drift_policy_auto_protect_applied" for log in logs)
+
+
+def test_mapped_or_pass_through_streams_do_not_auto_protect_unconfirmed_fields(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.config.settings.GDC_SCHEMA_DRIFT_POLICY_ENABLED", True)
+    stream_id = _seed_stream_runtime(db_session)["stream_id"]
+    common = dict(
+        stream_config_json={},
+        enrichment_json={},
+        enriched_events=[{"event_id": "1", "message": "hi", "ssn": "000-00-0001"}],
+        detection_context=_ssn_context(stream_id),
+    )
+    mapped = apply_schema_drift_policy_to_batch(
+        db_session, stream_id=stream_id, field_mappings={"event_id": "$.id", "ssn": "$.ssn"}, **common
+    )
+    assert mapped.ephemeral_protection_rules == []
+    full_event = apply_schema_drift_policy_to_batch(db_session, stream_id=stream_id, field_mappings={}, **common)
+    assert full_event.ephemeral_protection_rules == []
+    passed = apply_schema_drift_policy_to_batch(
+        db_session,
+        stream_id=stream_id,
+        field_mappings={"event_id": "$.id"},
+        **{
+            **common,
+            "stream_config_json": {
+                "governance": {"schema_drift_policy": {"unknown_sensitive_field_policy": "require_review"}}
+            },
+        },
+    )
+    assert passed.ephemeral_protection_rules == []
+
+
+@pytest.mark.parametrize("action,masked", [("audit", False), ("mask_partial", True)])
+def test_audit_only_field_is_not_handled_as_a_new_field(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, action: str, masked: bool
+) -> None:
+    """BFS F-1803: "Audit only" is a decision about the field; Auto Protect must not mask its value."""
+
+    monkeypatch.setattr("app.config.settings.GDC_SCHEMA_DRIFT_POLICY_ENABLED", True)
+    stream_id = _seed_stream_runtime(db_session)["stream_id"]
+    result = apply_schema_drift_policy_to_batch(
+        db_session,
+        stream_id=stream_id,
+        stream_config_json={
+            "governance": {"enabled": True, "rules": [{"field_path": "$.ssn", "default_protection_action": action}]}
+        },
+        field_mappings={"event_id": "$.id", "message": "$.message"},
+        enrichment_json={},
+        enriched_events=[{"event_id": "1", "message": "hi", "ssn": "000-00-0001"}],
+        detection_context=_ssn_context(stream_id),
+    )
+    assert bool(result.ephemeral_protection_rules) is masked

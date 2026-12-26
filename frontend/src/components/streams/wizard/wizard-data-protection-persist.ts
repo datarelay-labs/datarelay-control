@@ -1,7 +1,7 @@
-import { createClassificationRule, type ClassificationLevel } from '../../../api/gdcClassification'
-import { createPolicyRule, type PolicyActionType } from '../../../api/gdcPolicy'
+import { type ClassificationLevel } from '../../../api/gdcClassification'
+import { type PolicyActionType } from '../../../api/gdcPolicy'
 import {
-  createProtectionRulesDirect,
+  replaceWizardDataProtectionRules,
   type ProtectionMode,
   wizardProtectionActionToMode,
 } from '../../../api/gdcProtection'
@@ -11,7 +11,9 @@ import {
   buildWizardEnrichedEventForProtection,
   collectWizardProtectionFieldCandidatesSync,
   collectWizardSamplePaths,
+  normalizeProtectionJsonPath,
   resolveProtectionFieldPathWithFallbacks,
+  savedProtectionPathIsStillValid,
 } from './wizard-data-protection-path-resolve'
 import {
   wizardDataProtectionIntentReady,
@@ -22,6 +24,7 @@ import {
   type WizardSensitivityClass,
   type WizardState,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type DataProtectionPersistResult = {
   policyRulesCreated: number
@@ -65,8 +68,9 @@ function deliveryBehaviorToPolicyAction(behavior: WizardDeliveryBehavior): Polic
 
 function classificationLevelForAction(action: WizardProtectionAction): ClassificationLevel | null {
   switch (action) {
+    // Audit only leaves the value as is but the field stays sensitive: it keeps its
+    // classification so the policy matches and records an audit decision (BFS F-303).
     case 'audit':
-      return null
     case 'mask_full':
     case 'mask_partial':
     case 'tokenize':
@@ -128,6 +132,42 @@ function policyRuleName(sensitivityClass: WizardSensitivityClass): string {
   }
 }
 
+/**
+ * One audit rule per sensitivity class, plus one holding rule for each field whose own Delivery
+ * Behavior is Quarantine or Block. A holding rule names its field, so an event that only contains
+ * another field of the same class is still delivered (BFS F-1802).
+ */
+export function buildDeliveryPolicyRules(
+  intents: readonly WizardDataProtectionIntent[],
+  resolved: readonly ResolvedProtectionIntent[],
+): { name: string; enabled: boolean; condition_json: { sensitivity_class: string; field_paths?: string[] }; action_type: PolicyActionType }[] {
+  const resolvedPathByField = new Map(resolved.map((item) => [item.intent.detectedField.trim(), item.resolvedPath]))
+  const ready = intents.filter(wizardDataProtectionIntentReady)
+  const classes = [...new Set(ready.map((intent) => inferWizardSensitivityClass(intent.detectedField.trim())))]
+  const audit = classes.map((sensitivityClass) => ({
+    name: policyRuleName(sensitivityClass),
+    enabled: true,
+    condition_json: { sensitivity_class: sensitivityClass },
+    action_type: deliveryBehaviorToPolicyAction('continue'),
+  }))
+  const holding = ready
+    .filter((intent) => intent.deliveryBehavior !== 'continue')
+    .map((intent) => {
+      const field = intent.detectedField.trim()
+      const sensitivityClass = inferWizardSensitivityClass(field)
+      return {
+        name: `${policyRuleName(sensitivityClass)} (${field})`.slice(0, 128),
+        enabled: true,
+        condition_json: {
+          sensitivity_class: sensitivityClass,
+          field_paths: [...new Set([field, resolvedPathByField.get(field) ?? field])],
+        },
+        action_type: deliveryBehaviorToPolicyAction(intent.deliveryBehavior),
+      }
+    })
+  return [...audit, ...holding]
+}
+
 function classificationRuleName(sensitivityClass: WizardSensitivityClass): string {
   switch (sensitivityClass) {
     case 'secret':
@@ -164,6 +204,7 @@ export type ResolvedProtectionIntent = {
 
 export async function resolveWizardProtectionIntents(
   state: WizardState,
+  saved?: WizardState | null,
 ): Promise<{ resolved: ResolvedProtectionIntent[]; errors: string[]; warnings: string[] }> {
   const validIntents = state.dataProtection.intents.filter(wizardDataProtectionIntentReady)
   const fieldIntents = validIntents.filter((intent) => protectionActionNeedsFieldRule(intent.protectionAction))
@@ -178,13 +219,24 @@ export async function resolveWizardProtectionIntents(
   const errors: string[] = []
   const resolved: ResolvedProtectionIntent[] = []
 
+  const sampleLoaded = collectWizardSamplePaths(state).length > 0
   for (const intent of fieldIntents) {
-    const result = resolveProtectionFieldPathWithFallbacks(
+    let result = resolveProtectionFieldPathWithFallbacks(
       intent.detectedField,
       enriched.paths,
       fallbackPathSets,
       aliasMap,
     )
+    if (
+      result.ok === false &&
+      sampleLoaded &&
+      !result.error.startsWith('Ambiguous') &&
+      savedProtectionPathIsStillValid(intent.detectedField, state, saved)
+    ) {
+      const kept = normalizeProtectionJsonPath(intent.detectedField)
+      warnings.push(`${kept} is not in the loaded sample. Its saved protection rule was kept.`)
+      result = { ok: true, resolvedPath: kept }
+    }
     if (result.ok) {
       resolved.push({
         intent,
@@ -195,7 +247,12 @@ export async function resolveWizardProtectionIntents(
         ),
       })
     } else {
-      errors.push(`${intent.detectedField}: ${(result as { ok: false; error: string }).error}`)
+      let message = (result as { ok: false; error: string }).error
+      if (!message.startsWith('Ambiguous') && !sampleLoaded) {
+        // Without a loaded sample the path cannot be checked; it is not missing (BFS F-503).
+        message = `Protection path ${intent.detectedField} cannot be checked because no sample event is loaded. Load a sample event in Sample & Record Selection so the path can be verified.`
+      }
+      errors.push(`${intent.detectedField}: ${message}`)
     }
   }
 
@@ -209,94 +266,65 @@ export function wizardProtectionSkipWarning(fieldPath: string): string {
 export async function persistWizardDataProtectionIntents(
   streamId: number,
   state: WizardState,
+  options: { replaceExisting?: boolean; saved?: WizardState | null } = {},
 ): Promise<DataProtectionPersistResult> {
   const validIntents = state.dataProtection.intents.filter(wizardDataProtectionIntentReady)
-  if (validIntents.length === 0) {
-    return {
-      policyRulesCreated: 0,
-      classificationRulesCreated: 0,
-      protectionRulesCreated: 0,
-      enforcementIncomplete: false,
-      saved: true,
-      errors: [],
-      warnings: [],
-    }
-  }
-
-  const preview = buildDataProtectionPersistPreview(state.dataProtection)
-  const pathResolution = await resolveWizardProtectionIntents(state)
   const result: DataProtectionPersistResult = {
     policyRulesCreated: 0,
     classificationRulesCreated: 0,
     protectionRulesCreated: 0,
     enforcementIncomplete: false,
     saved: false,
-    errors: [...pathResolution.errors],
-    warnings: [...preview.warnings, ...pathResolution.warnings],
+    errors: [],
+    warnings: [],
+  }
+  // A first save with nothing to protect writes nothing. A replace (Edit Stream) always
+  // reaches the server, so an empty intent clears the rules the wizard wrote earlier.
+  if (validIntents.length === 0 && !options.replaceExisting) {
+    result.saved = true
+    return result
   }
 
-  // Atomic start: when any rule cannot be resolved, write nothing. Creating the policy and
-  // classification rows first would leave the stream with half a configuration that blocks every
-  // later Apply ("existing rules cannot be claimed by this draft", F-149/F-150).
+  const preview = buildDataProtectionPersistPreview(state.dataProtection)
+  const pathResolution =
+    validIntents.length > 0 ? await resolveWizardProtectionIntents(state, options.saved) : { resolved: [], errors: [], warnings: [] }
+  result.errors.push(...pathResolution.errors)
+  result.warnings.push(...preview.warnings, ...pathResolution.warnings)
+
+  // Atomic: when any rule cannot be resolved, send nothing (F-149/F-150).
   if (pathResolution.errors.length > 0) {
     return result
   }
 
-  // Create the field protection rules first: they are validated server-side and the most likely
-  // part to be rejected, so a failure there leaves nothing behind.
-  if (pathResolution.resolved.length > 0) {
-    try {
-      const bulk = await createProtectionRulesDirect(streamId, {
-        origin: 'wizard',
-        rules: pathResolution.resolved.map((item) => ({
-          field_path: item.resolvedPath,
-          sensitivity_class: item.sensitivityClass,
-          protection_mode: item.protectionMode,
-          enabled: true,
-        })),
-      })
-      result.protectionRulesCreated = bulk.created + bulk.updated
-      for (const skip of bulk.skipped ?? []) {
-        result.warnings.push(skip.reason || wizardProtectionSkipWarning(skip.field_path))
-      }
-    } catch (err) {
-      result.errors.push(
-        `protection-rules: ${err instanceof Error ? err.message : String(err)}`,
-      )
-      return result
-    }
-  }
-
-  for (const group of preview.aggregated) {
-    try {
-      await createPolicyRule(streamId, {
-        name: policyRuleName(group.sensitivityClass),
+  // One server transaction replaces the field protection, policy and classification rules
+  // the wizard owns, so a failure leaves the saved rules exactly as they were (BFS F-003).
+  try {
+    const response = await replaceWizardDataProtectionRules(streamId, {
+      protection_rules: pathResolution.resolved.map((item) => ({
+        field_path: item.resolvedPath,
+        sensitivity_class: item.sensitivityClass,
+        protection_mode: item.protectionMode,
         enabled: true,
-        condition_json: { sensitivity_class: group.sensitivityClass },
-        action_type: deliveryBehaviorToPolicyAction(group.deliveryBehavior),
-      })
-      result.policyRulesCreated += 1
-    } catch (err) {
-      result.errors.push(
-        `policy-rules (${group.sensitivityClass}): ${err instanceof Error ? err.message : String(err)}`,
-      )
-    }
-
-    if (group.classificationLevel) {
-      try {
-        await createClassificationRule(streamId, {
+      })),
+      policy_rules: buildDeliveryPolicyRules(validIntents, pathResolution.resolved),
+      classification_rules: preview.aggregated
+        .filter((group) => group.classificationLevel != null)
+        .map((group) => ({
           name: classificationRuleName(group.sensitivityClass),
           enabled: true,
           condition_json: { sensitivity_class: group.sensitivityClass },
-          classification_level: group.classificationLevel,
-        })
-        result.classificationRulesCreated += 1
-      } catch (err) {
-        result.errors.push(
-          `classification-rules (${group.sensitivityClass}): ${err instanceof Error ? err.message : String(err)}`,
-        )
-      }
+          classification_level: group.classificationLevel as ClassificationLevel,
+        })),
+    })
+    result.protectionRulesCreated = response.created?.protection ?? 0
+    result.policyRulesCreated = response.created?.policy ?? 0
+    result.classificationRulesCreated = response.created?.classification ?? 0
+    for (const skip of response.skipped ?? []) {
+      result.warnings.push(skip.reason || wizardProtectionSkipWarning(skip.field_path))
     }
+  } catch (err) {
+    result.errors.push(`data-protection: ${formatApiErrorMessage(err)}`)
+    return result
   }
 
   result.saved = result.errors.length === 0

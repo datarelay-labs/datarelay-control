@@ -9,12 +9,29 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.mappers.mapper import apply_mapping
-from app.protection.engine import protect_batch
-from app.protection.field_drop import remove_field_at_path
+from app.protection.engine import apply_rule_to_event, protect_batch
 from app.protection.models import PROTECTION_MODE_DROP_FIELD, StreamProtectionRule
 from app.schema_drift_policy.orchestrator import apply_schema_drift_policy_to_batch
 from app.schema_observation.models import DRIFT_CATEGORY_FIELD_ADDED, DRIFT_STATUS_OPEN, StreamSchemaFieldDrift
 from tests.test_schema_drift_policy_runtime import _configure_nickname_mapping, _run_batch, _seed_stream_runtime
+
+
+class _DropRule:
+    id = 1
+    stream_id = 1
+    enabled = True
+    protection_mode = PROTECTION_MODE_DROP_FIELD
+
+    def __init__(self, field_path: str) -> None:
+        self.field_path = field_path
+
+
+def remove_field_at_path(event: dict[str, Any], field_path: str) -> int:
+    """Drop one field through the public Protection engine (drop_field rule)."""
+
+    removed, warning = apply_rule_to_event(event, _DropRule(field_path))
+    assert warning is None
+    return removed
 
 
 def test_remove_nested_field_path() -> None:

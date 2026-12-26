@@ -359,3 +359,17 @@ def test_notification_health_endpoint(db_session: Session, governance_client: Te
     assert "pending_notifications" in summary
     assert "failed_notifications" in summary
     assert "last_notification_delivery_time" not in summary
+
+
+def test_failed_email_test_message_is_operator_actionable(db_session, governance_client):
+    email = MockEmailSender()
+    email.should_fail = True
+    set_email_sender(email)
+    _enable_channels(db_session)
+    response = governance_client.post("/api/v1/governance/notifications/test", json={"channel": "email"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is False
+    assert "GDC_NOTIFICATION_SMTP_" not in body["message"]
+    assert "administrator" in body["message"]
+    assert "relay connectivity" in body["message"]

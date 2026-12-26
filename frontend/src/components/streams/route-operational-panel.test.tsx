@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearSession, persistSession } from '../../auth/session'
 import type { RouteRuntimeMetricsRow, StreamRuntimeMetricsResponse } from '../../api/types/gdcApi'
+import { setDisplayTimezoneCache } from '../../lib/display-timezone-cache'
 import { resolveRouteRuntimeRows, RouteOperationalPanel } from './route-operational-panel'
 
 const route = (override: Partial<RouteRuntimeMetricsRow> = {}): RouteRuntimeMetricsRow => ({
@@ -72,6 +73,17 @@ describe('Stream Route operator investigation UI', () => {
     expect(screen.getByRole('link', { name: 'Investigate Route #7 delivery logs' }))
       .toHaveAttribute('href', '/logs?route_id=7&stream_id=42&destination_id=11')
     expect(screen.getByTestId('route-delivery-success-7')).toHaveTextContent('75.0%')
+  })
+
+  it('shows delivery times in the display time zone and names the zone (F-1701)', () => {
+    setDisplayTimezoneCache({ userTimezone: 'UTC' })
+    try {
+      // The API answers with the offset of the server.
+      mount(route({ last_success_at: '2026-12-26T17:04:41.120000+09:00' }), true)
+      expect(screen.getByText(/ok 2026-12-26 08:04:41 UTC/)).toBeInTheDocument()
+    } finally {
+      setDisplayTimezoneCache({ userTimezone: null })
+    }
   })
 
   it('labels route metrics with the actual requested window and does not invent P95 latency', () => {

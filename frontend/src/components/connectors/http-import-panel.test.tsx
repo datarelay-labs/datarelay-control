@@ -72,6 +72,28 @@ describe('Http import panels', () => {
     expect(screen.getByText(/Authorization: \*\*\*\*\*\*\*\*/)).toBeInTheDocument()
   })
 
+  it('offers template drafts only where the Templates page exists (F-1301)', async () => {
+    const user = userEvent.setup()
+    const parse = async () => {
+      postCurlParseMock.mockResolvedValueOnce({ ok: true, draft: sampleDraft, warnings: [], parse_errors: [] })
+      const view = renderWithRouter(<CurlImportPanel onApprove={vi.fn()} />)
+      fireEvent.change(screen.getByRole('textbox', { name: 'Curl command' }), {
+        target: { value: 'curl https://api.example.com/v1/events' },
+      })
+      await user.click(screen.getByRole('button', { name: 'Parse cURL' }))
+      await screen.findByText('Parsed request preview')
+      return view
+    }
+    vi.stubEnv('VITE_OSS_RELEASE_MODE', 'true')
+    const view = await parse()
+    expect(screen.queryByRole('button', { name: 'Save as Template Draft' })).not.toBeInTheDocument()
+    view.unmount()
+    vi.stubEnv('VITE_OSS_RELEASE_MODE', 'false')
+    await parse()
+    expect(screen.getByRole('button', { name: 'Save as Template Draft' })).toBeInTheDocument()
+    vi.unstubAllEnvs()
+  })
+
   it('approve cURL import calls onApprove with draft', async () => {
     const user = userEvent.setup()
     const onApprove = vi.fn()

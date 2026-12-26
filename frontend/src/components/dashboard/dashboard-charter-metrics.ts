@@ -1,3 +1,4 @@
+import { formatMetricsBucketLabel } from '../../api/runtimeMetricsAdapter'
 import type { ConnectorRead } from '../../api/gdcConnectors'
 import type { DestinationListItem } from '../../api/gdcDestinations'
 import type { OperationalHealthStatus, OperationalSnapshotResponse } from '../../api/operationalSnapshot'
@@ -805,8 +806,7 @@ export function deriveTrafficChartSeries(
 ): TrafficChartPoint[] {
   if (!outcomeTs?.buckets?.length) return []
   return outcomeTs.buckets.map((b) => {
-    const ts = String(b.bucket_start ?? '')
-    const label = ts.length >= 16 ? ts.slice(11, 16) : ts
+    const label = formatMetricsBucketLabel(String(b.bucket_start ?? ''))
     const delivered = safeNonNeg(b.success)
     const failed = safeNonNeg(b.failed)
     const ingested = delivered + failed + safeNonNeg(b.rate_limited)

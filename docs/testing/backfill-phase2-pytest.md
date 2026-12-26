@@ -8,17 +8,11 @@ This project uses **PostgreSQL only** for the application database (no SQLite). 
 postgresql://gdc:gdc@127.0.0.1:55432/gdc_pytest
 ```
 
-Set as `TEST_DATABASE_URL` and/or `DATABASE_URL` when running migrations or pytest against the test stack. Do **not** use `gdc` for host pytest — that catalog is for the running API / validation lab.
+Set as `TEST_DATABASE_URL` and/or `DATABASE_URL` when running migrations or pytest. Do **not** use `gdc` for host pytest — that catalog is reserved for a running API.
 
-## Docker test stack
+## Local PostgreSQL
 
-Start the test-profile PostgreSQL service (published to the host as **55432**):
-
-```bash
-docker compose -f docker-compose.test.yml --profile test up -d postgres-test
-```
-
-Wait until `pg_isready` succeeds on `127.0.0.1:55432` (the compose file includes a container healthcheck). Then ensure the pytest catalog exists:
+Use a local PostgreSQL 16 server reachable at the URL above, then ensure the pytest catalog exists:
 
 ```bash
 export TEST_DATABASE_URL=postgresql://gdc:gdc@127.0.0.1:55432/gdc_pytest
@@ -60,10 +54,10 @@ python3 -m pytest tests/test_backfill_foundation.py tests/test_backfill_worker_p
 
 ## CI alignment
 
-GitHub Actions workflows map the job service PostgreSQL to host port **55432** and use `127.0.0.1:55432/gdc_pytest` for pytest jobs, with `scripts/test/ensure_gdc_pytest_catalog.py` creating the catalog when needed.
+GitHub Actions backend jobs use the Native runner (`scripts/test/run-native-backend.sh`), which provisions a new private PostgreSQL 16 cluster per job.
 
 ## Related documentation
 
-- [`docs/testing/continuous-test-environment.md`](continuous-test-environment.md) — full WireMock / regression stack.
+- [`docs/testing/e2e-regression.md`](e2e-regression.md) — WireMock regression suite.
 - [`docs/testing/backend-full-test.md`](backend-full-test.md) — full backend pytest bootstrap.
 - [`tests/conftest.py`](../../tests/conftest.py) — `TEST_DATABASE_URL` / schema reset fixtures.

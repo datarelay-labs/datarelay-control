@@ -1,4 +1,4 @@
-import { CheckCircle2, ChevronDown, ClipboardCheck, Loader2, RefreshCw, ShieldAlert } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ClipboardCheck, Loader2, Plus, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   activateGovernanceApproval,
@@ -16,18 +16,30 @@ import {
   type PolicyStatus,
 } from '../../api/gdcGovernanceApprovals'
 import {
+  deleteGovernancePolicy,
+  fetchGovernancePolicy,
+  retireGovernancePolicy,
+  type GovernancePolicyEntry,
+} from '../../api/gdcGovernancePolicies'
+import {
   canActivatePolicy,
+  canEditPolicy,
   canApprovePolicy,
   canSubmitApproval,
   governanceAccessDeniedMessage,
   governanceReadOnlyReason,
 } from '../../lib/governance-rbac'
 import { getSessionUsername } from '../../auth/session'
+import { ROW_ACTIVATION_CLASS, rowActivationProps } from '../../lib/row-activation'
 import { cn } from '../../lib/utils'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { PolicyEditorDrawer } from './policy-editor-drawer'
+import { PolicyRuntimeNotice } from './policy-runtime-notice'
 import { policyStatusBadgeClass, policyStatusLabel } from './policy-lifecycle'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOWS: readonly ApprovalWindow[] = ['24h', '7d', '30d'] as const
 const POLICY_STATUSES: readonly PolicyStatus[] = ['DRAFT', 'REVIEW', 'ACTIVE', 'RETIRED'] as const
@@ -37,7 +49,7 @@ const APPROVAL_FILTER_SELECT =
 function formatTime(iso: string | null | undefined) {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }
@@ -101,6 +113,7 @@ function ApprovalDetailDrawer({
   loading,
   actionLoading,
   readOnly,
+  canSubmitRole,
   canApproveRole,
   canActivateRole,
   actionError,
@@ -110,11 +123,15 @@ function ApprovalDetailDrawer({
   onApprove,
   onReject,
   onActivate,
+  onRetire,
+  onDeletePolicy,
+  onEditPolicy,
 }: {
   detail: GovernanceApprovalDetailResponse | null
   loading: boolean
   actionLoading: boolean
   readOnly: boolean
+  canSubmitRole: boolean
   canApproveRole: boolean
   canActivateRole: boolean
   actionError: string | null
@@ -122,8 +139,14 @@ function ApprovalDetailDrawer({
   onClose: () => void
   onSubmit: (comment: string) => void
   onApprove: (comment: string) => void
+  /** Present when the signed-in user may change this draft. */
+  onEditPolicy?: () => void
   onReject: (comment: string) => void
   onActivate: (comment: string) => void
+  /** Present when the role may retire an active policy (BFS F-204). */
+  onRetire?: () => void
+  /** Present when the role may delete a retired policy (BFS F-204). */
+  onDeletePolicy?: () => void
 }) {
   const [comment, setComment] = useState('')
 
@@ -134,10 +157,14 @@ function ApprovalDetailDrawer({
   if (!detail && !loading) return null
 
   const policy = detail?.policy
-  const canSubmit = !readOnly && detail?.current_status === 'DRAFT'
+  const canSubmit = !readOnly && canSubmitRole && detail?.current_status === 'DRAFT'
+  const submitBlockedForRole = !readOnly && !canSubmitRole && detail?.current_status === 'DRAFT'
   const canApprove = !readOnly && canApproveRole && detail?.current_status === 'REVIEW' && !detail.is_approved
   const canReject = !readOnly && canApproveRole && detail?.current_status === 'REVIEW'
   const canActivate = !readOnly && canActivateRole && detail?.current_status === 'REVIEW' && detail.is_approved
+  // F-204: an activated policy can be withdrawn, and a retired one removed, from the same page.
+  const canRetire = !readOnly && onRetire != null && detail?.current_status === 'ACTIVE'
+  const canDeletePolicy = !readOnly && onDeletePolicy != null && detail?.current_status === 'RETIRED'
   // F-204: an approved policy waiting for activation must not look actionable to a role that cannot activate.
   const activationBlockedForRole = !readOnly && !canActivateRole && detail?.current_status === 'REVIEW' && detail.is_approved
   // F-187: the submitter may reject, but approving or activating needs an explicit confirmation.
@@ -159,6 +186,7 @@ function ApprovalDetailDrawer({
       whatHappened={
         detail && policy ? (
           <div className="space-y-3">
+            <PolicyRuntimeNotice compact />
             <div data-testid="approval-section-policy-summary">
               <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{policy.name}</p>
               {policy.description ? (
@@ -179,7 +207,7 @@ function ApprovalDetailDrawer({
             <div data-testid="approval-section-review-context">
               <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[12px]">
                 <div>
-                  <dt className="text-slate-500">Approval status</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Approval status</dt>
                   <dd>
                     <span
                       className={cn(
@@ -192,15 +220,15 @@ function ApprovalDetailDrawer({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Requester</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Requester</dt>
                   <dd className="text-slate-900 dark:text-slate-100">{detail.requester ?? '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Reviewer</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Reviewer</dt>
                   <dd className="text-slate-900 dark:text-slate-100">{detail.reviewer ?? '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Submitted</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Submitted</dt>
                   <dd className="text-slate-900 dark:text-slate-100">{formatTime(detail.submitted_at)}</dd>
                 </div>
               </dl>
@@ -224,7 +252,7 @@ function ApprovalDetailDrawer({
                     {detail.impact.impact_matched_events ?? 0} matched events
                   </span>
                 </p>
-                <p>Affected streams: {detail.impact.affected_stream_count}</p>
+                <p>Assigned streams (preview): {detail.impact.affected_stream_count}</p>
                 {detail.simulation?.simulation_available && Object.keys(detail.simulation.action_breakdown).length ? (
                   <ul className="list-inside list-disc">
                     {Object.entries(detail.simulation.action_breakdown).map(([action, count]) => (
@@ -239,7 +267,7 @@ function ApprovalDetailDrawer({
                 ) : null}
               </div>
             ) : (
-              <p className="text-[12px] text-slate-500">No impact data available for this policy change.</p>
+              <p className="text-[12px] text-slate-500 dark:text-gdc-muted">No impact data available for this policy change.</p>
             )}
           </div>
         ) : null
@@ -255,7 +283,7 @@ function ApprovalDetailDrawer({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-slate-900 dark:text-slate-100">{eventTypeLabel(ev.event_type)}</span>
-                    <span className="text-[11px] text-slate-500">{formatTime(ev.event_time)}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-gdc-muted">{formatTime(ev.event_time)}</span>
                   </div>
                   <p className="text-slate-600 dark:text-gdc-muted">{ev.actor}</p>
                   {ev.comment ? <p className="mt-0.5 text-slate-700 dark:text-slate-300">{ev.comment}</p> : null}
@@ -263,12 +291,23 @@ function ApprovalDetailDrawer({
               ))}
             </ol>
           ) : (
-            <p className="text-[12px] text-slate-500">No approval events yet</p>
+            <p className="text-[12px] text-slate-500 dark:text-gdc-muted">No approval events yet</p>
           )
         ) : null
       }
       whatShouldIDo={
-        detail && !readOnly && (canSubmit || canApprove || canReject || canActivate || activationBlockedForRole || actionError || actionMessage) ? (
+        detail &&
+        !readOnly &&
+        (canSubmit ||
+          canApprove ||
+          canReject ||
+          canActivate ||
+          canRetire ||
+          canDeletePolicy ||
+          activationBlockedForRole ||
+          submitBlockedForRole ||
+          actionError ||
+          actionMessage) ? (
           <div className="space-y-2" data-testid="approval-section-actions">
             <textarea
               value={comment}
@@ -291,6 +330,11 @@ function ApprovalDetailDrawer({
                 you can reject it without one.
               </p>
             ) : null}
+            {submitBlockedForRole ? (
+              <p data-testid="approval-submit-role-note" className="text-[12px] text-amber-800 dark:text-amber-200">
+                This policy is a draft. Only a Governance Operator or Administrator can submit it for review.
+              </p>
+            ) : null}
             {activationBlockedForRole ? (
               <p data-testid="approval-activate-role-note" className="text-[12px] text-amber-800 dark:text-amber-200">
                 This policy is approved and waiting for activation. Only a Governance Approver or Administrator can
@@ -308,6 +352,17 @@ function ApprovalDetailDrawer({
               </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
+              {onEditPolicy ? (
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={onEditPolicy}
+                  data-testid="approval-action-edit"
+                  className="rounded-md border border-slate-300 px-3 py-1.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-gdc-border dark:text-slate-200 dark:hover:bg-gdc-rowHover disabled:opacity-50"
+                >
+                  Edit draft
+                </button>
+              ) : null}
               {canSubmit ? (
                 <button
                   type="button"
@@ -352,10 +407,32 @@ function ApprovalDetailDrawer({
                   Activate
                 </button>
               ) : null}
+              {canRetire ? (
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={onRetire}
+                  data-testid="approval-action-retire"
+                  className="rounded-md border border-amber-300 px-3 py-1.5 text-[12px] font-semibold text-amber-800 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-200 dark:hover:bg-amber-900/20 disabled:opacity-50"
+                >
+                  Retire policy
+                </button>
+              ) : null}
+              {canDeletePolicy ? (
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={onDeletePolicy}
+                  data-testid="approval-action-delete"
+                  className="rounded-md border border-red-300 px-3 py-1.5 text-[12px] font-semibold text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-900/20 disabled:opacity-50"
+                >
+                  Delete policy
+                </button>
+              ) : null}
             </div>
           </div>
         ) : (
-          <p className="text-[12px] text-slate-500">No actions available for your role on this approval.</p>
+          <p className="text-[12px] text-slate-500 dark:text-gdc-muted">No actions available for your role on this approval.</p>
         )
       }
     />
@@ -364,6 +441,7 @@ function ApprovalDetailDrawer({
 
 export function ApprovalWorkflowPage() {
   const canSubmit = canSubmitApproval()
+  const canAuthorDraft = canSubmit && canEditPolicy()
   const canReview = canApprovePolicy()
   const canActivate = canActivatePolicy()
   const readOnly = !canSubmit && !canReview && !canActivate
@@ -377,6 +455,9 @@ export function ApprovalWorkflowPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [approvals, setApprovals] = useState<GovernanceApprovalQueueEntry[]>([])
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingDraft, setEditingDraft] = useState<GovernancePolicyEntry | null>(null)
+  const [draftSavedMessage, setDraftSavedMessage] = useState<string | null>(null)
   const [selectedPolicyId, setSelectedPolicyId] = useState<number | null>(null)
   const [detail, setDetail] = useState<GovernanceApprovalDetailResponse | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -397,7 +478,7 @@ export function ApprovalWorkflowPage() {
       })
       setApprovals(resp.approvals)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load approvals')
+      setError(formatApiErrorMessage(err, 'Failed to load approvals'))
       setApprovals([])
     } finally {
       setLoading(false)
@@ -428,13 +509,38 @@ export function ApprovalWorkflowPage() {
     [loadDetail],
   )
 
+  const [lifecycleConfirm, setLifecycleConfirm] = useState<'retire' | 'delete' | null>(null)
+
+  // A rejected draft goes back to its author, who has to be able to change it (BFS F-1317).
+  const editSelectedDraft = useCallback(async () => {
+    if (selectedPolicyId == null) return
+    setActionLoading(true)
+    setActionError(null)
+    try {
+      const result = await fetchGovernancePolicy(selectedPolicyId)
+      if (!result) {
+        setActionError('The policy draft could not be loaded. Refresh the queue and try again.')
+        return
+      }
+      setDraftSavedMessage(null)
+      setEditingDraft(result.policy)
+      setSelectedPolicyId(null)
+    } catch (err) {
+      setActionError(err instanceof Error && err.message ? err.message : 'The policy draft could not be loaded.')
+    } finally {
+      setActionLoading(false)
+    }
+  }, [selectedPolicyId])
+
   const closeDrawer = useCallback(() => {
     setSelectedPolicyId(null)
     setDetail(null)
     setActionError(null)
     setActionMessage(null)
     setSelfConfirm(null)
+    setLifecycleConfirm(null)
   }, [])
+
 
   const runAction = useCallback(
     async (
@@ -461,7 +567,7 @@ export function ApprovalWorkflowPage() {
         }
         setActionError(
           err instanceof Error && err.message
-            ? `Action failed: ${err.message}`
+            ? `Action failed: ${formatApiErrorMessage(err)}`
             : 'Action failed. Your role may not be allowed to perform it.',
         )
       } finally {
@@ -470,6 +576,35 @@ export function ApprovalWorkflowPage() {
     },
     [selectedPolicyId, loadApprovals, loadDetail],
   )
+
+  // BFS F-204: retire an active policy and delete a retired one without leaving Approvals.
+  const confirmLifecycle = useCallback(async () => {
+    const action = lifecycleConfirm
+    if (selectedPolicyId == null || action == null) return
+    setLifecycleConfirm(null)
+    if (action === 'retire') {
+      await runAction((id) => retireGovernancePolicy(id))
+      return
+    }
+    setActionLoading(true)
+    setActionError(null)
+    try {
+      const deleted = await deleteGovernancePolicy(selectedPolicyId)
+      if (!deleted) {
+        setActionError('The policy was not deleted. Refresh and try again.')
+        return
+      }
+      const name = detail?.policy.name ?? `Policy #${selectedPolicyId}`
+      setSelectedPolicyId(null)
+      setDetail(null)
+      setDraftSavedMessage(`Policy "${name}" was deleted.`)
+      await loadApprovals()
+    } catch (err) {
+      setActionError(err instanceof Error && err.message ? `Delete failed: ${formatApiErrorMessage(err)}` : 'Delete failed.')
+    } finally {
+      setActionLoading(false)
+    }
+  }, [lifecycleConfirm, selectedPolicyId, runAction, detail, loadApprovals])
 
   // F-187: Approve and Activate are refused for the user who submitted the policy, and for a policy
   // whose submitter is not recorded, unless they explicitly confirm the override. The dialog is shown
@@ -532,18 +667,40 @@ export function ApprovalWorkflowPage() {
             what can you do next?
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadApprovals()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 text-[12px] font-medium text-slate-700 hover:bg-slate-50 dark:border-gdc-border dark:text-slate-200 dark:hover:bg-gdc-rowHover"
-          data-testid="approval-refresh"
-        >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canAuthorDraft ? (
+            <button
+              type="button"
+              onClick={() => {
+                setDraftSavedMessage(null)
+                setEditorOpen(true)
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-2.5 py-1.5 text-[12px] font-semibold text-white hover:bg-violet-700"
+              data-testid="approval-create-draft"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              Create policy draft
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void loadApprovals()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 text-[12px] font-medium text-slate-700 hover:bg-slate-50 dark:border-gdc-border dark:text-slate-200 dark:hover:bg-gdc-rowHover"
+            data-testid="approval-refresh"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+            Refresh
+          </button>
+        </div>
       </div>
 
+      <PolicyRuntimeNotice compact />
       {readOnly && readOnlyReason ? <ApprovalReadOnlyBanner message={readOnlyReason} /> : null}
+      {draftSavedMessage ? (
+        <p role="status" data-testid="approval-draft-saved" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] text-slate-700 dark:border-gdc-border dark:bg-gdc-card dark:text-gdc-foreground">
+          {draftSavedMessage}
+        </p>
+      ) : null}
 
       <div
         className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200/80 bg-white p-3 dark:border-gdc-border dark:bg-gdc-card"
@@ -635,7 +792,7 @@ export function ApprovalWorkflowPage() {
       ) : null}
 
       {loading ? (
-        <div className="flex items-center gap-2 py-8 text-sm text-slate-500">
+        <div className="flex items-center gap-2 py-8 text-sm text-slate-500 dark:text-gdc-muted">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
           Loading approval queue…
         </div>
@@ -656,7 +813,9 @@ export function ApprovalWorkflowPage() {
             <>
               <p className="mt-2 text-sm font-medium text-slate-900 dark:text-slate-100">No policies in the approval queue</p>
               <p className="mt-1 text-[13px] text-slate-600 dark:text-gdc-muted">
-                Submit a draft policy from Data Protection to start the review workflow.
+                {canAuthorDraft
+                  ? 'Create a policy draft here, then select it to submit for review. Saving a draft does not activate enforcement.'
+                  : 'No policy submissions are available. Ask a Governance Operator to create and submit a policy draft.'}
               </p>
             </>
           )}
@@ -679,9 +838,9 @@ export function ApprovalWorkflowPage() {
               {approvals.map((row) => (
                 <tr
                   key={row.policy_id}
-                  className={cn(opTr, 'cursor-pointer hover:bg-slate-50 dark:hover:bg-gdc-rowHover')}
+                  className={cn(opTr, ROW_ACTIVATION_CLASS)}
                   data-testid={`approval-row-${row.policy_id}`}
-                  onClick={() => openDrawer(row.policy_id)}
+                  {...rowActivationProps(`Open ${row.policy_name}`, () => openDrawer(row.policy_id))}
                 >
                   <td className={opTd}>
                     <span className="font-medium text-slate-900 dark:text-slate-100">{row.policy_name}</span>
@@ -708,12 +867,36 @@ export function ApprovalWorkflowPage() {
         </div>
       )}
 
+      {editingDraft && canAuthorDraft ? (
+        <PolicyEditorDrawer
+          open
+          policy={editingDraft}
+          onClose={() => setEditingDraft(null)}
+          onSaved={() => {
+            setDraftSavedMessage('Policy draft updated. Submit it for review again when it is ready; no policy has been activated.')
+            void loadApprovals()
+          }}
+        />
+      ) : null}
+      {editorOpen && canAuthorDraft ? (
+        <PolicyEditorDrawer
+          open
+          policy={null}
+          onClose={() => setEditorOpen(false)}
+          onSaved={() => {
+            setDraftSavedMessage('Policy draft saved. Select the draft from this queue to submit for review; no policy has been activated.')
+            void loadApprovals()
+          }}
+        />
+      ) : null}
+
       {selectedPolicyId != null ? (
         <ApprovalDetailDrawer
           detail={detail}
           loading={detailLoading}
           actionLoading={actionLoading}
           readOnly={readOnly}
+          canSubmitRole={canSubmit}
           canApproveRole={canReview}
           canActivateRole={canActivate}
           actionError={actionError}
@@ -723,6 +906,35 @@ export function ApprovalWorkflowPage() {
           onApprove={(c) => requestGatedAction('approve', c)}
           onReject={(c) => void runAction((id, _) => rejectGovernancePolicy(id, c))}
           onActivate={(c) => requestGatedAction('activate', c)}
+          onRetire={canActivate ? () => setLifecycleConfirm('retire') : undefined}
+          onDeletePolicy={canAuthorDraft ? () => setLifecycleConfirm('delete') : undefined}
+          onEditPolicy={
+            canAuthorDraft && detail?.current_status === 'DRAFT' ? () => void editSelectedDraft() : undefined
+          }
+        />
+      ) : null}
+
+      {lifecycleConfirm && detail ? (
+        <DangerousActionDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setLifecycleConfirm(null)
+          }}
+          title={lifecycleConfirm === 'retire' ? 'Retire this policy?' : 'Delete this retired policy?'}
+          targetName={detail.policy.name}
+          impactBullets={
+            lifecycleConfirm === 'retire'
+              ? [
+                  'The policy is withdrawn from its assigned Streams. Named policies are preview only, so event delivery does not change.',
+                  'It stays in the catalog as Retired and can then be deleted.',
+                ]
+              : ['The retired policy definition and its assignments are removed. This cannot be undone.']
+          }
+          risk={lifecycleConfirm === 'retire' ? 'medium' : 'high'}
+          primaryLabel={lifecycleConfirm === 'retire' ? 'Retire policy' : 'Delete policy'}
+          onConfirm={() => void confirmLifecycle()}
+          busy={actionLoading}
+          dataTestId={lifecycleConfirm === 'retire' ? 'approval-retire-dialog' : 'approval-delete-dialog'}
         />
       ) : null}
 
@@ -739,6 +951,9 @@ export function ApprovalWorkflowPage() {
               ? `Nobody is recorded as the submitter of this review, so separation of duties cannot be checked and ${SUBMITTER_UNKNOWN_COPY[selfConfirm.action].verb} it may skip an independent second review.`
               : `You submitted this policy for review, so ${SELF_APPROVAL_COPY[selfConfirm.action].verb} it yourself skips an independent second review.`,
             'The override is recorded in the approval history under your name.',
+            ...(selfConfirm.action === 'activate'
+              ? ['Named policies are preview only: activating one does not change event delivery.']
+              : []),
           ]}
           risk="high"
           primaryLabel={(selfConfirm.kind === 'unknown' ? SUBMITTER_UNKNOWN_COPY : SELF_APPROVAL_COPY)[selfConfirm.action].primaryLabel}

@@ -1,0 +1,17 @@
+[package]
+name = "drc-jsonpath"
+description = "jsonpath-ng 1.16 compatible JSONPath engine for the Data Relay Control data plane"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+drc-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

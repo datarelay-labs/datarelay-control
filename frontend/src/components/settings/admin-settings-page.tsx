@@ -42,6 +42,8 @@ import { isDevValidationLabUiEnabled } from '../../lib/feature-flags'
 import { gdcUi, isAdminUiReadOnly, readAdminUiRole } from '../../lib/gdc-ui-tokens'
 import { isGovernanceOnlyRole } from '../../lib/governance-rbac'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage, isForbiddenApiError } from '../../lib/api-error-message'
+import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { AdminDevValidationPanel } from './admin-dev-validation-panel'
 import { AdminDisplayTimezoneSettings } from './admin-display-timezone-settings'
 import { AdminMaintenanceCenter } from './admin-maintenance-center'
@@ -53,6 +55,7 @@ import { AdminRetentionSettings } from './admin-retention-settings'
 import { AdminOperationalDashboard } from './admin-settings-operational'
 import { passwordsMatch, validateNewPassword } from './admin-settings-validation'
 import {
+  clearAdminSettingsSnapshot,
   httpsDraftFromSettings,
   readAdminSettingsSnapshot,
   writeAdminSettingsSnapshot,
@@ -123,8 +126,14 @@ export function AdminSettingsPage() {
     regenerate_certificate: boolean
   } | null>(() => sessionSnapshot?.httpsDraft ?? null)
   const [users, setUsers] = useState<PlatformUserDto[]>(() => sessionSnapshot?.users ?? [])
+  const [usersAvailable, setUsersAvailable] = useState(sessionSnapshot != null)
   const [pageMsg, setPageMsg] = useState<string | null>(null)
+  const [reconnectUrl, setReconnectUrl] = useState<string | null>(null)
   const [pageErr, setPageErr] = useState<string | null>(null)
+  const [pwError, setPwError] = useState<string | null>(null)
+  const [pwMessage, setPwMessage] = useState<string | null>(null)
+  const [userError, setUserError] = useState<string | null>(null)
+  const [userMessage, setUserMessage] = useState<string | null>(null)
 
   const [pwCurrent, setPwCurrent] = useState('')
   const [pwNew, setPwNew] = useState('')
@@ -133,6 +142,10 @@ export function AdminSettingsPage() {
   const [pwUser, setPwUser] = useState(() => getSessionUsername() || 'admin')
   const [showPw, setShowPw] = useState(false)
 
+  const [deleteTarget, setDeleteTarget] = useState<PlatformUserDto | null>(null)
+  const [deleteTyped, setDeleteTyped] = useState('')
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [selfDisableConfirmed, setSelfDisableConfirmed] = useState(false)
   const [userModal, setUserModal] = useState<'create' | 'edit' | null>(null)
   const [editingUser, setEditingUser] = useState<PlatformUserDto | null>(null)
   const [userForm, setUserForm] = useState<UserFormState>({ username: '', password: '', role: 'VIEWER', status: 'ACTIVE' })
@@ -180,6 +193,7 @@ export function AdminSettingsPage() {
       setHttps(h)
       setHttpsDraft(draft)
       setUsers(u)
+      setUsersAvailable(true)
       setSystemFooter(sys)
       writeAdminSettingsSnapshot({ https: h, httpsDraft: draft, users: u, systemFooter: sys })
       if (who && (who.role === 'ADMINISTRATOR' || who.role === 'OPERATOR' || who.role === 'VIEWER')) {
@@ -189,9 +203,14 @@ export function AdminSettingsPage() {
         setOpReload((n) => n + 1)
       }
     } catch (e) {
-      if (!options?.background) {
-        setLoadError(e instanceof Error ? e.message : String(e))
-      }
+      // A denied or unavailable read is not evidence of an inactive listener or zero accounts.
+      clearAdminSettingsSnapshot()
+      setHttps(null)
+      setHttpsDraft(null)
+      setUsers([])
+      setUsersAvailable(false)
+      setSystemFooter(null)
+      setLoadError(e instanceof Error ? e.message : String(e))
     }
   }, [])
 
@@ -228,13 +247,15 @@ export function AdminSettingsPage() {
     const total = users.length
     const active = users.filter((u) => u.status === 'ACTIVE').length
     const admins = users.filter((u) => u.role === 'ADMINISTRATOR').length
-    const operators = users.filter((u) => u.role === 'OPERATOR').length
+    const operators = users.filter((u) => u.role === 'OPERATOR' || u.role === 'CONNECTOR_OPERATOR').length
+    const governance = users.filter((u) => ['GOVERNANCE_OPERATOR', 'GOVERNANCE_REVIEWER', 'GOVERNANCE_APPROVER', 'GOVERNANCE_AUDITOR'].includes(u.role)).length
     const viewers = users.filter((u) => u.role === 'VIEWER').length
-    return { total, active, admins, operators, viewers }
+    return { total, active, admins, operators, governance, viewers }
   }, [users])
 
   const onSaveHttps = async () => {
     if (!httpsDraft) return
+    setReconnectUrl(null)
     setPageErr(null)
     setPageMsg(null)
     setBusy(true)
@@ -257,28 +278,48 @@ export function AdminSettingsPage() {
       })
       const extra =
         res.proxy_fallback_to_http && !res.proxy_https_effective
-          ? ' The proxy fell back to HTTP-only so access stays available.'
+          ? ' Nginx fell back to HTTP-only so access stays available.'
           : ''
-      const restart = res.restart_required ? ' Manual reverse-proxy reload may still be required.' : ''
+      const restart = res.restart_required
+        ? ' Nginx is not confirmed as reconfigured yet; refresh to check the listener state.'
+        : ''
       setPageMsg(`${res.message}${extra}${restart}`)
+      if (res.reconnect_url) {
+        // This address does not answer any more; reloading from it would only show an error (BFS F-1416).
+        setReconnectUrl(res.reconnect_url)
+        // The state cannot be read back from here; what was just accepted is no unsaved change.
+        setHttps((current) =>
+          current
+            ? {
+                ...current,
+                enabled: httpsDraft.enabled,
+                redirect_http_to_https: httpsDraft.redirect_http_to_https,
+                certificate_valid_days: httpsDraft.certificate_valid_days,
+                certificate_ip_addresses: ips,
+                certificate_dns_names: dns,
+              }
+            : current,
+        )
+        return
+      }
       await refreshAll()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPageErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
   }
 
   const onChangePassword = async () => {
-    setPageErr(null)
-    setPageMsg(null)
+    setPwError(null)
+    setPwMessage(null)
     const v = validateNewPassword(pwNew)
     if (v) {
-      setPageErr(v)
+      setPwError(v)
       return
     }
     if (!passwordsMatch(pwNew, pwConfirm)) {
-      setPageErr('New password and confirmation do not match.')
+      setPwError('New password and confirmation do not match.')
       return
     }
     setBusy(true)
@@ -290,7 +331,7 @@ export function AdminSettingsPage() {
           new_password: pwNew,
           confirm_password: pwConfirm,
         })
-        setPageMsg('Password updated.')
+        setPwMessage('Password updated.')
       } else {
         await postAuthChangePassword({
           current_password: pwCurrent,
@@ -303,14 +344,14 @@ export function AdminSettingsPage() {
         } catch {
           /* ignore */
         }
-        setPageMsg('Password updated. Sign in again with your new password.')
+        setPwMessage('Password updated. Sign in again with your new password.')
         clearSession()
       }
       setPwCurrent('')
       setPwNew('')
       setPwConfirm('')
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPwError(formatApiErrorMessage(e, 'Unable to change password.'))
     } finally {
       setBusy(false)
     }
@@ -318,6 +359,8 @@ export function AdminSettingsPage() {
 
   const openCreateUser = () => {
     if (accountMutationReadOnly) return
+    setUserError(null)
+    setUserMessage(null)
     setUserForm({ username: '', password: '', role: 'VIEWER', status: 'ACTIVE' })
     setEditingUser(null)
     setUserModal('create')
@@ -325,21 +368,28 @@ export function AdminSettingsPage() {
 
   const openEditUser = (u: PlatformUserDto) => {
     if (accountMutationReadOnly) return
+    setUserError(null)
+    setUserMessage(null)
+    setSelfDisableConfirmed(false)
     setEditingUser(u)
     setUserForm({ username: u.username, password: '', role: u.role, status: u.status })
     setUserModal('edit')
   }
 
+  const selfDisablePending = Boolean(userModal === 'edit' && editingUser &&
+    editingUser.username === getSessionUsername() && editingUser.status !== 'DISABLED' &&
+    userForm.status === 'DISABLED')
+
   const onSaveUser = async () => {
-    if (accountMutationReadOnly) return
-    setPageErr(null)
-    setPageMsg(null)
+    if (accountMutationReadOnly || busy || (selfDisablePending && !selfDisableConfirmed)) return
+    setUserError(null)
+    setUserMessage(null)
     setBusy(true)
     try {
       if (userModal === 'create') {
         const err = validateNewPassword(userForm.password)
         if (err) {
-          setPageErr(err)
+          setUserError(err)
           return
         }
         await createAdminUser({
@@ -347,13 +397,13 @@ export function AdminSettingsPage() {
           password: userForm.password,
           role: userForm.role,
         })
-        setPageMsg('User created.')
+        setUserMessage('User created.')
       } else if (editingUser) {
         const body: { password?: string; role?: string; status?: string } = {}
         if (userForm.password.trim()) {
           const err = validateNewPassword(userForm.password)
           if (err) {
-            setPageErr(err)
+            setUserError(err)
             return
           }
           body.password = userForm.password
@@ -361,33 +411,41 @@ export function AdminSettingsPage() {
         if (userForm.role !== editingUser.role) body.role = userForm.role
         if (userForm.status !== editingUser.status) body.status = userForm.status
         if (Object.keys(body).length === 0) {
-          setPageMsg('No changes to save.')
+          setUserMessage('No changes to save.')
         } else {
           await updateAdminUser(editingUser.id, body)
-          setPageMsg('User updated.')
+          setUserMessage('User updated.')
         }
       }
       setUserModal(null)
       await refreshAll()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setUserError(formatApiErrorMessage(e, 'Unable to save user.'))
     } finally {
       setBusy(false)
     }
   }
 
-  const onDeleteUser = async (u: PlatformUserDto) => {
-    if (accountMutationReadOnly) return
-    if (!window.confirm(`Delete user ${u.username}?`)) return
-    setPageErr(null)
-    setPageMsg(null)
+  const openDeleteUser = (u: PlatformUserDto) => {
+    if (accountMutationReadOnly || busy) return
+    setDeleteTarget(u)
+    setDeleteTyped('')
+    setDeleteError(null)
+  }
+
+  const onDeleteUser = async () => {
+    if (accountMutationReadOnly || busy || !deleteTarget ||
+        deleteTyped.trim() !== deleteTarget.username.trim()) return
+    setDeleteError(null)
+    setUserMessage(null)
     setBusy(true)
     try {
-      await deleteAdminUser(u.id)
-      setPageMsg('User deleted.')
+      await deleteAdminUser(deleteTarget.id)
+      setDeleteTarget(null)
+      setUserMessage('User deleted.')
       await refreshAll()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setDeleteError(formatApiErrorMessage(e, 'Unable to delete user.'))
     } finally {
       setBusy(false)
     }
@@ -420,7 +478,7 @@ export function AdminSettingsPage() {
       setPageMsg(`Authenticator MFA reset for ${name}. Existing sessions were revoked; the user must enroll again.`)
       await refreshAll()
     } catch (err) {
-      setMfaResetError(err instanceof Error ? err.message : 'Failed to reset authenticator MFA.')
+      setMfaResetError(formatApiErrorMessage(err, 'Failed to reset authenticator MFA.'))
     } finally {
       setBusy(false)
     }
@@ -444,13 +502,13 @@ export function AdminSettingsPage() {
       await downloadAdminSupportBundle()
       setPageMsg('Support bundle download started.')
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPageErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
   }
 
-  const httpsStatusLabel = https?.https_listener_active
+  const httpsStatusLabel = https == null ? 'Not available' : https.https_listener_active
     ? 'TLS active'
     : https?.enabled
       ? 'TLS pending'
@@ -556,9 +614,9 @@ export function AdminSettingsPage() {
           role="alert"
           className="rounded-lg border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-sm text-amber-950 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100"
         >
-          {effectiveRole !== 'ADMINISTRATOR' && /403|ROLE_FORBIDDEN|may only access/i.test(loadError)
+          {effectiveRole !== 'ADMINISTRATOR' && (isForbiddenApiError(loadError) || /may only access/i.test(loadError))
             ? 'Some admin settings (HTTPS, platform users, system information) are visible to Administrators only, so your role cannot view them.'
-            : `Could not load admin settings: ${loadError}`}
+            : `Could not load admin settings: ${formatApiErrorMessage(loadError)}`}
         </div>
       ) : null}
       {pageErr ? (
@@ -569,6 +627,15 @@ export function AdminSettingsPage() {
       {pageMsg ? (
         <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.07] px-3 py-2 text-sm text-emerald-950 dark:text-emerald-100/90">
           {pageMsg}
+          {reconnectUrl ? (
+            <p className="mt-1" data-testid="https-reconnect">
+              This page is no longer served at the address you are using. Open{' '}
+              <a href={reconnectUrl} className="font-semibold underline">
+                {reconnectUrl}
+              </a>{' '}
+              and sign in again.
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -626,7 +693,7 @@ export function AdminSettingsPage() {
               ].map((item) => (
                 <div key={item.term} className={cn('rounded-xl px-3 py-3', gdcUi.innerWell)}>
                   <dt className="text-xs font-medium text-slate-500 dark:text-gdc-muted">{item.term}</dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-50">{item.detail}</dd>
+                  <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-50">{https == null ? 'Not available' : item.detail}</dd>
                 </div>
               ))}
             </dl>
@@ -780,10 +847,10 @@ export function AdminSettingsPage() {
                 </div>
               </div>
             ) : (
-              <p className="text-sm text-slate-500" role="status" data-testid="admin-https-unavailable">
+              <p className="text-sm text-slate-500 dark:text-gdc-muted" role="status" data-testid="admin-https-unavailable">
                 {loadError && effectiveRole !== 'ADMINISTRATOR'
                   ? 'HTTPS settings are available to Administrators only.'
-                  : 'Loading HTTPS settings…'}
+                  : loadError ? 'HTTPS settings could not be read.' : 'Loading HTTPS settings…'}
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -820,7 +887,7 @@ export function AdminSettingsPage() {
               <li>Certificates are self-signed for internal or lab use.</li>
               <li>At least one IP or DNS SAN is required when HTTPS is enabled.</li>
               <li>PEM files are written to configured paths on save; previous files are copied under a backups folder.</li>
-              <li>The reverse proxy reloads when GDC_PROXY_RELOAD_URL is configured; otherwise reload nginx manually.</li>
+              <li>On save, the native nginx apply helper reconfigures nginx; the last apply result is shown above.</li>
             </ul>
           </aside>
         </div>
@@ -931,6 +998,8 @@ export function AdminSettingsPage() {
               />
             </div>
           </div>
+          {pwError ? <p role="alert" data-testid="admin-password-error" className="text-sm text-red-800 dark:text-red-200">{pwError}</p> : null}
+          {pwMessage ? <p role="status" className="text-sm text-emerald-800 dark:text-emerald-200">{pwMessage}</p> : null}
           <div className="flex justify-end border-t border-slate-100 pt-4 dark:border-gdc-border">
             <button
               type="submit"
@@ -990,17 +1059,19 @@ export function AdminSettingsPage() {
         </div>
 
         <div className="space-y-4 px-4 py-5 md:px-6">
-          <div data-testid="admin-users-summary" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          {userMessage ? <p role="status" data-testid="admin-users-message" className="text-sm text-emerald-800 dark:text-emerald-200">{userMessage}</p> : null}
+          <div data-testid="admin-users-summary" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
             {[
               { label: 'Total users', value: userStats.total },
               { label: 'Active', value: userStats.active },
               { label: 'Administrators', value: userStats.admins },
-              { label: 'Operators', value: userStats.operators },
+              { label: 'Connector operators', value: userStats.operators },
+              { label: 'Governance users', value: userStats.governance },
               { label: 'Viewers', value: userStats.viewers },
             ].map((s) => (
               <div key={s.label} className={cn('rounded-xl px-3 py-3', gdcUi.innerWell)}>
                 <p className="text-xs font-medium text-slate-500 dark:text-gdc-muted">{s.label}</p>
-                <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">{s.value}</p>
+                <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">{usersAvailable ? s.value : '—'}</p>
               </div>
             ))}
           </div>
@@ -1008,17 +1079,20 @@ export function AdminSettingsPage() {
             data-testid="admin-users-role-note"
             className="rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-3 text-sm leading-relaxed text-slate-600 dark:border-gdc-border dark:bg-gdc-panel dark:text-gdc-muted"
           >
-            Roles are stored for account management. Viewer sessions remain read-only in the UI and are rejected by the
-            backend role guard. Operator sessions cannot change HTTPS, accounts, retention policy, or alert settings.
-            Permission enforcement beyond these local-account guards is limited until a fuller RBAC model is implemented.
+            Administrators manage platform settings and accounts. Viewer sessions remain read-only.
+            Connector Operator (including legacy Operator) manages connector and stream operations.
+            Governance Operator manages governance policies, submits drafts, and handles quarantine and replay.
+            Governance Reviewer reviews and approves policies; Governance Approver can also activate approved policies.
+            Governance Auditor reads governance and audit evidence without performing policy or replay actions.
+            The backend enforces permissions for each operation.
           </p>
 
           {users.length === 0 ? (
             <div className={gdcUi.emptyPanel} data-testid="admin-users-empty" role="status">
-              <p className="text-sm font-medium text-slate-800 dark:text-slate-100">No platform users loaded</p>
+              <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{usersAvailable ? 'No platform users' : 'User list unavailable'}</p>
               <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">
                 {effectiveRole === 'ADMINISTRATOR'
-                  ? 'Create a local account or refresh admin settings after the API is available.'
+                  ? usersAvailable ? 'Create a local account.' : 'Refresh admin settings after the API is available.'
                   : 'The platform user list is visible to Administrators only.'}
               </p>
             </div>
@@ -1132,7 +1206,8 @@ export function AdminSettingsPage() {
                                   type="button"
                                   className={cn('rounded-md p-1.5 text-red-600 hover:bg-red-500/10', focusRing)}
                                   aria-label={`Delete user ${u.username}`}
-                                  onClick={() => void onDeleteUser(u)}
+                                  disabled={busy}
+                                  onClick={() => openDeleteUser(u)}
                                 >
                                   <Trash2 className="h-4 w-4" aria-hidden />
                                 </button>
@@ -1312,20 +1387,20 @@ export function AdminSettingsPage() {
             <span className="font-semibold text-slate-800 dark:text-slate-100">Environment</span> {systemFooter?.app_env ?? '—'}
           </span>
           <span>
-            <span className="font-semibold text-slate-800 dark:text-slate-100">Version</span> {systemFooter?.app_version ?? '—'}
+            <span className="font-semibold text-slate-800 dark:text-slate-100">API version</span> {systemFooter?.app_version ?? '—'}
           </span>
           <span>
             <span className="font-semibold text-slate-800 dark:text-slate-100">Uptime</span> {formatUptimeSeconds(systemFooter?.uptime_seconds ?? undefined)}
           </span>
           <span className="max-w-[min(100%,28rem)] truncate" title={systemFooter?.database_version ?? ''}>
             <span className="font-semibold text-slate-800 dark:text-slate-100">Database</span>{' '}
-            {systemFooter?.database_reachable === false ? 'unreachable' : systemFooter?.database_version?.split(',')[0]?.trim() ?? 'PostgreSQL'}
+            {systemFooter?.database_reachable === false ? 'unreachable' : systemFooter?.database_version?.split(',')[0]?.trim() ?? '—'}
           </span>
           <span>
-            <span className="font-semibold text-slate-800 dark:text-slate-100">Timezone</span> {systemFooter?.timezone ?? '—'}
+            <span className="font-semibold text-slate-800 dark:text-slate-100">Host timezone</span> {systemFooter?.timezone ?? '—'}
           </span>
           <span className="tabular-nums">
-            <span className="font-semibold text-slate-800 dark:text-slate-100">Server (UTC)</span>{' '}
+            <span className="font-semibold text-slate-800 dark:text-slate-100">Server time</span>{' '}
             {systemFooter?.server_time_utc ? formatTs(systemFooter.server_time_utc) : '—'}
           </span>
         </div>
@@ -1349,6 +1424,29 @@ export function AdminSettingsPage() {
           </button>
         </div>
       </section>
+
+      <DangerousActionDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => { if (!open && !busy) setDeleteTarget(null) }}
+        title="Delete user"
+        targetName={deleteTarget?.username}
+        impactBullets={[
+          'This account will no longer be able to sign in or use its existing sessions.',
+          'The deletion is recorded in the audit log.',
+          ...(deleteTarget?.username === getSessionUsername() ? ['This is your own account. You will lose access and be signed out.'] : []),
+        ]}
+        reversibility="Account deletion cannot be undone."
+        confirmMode="type-name"
+        typeNameValue={deleteTyped}
+        onTypeNameChange={setDeleteTyped}
+        expectedTypeName={deleteTarget?.username}
+        primaryLabel="Delete user"
+        busy={busy}
+        error={deleteError}
+        blockReason={accountMutationReadOnly ? 'Administrator access required.' : null}
+        onConfirm={onDeleteUser}
+        dataTestId="admin-delete-user-dialog"
+      />
 
       {mfaResetUser ? (
         <div
@@ -1477,7 +1575,7 @@ export function AdminSettingsPage() {
                     id="user-form-status"
                     className={cn('mt-1.5 w-full', gdcUi.select, 'dark:[color-scheme:dark]')}
                     value={userForm.status}
-                    onChange={(e) => setUserForm((f) => ({ ...f, status: e.target.value }))}
+                    onChange={(e) => { setSelfDisableConfirmed(false); setUserForm((f) => ({ ...f, status: e.target.value })) }}
                   >
                     <option value="ACTIVE">Active</option>
                     <option value="DISABLED">Disabled</option>
@@ -1485,6 +1583,14 @@ export function AdminSettingsPage() {
                 </div>
               ) : null}
             </div>
+            {selfDisablePending && (
+              <label className="mt-3 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-300">
+                <input type="checkbox" checked={selfDisableConfirmed}
+                  onChange={(e) => setSelfDisableConfirmed(e.target.checked)} />
+                I understand that disabling my own account ends my access and requires another administrator to restore it.
+              </label>
+            )}
+            {userError ? <p role="alert" data-testid="admin-user-modal-error" className="mt-3 text-sm text-red-800 dark:text-red-200">{userError}</p> : null}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
@@ -1495,7 +1601,7 @@ export function AdminSettingsPage() {
               </button>
               <button
                 type="button"
-                disabled={accountMutationReadOnly || busy}
+                disabled={accountMutationReadOnly || busy || (selfDisablePending && !selfDisableConfirmed)}
                 className={cn('rounded-lg bg-gdc-primary px-3 py-1.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-50', focusRing)}
                 onClick={() => void onSaveUser()}
               >
@@ -1514,13 +1620,13 @@ export function AdminSettingsPage() {
               <dl className="mt-4 space-y-2 text-[13px]">
                 {Object.entries(systemInfo).map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-2 border-b border-slate-100 py-1 dark:border-gdc-border">
-                    <dt className="text-slate-500">{k}</dt>
+                    <dt className="text-slate-500 dark:text-gdc-muted">{k}</dt>
                     <dd className="max-w-[60%] break-all text-right font-medium text-slate-900 dark:text-slate-100">{String(v)}</dd>
                   </div>
                 ))}
               </dl>
             ) : (
-              <p className="mt-3 text-[13px] text-slate-500">Loading…</p>
+              <p className="mt-3 text-[13px] text-slate-500 dark:text-gdc-muted">Loading…</p>
             )}
             <div className="mt-4 flex justify-end">
               <button type="button" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-200 dark:hover:bg-gdc-rowHover" onClick={() => setSystemOpen(false)}>

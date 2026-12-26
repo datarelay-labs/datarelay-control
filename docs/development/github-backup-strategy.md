@@ -31,14 +31,14 @@ Avoid long-lived personal branches on the canonical remote; fork or use a second
 ## Restore workflow (from git)
 
 1. Clone or fetch the desired ref: `git clone <url>` or `git fetch origin && git checkout <tag>`.
-2. Restore **runtime configuration** from your secrets manager / vault (not from git): `.env`, TLS files under `deploy/tls/`, `data/tls/`, etc.
+2. Restore **runtime configuration** from your secrets manager / vault (not from git): `.env` (native installs: `/etc/datarelay-control/datarelay-control.env`), TLS files (native: `/var/lib/datarelay-control/tls/`; development: `data/tls/`), etc.
 3. Apply database schema with Alembic and restore data using [backup-restore](../admin/backup-restore.md) when needed.
 4. Rebuild or install dependencies (`pip`, `npm ci` under `frontend/`) per `README.md` and lockfiles.
 
 ## Handling secrets safely
 
 - **Never** commit `.env`, private keys, `*.pem` / `*.key` / `*.crt` used in production, raw `pg_dump` files, or support bundles containing operational data.
-- Prefer **environment variables**, **secret managers**, and **bind-mounted files** excluded by `.gitignore` (see root `.gitignore` for `deploy/tls/*`, `data/tls/`, dumps, `var/backups/`, etc.).
+- Prefer **environment variables**, **secret managers**, and **files outside the repository** or excluded by `.gitignore` (see root `.gitignore` for `data/tls/`, dumps, `var/backups/`, etc.).
 - If a secret was **ever** committed, assume it is compromised: **rotate** the credential and treat git history as potentially exposed until remediated (see below). Do not paste secrets into issues, PRs, or chat.
 
 ## Force-push and history rewrite (use with extreme caution)
@@ -61,7 +61,7 @@ git ls-files
 Narrow examples (shell patterns):
 
 ```bash
-git ls-files '*.env*' 'deploy/tls/*' '*.pem' '*.key' '*.crt' '*.dump*' 'var/backups/*'
+git ls-files '*.env*' 'data/tls/*' '*.pem' '*.key' '*.crt' '*.dump*' 'var/backups/*'
 ```
 
 ### Confirm ignore rules (why a path is ignored or not)
@@ -97,4 +97,4 @@ Then commit the change; the file remains locally if present, and new clones will
 ## Related documentation
 
 - [PostgreSQL backup and restore](../admin/backup-restore.md)
-- [HTTPS / reverse proxy TLS](../deployment/https-reverse-proxy.md) (operator TLS layout)
+- [Native HTTPS and nginx operations](../deployment/native-nginx.md) (operator TLS layout)

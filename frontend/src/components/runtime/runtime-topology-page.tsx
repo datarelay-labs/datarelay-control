@@ -31,6 +31,8 @@ import {
 import { cn } from '../../lib/utils'
 import { StatusBadge, type StatusTone } from '../shell/status-badge'
 import { HealthBadge } from './operational-health/health-badge'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOW_OPTIONS = ['15m', '1h', '6h', '24h'] as const
 type WindowToken = (typeof WINDOW_OPTIONS)[number]
@@ -48,10 +50,7 @@ function streamStatusTone(status: string): StatusTone {
 }
 
 function formatTs(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return formatTimestampWithResolvedTimezone(iso)
 }
 
 function PipelineArrow() {
@@ -266,7 +265,7 @@ export function RuntimeTopologyPage() {
       }
       setTopology(body)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -438,7 +437,7 @@ export function RuntimeTopologyPage() {
                         <div className="flex-1">
                           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Source</p>
                           <p className="text-sm font-medium text-slate-900 dark:text-slate-50">
-                            {source.source_type} <span className="font-mono text-slate-500">#{source.id}</span>
+                            {source.source_type} <span className="font-mono text-slate-500 dark:text-gdc-muted">#{source.id}</span>
                           </p>
                         </div>
                         <StatusBadge tone={enabledTone(source.enabled)}>{source.enabled ? 'Source on' : 'Source off'}</StatusBadge>

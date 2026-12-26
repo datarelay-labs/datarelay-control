@@ -343,9 +343,16 @@ empty config (no named rules — drift + delivery_behavior still apply)
 | Override type | Mechanism | Semantics |
 |---------------|-----------|-----------|
 | **Full route rule set** | `route_policy_rules` rows for `route_id` | Replaces stream rule set as base (Step 1) — other routes unaffected |
-| **Route delivery behavior** | `route_overrides[].delivery_behavior` for matching `route_id` | Gates delivery after policy + drift merge — **not** field-path keyed |
+| **Route delivery behavior** | `route_overrides[].delivery_behavior` for matching `route_id` | Gates delivery after policy + drift merge. Without `field_path` it is Route-wide. With `field_path` it counts only for batches that contain that field and replaces the Stream default of that field only (BFS F-1802). A field whose value is `null` in every event of the batch, for example because the Mapping found no source value, is not contained (BFS F-1901) |
 | **Classification floor (M13.4)** | `route_overrides[].classification_level` | **Not** policy override — consumed in Classification stage only |
 | **Protection override (M13.3)** | `route_overrides[].protection_action` + `field_path` | **Not** policy override — consumed in Protection stage only |
+
+**Field scope of delivery behavior (BFS F-1802).** The Governance Workspace gives every governed field its own Delivery Behavior. Therefore:
+
+- `governance.rules[].default_delivery_behavior` with a `field_path` counts only when the batch contains that field.
+- A Policy condition may carry `field_paths[]` next to `sensitivity_class`. Such a rule matches only when one of these fields is in the batch. A rule without `field_paths` stays class-wide.
+- A Route override of the same field with a weaker behavior turns the matching Quarantine rule into an audit on that Route.
+- Presence is decided on the source event, the Route output and the mapping between them, so a renamed or removed field stays governed. A field that Enrichment adds without a source counts as present.
 
 **Operators and implementers must not conflate override models.** UI labels: *"Route delivery behavior"* vs *"Field protection override"* vs *"Route classification floor"*.
 
@@ -590,9 +597,9 @@ If the current `evaluate_batch()` implementation is typed or coupled to `StreamP
 | `route_id` | Yes | Route this override applies to |
 | `enabled` | Yes | When `false`, entry ignored |
 | `delivery_behavior` | No | Route-level delivery gate — see §10 |
-| `protection_action` | No | M13.3 — not consumed by Policy |
+| `protection_action` | No | M13.3 — not consumed by Policy. An entry with `field_path` and `delivery_behavior` only is valid: the Route's own field rule holds the protection (BFS F-1904) |
 | `classification_level` | No | M13.4 — not consumed by Policy |
-| `field_path` | No | M13.3 Protection only |
+| `field_path` | Yes, for `delivery_behavior` | Scopes the gate to batches that contain the field (section 5.3) |
 
 **Normalized values:** `continue` | `block` | `quarantine` | `require_review` (alias map documented in implementation plan; SoT may use `continue_delivery` — normalize at load).
 
@@ -618,7 +625,7 @@ Policy stage **must consume** outputs from prior stages and shared batch — **r
 | **Classification levels** | `classification_levels_from_events(current_events)` | **Yes** — no Classification re-run |
 | **Classification result metadata** | `RouteStageResult.classification_result` / `processing_state.classification_result` | Optional observability — decision uses event stamps |
 | **Sensitive findings** | `SharedBatchContext.sensitive_detection_result` → `findings_from_context()` | **Yes** — no re-detection |
-| **Schema drift result** | `SharedBatchContext.schema_drift_policy_result` | **Yes** — no re-run drift orchestrator per route |
+| **Schema drift result** | `SharedBatchContext.drift_policy_result_for(route_ctx)`: the shared result, extended before Protection for a Route that overrides the Transform (spec 093 §6.8) | **Yes** — the Policy stage does not run the drift orchestrator |
 | **Resolved policy rules** | `RoutePolicyConfig.rules` via dual-read | Loaded at context build or stage entry |
 | **Delivery behavior override** | `route_overrides[].delivery_behavior` for route | Governance JSON — not re-derived from protection |
 
@@ -629,7 +636,7 @@ Policy stage **must NOT**:
 - Invoke `classify_batch()`, classification `evaluate_batch()`, or `stamp_classification_level()`
 - Invoke `protect_batch()` or protection stage functions
 - Invoke `detect_hits_for_batch()` when shared findings available
-- Re-run `_apply_schema_drift_policy()` per route
+- Run the schema drift orchestrator (the Transform-override evaluation in spec 093 §6.8 happens before Protection)
 - Query `stream_policy_rules` directly on route path (use injected rules via adapter)
 
 ### 9.3 Handoff from M13.4 (normative)

@@ -3,7 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { fetchGovernancePolicies, type GovernancePolicyEntry } from '../../api/gdcGovernancePolicies'
 import {
+  REPLAY_ALREADY_DELIVERED_CODE,
+  bulkDiscardGovernanceReplay,
   bulkExecuteGovernanceReplay,
+  discardGovernanceReplay,
   executeGovernanceReplay,
   fetchGovernanceReplayDetail,
   fetchGovernanceReplayEvents,
@@ -23,6 +26,7 @@ import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operati
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOWS: readonly ReplayWindow[] = ['24h', '7d', '30d'] as const
 const STATUSES: readonly ReplayDisplayStatus[] = ['PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'DISCARDED'] as const
@@ -94,6 +98,7 @@ function ReplayDetailDrawer({
   readOnly,
   onClose,
   onExecute,
+  onDiscard,
 }: {
   detail: GovernanceReplayDetailResponse | null
   loading: boolean
@@ -101,17 +106,25 @@ function ReplayDetailDrawer({
   readOnly: boolean
   onClose: () => void
   onExecute: () => void
+  onDiscard: () => void
 }) {
   const entry = detail?.entry
-  const strip = detail?.error_message ?? detail?.outcome ?? entry?.status ?? null
+  const strip = entry?.status_note ?? detail?.error_message ?? detail?.outcome ?? entry?.status ?? null
   const violationHref = detail?.source.violation
     ? `${NAV_PATH.governanceViolations}?id=${encodeURIComponent(detail.source.violation.violation_id)}`
     : null
   const quarantineHref = detail?.source.quarantine
     ? `${NAV_PATH.governanceQuarantine}?id=${encodeURIComponent(String(detail.source.quarantine.quarantine_event_id))}`
     : null
+  // Delivery-failure jobs belong to the failing Route/Destination rows; only quarantine
+  // recoveries start at the quarantine-stage records.
   const logsHref = entry
-    ? logsExplorerPath({ stream_id: entry.stream_id, stage: 'quarantine_event_created' })
+    ? detail?.source.quarantine
+      ? logsExplorerPath({ stream_id: entry.stream_id, stage: 'quarantine_event_created' })
+      : logsExplorerPath({
+          stream_id: entry.stream_id,
+          ...(entry.route_id ? { route_id: entry.route_id } : { destination_id: entry.destination_id ?? undefined }),
+        })
     : null
 
   return (
@@ -166,6 +179,19 @@ function ReplayDetailDrawer({
                 Replay #{entry.id} · {formatTime(entry.created_at)}
               </span>
             </div>
+            {entry.status_note ? (
+              <p
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-200"
+                data-testid="replay-status-note"
+              >
+                {entry.status_note}
+              </p>
+            ) : null}
+            {(entry.occurrence_count ?? 1) > 1 ? (
+              <p className="text-xs text-slate-500 dark:text-gdc-muted" data-testid="replay-occurrence-note">
+                The same failure was recorded {entry.occurrence_count} times and is consolidated into this job.
+              </p>
+            ) : null}
           </div>
         ) : null
       }
@@ -271,6 +297,17 @@ function ReplayDetailDrawer({
                 Replay
               </button>
             ) : null}
+            {!readOnly && detail.can_discard ? (
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={onDiscard}
+                className={actionButtonClass()}
+                data-testid="replay-action-discard"
+              >
+                Discard
+              </button>
+            ) : null}
             {violationHref ? (
               <Link to={violationHref} className={actionButtonClass()} data-testid="replay-open-violation">
                 Open Violation
@@ -325,6 +362,9 @@ export function ReplayCenterPage() {
   const [detail, setDetail] = useState<GovernanceReplayDetailResponse | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [pendingIds, setPendingIds] = useState<number[] | null>(null)
+  // Jobs whose events were already delivered: replaying needs this explicit override.
+  const [redeliveryOverride, setRedeliveryOverride] = useState(false)
+  const [discardIds, setDiscardIds] = useState<number[] | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmTypeValue, setConfirmTypeValue] = useState('')
   const openedFromUrlRef = useRef<number | null>(null)
@@ -349,7 +389,7 @@ export function ReplayCenterPage() {
       setRecentCount(resp?.recent_count ?? 0)
       if (resp == null) setError(governanceAccessDeniedMessage('Governance replay') ?? 'Replay APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -393,7 +433,7 @@ export function ReplayCenterPage() {
         setDetail(d)
         if (d == null) setError('Replay detail unavailable.')
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setDetailLoading(false)
       }
@@ -440,7 +480,47 @@ export function ReplayCenterPage() {
     setActionError(null)
     setError(null)
     setConfirmTypeValue('')
+    setRedeliveryOverride(false)
     setPendingIds(ids)
+  }
+
+  const requestDiscard = (ids: number[]) => {
+    if (readOnly || ids.length === 0) return
+    setActionError(null)
+    setError(null)
+    setConfirmTypeValue('')
+    setDiscardIds(ids)
+  }
+
+  const discardPending = async () => {
+    if (readOnly || !discardIds || discardIds.length === 0) return
+    const ids = discardIds
+    setActionLoading(true)
+    setActionError(null)
+    setError(null)
+    try {
+      if (ids.length === 1) {
+        const result = await discardGovernanceReplay(ids[0])
+        if (result.outcome !== 'discarded') {
+          setActionError(result.message || 'Discard failed.')
+          return
+        }
+      } else {
+        const result = await bulkDiscardGovernanceReplay(ids)
+        if (result.failed > 0) {
+          setActionError(result.results.find((r) => r.outcome !== 'discarded')?.message ?? 'Some discards failed.')
+          return
+        }
+      }
+      setDiscardIds(null)
+      setSelectedIds(new Set())
+      closeDetail()
+      await load()
+    } catch (e) {
+      setActionError(formatApiErrorMessage(e))
+    } finally {
+      setActionLoading(false)
+    }
   }
 
   const runExecute = async (ids: number[]) => {
@@ -450,21 +530,44 @@ export function ReplayCenterPage() {
   const executePending = async () => {
     if (readOnly || !pendingIds || pendingIds.length === 0) return
     const ids = pendingIds
+    const override = redeliveryOverride
     setActionLoading(true)
     setActionError(null)
     setError(null)
     try {
       if (ids.length === 1) {
-        const result = await executeGovernanceReplay(ids[0])
+        const result = override
+          ? await executeGovernanceReplay(ids[0], { allowRedelivery: true })
+          : await executeGovernanceReplay(ids[0])
         if (result.outcome !== 'replayed') {
           const msg = result.message || 'Replay failed.'
+          if (result.error_code === REPLAY_ALREADY_DELIVERED_CODE) {
+            // Nothing was sent. Keep the dialog open: confirming again is the explicit override.
+            setRedeliveryOverride(true)
+            setActionError(msg)
+            return
+          }
           setActionError(msg)
           setError(msg)
           return
         }
       } else {
-        const result = await bulkExecuteGovernanceReplay(ids)
+        const result = override
+          ? await bulkExecuteGovernanceReplay(ids, { allowRedelivery: true })
+          : await bulkExecuteGovernanceReplay(ids)
         if (result.failed > 0) {
+          const blocked = result.results.filter((r) => r.error_code === REPLAY_ALREADY_DELIVERED_CODE)
+          if (blocked.length > 0) {
+            // Only the blocked jobs remain; everything else already ran or was refused.
+            setPendingIds(blocked.map((r) => r.id))
+            setConfirmTypeValue('')
+            setRedeliveryOverride(true)
+            setActionError(
+              `${blocked.length} job${blocked.length === 1 ? ' was' : 's were'} not replayed because their events were already delivered. ${blocked[0].message}`,
+            )
+            await load()
+            return
+          }
           const msg = result.results.find((r) => r.outcome !== 'replayed')?.message ?? 'Some replays failed.'
           setActionError(msg)
           setError(msg)
@@ -472,11 +575,12 @@ export function ReplayCenterPage() {
         }
       }
       setPendingIds(null)
+      setRedeliveryOverride(false)
       setSelectedIds(new Set())
       closeDetail()
       await load()
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const msg = formatApiErrorMessage(e)
       setActionError(msg)
       setError(msg)
     } finally {
@@ -501,10 +605,10 @@ export function ReplayCenterPage() {
     <div className="flex w-full min-w-0 flex-col gap-5 pb-4" data-testid="replay-center-page">
       <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-2">
-          <h1 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          <h2 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             <RotateCcw className="h-5 w-5 text-violet-600 dark:text-violet-400" aria-hidden />
             Replay Center
-          </h1>
+          </h2>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-gdc-muted">
             Review the recovery queue, open a replay investigation, then execute or retry with the same
             confirmation safeguards and source evidence as before.
@@ -619,13 +723,13 @@ export function ReplayCenterPage() {
             execute.
           </p>
         </div>
-        <div className="flex flex-wrap items-end gap-3" data-testid="replay-filters">
-          <label className="flex min-w-[7rem] flex-col gap-1">
+        <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="replay-filters">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className={gdcUi.formLabel}>Time range</span>
             <select
               value={window}
               onChange={(e) => setWindow(e.target.value as ReplayWindow)}
-              className={gdcUi.select}
+              className={cn(gdcUi.select, "min-w-0 w-full")}
               data-testid="replay-filter-window"
               aria-label="Time range"
             >
@@ -636,12 +740,12 @@ export function ReplayCenterPage() {
               ))}
             </select>
           </label>
-          <label className="flex min-w-[10rem] flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className={gdcUi.formLabel}>Policy</span>
             <select
               value={policyId}
               onChange={(e) => setPolicyId(e.target.value === '' ? '' : Number(e.target.value))}
-              className={gdcUi.select}
+              className={cn(gdcUi.select, "min-w-0 w-full")}
               data-testid="replay-filter-policy"
               aria-label="Policy"
             >
@@ -653,12 +757,12 @@ export function ReplayCenterPage() {
               ))}
             </select>
           </label>
-          <label className="flex min-w-[10rem] flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className={gdcUi.formLabel}>Stream</span>
             <select
               value={streamId}
               onChange={(e) => setStreamId(e.target.value === '' ? '' : Number(e.target.value))}
-              className={gdcUi.select}
+              className={cn(gdcUi.select, "min-w-0 w-full")}
               data-testid="replay-filter-stream"
               aria-label="Stream"
             >
@@ -670,12 +774,12 @@ export function ReplayCenterPage() {
               ))}
             </select>
           </label>
-          <label className="flex min-w-[8rem] flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className={gdcUi.formLabel}>Status</span>
             <select
               value={status}
               onChange={(e) => updateStatusFilter(e.target.value as ReplayDisplayStatus | '')}
-              className={gdcUi.select}
+              className={cn(gdcUi.select, "min-w-0 w-full")}
               data-testid="replay-filter-status"
               aria-label="Status"
             >
@@ -712,6 +816,15 @@ export function ReplayCenterPage() {
               data-testid="replay-bulk-execute"
             >
               Execute Selected ({retryableSelected.length})
+            </button>
+            <button
+              type="button"
+              disabled={actionLoading}
+              onClick={() => requestDiscard(retryableSelected)}
+              className={actionButtonClass()}
+              data-testid="replay-bulk-discard"
+            >
+              Discard Selected ({retryableSelected.length})
             </button>
           </div>
         ) : null}
@@ -758,7 +871,7 @@ export function ReplayCenterPage() {
             </div>
           )
         ) : (
-          <div className={cn(gdcUi.cardShell, 'overflow-x-auto')}>
+          <div role="region" aria-label="Scrollable replay queue" tabIndex={0} className={cn(gdcUi.cardShell, 'min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2')}>
             <table className={opTable} data-testid="replay-table">
               <thead>
                 <tr className={opThRow}>
@@ -766,6 +879,7 @@ export function ReplayCenterPage() {
                     <th className={opTh} scope="col">
                       <input
                         type="checkbox"
+                        className="h-6 w-6 cursor-pointer align-middle"
                         checked={
                           events.filter(isRetryable).length > 0 &&
                           selectedIds.size === events.filter(isRetryable).length
@@ -802,7 +916,7 @@ export function ReplayCenterPage() {
               <tbody>
                 {loading && events.length === 0 ? (
                   <tr className={opTr}>
-                    <td colSpan={readOnly ? 7 : 8} className={cn(opTd, 'py-8 text-center text-slate-500')}>
+                    <td colSpan={readOnly ? 7 : 8} className={cn(opTd, 'py-8 text-center text-slate-500 dark:text-gdc-muted')}>
                       <span className="inline-flex items-center gap-2" data-testid="replay-loading">
                         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                         Loading replay events…
@@ -823,7 +937,7 @@ export function ReplayCenterPage() {
                         data-testid={`replay-row-${entry.id}`}
                         onClick={() => void openDetail(entry.id)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                             e.preventDefault()
                             void openDetail(entry.id)
                           }
@@ -838,6 +952,7 @@ export function ReplayCenterPage() {
                             {isRetryable(entry) ? (
                               <input
                                 type="checkbox"
+                                className="h-6 w-6 cursor-pointer align-middle"
                                 checked={selectedIds.has(entry.id)}
                                 onChange={() => toggleSelect(entry.id)}
                                 aria-label={`Select replay ${entry.id}`}
@@ -850,6 +965,15 @@ export function ReplayCenterPage() {
                           <span className="font-medium text-slate-900 dark:text-slate-100">
                             #{entry.id}
                           </span>
+                          {(entry.occurrence_count ?? 1) > 1 ? (
+                            <span
+                              className="ml-1.5 text-xs text-slate-500 dark:text-gdc-muted"
+                              title={`The same failure was recorded ${entry.occurrence_count} times`}
+                              data-testid={`replay-occurrences-${entry.id}`}
+                            >
+                              ×{entry.occurrence_count}
+                            </span>
+                          ) : null}
                         </td>
                         <td className={opTd}>{entry.policy_name}</td>
                         <td className={opTd}>{entry.stream_name}</td>
@@ -863,13 +987,15 @@ export function ReplayCenterPage() {
                             {statusLabel(entry.status)}
                           </span>
                         </td>
-                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500')}>
+                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500 dark:text-gdc-muted')}>
                           {formatTime(entry.created_at)}
                         </td>
-                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500')}>
+                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500 dark:text-gdc-muted')}>
                           {formatTime(entry.completed_at)}
                         </td>
-                        <td className={opTd}>{entry.outcome ?? '—'}</td>
+                        <td className={opTd} title={entry.status_note ?? undefined}>
+                          {entry.outcome ?? '—'}
+                        </td>
                       </tr>
                     )
                   })
@@ -888,6 +1014,7 @@ export function ReplayCenterPage() {
           readOnly={readOnly}
           onClose={closeDetail}
           onExecute={() => void runExecute([drawerId])}
+          onDiscard={() => requestDiscard([drawerId])}
         />
       ) : null}
 
@@ -899,12 +1026,15 @@ export function ReplayCenterPage() {
               setPendingIds(null)
               setActionError(null)
               setConfirmTypeValue('')
+              setRedeliveryOverride(false)
             }
           }}
           title={
-            pendingIds.length > 1
-              ? `Execute ${pendingIds.length} replay jobs?`
-              : 'Execute replay job?'
+            redeliveryOverride
+              ? 'Events already delivered. Replay anyway?'
+              : pendingIds.length > 1
+                ? `Execute ${pendingIds.length} replay jobs?`
+                : 'Execute replay job?'
           }
           targetName={
             pendingIds.length === 1
@@ -923,11 +1053,48 @@ export function ReplayCenterPage() {
           ]}
           dependencies={[{ label: 'Selected replay jobs', count: pendingIds.length }]}
           reversibility="Replay cannot be undone. Destination systems may receive duplicate records."
-          primaryLabel={pendingIds.length > 1 ? 'Execute selected' : 'Execute replay'}
+          primaryLabel={
+            redeliveryOverride
+              ? 'Replay anyway (duplicates possible)'
+              : pendingIds.length > 1
+                ? 'Execute selected'
+                : 'Execute replay'
+          }
           busy={actionLoading}
           error={actionError}
           onConfirm={() => void executePending()}
           dataTestId="replay-center-execute-dialog"
+        />
+      ) : null}
+
+      {discardIds ? (
+        <DangerousActionDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !actionLoading) {
+              setDiscardIds(null)
+              setActionError(null)
+              setConfirmTypeValue('')
+            }
+          }}
+          title={discardIds.length > 1 ? `Discard ${discardIds.length} replay jobs?` : 'Discard replay job?'}
+          targetName={discardIds.length === 1 ? `replay #${discardIds[0]}` : `${discardIds.length} selected replay jobs`}
+          risk="medium"
+          confirmMode={discardIds.length > 1 ? 'type-name' : 'click'}
+          expectedTypeName={discardIds.length > 1 ? 'DISCARD' : ''}
+          typeNameValue={confirmTypeValue}
+          onTypeNameChange={setConfirmTypeValue}
+          impactBullets={[
+            'Closes the job without delivering anything to the destination.',
+            'Failed delivery records stay in Logs; only the recovery job is closed.',
+          ]}
+          dependencies={[{ label: 'Selected replay jobs', count: discardIds.length }]}
+          reversibility="A discarded job cannot be restored or replayed."
+          primaryLabel={discardIds.length > 1 ? 'Discard selected' : 'Discard job'}
+          busy={actionLoading}
+          error={actionError}
+          onConfirm={() => void discardPending()}
+          dataTestId="replay-center-discard-dialog"
         />
       ) : null}
     </div>

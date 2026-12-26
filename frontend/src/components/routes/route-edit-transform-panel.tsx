@@ -36,6 +36,7 @@ import { MappingWorkspace } from '../mappings/mapping-workspace'
 import { PanelChrome } from '../streams/mapping-json-tree'
 import { SavedRouteProcessingPreview } from '../preview/saved-route-processing-preview'
 import { isRouteTransformDirty, routeTransformFormFingerprint } from './route-delivery-dirty'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type Props = {
   routeId: number
@@ -253,7 +254,7 @@ export function RouteEditTransformPanel({
       }
     } catch (e) {
       if (gen !== loadGenRef.current) return
-      setSaveError(e instanceof Error ? e.message : String(e))
+      setSaveError(formatApiErrorMessage(e))
     } finally {
       if (gen === loadGenRef.current) setLoading(false)
     }
@@ -420,7 +421,7 @@ export function RouteEditTransformPanel({
         .catch((error) => {
           if (cancelled) return
           setRouteEnrichmentDraftPreview(null)
-          setRouteEnrichmentDraftError(error instanceof Error ? error.message : String(error))
+          setRouteEnrichmentDraftError(formatApiErrorMessage(error))
         })
         .finally(() => {
           if (!cancelled) setRouteEnrichmentDraftLoading(false)
@@ -556,7 +557,7 @@ export function RouteEditTransformPanel({
       setSaveSuccess(`Route Transform saved · ${mode}.`)
       await load()
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : String(e))
+      setSaveError(formatApiErrorMessage(e))
       setSaveSuccess(null)
     } finally {
       setSaving(false)

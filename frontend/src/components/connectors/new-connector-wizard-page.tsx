@@ -9,6 +9,7 @@ import {
 } from '../../utils/httpImportDraft'
 import { CurlImportPanel, PostmanImportPanel } from './http-import-panel'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { CaptionedField } from './captioned-field'
 import { cn } from '../../lib/utils'
 import { DEFAULT_GENERIC_HTTP_COMMON_HEADERS } from '../../constants/genericHttpConnectorDefaults'
 import { ConnectorAuthTestPanel, type AuthTestHttpMethod } from './connector-auth-test-panel'
@@ -22,31 +23,10 @@ import { RemoteFileConnectorFields } from './remote-file-connector-fields'
 import { WebhookReceiverFields } from './webhook-receiver-fields'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
 import { FormErrorBanner } from '../ui/form-error-banner'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
-export function NewConnectorWizardPage({
-  onCreated,
-  onCancel,
-  onBusyChange,
-}: {
-  /** Contextual creation keeps the owning Wizard and all in-memory inputs mounted. */
-  onCreated?: (connectorId: number) => void
-  onCancel?: () => void
-  /** Lets a contextual parent guard navigation until the create request settles. */
-  onBusyChange?: (busy: boolean) => void
-} = {}) {
-  const navigate = useNavigate()
-  const location = useLocation()
-  const canMutateConnectors = useSessionCapabilities().workspace_mutations === true
-  const canTestConnectors = useSessionCapabilities().validation_mutations === true
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    onBusyChange?.(busy)
-  }, [busy, onBusyChange])
-  const [error, setError] = useState<string | null>(null)
-  // Bumped per failed submit so the banner re-takes focus even when the text repeats.
-  const [errorSeq, setErrorSeq] = useState(0)
-  const [success, setSuccess] = useState<string | null>(null)
-  const [form, setForm] = useState<ConnectorWritePayload>({
+function initialConnectorForm(): ConnectorWritePayload {
+  return {
     name: '',
     description: '',
     source_type: 'HTTP_API_POLLING',
@@ -85,7 +65,33 @@ export function NewConnectorWizardPage({
     webhook_auth_header_name: 'X-GDC-Webhook-Secret',
     max_request_bytes: 1048576,
     payload_preview: '',
-  })
+  }
+}
+
+export function NewConnectorWizardPage({
+  onCreated,
+  onCancel,
+  onBusyChange,
+}: {
+  /** Contextual creation keeps the owning Wizard and all in-memory inputs mounted. */
+  onCreated?: (connectorId: number, streamDraft?: CurlImportDraft['stream']) => void
+  onCancel?: () => void
+  /** Lets a contextual parent guard navigation until the create request settles. */
+  onBusyChange?: (busy: boolean) => void
+} = {}) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const canMutateConnectors = useSessionCapabilities().workspace_mutations === true
+  const canTestConnectors = useSessionCapabilities().validation_mutations === true
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    onBusyChange?.(busy)
+  }, [busy, onBusyChange])
+  const [error, setError] = useState<string | null>(null)
+  // Bumped per failed submit so the banner re-takes focus even when the text repeats.
+  const [errorSeq, setErrorSeq] = useState(0)
+  const [success, setSuccess] = useState<string | null>(null)
+  const [form, setForm] = useState<ConnectorWritePayload>(initialConnectorForm)
   const isS3 = (form.source_type ?? 'HTTP_API_POLLING') === 'S3_OBJECT_POLLING'
   const isDb = (form.source_type ?? 'HTTP_API_POLLING') === 'DATABASE_QUERY'
   const isRemote = (form.source_type ?? 'HTTP_API_POLLING') === 'REMOTE_FILE_POLLING'
@@ -93,38 +99,47 @@ export function NewConnectorWizardPage({
   const isHttp = !isS3 && !isDb && !isRemote && !isWebhook
   const authType = (form.auth_type ?? 'no_auth') as AuthType
   const prevAuthRef = useRef<AuthType>('no_auth')
-  const curlHydratedRef = useRef(false)
+  const curlHydratedRef = useRef<unknown>(null)
   const pendingStreamDraftRef = useRef<CurlImportDraft['stream'] | null>(null)
 
-  useEffect(() => {
-    if (curlHydratedRef.current) return
-    const state = (location.state ?? {}) as HttpImportWizardLocationState
-    const draft = state.curlDraft
-    if (!draft || typeof draft !== 'object') return
-    curlHydratedRef.current = true
-    setForm((prev) => ({
-      ...prev,
+  const hydrateImport = useCallback((draft: Record<string, unknown>, streamDraft?: CurlImportDraft['stream']) => {
+    setForm({
+      ...initialConnectorForm(),
       ...(draft as ConnectorWritePayload),
       status: 'STOPPED',
       common_headers: {
         ...DEFAULT_GENERIC_HTTP_COMMON_HEADERS,
         ...((draft.common_headers as Record<string, string> | undefined) ?? {}),
       },
-    }))
-    pendingStreamDraftRef.current = state.streamDraft ?? null
-    if (state.streamDraft?.name) {
-      setSuccess(`Stream draft "${state.streamDraft.name}" ready — save the connector, then continue to the stream wizard.`)
+    })
+    pendingStreamDraftRef.current = streamDraft ?? null
+    setError(null)
+    if (streamDraft?.name) {
+      setSuccess(`Stream draft "${streamDraft.name}" ready — save the connector, then continue to the stream wizard.`)
     } else {
       setSuccess('Connector fields loaded from import draft. Enter any secrets before saving.')
     }
-  }, [location.state])
+  }, [])
+
+  useEffect(() => {
+    if (onCreated || curlHydratedRef.current === location.state) return
+    const state = (location.state ?? {}) as HttpImportWizardLocationState
+    const draft = state.curlDraft
+    if (!draft || typeof draft !== 'object') return
+    curlHydratedRef.current = location.state
+    hydrateImport(draft, state.streamDraft)
+  }, [location.state, hydrateImport, onCreated])
 
   const onApproveImport = useCallback(
     (draft: CurlImportDraft) => {
-      if (getSessionCapabilities().workspace_mutations !== true) return
-      navigateToConnectorWizardWithDraft(navigate, draft)
+      if (getSessionCapabilities().workspace_mutations !== true || busy) return
+      if (onCreated) {
+        hydrateImport(draft.connector, draft.stream)
+      } else {
+        navigateToConnectorWizardWithDraft(navigate, draft)
+      }
     },
-    [navigate],
+    [busy, hydrateImport, navigate, onCreated],
   )
 
   // The "API Key Location" select shows `headers` when unset. Commit that default to the form state as
@@ -308,9 +323,14 @@ export function NewConnectorWizardPage({
       if (!(form.token_url ?? form.token_path)?.trim()) return 'Token URL or path is required.'
     }
     if (authType === 'vendor_jwt_exchange') {
-      if (!form.user_id?.trim() || !form.api_key?.trim() || !form.token_url?.trim()) {
-        return 'Vendor JWT exchange requires user ID, API key, and token URL.'
-      }
+      if (!form.token_url?.trim()) return 'Token exchange URL is required.'
+      const mode = form.token_auth_mode ?? 'basic_user_api_key'
+      if (['basic_user_api_key', 'basic_user_id_api_key'].includes(mode) && (!form.user_id?.trim() || !form.api_key?.trim())) return 'User ID and API key are required.'
+      if (mode === 'basic_user_password' && (!form.user_id?.trim() || !form.basic_password?.trim())) return 'User ID and password are required.'
+      if (mode === 'basic_client_secret' && (!form.oauth2_client_id?.trim() || !form.oauth2_client_secret?.trim())) return 'Client ID and client secret are required.'
+      if (mode === 'bearer' && !form.bearer_token?.trim() && !form.refresh_token?.trim()) return 'Token exchange bearer token is required.'
+      if (['api_key_header', 'api_key_query'].includes(mode) && (!form.api_key_name?.trim() || !form.api_key_value?.trim())) return 'Token API key name and value are required.'
+      if (mode === 'custom_headers' && !Object.keys(form.token_custom_headers ?? {}).length) return 'Valid token request custom headers are required.'
     }
     return null
   }
@@ -345,11 +365,12 @@ export function NewConnectorWizardPage({
           'Connector creation response could not be verified. Check the Connector catalog before attempting another save.',
         )
       }
+      const streamDraft = pendingStreamDraftRef.current
       if (onCreated) {
-        onCreated(created.id)
+        if (streamDraft && isHttp) onCreated(created.id, streamDraft)
+        else onCreated(created.id)
         return
       }
-      const streamDraft = pendingStreamDraftRef.current
       if (streamDraft && isHttp) {
         navigateToStreamWizardWithDraft(navigate, created.id, streamDraft)
         return
@@ -357,7 +378,7 @@ export function NewConnectorWizardPage({
       setSuccess('Connector saved.')
       navigate(`/connectors/${created.id}`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
       setErrorSeq((n) => n + 1)
     } finally {
       setBusy(false)
@@ -439,29 +460,35 @@ export function NewConnectorWizardPage({
       <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
         <h3 className={cn('mb-2 text-sm font-semibold', gdcUi.textTitle)}>Basic Information</h3>
         <div className="grid w-full min-w-0 gap-2 md:grid-cols-2">
-          <input
-            aria-label="Connector Name *"
-            placeholder="Connector Name *"
-            value={form.name ?? ''}
-            onChange={(e) => set('name', e.target.value)}
-            className={cn('h-9 w-full', gdcUi.input)}
-          />
+          <CaptionedField caption="Connector Name *">
+            <input
+              aria-label="Connector Name *"
+              placeholder="Connector Name *"
+              value={form.name ?? ''}
+              onChange={(e) => set('name', e.target.value)}
+              className={cn('h-9 w-full', gdcUi.input)}
+            />
+          </CaptionedField>
           {!isS3 && !isDb && !isRemote && !isWebhook ? (
-            <input
-              aria-label="Host / Base URL *"
-              placeholder="Host / Base URL *"
-              value={form.base_url ?? ''}
-              onChange={(e) => set('base_url', e.target.value)}
-              className={cn('h-9 w-full', gdcUi.input)}
-            />
+            <CaptionedField caption="Host / Base URL *">
+              <input
+                aria-label="Host / Base URL *"
+                placeholder="Host / Base URL *"
+                value={form.base_url ?? ''}
+                onChange={(e) => set('base_url', e.target.value)}
+                className={cn('h-9 w-full', gdcUi.input)}
+              />
+            </CaptionedField>
           ) : isDb ? (
-            <input
-              aria-label="Database host *"
-              placeholder="Database host *"
-              value={form.host ?? ''}
-              onChange={(e) => set('host', e.target.value)}
-              className={cn('h-9 w-full', gdcUi.input)}
-            />
+            <CaptionedField caption="Database host *">
+              <input
+                aria-label="Database host *"
+                placeholder="Database host *"
+                value={form.host ?? ''}
+                onChange={(e) => set('host', e.target.value)}
+                className={cn('h-9 w-full', gdcUi.input)}
+              />
+            </CaptionedField>
           ) : isRemote ? (
             <div className="text-[11px] leading-relaxed text-slate-500 dark:text-gdc-muted md:col-span-1">
               SSH host and credentials are configured in the <span className="font-semibold">Remote connection</span> section below.
@@ -475,13 +502,15 @@ export function NewConnectorWizardPage({
               S3 connectors use <span className="font-semibold">Endpoint URL</span> in the section below instead of HTTP base URL.
             </div>
           )}
-          <input
-            aria-label="Description"
-            placeholder="Description"
-            value={form.description ?? ''}
-            onChange={(e) => set('description', e.target.value)}
-            className={cn('h-9 w-full md:col-span-2', gdcUi.input)}
-          />
+          <CaptionedField caption="Description" className="md:col-span-2">
+            <input
+              aria-label="Description"
+              placeholder="Description"
+              value={form.description ?? ''}
+              onChange={(e) => set('description', e.target.value)}
+              className={cn('h-9 w-full', gdcUi.input)}
+            />
+          </CaptionedField>
         </div>
       </section>
 
@@ -504,17 +533,19 @@ export function NewConnectorWizardPage({
           <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
             <h3 className={cn('mb-2 text-sm font-semibold', gdcUi.textTitle)}>Connection Options</h3>
             <div className="grid w-full min-w-0 gap-2 md:grid-cols-2">
-              <label className={cn('flex items-center gap-2 text-sm', gdcUi.textTitle)}>
+              <label className={cn('flex min-h-9 items-center gap-2 self-end text-sm', gdcUi.textTitle)}>
                 <input type="checkbox" checked={Boolean(form.verify_ssl)} onChange={(e) => set('verify_ssl', e.target.checked)} />
                 Verify SSL
               </label>
-              <input
-                aria-label="HTTP Proxy"
-                placeholder="HTTP Proxy"
-                value={form.http_proxy ?? ''}
-                onChange={(e) => set('http_proxy', e.target.value)}
-                className={cn('h-9 w-full', gdcUi.input)}
-              />
+              <CaptionedField caption="HTTP Proxy">
+                <input
+                  aria-label="HTTP Proxy"
+                  placeholder="HTTP Proxy"
+                  value={form.http_proxy ?? ''}
+                  onChange={(e) => set('http_proxy', e.target.value)}
+                  className={cn('h-9 w-full', gdcUi.input)}
+                />
+              </CaptionedField>
             </div>
           </section>
 
@@ -546,6 +577,8 @@ export function NewConnectorWizardPage({
         buildAuthTestPayload={buildAuthTestPayload}
         onTestStart={() => setError(null)}
         mode={isS3 ? 's3' : isDb ? 'database' : isRemote ? 'remote_file' : 'http'}
+        defaultTestPath={form.auth_test_path ?? ''}
+        onTestPathChange={(path) => set('auth_test_path', path.trim())}
       />
       ) : null}
 

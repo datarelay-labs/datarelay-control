@@ -15,11 +15,14 @@ PolicyClassificationLevel = Literal["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTR
 class PolicyConditionJson(BaseModel):
     sensitivity_class: PolicySensitivityClass | None = None
     classification_level: PolicyClassificationLevel | None = None
+    field_paths: list[str] | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _require_condition(self) -> PolicyConditionJson:
         if self.sensitivity_class is None and self.classification_level is None:
             raise ValueError("sensitivity_class or classification_level is required")
+        if self.field_paths is not None and self.sensitivity_class is None:
+            raise ValueError("field_paths needs sensitivity_class")
         return self
 
 

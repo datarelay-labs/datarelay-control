@@ -9,6 +9,7 @@ import {
 import { compatibleGovernancePreload } from '../../lib/stream-governance-snapshot'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 export function FailoverRoutingPanel({
   streamId,
@@ -52,7 +53,7 @@ export function FailoverRoutingPanel({
         setError('Failover routing APIs unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }

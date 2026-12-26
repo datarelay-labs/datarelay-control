@@ -31,6 +31,10 @@ def tls_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> tuple[str, str]
     key = tmp_path / "tls.key"
     monkeypatch.setattr("app.config.settings.GDC_TLS_CERT_PATH", str(cert), raising=False)
     monkeypatch.setattr("app.config.settings.GDC_TLS_KEY_PATH", str(key), raising=False)
+    # No native nginx apply queue on the test host: dispatch reports "unavailable".
+    monkeypatch.setattr(
+        "app.config.settings.GDC_NATIVE_NGINX_REQUEST_DIR", str(tmp_path / "no-queue" / "requests"), raising=False
+    )
     return str(cert), str(key)
 
 
@@ -142,8 +146,6 @@ def test_https_skip_regenerate_rejects_invalid_pem(
     _conf = str(Path(tls_paths[0]).parent / "nginx.conf")
     monkeypatch.setattr("app.platform_admin.router.settings.GDC_NGINX_CONF_PATH", _conf, raising=False)
     monkeypatch.setattr("app.platform_admin.nginx_runtime.settings.GDC_NGINX_CONF_PATH", _conf, raising=False)
-    monkeypatch.setattr("app.platform_admin.router.settings.GDC_PROXY_RELOAD_URL", "", raising=False)
-    monkeypatch.setattr("app.platform_admin.nginx_runtime.settings.GDC_PROXY_RELOAD_URL", "", raising=False)
     get_https_config_row(db_session)
     db_session.commit()
     cert_path, _key_path = tls_paths
@@ -256,9 +258,141 @@ def test_system_info(client: TestClient, db_session: Session) -> None:
     body = r.json()
     assert body["database_reachable"] is True
     assert "python_version" in body
+    from app.config import API_IMPLEMENTATION_VERSION, settings
+    assert body["app_name"] == settings.APP_NAME == app.title
+    assert body["app_version"] == API_IMPLEMENTATION_VERSION == app.version
+    assert body["timezone"]
 
 
 def test_https_config_row_exists_after_schema_reset(db_session: Session) -> None:
     row = get_https_config_row(db_session)
     assert row.id == 1
     assert isinstance(row, PlatformHttpsConfig)
+
+
+_HTTPS_ENABLE_PAYLOAD = {
+    "enabled": True,
+    "certificate_ip_addresses": ["127.0.0.1"],
+    "certificate_dns_names": [],
+    "redirect_http_to_https": True,
+    "certificate_valid_days": 90,
+    "regenerate_certificate": True,
+}
+
+
+def _fake_native_apply(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+
+    def fake(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return outcome
+
+    monkeypatch.setattr("app.platform_admin.router.request_native_nginx_apply", fake)
+    return calls
+
+
+def test_https_save_without_native_queue_requires_restart(
+    client: TestClient, db_session: Session, tls_paths: tuple[str, str]
+) -> None:
+    get_https_config_row(db_session)
+    db_session.commit()
+
+    r = client.put("/api/v1/admin/https-settings", json=_HTTPS_ENABLE_PAYLOAD)
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["restart_required"] is True
+    assert body["proxy_reload_applied"] is False
+    assert body["proxy_https_effective"] is None
+    assert "not reconfigured" in body["message"]
+    db_session.expire_all()
+    row = get_https_config_row(db_session)
+    assert row.proxy_last_reload_ok is False
+    assert (row.proxy_last_reload_detail or "").startswith("unavailable:")
+
+
+def test_https_save_applied_by_native_helper(
+    client: TestClient, db_session: Session, tls_paths: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.platform_admin.native_nginx_dispatch import NativeApplyOutcome
+
+    calls = _fake_native_apply(
+        monkeypatch, NativeApplyOutcome("applied", "req-1", True, "applied", "nginx: configuration file test is successful")
+    )
+    get_https_config_row(db_session)
+    db_session.commit()
+
+    r = client.put("/api/v1/admin/https-settings", json=_HTTPS_ENABLE_PAYLOAD)
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["restart_required"] is False
+    assert body["proxy_reload_applied"] is True
+    assert body["proxy_https_effective"] is True
+    assert body["proxy_fallback_to_http"] is False
+    assert len(calls) == 1
+    assert calls[0]["tls_enabled"] is True
+    assert calls[0]["redirect_http_to_https"] is True
+    db_session.expire_all()
+    row = get_https_config_row(db_session)
+    assert row.proxy_last_reload_ok is True
+    assert row.proxy_last_https_effective is True
+
+    status = client.get("/api/v1/admin/https-settings")
+    assert status.status_code == 200
+    assert status.json()["proxy_status"] == "ok"
+
+
+def test_https_save_applied_http_only_reports_fallback(
+    client: TestClient, db_session: Session, tls_paths: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.platform_admin.native_nginx_dispatch import NativeApplyOutcome
+
+    _fake_native_apply(monkeypatch, NativeApplyOutcome("applied", "req-2", False, "applied http-only"))
+    get_https_config_row(db_session)
+    db_session.commit()
+
+    r = client.put("/api/v1/admin/https-settings", json=_HTTPS_ENABLE_PAYLOAD)
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["restart_required"] is False
+    assert body["proxy_reload_applied"] is True
+    assert body["proxy_https_effective"] is False
+    assert body["proxy_fallback_to_http"] is True
+
+
+def test_https_save_pending_keeps_status_unknown(
+    client: TestClient, db_session: Session, tls_paths: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.platform_admin.native_nginx_dispatch import NativeApplyOutcome
+
+    _fake_native_apply(monkeypatch, NativeApplyOutcome("pending", "req-3", False, "queued"))
+    get_https_config_row(db_session)
+    db_session.commit()
+
+    r = client.put("/api/v1/admin/https-settings", json=_HTTPS_ENABLE_PAYLOAD)
+
+    assert r.status_code == 200
+    assert r.json()["restart_required"] is True
+    assert r.json()["proxy_reload_applied"] is False
+    db_session.expire_all()
+    assert get_https_config_row(db_session).proxy_last_reload_ok is None
+    assert client.get("/api/v1/admin/https-settings").json()["proxy_status"] == "unknown"
+
+
+def test_https_save_failed_reports_degraded_proxy_status(
+    client: TestClient, db_session: Session, tls_paths: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.platform_admin.native_nginx_dispatch import NativeApplyOutcome
+
+    _fake_native_apply(monkeypatch, NativeApplyOutcome("failed", "req-4", False, "nginx -t failed", "emerg"))
+    get_https_config_row(db_session)
+    db_session.commit()
+
+    r = client.put("/api/v1/admin/https-settings", json=_HTTPS_ENABLE_PAYLOAD)
+
+    assert r.status_code == 200
+    assert r.json()["restart_required"] is True
+    assert "nginx -t failed" in r.json()["message"]
+    assert client.get("/api/v1/admin/https-settings").json()["proxy_status"] == "degraded"

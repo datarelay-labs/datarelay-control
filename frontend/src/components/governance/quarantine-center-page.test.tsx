@@ -21,6 +21,7 @@ const sampleEntry: gdcGovernanceQuarantine.GovernanceQuarantineEntry = {
   status: 'QUARANTINED',
   quarantined_at: '2026-06-06T10:00:00Z',
   violation_id: 'q-42',
+  event_count: 100,
 }
 
 const sampleDetail: gdcGovernanceQuarantine.GovernanceQuarantineDetailResponse = {
@@ -98,7 +99,7 @@ describe('QuarantineCenterPage', () => {
     vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
       window: '24h',
       total: 1,
-      quarantine_events: [sampleEntry],
+      quarantine_events: [{ ...sampleEntry, poll_occurrences: 3 }],
     })
 
     renderPage()
@@ -112,6 +113,7 @@ describe('QuarantineCenterPage', () => {
     expect(await screen.findByTestId('quarantine-row-42')).toBeInTheDocument()
     expect(screen.getByTestId('quarantine-row-42')).toHaveTextContent('Malop API')
     expect(screen.getByTestId('quarantine-row-42')).toHaveTextContent('Quarantined')
+    expect(screen.getByTestId('quarantine-occurrences-42')).toHaveTextContent('3 polls')
     expect(screen.getByTestId('quarantine-row-42')).toHaveAttribute(
       'aria-label',
       'Investigate Customer PII Policy quarantine on Malop API',
@@ -319,9 +321,70 @@ describe('QuarantineCenterPage', () => {
     await waitFor(() => expect(screen.getByTestId('quarantine-action-discard')).toBeInTheDocument())
     await user.click(screen.getByTestId('quarantine-action-discard'))
     expect(await screen.findByTestId('quarantine-center-discard-dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('quarantine-center-discard-dialog-dependencies')).toHaveTextContent('Original payload events: 100')
     expect(discardSpy).not.toHaveBeenCalled()
     await user.click(screen.getByTestId('quarantine-center-discard-dialog-confirm'))
     await waitFor(() => expect(discardSpy).toHaveBeenCalled())
+  })
+
+  it('says why the records of a bulk action were left out (F-1603)', async () => {
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
+      window: '24h',
+      total: 2,
+      quarantine_events: [sampleEntry, { ...sampleEntry, id: 43 }],
+    })
+    vi.spyOn(gdcGovernanceQuarantine, 'releaseGovernanceQuarantineEvents').mockResolvedValue({
+      total: 2,
+      succeeded: 0,
+      failed: 2,
+      results: [42, 43].map((id) => ({ id, outcome: 'skipped', message: 'Already released.' })),
+    })
+
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByLabelText('Select quarantine 42'))
+    await user.click(screen.getByLabelText('Select quarantine 43'))
+    await user.click(screen.getByRole('button', { name: /^Release Selected/ }))
+    await user.click(await screen.findByTestId('quarantine-center-release-dialog-confirm'))
+    expect((await screen.findAllByText('2 of 2 records were not released. Already released.')).length).toBeGreaterThan(0)
+  })
+
+  it('closes the investigation drawer with Escape', async () => {
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
+      window: '24h',
+      total: 1,
+      quarantine_events: [sampleEntry],
+    })
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineDetail').mockResolvedValue(sampleDetail)
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByTestId('quarantine-row-42'))
+    await waitFor(() => expect(screen.getByTestId('quarantine-action-discard')).toBeInTheDocument())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('quarantine-action-discard')).not.toBeInTheDocument())
+  })
+
+  it('names the new fields that wait for a decision, also before release (F-1324)', async () => {
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
+      window: '24h',
+      total: 1,
+      quarantine_events: [sampleEntry],
+    })
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineDetail').mockResolvedValue({
+      ...sampleDetail,
+      quarantine_metadata: {
+        ...sampleDetail.quarantine_metadata,
+        held_fields: [{ field_path: '$.ssn', sensitive: true, policy: 'require_review' }],
+      },
+    })
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByTestId('quarantine-row-42'))
+    expect(await screen.findByTestId('quarantine-held-fields')).toHaveTextContent('$.ssn · looks sensitive')
+    await user.click(screen.getByTestId('quarantine-action-release'))
+    expect(await screen.findByTestId('quarantine-center-release-dialog')).toHaveTextContent(
+      'Sends the new field(s) $.ssn with the value they were received with.',
+    )
   })
 
   it('hides release and discard actions for viewer sessions', async () => {

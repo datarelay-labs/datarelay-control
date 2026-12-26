@@ -148,6 +148,10 @@ class StreamNotWebhookReceiverError(Exception):
 _WEBHOOK_SOURCE_TYPES = frozenset({"WEBHOOK_RECEIVER", "WEBHOOK", "WEBHOOK_PUSH"})
 _WEBHOOK_AUTH_ERROR_CODES = frozenset({"WEBHOOK_AUTH_FAILED", "WEBHOOK_AUTH_MODE_INVALID"})
 _WEBHOOK_MALFORMED_ERROR_CODES = frozenset({"WEBHOOK_INVALID_PAYLOAD", "WEBHOOK_PAYLOAD_TOO_LARGE"})
+_WEBHOOK_BUSY_ERROR_CODES = frozenset({"RUN_ALREADY_ACTIVE"})
+_WEBHOOK_REJECTION_ERROR_CODES = (
+    _WEBHOOK_AUTH_ERROR_CODES | _WEBHOOK_MALFORMED_ERROR_CODES | _WEBHOOK_BUSY_ERROR_CODES
+)
 
 
 class RouteNotFoundError(Exception):
@@ -494,6 +498,7 @@ def _to_runtime_log_search_item(row: DeliveryLog) -> RuntimeLogSearchItem:
         delivery_disposition=row.delivery_disposition,
         skip_reason=row.skip_reason,
         quarantine_event_id=row.quarantine_event_id,
+        governance_facts=_governance_facts(row),
         stage=row.stage,
         level=row.level,
         status=row.status,
@@ -506,8 +511,50 @@ def _to_runtime_log_search_item(row: DeliveryLog) -> RuntimeLogSearchItem:
     )
 
 
+_GOVERNANCE_FACT_KEYS = (
+    "decision",
+    "matched_policy_count",
+    "audit_event_count",
+    "classification_level",
+    "matched_rule_count",
+    "rule_count",
+)
+_GOVERNANCE_FACT_STAGES = frozenset(
+    {"classification_complete", "protection_complete", "policy_complete", "policy_evaluation_complete"}
+)
+
+
+def _governance_facts(row: DeliveryLog) -> dict[str, Any] | None:
+    """The few decision values a governance-stage row recorded in its payload sample.
+
+    List rows leave the payload sample out; these values are how the browser shows that a
+    batch was delivered under an Audit only decision (BFS F-403/F-502).
+    """
+
+    if str(row.stage or "") not in _GOVERNANCE_FACT_STAGES:
+        return None
+    payload = row.payload_sample if isinstance(row.payload_sample, dict) else {}
+    facts: dict[str, Any] = {}
+    for key in _GOVERNANCE_FACT_KEYS:
+        value = payload.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int) or (isinstance(value, str) and value.strip()):
+            facts[key] = value
+    if "decision" not in facts and row.policy_action:
+        facts["decision"] = str(row.policy_action)
+    return facts or None
+
+
 def _to_logs_page_item(row: DeliveryLog) -> RuntimeLogsPageItem:
     return RuntimeLogsPageItem(
+        batch_id=row.batch_id,
+        policy_action=row.policy_action,
+        decision_reason=row.decision_reason,
+        delivery_disposition=row.delivery_disposition,
+        skip_reason=row.skip_reason,
+        quarantine_event_id=row.quarantine_event_id,
+        governance_facts=_governance_facts(row),
         id=int(row.id),
         created_at=row.created_at,
         connector_id=row.connector_id,
@@ -1076,7 +1123,22 @@ def _count_delivery_logs_in_window(
 def _webhook_recent_ingest_from_logs(logs: list[DeliveryLog]) -> WebhookIngestRecentResult:
     """Derive latest ingest outcome from recent delivery_logs (newest-first list)."""
 
+    latest_rejection = next(
+        (r for r in logs if r.error_code in _WEBHOOK_REJECTION_ERROR_CODES),
+        None,
+    )
     run_complete = next((r for r in logs if r.stage == "run_complete"), None)
+    run_started = next((r for r in logs if r.stage == "run_started"), None)
+    latest_pipeline = next((r for r in logs if r.stage in {"run_started", "run_complete"}), None)
+    if latest_rejection is not None and (
+        latest_pipeline is None or logs.index(latest_rejection) < logs.index(latest_pipeline)
+    ):
+        return WebhookIngestRecentResult(
+            at=latest_rejection.created_at,
+            outcome="failed",
+            stage=latest_rejection.stage,
+            message=latest_rejection.message,
+        )
     if run_complete is not None:
         payload = run_complete.payload_sample if isinstance(run_complete.payload_sample, dict) else {}
         partial = bool(payload.get("partial_success"))
@@ -1093,7 +1155,6 @@ def _webhook_recent_ingest_from_logs(logs: list[DeliveryLog]) -> WebhookIngestRe
             message=run_complete.message,
             run_id=str(run_complete.run_id) if run_complete.run_id else None,
         )
-    run_started = next((r for r in logs if r.stage == "run_started"), None)
     if run_started is not None:
         return WebhookIngestRecentResult(
             at=run_started.created_at,
@@ -1185,6 +1246,13 @@ def get_webhook_ingest_observability(
             since=since,
             until=until,
             error_codes=_WEBHOOK_MALFORMED_ERROR_CODES,
+        ),
+        busy_rejection_count=_count_delivery_logs_in_window(
+            db,
+            stream_id=stream_id,
+            since=since,
+            until=until,
+            error_codes=_WEBHOOK_BUSY_ERROR_CODES,
         ),
         recent_ingest=_webhook_recent_ingest_from_logs(recent_rows),
         recent_logs=_recent_log_items(recent_rows),

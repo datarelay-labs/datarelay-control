@@ -11,25 +11,24 @@ import {
   type ViolationWindow,
 } from '../../api/gdcGovernanceViolations'
 import { fetchGovernancePolicies, type GovernancePolicyEntry } from '../../api/gdcGovernancePolicies'
+import { searchRuntimeDeliveryLogs } from '../../api/gdcRuntime'
 import { NAV_PATH, logsExplorerPath } from '../../config/nav-paths'
 import { governanceAccessDeniedMessage, governanceReadOnlyReason } from '../../lib/governance-rbac'
 import { humanizeQuarantineReason } from '../../lib/humanize-quarantine-reason'
 import { isOssReleaseMode } from '../../lib/feature-flags'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOWS: readonly ViolationWindow[] = ['24h', '7d', '30d'] as const
 const STATUSES: readonly ViolationStatus[] = ['OPEN', 'QUARANTINED', 'RELEASED', 'REPLAYED', 'DISCARDED'] as const
 const SEVERITIES: readonly ViolationSeverity[] = ['HIGH', 'MEDIUM', 'LOW'] as const
 
 function formatTime(iso: string) {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatTimestampWithResolvedTimezone(iso, { withTimezoneLabel: true })
 }
 
 function formatCount(value: number): string {
@@ -294,6 +293,41 @@ function ViolationDetailDrawer({
   )
 }
 
+const BLOCKED_LIMIT = 100
+
+/** Events dropped by "Block delivery" create no violation, so the feed alone would hide them (BFS F-1804). */
+function BlockedDeliveryNote({ window }: { window: ViolationWindow }) {
+  const [count, setCount] = useState<number | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    setCount(null)
+    void searchRuntimeDeliveryLogs({ stage: 'policy_blocked', window, limit: BLOCKED_LIMIT })
+      .then((resp) => {
+        if (!cancelled) setCount(resp?.total_returned ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setCount(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [window])
+  if (!count) return null
+  return (
+    <p
+      role="status"
+      data-testid="violation-blocked-note"
+      className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-100"
+    >
+      Block delivery dropped events {count === 1 ? 'once' : `${count}${count >= BLOCKED_LIMIT ? '+' : ''} times`} in the last{' '}
+      {window}. These events are not in the list below and cannot be released or replayed.{' '}
+      <Link to={logsExplorerPath({ stage: 'policy_blocked' })} className="font-semibold underline underline-offset-2">
+        View them in Logs
+      </Link>
+    </p>
+  )
+}
+
 export function ViolationCenterPage() {
   const readOnlyReason = governanceReadOnlyReason()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -329,7 +363,7 @@ export function ViolationCenterPage() {
       setTotal(data?.total ?? data?.violations?.length ?? 0)
       if (data == null) setError(governanceAccessDeniedMessage('Governance violations') ?? 'Violation APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -364,7 +398,7 @@ export function ViolationCenterPage() {
         setDetail(d)
         if (d == null) setError('Violation detail unavailable.')
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setDetailLoading(false)
       }
@@ -410,10 +444,10 @@ export function ViolationCenterPage() {
     <div className="flex w-full min-w-0 flex-col gap-5 pb-4" data-testid="violation-center-page">
       <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-2">
-          <h1 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          <h2 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden />
             Violation Center
-          </h1>
+          </h2>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-gdc-muted">
             Investigate policy matches from quarantine and response outcomes. Filter the feed, open a
             violation, then continue into Quarantine, Replay, or delivery records with existing context
@@ -456,6 +490,8 @@ export function ViolationCenterPage() {
           {error}
         </div>
       ) : null}
+
+      <BlockedDeliveryNote window={window} />
 
       <section
         aria-label="Violation scan summary"
@@ -682,7 +718,7 @@ export function ViolationCenterPage() {
               <tbody>
                 {loading && violations.length === 0 ? (
                   <tr className={opTr}>
-                    <td colSpan={6} className={cn(opTd, 'py-8 text-center text-slate-500')}>
+                    <td colSpan={6} className={cn(opTd, 'py-8 text-center text-slate-500 dark:text-gdc-muted')}>
                       <span className="inline-flex items-center gap-2" data-testid="violation-loading">
                         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                         Loading violations…
@@ -742,7 +778,7 @@ export function ViolationCenterPage() {
                             {statusLabel(row.status)}
                           </span>
                         </td>
-                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500')}>
+                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500 dark:text-gdc-muted')}>
                           {formatTime(row.event_time)}
                         </td>
                       </tr>

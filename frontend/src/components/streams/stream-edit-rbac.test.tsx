@@ -46,10 +46,15 @@ vi.mock('./wizard/wizard-stream-persist', async () => {
   }
 })
 
-vi.mock('../../api/gdcStreams', () => ({
-  fetchStreamById: vi.fn(async () => ({ id: 10, name: 'Viewer Stream', status: 'STOPPED' })),
-  deleteStream: (...args: unknown[]) => deleteStream(...args),
-}))
+vi.mock('../../api/gdcStreams', () => {
+  const fetchStreamById = vi.fn(async () => ({ id: 10, name: 'Viewer Stream', status: 'STOPPED' }))
+  return {
+    fetchStreamById,
+    // The revision-adoption reads bypass the cache; in tests they share the same mock.
+    fetchStreamByIdFresh: (...args: unknown[]) => (fetchStreamById as (...a: unknown[]) => unknown)(...args),
+    deleteStream: (...args: unknown[]) => deleteStream(...args),
+  }
+})
 
 vi.mock('../../api/gdcRuntime', () => ({
   fetchStreamRuntimeStatsHealth: vi.fn(async () => null),
@@ -620,6 +625,24 @@ describe('StreamEditWizardPage workspace capability visibility', () => {
     expect(screen.getByTestId('stream-run-control-switch')).toBeEnabled()
   })
 
+  it.each(['RUNNING', 'ERROR', 'RATE_LIMITED_SOURCE', 'STOPPING', 'STOP_FAILED', 'UNKNOWN'])(
+    'does not permit deletion until stream runtime is verified stopped (%s)',
+    async (status) => {
+      signIn('OPERATOR')
+      vi.mocked(fetchStreamById).mockResolvedValue({ id: 10, name: 'Viewer Stream', status })
+      renderStreamEdit()
+      await screen.findByTestId('edit-stream-wizard')
+      const expectedHint = status === 'STOPPING' || status === 'STOP_FAILED'
+        ? 'Wait until the stream has stopped and runtime ownership is released.'
+        : status === 'UNKNOWN'
+          ? 'Runtime state is not verified.'
+          : 'Stop the stream before deleting.'
+      await waitFor(() => expect(screen.getByTestId('stream-delete-running-hint')).toHaveTextContent(expectedHint))
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled()
+      expect(deleteStream).not.toHaveBeenCalled()
+    },
+  )
+
   it('keeps Stop available after an edit while the stream is running', async () => {
     const user = userEvent.setup()
     signIn('OPERATOR')
@@ -701,6 +724,22 @@ describe('StreamEditWizardPage workspace capability visibility', () => {
         'Local draft saved · not applied',
       )
     }, { timeout: 3000 })
+    expect(persistWizardStreamEdits).not.toHaveBeenCalled()
+  })
+
+  it('discards an unwanted local draft after a confirmation (BFS F-1903)', async () => {
+    const draft = hydratedStream()
+    draft.stream.name = 'Unwanted local name'
+    saveStreamEditDraft(10, draft, 'destinations')
+    signIn('OPERATOR')
+    renderStreamEdit()
+    fireEvent.click(await screen.findByTestId('edit-discard-draft'))
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(loadStreamEditDraft(10)).not.toBeNull()
+    fireEvent.click(screen.getByTestId('edit-discard-draft'))
+    fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }))
+    await waitFor(() => expect(loadStreamEditDraft(10)).toBeNull())
+    await waitFor(() => expect(screen.queryByTestId('edit-discard-draft')).not.toBeInTheDocument())
     expect(persistWizardStreamEdits).not.toHaveBeenCalled()
   })
 

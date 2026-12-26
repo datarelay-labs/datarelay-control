@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
+# Destination types whose adapter paces each event by the Route's per_second/burst_size.
+PACED_DESTINATION_TYPES = frozenset({"SYSLOG_UDP", "SYSLOG_TCP"})
+
 
 def udp_paced_destination_config(
     destination_type: str,
@@ -22,7 +25,8 @@ def udp_paced_destination_config(
     """
     result = dict(config)
     result.pop("_route_udp_event_rate", None)
-    if destination_type == "SYSLOG_UDP" and rate_limit.get("enabled") is not False:
+    # Syslog TCP sends one message at a time too, so it is paced the same way (BFS F-702).
+    if destination_type in PACED_DESTINATION_TYPES and rate_limit.get("enabled") is not False:
         if "per_second" in rate_limit or "burst_size" in rate_limit:
             result["_route_udp_event_rate"] = {
                 "route_id": route_key,

@@ -72,7 +72,7 @@ def ensure_functional_regression_wiremock_mappings(base: str) -> None:
                     if attempt < 2:
                         time.sleep(0.15)
             if not registered:
-                raise AssertionError(f"WireMock mapping unavailable for {path.name}; restart wiremock-test container")
+                raise AssertionError(f"WireMock mapping unavailable for {path.name}; restart the native WireMock fixture")
 
 
 def create_bearer_http_polling_stack(

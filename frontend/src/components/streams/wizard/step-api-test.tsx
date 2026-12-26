@@ -17,10 +17,12 @@ import {
   type WizardState,
 } from './wizard-state'
 import { detectEventRootCandidates, flattenSampleFields, wizardExtractEvents } from './wizard-json-extract'
+import { applyDatabaseSample, databaseSampleRows } from './wizard-database-sample'
 import { buildApiTestSuccessPatch } from '../../../utils/wizardUnionSchema'
 import { resolveHttpApiTestResult } from './wizard-step-gates'
 import type { OperationalSampleId } from './wizard-operational-samples'
 import { resolveSourceTypePresentation } from '../../../utils/sourceTypePresentation'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 type StepApiTestProps = {
   state: WizardState
   onChange: (next: WizardApiTestState) => void
@@ -73,14 +75,6 @@ function mapApiSteps(
     status_code: s.status_code ?? null,
     message: s.message ?? '',
   }))
-}
-
-function databaseSampleRows(value: unknown): Array<Record<string, unknown>> {
-  if (!Array.isArray(value)) return []
-  return value.filter(
-    (row): row is Record<string, unknown> =>
-      row != null && typeof row === 'object' && !Array.isArray(row),
-  )
 }
 
 function databaseSampleFieldTypes(rows: Array<Record<string, unknown>>): Array<{ name: string; type: string }> {
@@ -333,11 +327,11 @@ export function StepApiTest({
     (gen: number, next: WizardApiTestState) => {
       if (gen !== requestGenRef.current) return
       onChange({
-        ...next,
+        ...(state.connector.sourceType === 'DATABASE_QUERY' ? applyDatabaseSample(next) : next),
         configFingerprint: apiTestConfigFingerprint,
       })
     },
-    [apiTestConfigFingerprint, onChange],
+    [apiTestConfigFingerprint, onChange, state.connector.sourceType],
   )
 
   const sourcePres = useMemo(
@@ -484,7 +478,7 @@ export function StepApiTest({
           s3ConnectivityPassed: true,
         })
       } catch (err) {
-        const message = err instanceof Error ? err.message : connectivityPassed ? 'S3 sample fetch failed.' : 'S3 probe failed.'
+        const message = formatApiErrorMessage(err, connectivityPassed ? 'S3 sample fetch failed.' : 'S3 probe failed.')
         commitApiTest(gen, {
           status: 'error',
           ok: false,
@@ -714,7 +708,7 @@ export function StepApiTest({
           remoteProbe: probe,
         })
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Remote file sample fetch failed.'
+        const message = formatApiErrorMessage(err, 'Remote file sample fetch failed.')
         if (lastProbe?.ok) {
           commitApiTest(gen, {
             status: 'error',
@@ -873,7 +867,7 @@ export function StepApiTest({
           remoteProbe: null,
         })
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Webhook sample preview is invalid.'
+        const message = formatApiErrorMessage(error, 'Webhook sample preview is invalid.')
         commitApiTest(gen, {
           status: 'error',
           ok: false,
@@ -1015,7 +1009,7 @@ export function StepApiTest({
         s3ConnectivityPassed: false,
       })
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'API test failed.'
+      const message = formatApiErrorMessage(err, 'API test failed.')
       type ErrDetail = {
         error_type?: string
         error_code?: string
@@ -1308,7 +1302,7 @@ export function StepApiTest({
               <span><strong>Elapsed:</strong> {elapsedMs == null ? '—' : `${elapsedMs} ms`}</span>
             </div>
             <p className="mt-2 text-slate-600 dark:text-gdc-mutedStrong">
-              Preview reads bounded rows only and does not advance the production checkpoint. Incremental sync must be confirmed against the latest sample in Record Selection before apply.
+              Preview reads bounded rows only and does not advance the production checkpoint. Review the configured SQL checkpoint against the latest sample in Record Selection before apply.
             </p>
             {dbFieldTypes.length > 0 ? (
               <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Database sample field types">
@@ -1465,7 +1459,7 @@ export function StepApiTest({
                   type="button"
                   onClick={onAdvanceToRecordSelection}
                   data-testid="wizard-run-test-open-record-selection"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-600 px-3 text-[12px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-emerald-500 dark:hover:bg-emerald-400"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-[12px] font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-emerald-700 dark:hover:bg-emerald-600"
                 >
                   Open Record Selection
                 </button>

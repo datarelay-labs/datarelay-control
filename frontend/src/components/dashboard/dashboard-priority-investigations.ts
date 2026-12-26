@@ -90,8 +90,10 @@ export function dashboardPriorityInvestigations(
   }
 
   for (const route of snapshot.routes ?? []) {
-    if (!isValidId(route.route_id) || !route.enabled) continue
+    if (!isValidId(route.route_id)) continue
     const problem = problems.find((p) => p.scope === 'route' && p.route_id === route.route_id)
+    // A Route that its failure policy turned off still needs the operator (BFS F-1908).
+    if (!route.enabled && problem == null) continue
     if (!needsAttention(route.health_status, problem != null)) continue
     const target = route.destination_name?.trim() || (
       isValidId(route.destination_id) ? `Destination #${route.destination_id}` : 'destination unknown'

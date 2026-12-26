@@ -15,7 +15,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/release-GA%20v1.0.2-16A34A?style=flat-square" alt="GA v1.0.2">
   <img src="https://img.shields.io/badge/license-Source%20Available-111827?style=flat-square" alt="Source Available">
-  <img src="https://img.shields.io/badge/deployment-Docker-2563EB?style=flat-square&logo=docker&logoColor=white" alt="Docker">
+  <img src="https://img.shields.io/badge/deployment-Native%20Linux-2563EB?style=flat-square&logo=ubuntu&logoColor=white" alt="Native Linux">
   <img src="https://img.shields.io/badge/model-One%20Stream%20%E2%86%92%20Many%20Routes-7C3AED?style=flat-square" alt="One Stream to Many Routes">
 </p>
 
@@ -75,43 +75,21 @@ The supported runtime model is route-based processing. Destination-specific diff
 
 ### Requirements
 
-- Docker Engine 24+
-- Docker Compose v2
-- TCP **18080** for HTTP
-- TCP **18443** for HTTPS
+- Ubuntu 24.04 LTS server (x86_64) with systemd
+- System Python 3.12 and PostgreSQL 16
+- Host nginx (the product manages only its own drop-in)
+- TCP **18080** for HTTP and **18443** for HTTPS (defaults)
 
-### Install the production-style HTTPS stack
+### Native Linux install
 
-```bash
-git clone https://github.com/datarelay-labs/datarelay-control.git
-cd datarelay-control
-git checkout main-v2
-cp .env.example .env
-
-export GDC_RELEASE_COMPOSE_FILE=deploy/docker-compose.https.yml
-export GDC_INSTALL_GENERATE_TLS=1
-export GDC_ENTRY_HTTP_PORT=18080
-export GDC_ENTRY_HTTPS_PORT=18443
-export GDC_PUBLIC_HTTPS_PORT=18443
-./scripts/release/install.sh
-```
-
-Verify:
+Native Linux, managed by systemd, is the only supported deployment path. Follow the [Native Linux installation guide](docs/deployment/native-install-guide.md); the preflight and signed-bundle dry run are:
 
 ```bash
-docker compose -f deploy/docker-compose.https.yml ps
-curl -k https://localhost:18443/health
+bash scripts/native-install/preflight.sh
+sudo bash scripts/native-install/install.sh --bundle "$BUNDLE" --trusted-public-key "$TRUSTED_KEY" --expected-public-key-sha256 "$PUBLISHER_PIN" --expected-publisher "$PUBLISHER" --dry-run
 ```
 
-Open:
-
-```text
-https://SERVER:18443/
-```
-
-For a fresh bootstrap with no `GDC_SEED_ADMIN_PASSWORD`, use `admin / admin` and change the password on first login.
-
-> `docker-compose.platform.yml` contains development-validation defaults and is not the documented production path. Use `deploy/docker-compose.https.yml` through the release installer for the production-style deployment flow.
+Related guides: [offline install](docs/deployment/native-offline-install.md), [upgrade and rollback](docs/deployment/native-upgrade-rollback.md), [backup and restore](docs/deployment/native-backup-restore.md) and [HTTPS and nginx](docs/deployment/native-nginx.md). The initial administrator must change its seed password on first sign-in.
 
 For the complete first-pipeline walkthrough, see [Getting Started](docs/getting-started/GETTING-STARTED.md).
 
@@ -172,7 +150,7 @@ The README, architecture overviews, release notes, and external documentation ar
 
 ## Development
 
-Backend:
+Backend (Python 3.12+ and the Rust toolchain via [rustup](https://rustup.rs); `requirements.txt` builds the Rust data plane `datarelay-dataplane` from `native/` with the toolchain pinned in `native/rust-toolchain.toml`):
 
 ```bash
 python -m venv .venv
@@ -193,9 +171,12 @@ npm run dev
 Validation:
 
 ```bash
-./scripts/test/run-backend-full.sh
+bash scripts/test/run-native-backend.sh "$(command -v python3.12)" /usr/lib/postgresql/16/bin "$(mktemp -d)/evidence" focused
+bash scripts/native/check-workspace.sh   # Rust data plane: fmt, clippy, tests
 cd frontend && npm run validate
 ```
+
+Rust data-plane build details: [`docs/development/native-dataplane-build.md`](docs/development/native-dataplane-build.md).
 
 Use the repository's Engineering System metadata and native CI mapping for affected validation.
 
@@ -235,3 +216,12 @@ See [`LICENSE`](LICENSE) for the complete terms.
   <a href="docs/getting-started/GETTING-STARTED.md">Getting Started</a> ·
   <a href="docs/architecture/source-of-truth-index.md">Source of Truth</a>
 </p>
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned: AI-driven configuration via Native MCP
+
+The approved roadmap targets external AI clients configuring, validating and operating data flows through the existing Control runtime. Native MCP is not yet implemented or release-qualified. See the [Native MCP Charter](docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

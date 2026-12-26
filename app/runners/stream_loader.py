@@ -20,12 +20,14 @@ from app.route_policy.models import RoutePolicyRule
 from app.classification.models import StreamClassificationRule
 from app.protection.models import StreamPolicyRule
 from app.route_transform.models import RouteEnrichment, RouteMapping
+from app.routes.models import Route
 from app.routes.repository import get_enabled_routes_by_stream_id
 from app.runtime.stream_context import StreamContext
 from app.sources.models import Source
 from app.streams.repository import get_stream_by_id
 from app.checkpoints.repository import get_checkpoint_by_stream_id
 from app.pollers.http_query_params import coerce_stream_body_fields_to_json_objects
+from app.http.shared_request_builder import merge_saved_http_source_config
 
 
 def _get(data: Any, key: str, default: Any = None) -> Any:
@@ -54,6 +56,7 @@ def _enrichment_snapshot(row: Enrichment | None) -> dict[str, Any] | None:
         "id": int(row.id),
         "enrichment_json": dict(row.enrichment_json or {}),
         "override_policy": row.override_policy,
+        "enabled": row.enabled is not False,
     }
 
 
@@ -75,6 +78,7 @@ def _route_enrichment_snapshot(row: RouteEnrichment | None) -> dict[str, Any] | 
         "route_id": int(row.route_id),
         "enrichment_json": dict(row.enrichment_json or {}),
         "override_policy": row.override_policy,
+        "enabled": getattr(row, "enabled", True) is not False,
     }
 
 
@@ -103,6 +107,8 @@ def _extract_source_config(source: Any) -> dict[str, Any]:
     if st in {"DATABASE_QUERY", "REMOTE_FILE_POLLING", "REMOTE_FILE"}:
         return dict(config)
     auth = source.auth_json or {}
+    if st == "HTTP_API_POLLING":
+        return merge_saved_http_source_config(config, auth)
     if auth:
         merged = dict(config)
         merged.update(auth)
@@ -119,6 +125,7 @@ def load_stream_context(
     preloaded_source: Any | None = None,
     preloaded_ai_provider: Any | None = None,
     ai_stream_id: int | None = None,
+    preview_route_id: int | None = None,
 ) -> StreamContext:
     """Load stream/source/mapping/enrichment/routes/destinations/checkpoint."""
 
@@ -142,7 +149,13 @@ def load_stream_context(
     mapping_snap = _mapping_snapshot(mapping)
     enrichment_snap = _enrichment_snapshot(enrichment)
 
-    routes = get_enabled_routes_by_stream_id(db, stream_id)
+    if preview_route_id is not None:
+        if require_enabled_stream:
+            raise ValueError("explicit preview-only route selection required")
+        routes = db.query(Route).filter(Route.stream_id == stream_id,
+                                       Route.id == preview_route_id).all()
+    else:
+        routes = get_enabled_routes_by_stream_id(db, stream_id)
     if not routes:
         raise ValueError(f"no enabled routes for stream {stream_id}")
 
@@ -216,6 +229,10 @@ def load_stream_context(
             raise ValueError(f"destination row missing for route {route_id} (destination_id={_get(route, 'destination_id')})")
         dest_config = dict(destination.config_json or {})
         dest_type = str(destination.destination_type or "").strip().upper()
+        if preview_route_id is not None and dest_type not in {
+            "SYSLOG_UDP", "SYSLOG_TCP", "SYSLOG_TLS", "WEBHOOK_POST",
+        }:
+            raise ValueError("unsupported saved route preview destination")
         if dest_type == "AI_PROVIDER_POST":
             if preloaded_ai_provider is not None:
                 if not bool(preloaded_ai_provider.enabled):
@@ -260,19 +277,26 @@ def load_stream_context(
 
     stream_runtime = {
         "id": int(stream.id),
+        "mcp_scheduled_network_digest": getattr(stream, "mcp_scheduled_network_digest", None),
         "connector_id": int(stream.connector_id),
         "enabled": bool(stream.enabled),
         "status": stream.status,
         "polling_interval": int(stream.polling_interval or 60),
         "source_id": int(stream.source_id),
         "source_type": str(source.source_type),
+        "source_updated_at": getattr(source,"updated_at",None),
         "stream_config": coerce_stream_body_fields_to_json_objects(_extract_stream_config(stream)),
         "event_array_path": mapping_snap.get("event_array_path") if mapping_snap else None,
         "event_root_path": mapping_snap.get("event_root_path") if mapping_snap else None,
         "source_config": _extract_source_config(source),
         "rate_limit_json": dict(stream.rate_limit_json or {}),
         "field_mappings": dict((mapping_snap or {}).get("field_mappings_json") or {}),
-        "enrichment": dict((enrichment_snap or {}).get("enrichment_json") or {}),
+        # A disabled Enrichment stage keeps its rules but applies none (BFS F-101).
+        "enrichment": (
+            dict((enrichment_snap or {}).get("enrichment_json") or {})
+            if (enrichment_snap or {}).get("enabled", True)
+            else {}
+        ),
         "override_policy": (enrichment_snap or {}).get("override_policy") or "KEEP_EXISTING",
         "mapping_row": mapping_snap,
         "enrichment_row": enrichment_snap,
@@ -292,8 +316,8 @@ def load_stream_context(
         routes=runtime_routes,
         destinations_by_route=destination_by_route,
         checkpoint=checkpoint,
-        persist_checkpoint=True,
+        persist_checkpoint=preview_route_id is None,
         replay_start=None,
         replay_end=None,
-        dry_run=False,
+        dry_run=preview_route_id is not None,
     )

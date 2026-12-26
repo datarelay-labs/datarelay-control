@@ -24,6 +24,7 @@ import { fieldMappingsFromRows } from '../../utils/mappingValidation'
 import { MappingWorkspace } from '../mappings/mapping-workspace'
 import { PanelChrome } from './mapping-json-tree'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function enrichmentRecordToRows(rec: Record<string, unknown>): EnrichmentRowModel[] {
   return Object.entries(rec)
@@ -285,7 +286,7 @@ export function StreamMappingPage() {
       baselineEventRootPathRef.current = eventRootPath
       setSaveSuccess(`API-backed · ${result.message}`)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Mapping save failed.'
+      const message = formatApiErrorMessage(err, 'Mapping save failed.')
       setSaveError(`API save failed: ${message}`)
     } finally {
       setIsSaving(false)
@@ -305,7 +306,7 @@ export function StreamMappingPage() {
 
   if (configLoading && backendStreamId != null) {
     return (
-      <div className="flex min-h-[240px] items-center justify-center gap-2 text-[13px] text-slate-500">
+      <div className="flex min-h-[240px] items-center justify-center gap-2 text-[13px] text-slate-500 dark:text-gdc-muted">
         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
         Loading mapping workspace…
       </div>
@@ -401,7 +402,7 @@ export function StreamMappingPage() {
                   ))}
                 </tbody>
               </table>
-              <p className="mt-2 text-[10px] text-slate-500">Enrichment is separate from mapping. Edit enrichment on the stream enrichment step.</p>
+              <p className="mt-2 text-[10px] text-slate-500 dark:text-gdc-muted">Enrichment is separate from mapping. Edit enrichment on the stream enrichment step.</p>
             </div>
           </PanelChrome>
         </div>

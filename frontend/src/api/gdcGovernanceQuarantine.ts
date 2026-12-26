@@ -21,6 +21,8 @@ export type GovernanceQuarantineEntry = {
   status: QuarantineDisplayStatus
   quarantined_at: string
   violation_id: string | null
+  event_count?: number | null
+  poll_occurrences?: number | null
 }
 
 export type GovernanceQuarantineListResponse = {
@@ -67,6 +69,12 @@ export type GovernanceQuarantineViolationRef = {
   reason: string
 }
 
+export type GovernanceQuarantineHeldField = {
+  field_path: string
+  sensitive: boolean
+  policy: string
+}
+
 export type GovernanceQuarantineMetadata = {
   quarantine_event_id: number
   quarantine_source: string
@@ -75,6 +83,8 @@ export type GovernanceQuarantineMetadata = {
   updated_at: string
   released_at: string | null
   released_by: string | null
+  /** New fields the Schema Drift Policy held for a decision (older servers omit it). */
+  held_fields?: GovernanceQuarantineHeldField[]
 }
 
 export type GovernanceQuarantineRootCauseStrip = {

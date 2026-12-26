@@ -23,6 +23,7 @@ import {
   FULL_EVENT_REGEX_CONFIG_PLACEHOLDER,
   parseFullEventRegexConfigText,
 } from './wizard-full-event-regex-config'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 const EMPTY_SAMPLE_MESSAGE = 'Run API Test / JSON Preview first to load a sample event.'
 const PREVIEW_RESULT_IDLE_JSONATA = 'Enter a JSONata expression that returns a JSON object to see the preview.'
@@ -328,7 +329,7 @@ export function WizardFullEventTransformWorkspace({
       } catch (e) {
         if (reqId !== previewReqIdRef.current) return
         setPreview(null)
-        setPreviewError(e instanceof Error ? e.message : 'Preview request failed')
+        setPreviewError(formatApiErrorMessage(e, 'Preview request failed'))
         setPreviewSucceeded(false)
         setPreviewFingerprint(null)
       } finally {

@@ -16,6 +16,8 @@ import {
 } from '../../api/gdcRouteClassification'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const LEVEL_ORDER: ClassificationLevel[] = ['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED']
 
@@ -106,7 +108,7 @@ export function ClassificationPanel({
         setError('Classification APIs unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -126,7 +128,7 @@ export function ClassificationPanel({
       setMessage('Rule updated.')
       await load()
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -201,7 +203,7 @@ export function ClassificationPanel({
           </p>
           <p className="mt-1 text-[11px] text-slate-500 dark:text-gdc-muted">
             {summary?.last_classified_at
-              ? `Last run: ${new Date(summary.last_classified_at).toLocaleString()}`
+              ? `Last run: ${formatTimestampWithResolvedTimezone(summary.last_classified_at)}`
               : isRouteScope
                 ? 'Route-scoped rules (stream metrics not shown).'
                 : 'No classification runs logged yet'}

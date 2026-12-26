@@ -2,7 +2,9 @@
 
 ## Purpose
 
-Define **operator-facing** release packaging for the Generic Data Connector Platform: scripted install/upgrade, PostgreSQL backup/restore, TLS material generation for the HTTPS compose path, CI validation workflows, and English deployment documentation.
+Define **operator-facing** release packaging for the Generic Data Connector Platform: scripted install/upgrade, PostgreSQL backup/restore, TLS material, CI validation workflows, and English deployment documentation.
+
+2026-12-23 owner decision: Docker is removed from the product, deployment, development, test and CI. Native Linux (Ubuntu 24.04, Python 3.12, PostgreSQL 16, systemd, host nginx) is the only supported path. The release packaging requirements are the Master WBS C-NATIVE-1–20 items, designed in `docs/architecture/native-linux-install.md`.
 
 ## Non-goals
 
@@ -13,30 +15,22 @@ Define **operator-facing** release packaging for the Generic Data Connector Plat
 
 ## Requirements
 
-### Release scripts (`scripts/release/`)
+### Release scripts
 
-- `install.sh` — validate Docker + Compose v2; ensure `.env` from `.env.example` when missing; validate `DATABASE_URL` is PostgreSQL when set; optional TLS generation; run `alembic upgrade head` in the `api` image; start Compose.
-- `upgrade.sh` — mandatory `backup-before-upgrade.sh`; `build --pull`; `alembic upgrade head`; rolling-style `up -d` for postgres → api → reverse-proxy (when defined) without volume deletion; prints rollback guidance.
-- `backup-before-upgrade.sh` — `pg_dump` from the Compose `postgres` service; gzip; timestamp; refuse backup directories outside the repository root or obvious system roots.
-- `restore.sh` — destructive restore with `RESTORE_CONFIRM=YES_I_UNDERSTAND` and interactive database-name confirmation; allowlisted database names (`gdc`, `datarelay`); never removes Docker volumes automatically.
-- `generate-self-signed-cert.sh` — write `server.crt` / `server.key` under `deploy/tls/` (or `GDC_TLS_OUTPUT_DIR`); refuse overwrite unless `GDC_TLS_OVERWRITE=1`.
-
-### Compose alignment
-
-- `docker-compose.platform.yml` and `deploy/docker-compose.https.yml` remain the canonical production-style stacks; PostgreSQL must not be published on the host in the HTTPS file.
-- WireMock and other test-only services stay on Compose **profiles** in `docker-compose.yml`.
+- Native install, upgrade, rollback, backup, restore and uninstall live under `scripts/native-install/` with systemd units and templates under `packaging/native/`.
+- The signed air-gapped bundle is verified before any effect (`scripts/native-install/verify-native-bundle.sh`).
 
 ### CI
 
-- Add `backend-tests.yml`, `frontend-tests.yml`, and `docker-validate.yml` under `.github/workflows/` for PostgreSQL-backed pytest, frontend test+build, compose `config` validation, optional ShellCheck on release scripts, and a lightweight private-key header scan.
+- `backend-tests.yml` runs the Native backend runner (`scripts/test/run-native-backend.sh`) with a private PostgreSQL 16 cluster; `frontend-tests.yml` runs frontend test+build; native install contracts are validated by the native workflows.
 
 ### Documentation
 
-- English guides under `docs/deployment/`: install, upgrade, backup/restore, release checklist; cross-link HTTPS reverse proxy documentation.
+- English guides under `docs/deployment/native-*.md` and `docs/deployment/release-checklist.md`.
 
 ## Safety invariants
 
 - PostgreSQL-only platform database policy.
 - No automated deletion of user-created connectors, streams, destinations, routes, mappings, checkpoints, or seeds.
 - No SQLite fallback.
-- Release automation must not run `docker compose down -v` or equivalent volume-destructive commands.
+- Release automation must not delete database clusters or data directories; uninstall keeps data by default and purges only on explicit request.

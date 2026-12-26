@@ -80,7 +80,6 @@ vi.mock('./api/gdcAdmin', () => ({
       https_port: 18443,
       env_example: { GDC_HTTP_PORT: '18080', GDC_HTTPS_PORT: '18443' },
       restart_required: false,
-      restart_command: 'docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy',
     }),
   ),
   putAdminNetworkSettings: vi.fn(() =>
@@ -89,18 +88,16 @@ vi.mock('./api/gdcAdmin', () => ({
       https_port: 19443,
       env_example: { GDC_HTTP_PORT: '19080', GDC_HTTPS_PORT: '19443' },
       restart_required: true,
-      restart_command: 'docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy',
       message: 'Network settings saved.',
     }),
   ),
   postAdminNetworkSettingsApply: vi.fn(() =>
     Promise.resolve({
       success: true,
-      command: 'docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy',
-      stdout: '',
-      stderr: '',
-      exit_code: 0,
-      message: 'Reverse proxy recreated.',
+      status: 'applied',
+      request_id: 'req-0001',
+      nginx_test_output: '',
+      message: 'Listener settings applied.',
     }),
   ),
   createAdminUser: vi.fn(() => Promise.resolve({ id: 1, username: 'u', role: 'VIEWER', status: 'ACTIVE', created_at: '', last_login_at: null })),
@@ -984,8 +981,9 @@ describe('App shell (phase: sidebar, header, dashboard)', () => {
 
   it('shows an explicit 404 page for unknown URLs instead of redirecting to /streams', async () => {
     renderApp('/this-route-does-not-exist-xyz')
-    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Page not found' })).toBeInTheDocument()
+    const notFound = await screen.findByRole('region', { name: 'Page not found' })
+    expect(within(notFound).getByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
+    await waitFor(() => expect(document.title).toBe('Page not found · DataRelay'))
     expect(screen.getByRole('link', { name: 'Go to Streams' })).toHaveAttribute('href', '/streams')
     // Must not silently Navigate to the streams console route.
     expect(screen.queryByTestId('streams-console')).not.toBeInTheDocument()

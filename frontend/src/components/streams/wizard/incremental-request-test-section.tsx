@@ -25,6 +25,8 @@ import {
   type WizardIncrementalRequestTestResult,
   type WizardState,
 } from './wizard-state'
+import { formatTimestampWithResolvedTimezone } from '../../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 function formatJson(value: unknown): string {
   try {
@@ -269,7 +271,7 @@ export function useIncrementalRequestTest(props: IncrementalRequestTestHookProps
         })
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = formatApiErrorMessage(err)
       const result: WizardIncrementalRequestTestResult = {
         status: 'error',
         httpStatus: null,
@@ -394,7 +396,7 @@ export function IncrementalRequestTestSection({
                 </span>
               ) : null}
               <span className="text-slate-500 dark:text-gdc-mutedStrong">
-                Tested at: {new Date(result.testedAt).toLocaleString()}
+                Tested at: {formatTimestampWithResolvedTimezone(new Date(result.testedAt).toISOString())}
               </span>
               {result.rawResponseBody ? (
                 <button

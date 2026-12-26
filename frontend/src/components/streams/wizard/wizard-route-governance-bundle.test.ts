@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { inferWizardSensitivityClass } from './wizard-data-protection-fields'
 import { buildInitialState, DEFAULT_ROUTE_PROCESSING_INHERIT, type WizardRouteDraft } from './wizard-state'
 
 const fetchRouteProtectionRules = vi.fn()
@@ -34,9 +35,12 @@ vi.mock('../../../api/gdcStreamGovernance', () => ({
 
 import {
   applyRouteGovernanceHydration,
+  expectedRouteGovernanceProcessingStatus,
   hydrateRouteGovernanceDrafts,
+  routeClassificationOverridePersistPayload,
   persistWizardRouteGovernanceBundles,
   routeGovernanceConcernDisposition,
+  sharedDeliveryByField,
   verifyWizardRouteGovernanceEffective,
 } from './wizard-route-governance-bundle'
 
@@ -75,10 +79,10 @@ function protectionBundleDraft(key: string): WizardRouteDraft {
 function classificationBundleDraft(key: string): WizardRouteDraft {
   return draft({
     key,
-    inherit: { transform: true, protection: true, classification: false, policy: true },
+    inherit: { transform: true, protection: false, classification: false, policy: true },
     overrides: {
       protection: {
-        intents: [emailIntent],
+        intents: [{ ...emailIntent, deliveryBehavior: 'continue' }],
         unknownNormalFieldPolicy: 'pass_through',
         unknownSensitiveFieldPolicy: 'auto_protect',
       },
@@ -154,6 +158,7 @@ describe('wizard route governance bundles', () => {
     expect(fetchRouteProtectionRules).toHaveBeenCalledWith(22)
 
     fetchRouteProtectionEffective.mockImplementation(async (routeId: number) => effective(routeId, 'Overridden'))
+    fetchRoutePolicyEffective.mockResolvedValue(effective(22, 'Mixed'))
     const verifyErrors = await verifyWizardRouteGovernanceEffective(
       [protectionBundleDraft('wr-b')],
       { 'wr-b': 22 },
@@ -164,6 +169,7 @@ describe('wizard route governance bundles', () => {
   })
 
   it('persists classification from route protection intents and matches Effective', async () => {
+    fetchRouteProtectionEffective.mockResolvedValue(effective(22, 'Overridden'))
     const errors = await persistWizardRouteGovernanceBundles([classificationBundleDraft('wr-b')], { 'wr-b': 22 })
     expect(errors).toEqual([])
     expect(replaceRouteClassificationRules).toHaveBeenCalledWith(
@@ -249,6 +255,7 @@ describe('wizard route governance bundles', () => {
 
   it('fails closed when protection Effective mismatches or is missing', async () => {
     fetchRouteProtectionEffective.mockResolvedValue(effective(22, 'Inherited'))
+    fetchRoutePolicyEffective.mockResolvedValue(effective(22, 'Mixed'))
     const mismatch = await verifyWizardRouteGovernanceEffective(
       [protectionBundleDraft('wr-b')],
       { 'wr-b': 22 },
@@ -268,6 +275,7 @@ describe('wizard route governance bundles', () => {
   })
 
   it('fails closed when classification Effective mismatches or is missing', async () => {
+    fetchRouteProtectionEffective.mockResolvedValue(effective(22, 'Overridden'))
     fetchRouteClassificationEffective.mockRejectedValue(new Error('network down'))
     const failed = await verifyWizardRouteGovernanceEffective(
       [classificationBundleDraft('wr-b')],
@@ -529,6 +537,90 @@ describe('wizard route governance bundles', () => {
     )
   })
 
+  it('restores the delivery behavior of each Route rule from Governance (BFS F-1904)', () => {
+    const rule = (id: number, field_path: string) => ({
+      id, route_id: 22, stream_id: 100, field_path, sensitivity_class: inferWizardSensitivityClass(field_path),
+      protection_mode: 'hash' as const, enabled: true, source_finding_id: null,
+    })
+    const input = {
+      routeId: 22,
+      protectionReadOk: true,
+      protectionRules: [rule(1, '$.dob'), rule(2, '$.email'), rule(3, '$.phone')] as never,
+      classificationReadOk: true,
+      classificationRules: [],
+      policyReadOk: true,
+      policyOverrides: [
+        { field_path: '$.dob', route_id: 22, delivery_behavior: 'block', enabled: true },
+        { field_path: '$.dob', route_id: 23, delivery_behavior: 'continue', enabled: true },
+        { field_path: '$.note', route_id: 22, protection_action: 'audit', delivery_behavior: 'quarantine', enabled: true },
+      ],
+      sharedDelivery: sharedDeliveryByField([{ fieldPath: '$.email', behavior: 'quarantine' }]),
+    }
+    const hydrated = applyRouteGovernanceHydration(draft({ key: 'route-22' }), input)
+    expect(
+      hydrated.overrides?.protection?.intents.map((i) => [i.detectedField, i.protectionAction, i.deliveryBehavior]),
+    ).toEqual([
+      ['$.dob', 'hash', 'block'],
+      ['$.email', 'hash', 'quarantine'],
+      ['$.phone', 'hash', 'continue'],
+      ['$.note', 'audit', 'quarantine'],
+    ])
+    // A row for a field without a Route rule was not written by this card: keep it untouched.
+    const foreign = applyRouteGovernanceHydration(draft({ key: 'route-22' }), { ...input, protectionRules: [] })
+    expect(foreign.governanceLoad?.protection).toBe('passthrough')
+    expect(routeGovernanceConcernDisposition(foreign, 'protection')).toBe('skip')
+  })
+
+  it('expects a policy override after a Route rule with its own delivery behavior', () => {
+    const state = buildInitialState()
+    const card = protectionBundleDraft('r1') // Quarantine on $.email
+    expect(expectedRouteGovernanceProcessingStatus('policy', card, state.dataProtection)).toBe('governance_retained')
+    expect(expectedRouteGovernanceProcessingStatus('protection', card, state.dataProtection)).toBe('Overridden')
+    card.overrides!.protection!.intents = [{ ...emailIntent, deliveryBehavior: 'continue' }]
+    expect(expectedRouteGovernanceProcessingStatus('policy', card, state.dataProtection)).toBe('Inherited')
+    state.dataProtection.intents = [emailIntent]
+    expect(expectedRouteGovernanceProcessingStatus('policy', card, state.dataProtection)).toBe('governance_retained')
+  })
+
+  it('stores no classification rules when only the Classification floor is overridden (BFS F-2001)', () => {
+    const floorOnly = {
+      ...classificationBundleDraft('r1'),
+      inherit: { transform: true, protection: true, classification: false, policy: true },
+    }
+    expect(routeClassificationOverridePersistPayload(floorOnly)).toBeNull()
+    expect(routeGovernanceConcernDisposition(floorOnly, 'classification')).toBe('skip')
+    // The rules of a Protection override that this edit dropped go with it.
+    const dropped = {
+      ...floorOnly,
+      governanceLoad: { protection: 'hydrated' as const, classification: 'hydrated' as const, policy: 'inherited' as const },
+    }
+    expect(routeGovernanceConcernDisposition(dropped, 'classification')).toBe('clear')
+  })
+
+  it('lets the operator turn off classification rules that were stored without a Protection override', () => {
+    const input = {
+      routeId: 22,
+      protectionReadOk: true,
+      protectionRules: [],
+      classificationReadOk: true,
+      classificationRules: [
+        {
+          id: 1, route_id: 22, stream_id: 100, enabled: true, name: 'Wizard route: personal data classification',
+          condition_json: { sensitivity_class: 'pii' }, classification_level: 'CONFIDENTIAL',
+        },
+      ] as never,
+      policyReadOk: true,
+      policyOverrides: [],
+    }
+    const hydrated = applyRouteGovernanceHydration(draft({ key: 'route-22' }), input)
+    expect(hydrated.inherit.classification).toBe(false)
+    expect(routeGovernanceConcernDisposition(hydrated, 'classification')).toBe('skip')
+    const off = { ...hydrated, inherit: { ...hydrated.inherit, classification: true } }
+    expect(routeGovernanceConcernDisposition(off, 'classification')).toBe('clear')
+    const foreign = { ...input, classificationRules: [{ ...(input.classificationRules as never[])[0], name: 'by api' }] as never }
+    expect(applyRouteGovernanceHydration(draft({ key: 'route-22' }), foreign).governanceLoad?.classification).toBe('passthrough')
+  })
+
   it('keeps an unreadable concern unchanged and does not treat a read failure as inherited', async () => {
     fetchRouteProtectionRules.mockResolvedValue(null)
     fetchRouteClassificationRules.mockResolvedValue({ ...emptyRules(22), rules: [], rule_count: 0 })
@@ -646,6 +738,61 @@ describe('wizard route governance bundles', () => {
     const errors = await persistWizardRouteGovernanceBundles([webhook], { 'route-2': 2 })
     expect(errors.some((error) => error.includes('existing rules differ'))).toBe(true)
     expect(replaceRouteProtectionRules).not.toHaveBeenCalled()
+  })
+
+  it('persists removing the last rule of a loaded route protection override (BFS F-304)', async () => {
+    const emptied = protectionBundleDraft('route-1')
+    emptied.overrides!.protection!.intents = []
+    emptied.governanceLoad = { protection: 'hydrated', classification: 'inherited', policy: 'inherited' }
+    expect(routeGovernanceConcernDisposition(emptied, 'protection')).toBe('replace')
+
+    const errors = await persistWizardRouteGovernanceBundles([emptied], { 'route-1': 1 })
+    expect(errors).toEqual([])
+    expect(replaceRouteProtectionRules).toHaveBeenCalledWith(1, [])
+  })
+
+  it('clears stored route field rules when the override changes to Audit only', async () => {
+    const audit = protectionBundleDraft('route-1')
+    audit.overrides!.protection!.intents = [{ ...emailIntent, protectionAction: 'audit' }]
+    audit.governanceLoad = { protection: 'hydrated', classification: 'inherited', policy: 'inherited' }
+    expect(routeGovernanceConcernDisposition(audit, 'protection')).toBe('replace')
+    const errors = await persistWizardRouteGovernanceBundles([audit], { 'route-1': 1 })
+    expect(errors).toEqual([])
+    expect(replaceRouteProtectionRules).toHaveBeenCalledWith(1, [])
+  })
+
+  it('hydrates a route Audit only override from Governance route overrides (BFS F-402)', () => {
+    const hydrated = applyRouteGovernanceHydration(draft({ key: 'route-22' }), {
+      routeId: 22,
+      protectionReadOk: true,
+      protectionRules: [],
+      classificationReadOk: true,
+      classificationRules: [],
+      policyReadOk: true,
+      policyOverrides: [
+        { field_path: '$.email_like', route_id: 22, protection_action: 'audit', enabled: true },
+        { field_path: '$.email_like', route_id: 23, protection_action: 'audit', enabled: true },
+      ],
+    })
+    expect(hydrated.inherit.protection).toBe(false)
+    expect(hydrated.governanceLoad?.protection).toBe('hydrated')
+    expect(hydrated.overrides?.protection?.intents).toEqual([
+      expect.objectContaining({ detectedField: '$.email_like', protectionAction: 'audit' }),
+    ])
+    expect(routeGovernanceConcernDisposition(hydrated, 'protection')).toBe('replace')
+  })
+
+  it('treats a new Audit only route override as something to save', () => {
+    const audit = protectionBundleDraft('route-1')
+    audit.overrides!.protection!.intents = [{ ...emailIntent, protectionAction: 'audit' }]
+    expect(routeGovernanceConcernDisposition(audit, 'protection')).toBe('replace')
+  })
+
+  it('keeps saved route protection rules while an override row is still incomplete', () => {
+    const halfEdited = protectionBundleDraft('route-1')
+    halfEdited.overrides!.protection!.intents = [{ ...emailIntent, detectedField: '' }]
+    halfEdited.governanceLoad = { protection: 'hydrated', classification: 'inherited', policy: 'inherited' }
+    expect(routeGovernanceConcernDisposition(halfEdited, 'protection')).toBe('skip')
   })
 
 })

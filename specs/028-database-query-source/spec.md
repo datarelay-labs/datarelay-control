@@ -44,6 +44,7 @@ Stored with the source (and connector group) as encrypted-at-rest secrets where 
 | `username` | string | yes | Login user. |
 | `password` | secret string | yes* | Password unless authentication is exclusively via other means defined in a later auth spec. |
 | `ssl_mode` | enum | yes | e.g. `DISABLE`, `PREFER`, `REQUIRE`, `VERIFY_CA`, `VERIFY_FULL` (exact set validated per engine). |
+| `ssl_ca_pem` | string | no | Public CA certificate bundle scoped to this Connector, used by VERIFY_CA / VERIFY_FULL. Without a bundle, use the service account root certificate. Never accepts a private key or a server file path. Masked workspace exports require CA re-entry on import, consistent with the existing PEM redaction contract. |
 | `connection_timeout_seconds` | integer | yes | Upper bound for connect + initial handshake; must align with stream-level statement timeout policy. |
 
 Connectivity probes (future implementation) must be **non-destructive** (e.g. `SELECT 1` or driver ping) and must **not** return passwords or connection strings in API responses (mirror `specs/025-s3-object-polling-ui/spec.md` secret handling).
@@ -96,7 +97,7 @@ For `NONE` mode, checkpoint advancement may still record **last_success_event** 
 ## Testing strategy
 
 - **Unit tests** (per adapter): SQL classifier (reject non-SELECT), parameter binding, row-to-event typing, `max_rows_per_run` cap, timeout behavior with mocked driver.
-- **Integration tests**: containerized PostgreSQL / MySQL / MariaDB with seed tables; incremental modes with duplicate watermark and order tie scenarios; verify no checkpoint persistence on simulated destination failure (reuse existing StreamRunner contract tests pattern).
+- **Integration tests**: isolated fixture PostgreSQL / MySQL / MariaDB with seed tables; incremental modes with duplicate watermark and order tie scenarios; verify no checkpoint persistence on simulated destination failure (reuse existing StreamRunner contract tests pattern).
 - **Security tests**: injection attempts in `query` / `query_params`; verify no multi-statement escape.
 
 ## Documentation

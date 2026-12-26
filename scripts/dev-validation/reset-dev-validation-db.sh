@@ -20,18 +20,17 @@ while [[ $# -gt 0 ]]; do
     echo "Usage: DATABASE_URL=... $0 [--stamp-existing]"
     echo ""
     echo "  Resets ONLY the Dev Validation lab test database (default: $DEFAULT_URL)."
-    echo "  Waits up to 120s for PostgreSQL (start Docker / lab stack first)."
+    echo "  Waits up to 120s for PostgreSQL (start the lab PostgreSQL 16 server first)."
     echo "  Requires:"
     echo "    - database name exactly: gdc"
     echo "    - host: 127.0.0.1, localhost, or ::1"
-    echo "    - port: ${DEFAULT_PORT} (dev-validation mapped Postgres)"
+    echo "    - port: ${DEFAULT_PORT} (dev-validation PostgreSQL)"
     echo "    - user: gdc"
     echo "    - type exactly: RESET GDC DEV DB"
     echo ""
     echo "  --stamp-existing  Run 'alembic stamp head' only (no DROP). For known-good"
     echo "                    schemas missing alembic_version — misuse can corrupt history."
     echo ""
-    echo "  Does NOT remove Docker volumes."
     exit 0
     ;;
   *)
@@ -110,19 +109,7 @@ print("ERROR: could not connect to PostgreSQL before timeout.", file=sys.stderr)
 if last_err:
     print(f"  Last error: {last_err}", file=sys.stderr)
 print("", file=sys.stderr)
-print("  The lab database runs inside Docker. Start PostgreSQL first, for example:", file=sys.stderr)
-print(
-    "    docker compose -p gdc-platform-test -f docker-compose.dev-validation.yml "
-    "--profile dev-validation up -d postgres-test",
-    file=sys.stderr,
-)
-print("  Then run this reset again.", file=sys.stderr)
-print("", file=sys.stderr)
-print(
-    "  If you already ran ./scripts/validation-lab/start.sh and saw DuplicateTable / schema drift, "
-    "Docker is up — run this reset now, then start.sh again.",
-    file=sys.stderr,
-)
+print("  Start the lab PostgreSQL 16 server on the DATABASE_URL host/port, then run this reset again.", file=sys.stderr)
 sys.exit(1)
 PY
 

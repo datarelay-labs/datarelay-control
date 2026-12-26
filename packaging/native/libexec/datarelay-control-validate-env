@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Validate the same restricted env syntax as the native lifecycle writer."""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+from scripts.release.bootstrap_env_secrets import parse_native_env
+
+
+def validate(text: str) -> None:
+    values = parse_native_env(text)
+    for key, low, high in (
+        ("GDC_UPSTREAM_API_PORT", 1024, 65535),
+        ("GDC_UVICORN_WORKERS", 1, 128),
+    ):
+        raw = values.get(key, "")
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 5 or not low <= int(raw) <= high:
+            raise ValueError(f"invalid native setting: {key}")
+
+
+def main():
+    try:
+        validate(Path("/etc/datarelay-control/datarelay-control.env").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        print("Native environment validation failed; check syntax, unit-owned keys, port and worker count.", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

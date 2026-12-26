@@ -28,6 +28,7 @@ from app.governance_quarantine.schemas import (
     GovernanceQuarantineBulkResponse,
     GovernanceQuarantineDetailResponse,
     GovernanceQuarantineEntry,
+    GovernanceQuarantineHeldField,
     GovernanceQuarantineMetadata,
     GovernanceQuarantinePolicyDecision,
     GovernanceQuarantinePolicySummary,
@@ -65,7 +66,7 @@ from app.replay.models import (
     StreamReplayEvent,
 )
 from app.sensitive_detection.models import StreamSensitiveFinding
-from app.sensitive_detection.operator_workflow import is_api_visible
+from app.sensitive_detection.detection import held_field_paths, is_api_visible
 
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 200
@@ -161,9 +162,10 @@ def _load_sensitive_findings(db: Session, stream_id: int, *, limit: int = 10) ->
         )
         .scalars()
     )
+    held = held_field_paths(db, stream_id)
     out: list[GovernanceQuarantineSensitiveFinding] = []
     for row in rows:
-        if not is_api_visible(row):
+        if not is_api_visible(row, held=held):
             continue
         out.append(
             GovernanceQuarantineSensitiveFinding(
@@ -264,6 +266,15 @@ def _metadata_from_row(row: StreamQuarantineEvent) -> GovernanceQuarantineMetada
         updated_at=row.updated_at,
         released_at=row.released_at,
         released_by=row.released_by,
+        held_fields=[
+            GovernanceQuarantineHeldField(
+                field_path=str(item["field_path"]),
+                sensitive=bool(item.get("sensitive")),
+                policy=str(item.get("policy") or ""),
+            )
+            for item in (meta.get("held_fields") or [])
+            if isinstance(item, dict) and item.get("field_path")
+        ],
     )
 
 
@@ -306,6 +317,16 @@ def _row_to_entry(
         status=status,
         quarantined_at=row.created_at,
         violation_id=_violation_id_for_quarantine(int(row.id)),
+        event_count=(
+            meta["event_count"]
+            if type(meta.get("event_count")) is int and meta["event_count"] >= 0
+            else len(events) if events else None
+        ),
+        poll_occurrences=(
+            meta["poll_occurrences"]
+            if type(meta.get("poll_occurrences")) is int and meta["poll_occurrences"] >= 1
+            else None
+        ),
     )
 
 
@@ -769,7 +790,7 @@ def bulk_replay_quarantine_events(
             replay_context[REPLAY_CONTEXT_QUARANTINE_EVENT_ID_KEY] = int(row.id)
             replay_row.delivery_context_json = replay_context
             db.flush()
-            result = replay_service.execute_replay_event(db, int(replay_row.id))
+            result = replay_service.execute_replay_event(db, int(replay_row.id), request=request)
             outcome = str(result.get("outcome") or "unknown")
             if outcome == "replayed":
                 succeeded += 1

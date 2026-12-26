@@ -54,6 +54,20 @@ def read_certificate_not_after_pem(cert_path: Path) -> datetime | None:
     return na.astimezone(timezone.utc)
 
 
+def read_certificate_names_pem(cert_path: Path) -> tuple[list[str], list[str]]:
+    """IP addresses and DNS names of the certificate at ``cert_path`` (empty when unreadable)."""
+
+    try:
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except (OSError, ValueError, x509.ExtensionNotFound):
+        return [], []
+    return (
+        [str(item) for item in names.get_values_for_type(x509.IPAddress)],
+        list(names.get_values_for_type(x509.DNSName)),
+    )
+
+
 def verify_tls_pem_pair(cert_path: Path, key_path: Path) -> tuple[bool, str]:
     """Return ``(ok, message)`` after a lightweight PEM parse of cert + private key."""
 

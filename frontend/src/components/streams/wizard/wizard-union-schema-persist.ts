@@ -1,5 +1,6 @@
 import { fetchStreamById, updateStream } from '../../../api/gdcStreams'
 import type { UnionSchema } from '../../../utils/unionSchema'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type UnionSchemaPersistPayload = {
   total_events: number
@@ -55,7 +56,7 @@ export async function persistWizardUnionSchema(
   } catch (err) {
     return {
       saved: false,
-      errors: [`union-schema: ${err instanceof Error ? err.message : String(err)}`],
+      errors: [`union-schema: ${formatApiErrorMessage(err)}`],
     }
   }
 }

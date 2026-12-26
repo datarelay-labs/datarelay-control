@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,6 +18,7 @@ from app.classification.models import (
     CLASSIFICATION_RESTRICTED,
 )
 from app.protection.models import POLICY_ACTION_AUDIT_ONLY, StreamPolicyRule
+from app.runtime.dataplane import match_ai_policy_conditions
 from app.sensitive_detection.models import (
     SENSITIVITY_CLASS_PII,
     SENSITIVITY_CLASS_SECRET,
@@ -72,25 +72,19 @@ def _finding_classes(findings: list[dict[str, Any]]) -> set[str]:
     return classes
 
 
-_EMBEDDED_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+def condition_field_paths(condition_json: Any) -> frozenset[str]:
+    """Field paths a policy condition is limited to; empty means every field of the class."""
+
+    raw = condition_json.get("field_paths") if isinstance(condition_json, dict) else None
+    if not isinstance(raw, (list, tuple)):
+        return frozenset()
+    return frozenset(str(path).strip() for path in raw if str(path or "").strip())
 
 
 def _findings_from_text(text: str) -> list[dict[str, Any]]:
-    from app.sensitive_detection.detection import detect_hits_for_batch
+    from app.sensitive_detection.detection import findings_from_text
 
-    event = {"prompt_text": text, "response_text": text}
-    findings = detect_hits_for_batch([event])
-    if _EMBEDDED_EMAIL_RE.search(text):
-        findings.append(
-            {
-                "field_path": "$.prompt_text",
-                "inferred_type": "string",
-                "sensitivity_class": SENSITIVITY_CLASS_PII,
-                "detection_method": "pattern",
-                "matched_rule": "pattern.email",
-            }
-        )
-    return findings
+    return findings_from_text(text)
 
 
 def _condition_matches(
@@ -98,6 +92,7 @@ def _condition_matches(
     *,
     finding_classes: set[str],
     classification_levels: set[str],
+    findings: list[dict[str, Any]] | None = None,
 ) -> bool:
     if not isinstance(condition_json, dict):
         return False
@@ -113,7 +108,16 @@ def _condition_matches(
     required_str = str(required)
     if required_str not in _SUPPORTED_CONDITION_CLASSES:
         return False
-    return required_str in finding_classes
+    field_paths = condition_field_paths(condition_json)
+    if not field_paths:
+        return required_str in finding_classes
+    # The operator chose the delivery behavior per field: another field of the same class
+    # must not trigger it (BFS F-1802).
+    return any(
+        str(item.get("sensitivity_class")) == required_str and str(item.get("field_path")) in field_paths
+        for item in findings or []
+        if isinstance(item, dict)
+    )
 
 
 def evaluate_event(
@@ -134,6 +138,7 @@ def evaluate_event(
             rule.condition_json,
             finding_classes=finding_classes,
             classification_levels=classification_levels,
+            findings=findings,
         )
         out.append({"policy_id": int(rule.id), "matched": matched})
     return out
@@ -173,6 +178,7 @@ def evaluate_injected_policy_batch(
             rule.condition_json,
             finding_classes=finding_classes,
             classification_levels=classification_levels,
+            findings=findings,
         )
         evaluations.append(
             PolicyEvaluationItem(
@@ -251,10 +257,7 @@ from app.ai_policy.models import (  # noqa: E402
     AI_POLICY_ACTION_MASK,
     AI_POLICY_ACTION_REDACT,
     AI_POLICY_INSPECTION_KEYWORD,
-    AI_POLICY_INSPECTION_PII,
     AI_POLICY_INSPECTION_REGEX,
-    AI_POLICY_INSPECTION_SECRET_PATTERN,
-    AI_POLICY_INSPECTION_SENSITIVE_CONTENT,
     AI_POLICY_TARGET_PROMPT,
     AI_POLICY_TARGET_RESPONSE,
     AiPolicyRule,
@@ -287,54 +290,27 @@ class AiPolicyBatchResult:
     findings: list[dict[str, Any]] = field(default_factory=list)
 
 
-def _ai_regex_matches(condition_json: dict[str, Any], text: str) -> bool:
-    pattern = str(condition_json.get("pattern") or "")
-    if not pattern:
-        return False
-    flags = 0
-    if bool(condition_json.get("ignore_case", True)):
-        flags |= re.IGNORECASE
-    try:
-        return re.search(pattern, text, flags) is not None
-    except re.error:
-        return False
+def _ai_condition_spec(rule: AiPolicyRule) -> tuple[str, str, bool, str]:
+    """Payload condition of one rule as ``(inspection_type, pattern, ignore_case, keyword)``."""
 
-
-def _ai_keyword_matches(condition_json: dict[str, Any], text: str) -> bool:
-    keyword = str(condition_json.get("keyword") or "")
-    if not keyword:
-        return False
-    if bool(condition_json.get("ignore_case", True)):
-        return keyword.lower() in text.lower()
-    return keyword in text
-
-
-def _ai_rule_matches(
-    rule: AiPolicyRule,
-    *,
-    text: str,
-    finding_classes: set[str],
-) -> bool:
     inspection = str(rule.inspection_type)
     condition = dict(rule.condition_json) if isinstance(rule.condition_json, dict) else {}
     if inspection == AI_POLICY_INSPECTION_REGEX:
-        return _ai_regex_matches(condition, text)
+        return (inspection, str(condition.get("pattern") or ""), bool(condition.get("ignore_case", True)), "")
     if inspection == AI_POLICY_INSPECTION_KEYWORD:
-        return _ai_keyword_matches(condition, text)
-    if inspection == AI_POLICY_INSPECTION_PII:
-        return SENSITIVITY_CLASS_PII in finding_classes
-    if inspection == AI_POLICY_INSPECTION_SECRET_PATTERN:
-        return SENSITIVITY_CLASS_SECRET in finding_classes
-    if inspection == AI_POLICY_INSPECTION_SENSITIVE_CONTENT:
-        return bool(
-            finding_classes
-            & {
-                SENSITIVITY_CLASS_PII,
-                SENSITIVITY_CLASS_SECRET,
-                SENSITIVITY_CLASS_SECURITY_METADATA,
-            }
-        )
-    return False
+        return (inspection, "", bool(condition.get("ignore_case", True)), str(condition.get("keyword") or ""))
+    return (inspection, "", False, "")
+
+
+def _ai_rules_matching(
+    rules: list[AiPolicyRule],
+    *,
+    text: str,
+    finding_classes: set[str],
+) -> list[bool]:
+    """Evaluate every rule's payload condition against ``text`` in one data-plane call."""
+
+    return match_ai_policy_conditions(text, [_ai_condition_spec(rule) for rule in rules], finding_classes)
 
 
 def _resolve_ai_policy_decision(matches: list[AiPolicyMatch]) -> str:
@@ -387,8 +363,9 @@ def evaluate_ai_policy_rules(
 
     finding_classes = _finding_classes(shared_findings)
     matched: list[AiPolicyMatch] = []
-    for rule in rules:
-        if not _ai_rule_matches(rule, text=text, finding_classes=finding_classes):
+    rule_matches = _ai_rules_matching(rules, text=text, finding_classes=finding_classes)
+    for rule, rule_matched in zip(rules, rule_matches):
+        if not rule_matched:
             continue
         matched.append(
             AiPolicyMatch(

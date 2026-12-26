@@ -4,6 +4,7 @@ import {
   normalizeUnknownSensitiveFieldPolicy,
   type WizardDataProtectionState,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 function normalizeConfigJson(value: unknown): Record<string, unknown> {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -80,7 +81,7 @@ export async function persistWizardSchemaDriftPolicy(
     return {
       saved: false,
       errors: [
-        `schema-drift-policy: ${err instanceof Error ? err.message : String(err)}`,
+        `schema-drift-policy: ${formatApiErrorMessage(err)}`,
       ],
     }
   }

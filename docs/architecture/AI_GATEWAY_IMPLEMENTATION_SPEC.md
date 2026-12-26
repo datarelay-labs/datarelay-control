@@ -840,7 +840,7 @@ Collected in traffic summary `top_providers[]`:
 | `VITE_AI_GATEWAY_FOUNDATION` | `false` | Hidden — no `/ai-gateway` routes, no Streams entry link |
 | `VITE_AI_GATEWAY_FOUNDATION=true` | build-time | AI Gateway shell visible; entry from Streams console |
 
-Docker: `docker/Dockerfile.frontend` ARG default `false`.
+Native release frontend build: `VITE_AI_GATEWAY_FOUNDATION=false` (see `docs/architecture/native-linux-install.md`, item 5).
 
 ### 15.8 Tests (M21.4)
 

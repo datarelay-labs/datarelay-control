@@ -51,6 +51,26 @@ const LEGACY_ROLE_KEY = 'gdc_platform_ui_role'
 const LEGACY_USERNAME_KEY = 'gdc_platform_ui_username'
 
 const SESSION_EVENT = 'gdc:session-changed'
+const SESSION_END_NOTICE_KEY = 'gdc_session_end_notice'
+
+function updateSessionEndNotice(ended: boolean): void {
+  try {
+    if (ended) sessionStorage.setItem(SESSION_END_NOTICE_KEY, '1')
+    else sessionStorage.removeItem(SESSION_END_NOTICE_KEY)
+  } catch {
+    /* storage unavailable: the notice is advisory only */
+  }
+}
+
+/** Display-only hint: no credentials or authorization decisions are stored here. */
+export function hasSessionEndNotice(): boolean {
+  if (readSession() && isSessionExpired()) return true
+  try {
+    return sessionStorage.getItem(SESSION_END_NOTICE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 function safeStorage(): Storage | null {
   try {
@@ -125,6 +145,7 @@ export function readSession(): StoredSession | null {
 }
 
 export function persistSession(s: StoredSession): void {
+  updateSessionEndNotice(false)
   const store = safeStorage()
   if (!store) return
   try {
@@ -139,7 +160,11 @@ export function persistSession(s: StoredSession): void {
   notifyChanged()
 }
 
-export function clearSession(): void {
+export function clearSession(reason?: 'reauthentication-required'): void {
+  // Preserve an existing notice across concurrent failed requests, but never
+  // display it for an intentional sign-out or a first unauthenticated visit.
+  if (!reason) updateSessionEndNotice(false)
+  else if (readSession()) updateSessionEndNotice(true)
   const store = safeStorage()
   if (!store) return
   try {

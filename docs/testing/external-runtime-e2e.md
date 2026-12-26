@@ -6,34 +6,22 @@ Continuous validation that the **StreamRunner** pipeline works end-to-end agains
 
 Polling sources use `POST /api/v1/runtime/streams/{id}/run-once`. **WEBHOOK_RECEIVER** uses `POST /api/v1/ingest/webhook/{receiver_key}` (still StreamRunner-backed).
 
-## Services and ports
+## Fixtures and ports
 
-| Service | Role | Host port (loopback) |
-| --- | --- | --- |
-| `postgres-test` | Platform DB (`gdc` + `gdc_pytest` for pytest) | `55441` (default) |
-| `wiremock-test` | Webhook delivery sink + failure stubs | `28080` |
-| `webhook-receiver-test` | Optional HTTP echo | `18091` |
-| `syslog-test` | Optional syslog sink | `15514` / `16514` |
-| `minio-test` | S3-compatible object store | `59000` (API), `59001` (console) |
-| `postgres-query-test` | `DATABASE_QUERY` fixture DB | `55433` |
-| `sftp-test` | `REMOTE_FILE_POLLING` (user `gdc` / `devlab123`) | `22222` |
-
-Compose file: `docker-compose.test.yml` (profiles `test`, `e2e`, `dev-validation`).
+The Native runner (`scripts/test/run-native-backend.sh`, mode `runtime`) starts private loopback fixtures: its own PostgreSQL 16 cluster for `gdc_pytest`, WireMock on `28080`, MinIO on `59000` (API) / `59001` (console), the `DATABASE_QUERY` fixture DB on `55433` and the `REMOTE_FILE_POLLING` SFTP fixture on `22222` (user `gdc` / `devlab123`).
 
 ## Quick start
 
 ```bash
-./scripts/testing/start-external-runtime-e2e-stack.sh
-./scripts/test/run-external-runtime-e2e-tests.sh
+bash scripts/test/run-native-backend.sh "$(command -v python3.12)" /usr/lib/postgresql/16/bin "$(mktemp -d)/evidence" runtime
 ```
 
-Or pytest only (stack already up):
+Or pytest only (fixtures already running and seeded):
 
 ```bash
 export TEST_DATABASE_URL="postgresql://gdc:gdc@127.0.0.1:55441/gdc_pytest"
 export DATABASE_URL="$TEST_DATABASE_URL"
 export WIREMOCK_BASE_URL="http://127.0.0.1:28080"
-./scripts/testing/source-e2e/seed-fixtures.sh
 python3 scripts/test/ensure_gdc_pytest_catalog.py
 alembic upgrade head
 python3 -m pytest -m e2e_runtime tests/test_external_runtime_e2e.py -v
@@ -91,15 +79,15 @@ Default CI/local runner targets **~20 tests** in `test_external_runtime_e2e.py` 
 
 ## Troubleshooting
 
-- **All tests skipped**: run `./scripts/testing/start-external-runtime-e2e-stack.sh` and `./scripts/testing/wait-external-services.sh`.
+- **All tests skipped**: check the runner evidence logs for fixture start-up and free the fixture ports (28080, 55433, 59000, 59001, 22222).
 - **WireMock 404**: tests register `POST /source-e2e/*` and use `/wiremock-integration/receiver-fail` for failure routes (see `tests/wiremock/mappings/template-receiver-fail.json`).
-- **Stale MinIO/SFTP data**: `docker compose -f docker-compose.test.yml --profile test down -v` (test volumes only).
+- **Stale MinIO/SFTP data**: the Native runner starts fresh fixture data on every run.
 - **pytest refuses `gdc` catalog**: host pytest must use `gdc_pytest` (see `tests/conftest.py`).
 
 ## Related docs
 
 - [Source adapter E2E](./source-adapter-e2e.md) — overlapping fixtures and `source_e2e` marker
-- [Continuous test environment](./continuous-test-environment.md) — WireMock smoke/regression
+- [Full backend pytest](./backend-full-test.md) — Native runner modes
 - [E2E regression](./e2e-regression.md) — HTTP polling WireMock suite
 
 ## Limitations
@@ -108,4 +96,4 @@ Default CI/local runner targets **~20 tests** in `test_external_runtime_e2e.py` 
 - MySQL/MariaDB query fixtures are dev-validation-only, not in this suite.
 - HTTP_API_POLLING vendor connectors are covered by WireMock regression, not this file.
 - No browser/UI automation; API + fixture services only.
-- Concurrent webhook burst is best-effort (5 parallel posts); not a load test.
+- Concurrent webhook burst: 5 parallel posts take turns and are all delivered; not a load test.

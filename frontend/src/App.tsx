@@ -156,6 +156,8 @@ export default function App() {
         {PLACEHOLDER_NAV_KEYS.map((key) => (
           <Route key={key} path={key} element={<PlaceholderPage title={PAGE_TITLE[key]} />} />
         ))}
+        {/* The sign-in form is shown for every address; after sign-in /login itself is not a page (BFS F-1411). */}
+        <Route path="login" element={<Navigate to="/" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

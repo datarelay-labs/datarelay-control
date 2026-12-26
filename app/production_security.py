@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-# Values taken from committed templates, compose fallbacks, and runtime defaults.
+# Values taken from committed templates, historical deployment fallbacks and runtime defaults.
 KNOWN_INSECURE_SECRETS: frozenset[str] = frozenset(
     {
         "change-me-in-production",
@@ -22,10 +22,10 @@ KNOWN_INSECURE_SECRETS: frozenset[str] = frozenset(
     }
 )
 
-# install.sh uses secrets.token_urlsafe(24|32|48); token_urlsafe(24) is 32 characters.
+# The native installer generates secrets with secrets.token_urlsafe; token_urlsafe(24) is 32 characters.
 MIN_PRODUCTION_SECRET_LENGTH = 32
 
-_JWT_SECRET_FIELDS = ("JWT_SECRET_KEY", "SECRET_KEY", "ENCRYPTION_KEY", "GDC_PROXY_RELOAD_TOKEN")
+_JWT_SECRET_FIELDS = ("JWT_SECRET_KEY", "SECRET_KEY", "ENCRYPTION_KEY")
 
 
 class ProductionSecurityConfigError(ValueError):

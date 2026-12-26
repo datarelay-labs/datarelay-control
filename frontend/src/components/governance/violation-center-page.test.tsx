@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as gdcGovernanceViolations from '../../api/gdcGovernanceViolations'
+import * as gdcRuntime from '../../api/gdcRuntime'
 import * as gdcGovernancePolicies from '../../api/gdcGovernancePolicies'
 import { PERSONA_STORAGE_KEY } from '../../hooks/use-persona-mode'
 import { ViolationCenterPage } from './violation-center-page'
@@ -90,6 +91,17 @@ describe('ViolationCenterPage', () => {
       'aria-label',
       'Investigate Customer Data Protection violation on Malop API',
     )
+  })
+
+  it('tells that Block delivery dropped events that the feed cannot list (BFS F-1804)', async () => {
+    vi.spyOn(gdcGovernanceViolations, 'fetchGovernanceViolations').mockResolvedValue({ window: '24h', total: 0, violations: [] })
+    const logs = vi
+      .spyOn(gdcRuntime, 'searchRuntimeDeliveryLogs')
+      .mockResolvedValue({ total_returned: 2 } as unknown as Awaited<ReturnType<typeof gdcRuntime.searchRuntimeDeliveryLogs>>)
+    renderPage()
+    expect(await screen.findByTestId('violation-blocked-note')).toHaveTextContent('dropped events 2 times in the last 24h')
+    expect(logs).toHaveBeenCalledWith(expect.objectContaining({ stage: 'policy_blocked', window: '24h' }))
+    logs.mockRestore()
   })
 
   it('tells a Viewer the role lacks access instead of reporting an outage (F-196)', async () => {

@@ -164,14 +164,14 @@ export function formatProbeSkipReason(probe: AuthProbeResult): string {
     case 'api_unreachable':
       return (
         `Playwright smoke skipped: API unreachable (${probe.detail}). ` +
-        'Start the dev platform (./scripts/dev/bootstrap-dev-platform.sh) before retrying.'
+        'Start the API (systemctl start datarelay-control.target, or a local uvicorn app.main:app dev server) before retrying.'
       )
     case 'invalid_credentials':
       return (
         `Playwright smoke skipped: API rejected login for username "${probe.triedUsername}" ` +
         `(password source: ${probe.triedPasswordSource}; HTTP ${probe.httpStatus}). ` +
         'Set PLAYWRIGHT_E2E_USERNAME / PLAYWRIGHT_E2E_PASSWORD to operator credentials, ' +
-        'or run scripts/admin/reset-admin-password.sh to align the admin password.'
+        'or run python -m app.db.seed --reset-platform-admin-password to align the admin password.'
       )
     case 'must_change_password':
       if (!probe.steadyPassword) {

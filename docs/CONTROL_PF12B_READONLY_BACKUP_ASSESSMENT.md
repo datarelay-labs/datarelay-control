@@ -53,7 +53,7 @@ python3 scripts/ops/inspect-backup-evidence.py \
 
 This illustrative invocation was **not run against an operator archive**.
 The source/tests used only ephemeral fake archive bytes, private test files,
-and no PostgreSQL socket, Docker daemon or network access. The tool does
+and no PostgreSQL socket or network access. The tool does
 not schedule, create, read across a directory, delete, encrypt, restore,
 migrate or transmit anything. Errors produce a fixed generic failure code
 without echoing arbitrary archive paths.

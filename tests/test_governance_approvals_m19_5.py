@@ -260,3 +260,26 @@ def test_reject_then_resubmit_flow(governance_write_client: TestClient) -> None:
     resubmit = governance_write_client.post(f"/api/v1/governance/approvals/{policy_id}/submit", json={})
     assert resubmit.status_code == 200
     assert resubmit.json()["policy_status"] == POLICY_STATUS_REVIEW
+
+
+def test_saved_draft_is_listed_and_can_be_submitted_from_the_queue(governance_write_client: TestClient) -> None:
+    """BFS F-106: a draft saved on the Approvals page must appear in its queue."""
+    policy_id = _create_policy(governance_write_client)
+
+    listed = governance_write_client.get("/api/v1/governance/approvals")
+    assert listed.status_code == 200
+    entry = next(item for item in listed.json()["approvals"] if item["policy_id"] == policy_id)
+    assert entry["policy_status"] == "DRAFT"
+    assert entry["approval_status"] == "DRAFT"
+
+    drafts = governance_write_client.get("/api/v1/governance/approvals", params={"status": "DRAFT"})
+    assert [item["policy_id"] for item in drafts.json()["approvals"]] == [policy_id]
+    reviews = governance_write_client.get("/api/v1/governance/approvals", params={"status": "REVIEW"})
+    assert reviews.json()["approvals"] == []
+
+    submit = governance_write_client.post(
+        f"/api/v1/governance/approvals/{policy_id}/submit", json={"comment": "from the queue"}
+    )
+    assert submit.status_code == 200
+    assert submit.json()["policy_status"] == "REVIEW"
+

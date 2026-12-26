@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { RouteDetailHealthPanel } from './route-detail-health-panel'
 
 const health = vi.fn()
@@ -94,7 +95,7 @@ describe('M5-01 Route-scoped operational evidence', () => {
   it('displays the actual observation window without inventing a freshness timestamp', async () => {
     render(node(1))
     expect(await screen.findByTestId('score')).toBeInTheDocument()
-    expect(screen.getByLabelText('Route observation window')).toHaveTextContent('2026-10-14T00:01:00Z')
+    expect(screen.getByLabelText('Route observation window')).toHaveTextContent(formatTimestampWithResolvedTimezone('2026-10-14T00:01:00Z', { precision: 'second' }))
     expect(screen.getByText(/gateway delivery outcomes, not receiver ingestion confirmation/i)).toBeInTheDocument()
   })
 
@@ -118,7 +119,7 @@ describe('M5-01 honest empty and partial evidence', () => {
     retries.mockResolvedValue(null)
     logs.mockResolvedValue({ logs: [] })
     render(node(1))
-    expect(await screen.findByTestId('route-health-empty')).toHaveTextContent('health is not established')
+    expect(await screen.findByTestId('route-health-empty')).toHaveTextContent('no health score yet')
     expect(screen.queryByTestId('score')).not.toBeInTheDocument()
   })
 
@@ -177,7 +178,7 @@ describe('M5-02 observation timestamp provenance', () => {
     logs.mockResolvedValue({ logs: [] })
     render(node(1))
     expect(await screen.findByTestId('score')).toBeInTheDocument()
-    expect(screen.getByLabelText('Route observation window')).toHaveTextContent('Snapshot 2026-10-14T00:00:30Z')
-    expect(screen.getByLabelText('Route observation window')).not.toHaveTextContent('Snapshot 2026-10-14T00:01:00Z')
+    expect(screen.getByLabelText('Route observation window')).toHaveTextContent(`Snapshot ${formatTimestampWithResolvedTimezone('2026-10-14T00:00:30Z', { precision: 'second' })}`)
+    expect(screen.getByLabelText('Route observation window')).not.toHaveTextContent(`Snapshot ${formatTimestampWithResolvedTimezone('2026-10-14T00:01:00Z', { precision: 'second' })}`)
   })
 })

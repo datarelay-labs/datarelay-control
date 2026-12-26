@@ -314,7 +314,7 @@ export type RuntimeLogSearchParams = {
   error_code?: string
   partial_success?: boolean
   limit?: number
-  window?: MetricsWindow
+  window?: ExtendedMetricsWindow
   snapshot_id?: string
 }
 
@@ -439,12 +439,16 @@ export async function fetchRuntimeLogTrace(logId: number): Promise<RuntimeTraceR
 /** Replay a failed route delivery log (optional dry-run; does not advance checkpoints). */
 export async function replayDeliveryLog(
   logId: number,
-  options: { dry_run?: boolean } = {},
+  options: { dry_run?: boolean; allow_redelivery?: boolean } = {},
 ): Promise<DeliveryLogReplayResponse> {
   return requestJson<DeliveryLogReplayResponse>(`${RT}/replay/delivery-log/${logId}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ dry_run: Boolean(options.dry_run) }),
+    body: JSON.stringify(
+      options.allow_redelivery
+        ? { dry_run: Boolean(options.dry_run), allow_redelivery: true }
+        : { dry_run: Boolean(options.dry_run) },
+    ),
   })
 }
 
@@ -494,7 +498,7 @@ export async function saveRuntimeRouteEnabledState(
   if (!enabled && options?.disable_reason != null && String(options.disable_reason).trim() !== '') {
     body.disable_reason = String(options.disable_reason).trim()
   }
-  return safeRequestJson<RuntimeRouteEnabledSaveResponse>(`${RT}/routes/${routeId}/enabled/save`, {
+  return requestJson<RuntimeRouteEnabledSaveResponse>(`${RT}/routes/${routeId}/enabled/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -513,7 +517,7 @@ export async function saveRuntimeRouteFailurePolicy(
   routeId: number,
   failure_policy: string,
 ): Promise<RuntimeRouteFailurePolicySaveResponse | null> {
-  return safeRequestJson<RuntimeRouteFailurePolicySaveResponse>(`${RT}/routes/${routeId}/failure-policy/save`, {
+  return requestJson<RuntimeRouteFailurePolicySaveResponse>(`${RT}/routes/${routeId}/failure-policy/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ failure_policy }),

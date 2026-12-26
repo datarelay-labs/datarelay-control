@@ -7,7 +7,7 @@
 
 The platform is a **single codebase** with no Enterprise/OSS SKU split at the binary level. OSS release readiness is enforced through:
 
-- Production Docker frontend build flag `VITE_OSS_RELEASE_MODE=true`
+- Production frontend build flag `VITE_OSS_RELEASE_MODE=true`
 - Backend env gates (`ENABLE_DEV_VALIDATION_LAB=false` in production)
 - RBAC (`governance_read`, role-based sidebar)
 - Route guards for internal-only UI surfaces
@@ -25,7 +25,7 @@ The platform is a **single codebase** with no Enterprise/OSS SKU split at the bi
 | Legacy runtime redirects | `/runtime/*` → `/monitoring/*` | Intentional backward-compat redirects |
 | Legacy wizard sub-step keys | `frontend/src/components/streams/wizard/wizard-state.ts` | Active normalization for persisted wizard JSON |
 | Empty placeholder routes | `PLACEHOLDER_NAV_KEYS` in `App.tsx` | Empty array — no dead routes registered |
-| `frontend/dist/dev-fixtures/` | Host build artifact | Not served in Docker production image |
+| `frontend/dist/dev-fixtures/` | Host build artifact | Not served in the production frontend build |
 
 **Action taken:** No file deletions (preserve operator data and backward compatibility). Internal routes gated behind OSS mode.
 
@@ -68,7 +68,7 @@ All core OSS paths verified present: auth, streams, mappings, enrichments, desti
 
 | Flag | Default (OSS prod) | Purpose |
 |------|-------------------|---------|
-| `VITE_OSS_RELEASE_MODE` | `true` (Docker build) | OSS release surface |
+| `VITE_OSS_RELEASE_MODE` | `true` (production build) | OSS release surface |
 | `VITE_ENABLE_DEV_VALIDATION_LAB` | unset / false | Dev lab UI |
 | `VITE_ENABLE_PLATFORM_ALERTING_UI` | unset / false | Internal alerting settings |
 | `VITE_GOVERNANCE_MODE` | deprecated | Superseded by RBAC |
@@ -92,7 +92,7 @@ No hidden runtime feature flags discovered that bypass OSS gates.
 | Area | Location | Risk |
 |------|----------|------|
 | `MockEmailSender` / `MockWebhookSender` | `app/governance_notifications/` | Test/MVP default; production uses `HttpWebhookSender` when `APP_ENV=production` |
-| `gdc_pytest` catalog | `docker-compose.test.yml` | Isolated from production `gdc` catalog |
+| `gdc_pytest` catalog | `tests/db_test_policy.py` | Isolated from production `gdc` catalog |
 | Dev fixtures | `frontend/public/dev-fixtures/` | Not exposed in OSS production bundle |
 
 ---
@@ -153,4 +153,4 @@ The stream wizard uses a unified step model (`connect → mapping → destinatio
 
 1. Remove deprecated `SIDEBAR_STRUCTURE` after test migration completes.
 2. Wire `SMTP_ENABLED` to a real SMTP backend when operators require email delivery beyond mock.
-3. Add E2E install smoke in CI using `docker compose up` (optional automation).
+3. Add E2E install smoke in CI (optional automation).

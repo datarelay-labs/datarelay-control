@@ -39,7 +39,7 @@ export type SourceTypeWorkflowLabels = {
 export type SourceTypeStreamEditLabels = {
   primaryNavTestButton: string
   primaryNavTestTitle: string
-  /** Second line under buttons (HTML-free; compose in UI) */
+  /** Second line under buttons (HTML-free; assembled in the UI) */
   helpBoldConnection: string
   helpBoldSample: string
   helpSampleSuffix: string
@@ -107,6 +107,10 @@ export type SourceTypeUiPresentation = {
   wizard: SourceTypeWizardLabels
   wizardApiTest: SourceTypeWizardApiTestCopy
 }
+
+/** Shown where a manual run or backfill would be offered for a Stream whose source pushes events (F-1504). */
+export const PUSH_SOURCE_RUN_NOTE =
+  'This Stream processes events when the sender posts them to the webhook URL, so there is nothing to run by hand or to backfill. To check it, send an event to that URL.'
 
 const HTTP: SourceTypeUiPresentation = {
   key: 'HTTP_API_POLLING',

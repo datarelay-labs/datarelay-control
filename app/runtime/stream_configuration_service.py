@@ -58,7 +58,7 @@ from app.runtime.schemas import (
     StreamSampleDataResponse,
     StreamSampleDataSaveRequest,
 )
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.runners.stream_dedup import apply_stream_dedup, last_dedup_runtime_stats
 from app.runners.stream_loader import load_stream_context
 from app.runners.stream_runner import StreamRunner
@@ -833,6 +833,8 @@ def get_stream_incremental_fetch(db: Session, stream_id: int) -> StreamIncrement
     display = get_incremental_display_state(checkpoint_value, cfg)
     window = display.fetch_window
     return StreamIncrementalFetchStatus(
+        cursor_semantics=("exclusive_numeric" if isinstance(cfg.get("incremental_fetch"),dict)
+            and cfg["incremental_fetch"].get("cursor_semantics")=="exclusive_numeric" else None),
         strategy=parsed.strategy,  # type: ignore[arg-type]
         watermark_field=parsed.watermark_field,
         cursor_field=parsed.cursor_field,
@@ -871,6 +873,7 @@ def save_stream_incremental_fetch(
     db.flush()
     parsed = parse_incremental_fetch_config(cfg)
     return StreamIncrementalFetchConfig(
+        cursor_semantics="exclusive_numeric" if merged.get("cursor_semantics")=="exclusive_numeric" else None,
         strategy=parsed.strategy,  # type: ignore[arg-type]
         watermark_field=parsed.watermark_field,
         cursor_field=parsed.cursor_field,
@@ -1067,7 +1070,7 @@ def run_stream_incremental_test(
     )
 
 
-def run_stream_operational_replay(db: Session, stream_id: int, payload: StreamReplayRequest) -> StreamReplayResponse:
+def run_stream_operational_replay(db: Session, stream_id: int, payload: StreamReplayRequest, *, request: Any = None) -> StreamReplayResponse:
     mode = payload.mode
     dry_run = bool(payload.dry_run)
     apply_dedup = bool(payload.apply_dedup)
@@ -1106,6 +1109,7 @@ def run_stream_operational_replay(db: Session, stream_id: int, payload: StreamRe
                 apply_dedup=apply_dedup,
                 requested_by=payload.requested_by or "stream_replay_api",
             ),
+            request=request,
         )
         delivery = job.delivery_summary_json if isinstance(job.delivery_summary_json, dict) else {}
         return StreamReplayResponse(
@@ -1135,6 +1139,7 @@ def run_stream_operational_replay(db: Session, stream_id: int, payload: StreamRe
                 apply_dedup=apply_dedup,
                 requested_by=payload.requested_by or "stream_replay_api",
             ),
+            request=request,
         )
         delivery = job.delivery_summary_json if isinstance(job.delivery_summary_json, dict) else {}
         return StreamReplayResponse(

@@ -115,6 +115,6 @@ def test_preview_inference_endpoint(client: TestClient) -> None:
     assert inference["event_array_path"] == "$.data.events"
 
 
-def test_drafts_root_under_templates() -> None:
+def test_drafts_root_is_in_the_state_directory() -> None:
     root = drafts_root()
-    assert str(root).endswith("templates/drafts")
+    assert str(root).endswith("data/template-drafts")

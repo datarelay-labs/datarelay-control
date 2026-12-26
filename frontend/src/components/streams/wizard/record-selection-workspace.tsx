@@ -71,6 +71,7 @@ import {
 } from './sample-field-coverage'
 import { checkpointModeFromFieldType } from './wizard-stream-config-sync'
 import type { WizardCheckpointFieldType, WizardConfigState, WizardState } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 type RecordSelectionWorkspaceProps = {
   state: WizardState
@@ -404,7 +405,7 @@ export function RecordSelectionWorkspace({
         customExtractionValidatedForApiTestAt: null,
         customExtractionValidationOk: false,
       })
-      setValidationMessage(`Validation request failed: ${err instanceof Error ? err.message : String(err)}`)
+      setValidationMessage(`Validation request failed: ${formatApiErrorMessage(err)}`)
     } finally {
       setValidationBusy(false)
     }
@@ -431,16 +432,17 @@ export function RecordSelectionWorkspace({
     : null
 
   if (rawPayload == null || (t.status !== 'success' && t.status !== 'error' && t.status !== 'running')) {
-    if (t.unionSchema) {
+    if (t.unionSchema || state.stream.recordPathConfirmedForApiTestAt != null) {
       return (
         <section className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/40 p-4 dark:border-gdc-border dark:bg-gdc-card">
           <div>
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Record Selection</h3>
             <p className="mt-1 text-[12px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-              Persisted Union Schema from the last confirmed sample is available for review. Run Fetch Sample Data only when you need to refresh the sample.
+              Saved record selection is available for review. Fetch sample data to refresh the sample and generate the Union Schema if absent.
             </p>
           </div>
-          <UnionSchemaStatusCard state={state} extractedEventCount={t.unionSchema.total_events} />
+          <UnionSchemaStatusCard state={state} extractedEventCount={t.unionSchema?.total_events ?? 0} />
+          <p className="text-xs text-slate-700 dark:text-slate-200">Saved record path: {paths.eventArrayPath || '$ (entire response)'} · Event root: {paths.eventRootPath || 'Entire record'} · Sync position: {paths.checkpointSourcePath || 'Not configured'}</p>
           <div className="grid min-h-0 grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="rounded-lg border border-slate-200/80 bg-white p-3 text-[11px] leading-relaxed text-slate-600 dark:border-gdc-border dark:bg-gdc-card dark:text-gdc-mutedStrong">
               The saved record-selection and Union Schema state is available without a fresh sample. Re-run Fetch Sample Data only when you need to refresh record examples or re-test the incremental request against source data.
@@ -525,12 +527,12 @@ export function RecordSelectionWorkspace({
           </p>
         ) : null}
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[min(100%,24rem)] flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Record Selection</h3>
             </div>
             <p className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-gdc-muted">
-              Select record path and checkpoint before proceeding to Transform. Event Root is optional.
+              Select record path and checkpoint before the next step. Event Root is optional.
             </p>
             <div className="mt-2 inline-flex rounded-md border border-slate-200/80 bg-white p-0.5 dark:border-gdc-border dark:bg-gdc-card">
               <button
@@ -568,7 +570,12 @@ export function RecordSelectionWorkspace({
               >
                 Reset Event root
               </button>
-            ) : null}
+            ) : (
+              <button type="button" onClick={() => handleSelectEventRoot('')}
+                className="ml-2 mt-2 inline-flex rounded-md border border-slate-200/80 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-200">
+                Use entire record
+              </button>
+            )}
           </div>
           <SelectionStatusChips
             eventArrayPath={paths.eventArrayPath}
@@ -633,7 +640,7 @@ export function RecordSelectionWorkspace({
           ) : null}
           {fieldCoverage.fields.length ? (
             <div className="mt-2 max-h-56 max-w-full overflow-auto rounded border border-slate-200 dark:border-gdc-border">
-              <table className="w-full min-w-[320px] text-left text-[11px]">
+              <table className="w-full min-w-[320px] text-left text-[11px] text-slate-700 dark:text-slate-200">
                 <thead className="sticky top-0 bg-slate-50 dark:bg-gdc-section">
                   <tr>
                     <th scope="col" className="p-2">Sample field</th>
@@ -772,7 +779,7 @@ export function RecordSelectionWorkspace({
                 <span className="font-semibold">Next is blocked.</span>{' '}
                 {needsReconfirm && !eventSourceMissing && !checkpointMissing
                   ? 'Reconfirm Record Path and Checkpoint after the latest successful API Test.'
-                  : `Confirm ${missing.join(' and ')} below — Transform cannot start without ${missing.length > 1 ? 'these fields' : 'this field'}.`}
+                  : `Confirm ${missing.join(' and ')} below — the next step needs ${missing.length > 1 ? 'these fields' : 'this field'}.`}
               </span>
             </div>
           )
@@ -865,7 +872,7 @@ export function RecordSelectionWorkspace({
                   showCopyPath={false}
                 />
               ) : (
-                <p className="text-[11px] text-slate-500">Tree view requires a JSON object or array.</p>
+                <p className="text-[11px] text-slate-500 dark:text-gdc-muted">Tree view requires a JSON object or array.</p>
               )}
             </div>
           )}

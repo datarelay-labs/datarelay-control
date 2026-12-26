@@ -118,7 +118,6 @@ function main(): void {
       f.startsWith('e2e/scenarios/') ||
       f.startsWith('e2e/lab/') ||
       f.startsWith('e2e/release-gate/') ||
-      f === 'e2e/run-full-e2e-lab.sh' ||
       f.startsWith('.github/workflows/full-e2e'),
   )
   if (frameworkTouched) {

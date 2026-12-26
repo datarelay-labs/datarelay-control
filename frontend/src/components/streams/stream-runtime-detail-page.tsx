@@ -8,7 +8,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import type { StreamIssueContext } from '../../lib/stream-issue-context'
 import {
   buildIssueWhyChain,
@@ -48,6 +48,7 @@ import {
   fetchStreamRuntimeTimeline,
   invalidateStreamRuntimeReadCache,
   saveRuntimeRouteEnabledState,
+  searchRuntimeDeliveryLogs,
   startRuntimeStream,
   stopRuntimeStream,
 } from '../../api/gdcRuntime'
@@ -75,7 +76,8 @@ import { useSessionCapabilities } from '../../lib/rbac'
 import { governanceWorkspacePath, logsExplorerPath, logsPath, NAV_PATH, streamEditPath, streamMappingPath } from '../../config/nav-paths'
 import { useGovernanceCapabilities } from '../../lib/governance-rbac'
 import { computeStreamWorkflow } from '../../utils/streamWorkflow'
-import { resolveSourceTypePresentation } from '../../utils/sourceTypePresentation'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { PUSH_SOURCE_RUN_NOTE, resolveSourceTypePresentation } from '../../utils/sourceTypePresentation'
 import { operationalRunControlTooltipSupplement } from '../../utils/streamOperationalBadges'
 import { deliveryProofLines, nextDeliveryProofPrior, type ExactRunDeliveryProof, type PriorDeliveryProof } from './wizard/deploy-delivery-proof'
 import { proveStreamRunOnce } from './wizard/prove-stream-run-once'
@@ -96,10 +98,18 @@ import { StreamDetailTabNav, useStreamDetailTab } from './stream-detail-tab-nav'
 import { StreamRecentIssuesPanel } from './stream-recent-issues-panel'
 import { StreamWhyPanel } from './stream-why-panel'
 import { StreamInformationPanel } from './stream-information-panel'
-import { buildStreamDiagnosis, deriveFailingRoutes, deriveSourceObserved, isCheckpointBehindDelivery } from './stream-runtime-diagnosis'
+import {
+  buildStreamDiagnosis,
+  deriveAutoDisabledRoutes,
+  deriveFailingRoutes,
+  derivePausedByFailurePolicy,
+  deriveSourceObserved,
+  isCheckpointBehindDelivery,
+} from './stream-runtime-diagnosis'
 import { StreamRuntimeDiagnosisOverview } from './stream-runtime-diagnosis-overview'
 import { formatRelativeShort } from '../../lib/stream-console-metrics'
 import { StreamDetailDeliveryPanel } from './stream-detail-delivery-panel'
+import { SchemaDriftPanel } from './schema-drift-panel'
 import { StreamDetailSettingsPanel } from './stream-detail-settings-panel'
 import { StreamIssueRail } from './stream-issue-rail'
 import { StreamRunControlSwitch } from './stream-run-control-switch'
@@ -107,7 +117,7 @@ import { StatusBadge } from '../shell/status-badge'
 import { RuntimeChartCard } from '../shell/runtime-chart-card'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
-import { latestEventTimestamp, type RecentLogLine, type RunHistoryRow } from './stream-runtime-detail-model'
+import { latestEventTimestamp, newestRunTimelineLine, type RecentLogLine, type RunHistoryRow } from './stream-runtime-detail-model'
 import { emptyStreamRuntimeDetail, runHistoryRowKeys } from './stream-runtime-detail-model'
 import { useMountAbortController } from '../../hooks/use-mount-abort-signal'
 import { isRequestAborted } from '../../lib/request-abort'
@@ -153,7 +163,36 @@ function isUnobservedCheckpointValue(value: unknown): boolean {
 
 function currentSourceRunFailureMessage(message: string | null): string | null {
   if (!message) return null
-  return /\[(?:SOURCE_[A-Z0-9_]+|RESOURCE_HTTP_ERROR)\]/i.test(message) ? message : null
+  return /\[(?:SOURCE_[A-Z0-9_]+|RESOURCE_HTTP_ERROR)\]/i.test(message) ? formatApiErrorMessage(message) : null
+}
+
+/** Zone of the datetime-local inputs: the browser's, which can differ from the display time zone. */
+const backfillInputZone = `your browser's time, ${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local'}`
+
+/** A policy hold is a decision, not a failed delivery (BFS F-1606). */
+function backfillHeldByPolicy(summary: Record<string, unknown>): boolean {
+  return Number(summary.held ?? 0) > 0
+}
+
+function backfillOutcomeLabel(summary: Record<string, unknown>): string {
+  const status = summary.status
+  if (status === 'failed' && backfillHeldByPolicy(summary)) return 'Held by policy'
+  switch (status) {
+    case 'completed':
+      return 'Delivered'
+    case 'no_events':
+      return 'No events to send'
+    case 'dry_run':
+      return 'Dry run, nothing sent'
+    case 'partial_failure':
+      return 'Partly delivered'
+    case 'failed':
+      return 'Not delivered'
+    case 'skipped_lock':
+      return 'Not run: the stream was busy'
+    default:
+      return status == null ? '—' : String(status)
+  }
 }
 
 function runtimeAuthorityRevision(
@@ -178,8 +217,28 @@ function runtimeAuthorityRevision(
 
 export function StreamRuntimeDetailPage() {
   const { streamId = '' } = useParams<{ streamId: string }>()
+  const numericId = Number(streamId)
+  if (!/^\d+$/.test(streamId) || !Number.isSafeInteger(numericId) || numericId <= 0) {
+    return (
+      <section role="alert" data-testid="stream-runtime-load-error"
+        className="rounded-xl border border-red-200/90 bg-red-50/80 px-4 py-5 dark:border-red-500/35 dark:bg-red-500/10">
+        <h2 className="text-[15px] font-semibold text-red-950 dark:text-red-100">Stream unavailable</h2>
+        <p className="mt-1 text-[13px] text-red-900 dark:text-red-200">
+          Invalid stream id. Stream IDs are positive whole numbers.
+        </p>
+        <Link to={NAV_PATH.streams} className="mt-3 inline-flex text-[12px] font-semibold text-violet-700 hover:underline dark:text-violet-300">
+          Back to Streams
+        </Link>
+      </section>
+    )
+  }
+  return <StreamRuntimeDetailContent streamId={streamId} />
+}
+
+function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
   const activeTab = useStreamDetailTab()
   const navigate = useNavigate()
+  const location = useLocation()
   const { isGovernance } = usePersonaMode()
   const data = useMemo(() => emptyStreamRuntimeDetail(streamId), [streamId])
   // Preserve path diagnosis between compact Overview and full Events, but never
@@ -270,7 +329,7 @@ export function StreamRuntimeDetailPage() {
   // pending requests settle: it can create false Route-specific diagnostics.
   // Metrics are scoped to both the Stream and the requested time range.
   // Never display a previous range's counts under newly selected controls.
-  const runtimeMetrics = runtimeMetricsStored?.data.stream.id === backendStreamId &&
+  const runtimeMetrics = runtimeMetricsStored != null && runtimeMetricsStored.data.stream.id === backendStreamId &&
     runtimeMetricsStored.window === metricsWindow ? runtimeMetricsStored.data : null
   const timelineScopeValid = timelineSourceStreamId === backendStreamId
   const timelineLoadState = timelineScopeValid ? timelineLoadStateStored : null
@@ -344,7 +403,7 @@ export function StreamRuntimeDetailPage() {
         if (isRequestAborted(e)) return
         if (gen !== streamMetaGenRef.current) return
         setStreamEntity(null)
-        setStreamMetaError(e instanceof Error ? e.message : 'Failed to load stream metadata.')
+        setStreamMetaError(formatApiErrorMessage(e, 'Failed to load stream metadata.'))
         setStreamMetaReady(true)
       }
     })()
@@ -398,7 +457,7 @@ export function StreamRuntimeDetailPage() {
     } catch (e) {
       if (isRequestAborted(e)) return
       if (!isCurrent()) return
-      setMetricsError(e instanceof Error ? e.message : 'Metrics API unavailable')
+      setMetricsError(formatApiErrorMessage(e, 'Metrics API unavailable'))
     } finally {
       if (isCurrent()) setMetricsLoading(false)
     }
@@ -525,7 +584,7 @@ export function StreamRuntimeDetailPage() {
         .catch((e) => {
           if (isRequestAborted(e)) return
           if (!isCurrent()) return
-          setMetricsError(e instanceof Error ? e.message : 'Metrics API unavailable')
+          setMetricsError(formatApiErrorMessage(e, 'Metrics API unavailable'))
         })
         .finally(() => {
           if (isCurrent()) setMetricsLoading(false)
@@ -706,7 +765,7 @@ export function StreamRuntimeDetailPage() {
       setBfLastWasDryRun(bfDryRun)
       setBfLiveConfirmOpen(false)
     } catch (e) {
-      setBfError(e instanceof Error ? e.message : String(e))
+      setBfError(formatApiErrorMessage(e))
     } finally {
       setBfBusy(false)
     }
@@ -729,7 +788,7 @@ export function StreamRuntimeDetailPage() {
       await downloadBackupUrl(url, `stream-${backendStreamId}-export.json`)
       setBackupMsg('Export downloaded.')
     } catch (e) {
-      setBackupMsg(e instanceof Error ? e.message : String(e))
+      setBackupMsg(formatApiErrorMessage(e))
     } finally {
       setBackupBusy(false)
     }
@@ -741,9 +800,9 @@ export function StreamRuntimeDetailPage() {
     setBackupMsg(null)
     try {
       const r = await postCloneStream(backendStreamId)
-      navigate(r.redirect_path)
+      navigate(r.redirect_path, { state: { operationNotice: 'Stream cloned successfully. Review the copy before starting it.' } })
     } catch (e) {
-      setBackupMsg(e instanceof Error ? e.message : String(e))
+      setBackupMsg(formatApiErrorMessage(e))
     } finally {
       setBackupBusy(false)
     }
@@ -793,7 +852,9 @@ export function StreamRuntimeDetailPage() {
   )
   const durableSourceFailure = useMemo(() => {
     if (currentRunSourceFailure) return currentRunSourceFailure
-    const newest = timelineRecentLogs?.[0]
+    // Quarantine and replay actions are operator actions outside a run; a newer one must
+    // not hide the failed run under it (BFS F-504).
+    const newest = newestRunTimelineLine(timelineRecentLogs ?? [])
     if (!newest || newest.level !== 'ERROR') return null
     if (newest.errorCode === 'SOURCE_FETCH_FAILED') return `Source fetch failed: ${newest.rawMessage ?? newest.message}`
     return currentSourceRunFailureMessage(newest.rawMessage)
@@ -894,6 +955,33 @@ export function StreamRuntimeDetailPage() {
     [streamEntity?.stream_type],
   )
 
+  const failingRoutes = useMemo(() => deriveFailingRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
+  const pausedByFailurePolicy = useMemo(
+    () => derivePausedByFailurePolicy(runtimeMetrics?.stream.status ?? streamEntity?.status, observedRuntimeRoutes),
+    [runtimeMetrics?.stream.status, streamEntity?.status, observedRuntimeRoutes],
+  )
+  const autoDisabledRoutes = useMemo(() => deriveAutoDisabledRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
+  const [blockedLastHour, setBlockedLastHour] = useState<number | null>(null)
+  const deliveredLastHour = runtimeMetrics?.kpis.delivered_last_hour ?? null
+  useEffect(() => {
+    if (backendStreamId == null) return
+    let cancelled = false
+    void searchRuntimeDeliveryLogs({ stream_id: backendStreamId, stage: 'policy_blocked', window: '1h', limit: 100 })
+      .then((resp) => {
+        if (!cancelled) setBlockedLastHour(resp?.total_returned ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setBlockedLastHour(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [backendStreamId, deliveredLastHour, failedLastHour])
+  const failingDestinations = useMemo(
+    () => [...new Set(failingRoutes.map((route) => route.destinationName || `Route #${route.routeId}`))],
+    [failingRoutes],
+  )
+
   const flowTimelineStages = useMemo(
     () =>
       buildFlowTimelineStages({
@@ -906,15 +994,17 @@ export function StreamRuntimeDetailPage() {
         routesErr,
         usesPushIngest: runtimeSourceUi.runtime.usesPushIngest,
         governance: governanceSnapshot,
+        sourceFailed: durableSourceFailure != null,
+        failingDestinations,
       }),
-    [streamId, displayStatus, runtimeWorkflow, deliveryPct, runtimeMetrics, routesErr, runtimeSourceUi.runtime.usesPushIngest, governanceSnapshot],
+    [failingDestinations, streamId, displayStatus, durableSourceFailure, runtimeWorkflow, deliveryPct, runtimeMetrics, routesErr, runtimeSourceUi.runtime.usesPushIngest, governanceSnapshot],
   )
 
   const lastRunLabel = useMemo(() => {
     const at = runtimeMetrics?.stream.last_run_at ?? null
     if (!at) return null
     const diff = Date.now() - new Date(at).getTime()
-    if (!Number.isFinite(diff) || diff < 0) return at.slice(0, 19).replace('T', ' ')
+    if (!Number.isFinite(diff) || diff < 0) return formatTimestampWithResolvedTimezone(at, { precision: 'second' })
     const sec = Math.round(diff / 1000)
     if (sec < 60) return `${sec}s ago`
     const min = Math.round(sec / 60)
@@ -995,6 +1085,7 @@ export function StreamRuntimeDetailPage() {
     [operationalIssues, issueCtx, governanceSnapshot],
   )
 
+  const pushSource = runtimeSourceUi.runtime.usesPushIngest
   const showCheckpointObservability = runtimeSourceUi.runtime.showCheckpointObservability
   const schemaDriftPolicyLabels = useMemo(
     () => schemaDriftPolicyLabelsFromStreamConfig(streamEntity?.config_json),
@@ -1069,7 +1160,6 @@ export function StreamRuntimeDetailPage() {
     [runtimeMetrics],
   )
 
-  const failingRoutes = useMemo(() => deriveFailingRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
 
   const diagnosis = useMemo(
     () =>
@@ -1093,6 +1183,10 @@ export function StreamRuntimeDetailPage() {
         canBackfill,
         logsHref: logsExplorerDrilldown,
         failingRoutes,
+        pausedByFailurePolicy,
+        autoDisabledRoutes,
+        failedDeliveriesLastHour: failedLastHour,
+        blockedLastHour,
       }),
     [
       streamId,
@@ -1113,6 +1207,10 @@ export function StreamRuntimeDetailPage() {
       canBackfill,
       logsExplorerDrilldown,
       failingRoutes,
+      pausedByFailurePolicy,
+      autoDisabledRoutes,
+      failedLastHour,
+      blockedLastHour,
     ],
   )
 
@@ -1232,7 +1330,7 @@ export function StreamRuntimeDetailPage() {
               onToggle={(nextActive) => void runStreamControl(nextActive ? 'start' : 'stop')}
             />
           ) : null}
-          {canRuntimeControl ? (
+          {canRuntimeControl && !pushSource ? (
             <button
               type="button"
               disabled={backendStreamId == null || runOnceBusy || controlBusy}
@@ -1249,8 +1347,18 @@ export function StreamRuntimeDetailPage() {
             </button>
           ) : null}
           </div>
+          {canRuntimeControl && pushSource ? (
+            <p className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-runtime-push-source-note">
+              {PUSH_SOURCE_RUN_NOTE}
+            </p>
+          ) : null}
+          {canRuntimeControl && !pushSource && displayStatus === 'STOPPED' && !streamStopping ? (
+            <p className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-runtime-manual-run-note">
+              Run Now executes the saved pipeline even while the scheduler is stopped. Successful delivery can advance the live checkpoint; the scheduler remains stopped.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2" aria-label="Secondary actions" data-testid="stream-runtime-secondary-actions">
-          {canBackfill ? (
+          {canBackfill && !pushSource ? (
             <button
               type="button"
               data-testid="stream-run-backfill-open"
@@ -1335,20 +1443,23 @@ export function StreamRuntimeDetailPage() {
         </div>
       ) : null}
       {controlMessage ? <p className="text-[11px] font-medium text-slate-600 dark:text-gdc-mutedStrong">{controlMessage}</p> : null}
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
       {backupMsg ? (
         <p
           className={cn(
             'text-[11px] font-medium',
             backupMsg.startsWith('Export downloaded') ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300',
           )}
-          role={backupMsg.startsWith('Export downloaded') ? undefined : 'alert'}
+          role={backupMsg.startsWith('Export downloaded') ? 'status' : 'alert'}
         >
           {backupMsg}
         </p>
       ) : null}
       {runOnceError ? (
         <p className="text-[11px] font-medium text-red-700 dark:text-red-300" role="alert">
-          {runOnceError}
+          {formatApiErrorMessage(runOnceError)}
         </p>
       ) : null}
       {metricsError ? (
@@ -1373,7 +1484,7 @@ export function StreamRuntimeDetailPage() {
           data-status={runOnceStatus ?? 'unverified'}
           className={cn(
             'rounded-md border px-2 py-1.5 text-[11px]',
-            runOnceStatus === 'proven' || runOnceStatus === 'recovered'
+            runOnceStatus === 'proven' || runOnceStatus === 'recovered' || runOnceStatus === 'no_events'
               ? 'border-emerald-300/70 bg-emerald-500/[0.06] text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100'
               : runOnceStatus === 'failed'
                 ? 'border-red-300/70 bg-red-500/[0.06] text-red-950 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-100'
@@ -1406,8 +1517,8 @@ export function StreamRuntimeDetailPage() {
             numericId={backendStreamId}
             controlBusy={controlBusy}
             runOnceBusy={runOnceBusy}
-            onRunOnce={() => void executeRunOnce()}
-            onStop={() => void runStreamControl('stop')}
+            onRunOnce={canRuntimeControl && !pushSource ? () => void executeRunOnce() : undefined}
+            onStop={canRuntimeControl ? () => void runStreamControl('stop') : undefined}
           />
           {backendStreamId != null ? (
             <StreamViolationsDrilldown
@@ -1423,8 +1534,8 @@ export function StreamRuntimeDetailPage() {
       <StreamRuntimeDiagnosisOverview
         diagnosis={diagnosis}
         onStart={() => void runStreamControl('start')}
-        onRunOnce={() => void executeRunOnce()}
-        onBackfill={() => setBackfillOpen(true)}
+        onRunOnce={pushSource ? undefined : () => void executeRunOnce()}
+        onBackfill={pushSource ? undefined : () => setBackfillOpen(true)}
         checkpointRawNotObserved={checkpointRawNotObserved}
         evidence={
       <>
@@ -1496,9 +1607,11 @@ export function StreamRuntimeDetailPage() {
             status={diagnosticDisplayStatus}
             createdAt={streamEntity?.created_at ? formatTimestampWithResolvedTimezone(streamEntity.created_at) : null}
             lastRun={lastRunDisplay}
-            nextRun={nextRunDisplay}
+            nextRun={runtimeSourceUi.runtime.usesPushIngest ? null : nextRunDisplay}
             schemaVersion={schemaVersionDisplay}
-            currentCheckpoint={checkpointDisplay ? String(checkpointDisplay) : null}
+            currentCheckpoint={
+              checkpointDisplay && !runtimeSourceUi.runtime.usesPushIngest ? String(checkpointDisplay) : null
+            }
           />
         </div>
       </div>
@@ -1630,6 +1743,14 @@ export function StreamRuntimeDetailPage() {
               </span>
             )}
           </div>
+          {backendStreamId != null && backendStreamId > 0 && (
+            <SchemaDriftPanel
+              key={backendStreamId}
+              streamId={backendStreamId}
+              canOperate={canRuntimeControl}
+              initialSummary={governanceSnapshot?.schemaDrift}
+            />
+          )}
           <StreamDetailDeliveryPanel
             streamId={streamId}
             canConfigure={canMutateWorkspace}
@@ -1816,13 +1937,14 @@ export function StreamRuntimeDetailPage() {
                   <th scope="col" className={opTh}>Events</th>
                   <th scope="col" className={opTh}>Delivered</th>
                   <th scope="col" className={opTh}>Failed</th>
+                  <th scope="col" className={opTh} title="Events a protection or schema policy kept back">Held by policy</th>
                   <th scope="col" className={cn(opTh, 'text-right')}>Logs</th>
                 </tr>
               </thead>
               <tbody>
                 {!metricsLoading && runHistoryRows.length === 0 ? (
                   <tr className={opTr} data-testid="stream-run-history-unverified">
-                    <td colSpan={8} className={cn(opTd, 'px-4 py-5 text-sm text-slate-600 dark:text-gdc-muted')}>
+                    <td colSpan={9} className={cn(opTd, 'px-4 py-5 text-sm text-slate-600 dark:text-gdc-muted')}>
                       No run records verified in the loaded runtime evidence — this is not proof that no runs occurred.
                       {backendStreamId != null ? (
                         <Link
@@ -1853,7 +1975,7 @@ export function StreamRuntimeDetailPage() {
                       className={cn(
                         opTr,
                         row.status === 'Failed' && 'bg-red-500/[0.04] dark:bg-red-500/[0.06]',
-                        partial && 'bg-amber-500/[0.04] dark:bg-amber-500/[0.06]',
+                        (partial || row.status === 'Held') && 'bg-amber-500/[0.04] dark:bg-amber-500/[0.06]',
                       )}
                     >
                       <td className={opTd}>
@@ -1875,7 +1997,7 @@ export function StreamRuntimeDetailPage() {
                             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
                           ) : row.status === 'Failed' ? (
                             <XCircle className="h-3.5 w-3.5 text-red-600 dark:text-red-400" aria-hidden />
-                          ) : row.status === 'Partial' ? (
+                          ) : row.status === 'Partial' || row.status === 'Held' ? (
                             <AlertTriangle className="h-3.5 w-3.5 text-status-warning" aria-hidden />
                           ) : (
                             <History className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden />
@@ -1888,6 +2010,7 @@ export function StreamRuntimeDetailPage() {
                       <td className={cn(opTd, 'tabular-nums font-semibold', failed ? 'text-red-600 dark:text-red-400' : 'text-slate-700 dark:text-gdc-mutedStrong')}>
                         {countsVerified ? row.failed.toLocaleString() : '—'}
                       </td>
+                      <td className={cn(opTd, 'tabular-nums text-slate-700 dark:text-gdc-mutedStrong')}>{countsVerified ? (row.held ?? 0).toLocaleString() : '—'}</td>
                       <td className={cn(opTd, 'text-right')}>
                         {runLogsHref ? (
                           <Link to={runLogsHref} className="inline-flex text-[11px] font-semibold text-violet-700 hover:underline dark:text-violet-300">
@@ -1956,8 +2079,8 @@ export function StreamRuntimeDetailPage() {
               Historical replay (backfill)
             </h3>
             <p className="mt-1 text-[12px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-              Replays the selected time window through this stream&apos;s mapping, enrichment, and routes. Production checkpoint is not advanced
-              by this job.
+              Reads the selected time window from the source again and runs it through this stream&apos;s mapping, enrichment, and routes. The
+              live checkpoint is not advanced. Events that Deduplication has already processed are skipped.
             </p>
             <div
               className={cn(
@@ -1982,7 +2105,7 @@ export function StreamRuntimeDetailPage() {
             </div>
             <div className="mt-4 space-y-3">
               <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200" htmlFor="bf-start">
-                Start (local)
+                Start ({backfillInputZone})
               </label>
               <input
                 id="bf-start"
@@ -1992,7 +2115,7 @@ export function StreamRuntimeDetailPage() {
                 className="h-9 w-full rounded-md border border-slate-200 px-2 text-[12px] text-slate-900 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-100 dark:[color-scheme:dark]"
               />
               <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200" htmlFor="bf-end">
-                End (local)
+                End ({backfillInputZone})
               </label>
               <input
                 id="bf-end"
@@ -2021,7 +2144,7 @@ export function StreamRuntimeDetailPage() {
                 {bfError}
               </p>
             ) : null}
-            {bfResult?.delivery_summary_json ? (
+            {bfResult ? (
               <div
                 className="mt-3 rounded-lg border border-slate-200/80 bg-slate-50 p-3 text-[12px] dark:border-gdc-border dark:bg-gdc-section"
                 data-testid="stream-backfill-result"
@@ -2039,28 +2162,52 @@ export function StreamRuntimeDetailPage() {
                     </>
                   ) : null}
                 </p>
-                <ul className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-slate-800 dark:text-slate-100 dark:border-gdc-divider">
-                  <li className="flex justify-between gap-2">
-                    <span className="text-slate-600 dark:text-gdc-muted">Delivery outcome</span>
-                    <span className="font-mono font-semibold">{String((bfResult.delivery_summary_json as Record<string, unknown>).status ?? '—')}</span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Sent</span>
-                    <span>{String((bfResult.delivery_summary_json as Record<string, unknown>).sent ?? '—')}</span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Failed</span>
-                    <span className="text-red-700 dark:text-red-300">
-                      {String((bfResult.delivery_summary_json as Record<string, unknown>).failed ?? '—')}
-                    </span>
-                  </li>
-                  <li className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-slate-600 dark:text-gdc-muted">Skipped</span>
-                    <span>{String((bfResult.delivery_summary_json as Record<string, unknown>).skipped ?? '—')}</span>
-                  </li>
-                </ul>
+                {bfResult.delivery_summary_json ? (
+                  <ul className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-slate-800 dark:text-slate-100 dark:border-gdc-divider">
+                    <li className="flex justify-between gap-2">
+                      <span className="text-slate-600 dark:text-gdc-muted">Delivery outcome</span>
+                      <span className="font-semibold">{backfillOutcomeLabel(bfResult.delivery_summary_json)}</span>
+                    </li>
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">Sent</span>
+                      <span>{String(bfResult.delivery_summary_json.sent ?? '—')}</span>
+                    </li>
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">Failed</span>
+                      <span className="text-red-700 dark:text-red-300">
+                        {String(bfResult.delivery_summary_json.failed ?? '—')}
+                      </span>
+                    </li>
+                    {backfillHeldByPolicy(bfResult.delivery_summary_json) ? (
+                      <li className="flex justify-between gap-2 tabular-nums" data-testid="stream-backfill-held">
+                        <span className="text-slate-600 dark:text-gdc-muted">Held by policy</span>
+                        <span>{String(bfResult.delivery_summary_json.held)}</span>
+                      </li>
+                    ) : null}
+                    <li className="flex justify-between gap-2 tabular-nums">
+                      <span className="text-slate-600 dark:text-gdc-muted">
+                        {bfResult.delivery_summary_json.status === 'dry_run' ? 'Would be processed (dry run)' : 'Skipped'}
+                      </span>
+                      <span>{String(bfResult.delivery_summary_json.skipped ?? '—')}</span>
+                    </li>
+                    {Number(bfResult.delivery_summary_json.duplicates ?? 0) > 0 ? (
+                      <li className="flex justify-between gap-2 tabular-nums" data-testid="stream-backfill-duplicates">
+                        <span className="text-slate-600 dark:text-gdc-muted">Already processed (Deduplication)</span>
+                        <span>{String(bfResult.delivery_summary_json.duplicates)}</span>
+                      </li>
+                    ) : null}
+                    {Number(bfResult.delivery_summary_json.outside_window ?? 0) > 0 ? (
+                      <li className="flex justify-between gap-2 tabular-nums" data-testid="stream-backfill-outside-window">
+                        <span className="text-slate-600 dark:text-gdc-muted">Outside the selected window</span>
+                        <span>{String(bfResult.delivery_summary_json.outside_window)}</span>
+                      </li>
+                    ) : null}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-[11px] text-slate-600 dark:text-gdc-muted">Delivery summary unavailable.</p>
+                )}
                 {bfResult.error_summary ? (
-                  <p className="mt-2 text-[11px] text-red-700 dark:text-red-300">Error: {bfResult.error_summary}</p>
+                  <p className="mt-2 text-[11px] text-red-700 dark:text-red-300" role="alert">{bfResult.error_summary}</p>
                 ) : null}
               </div>
             ) : null}

@@ -1,6 +1,6 @@
 import { Activity, ArrowRight, ChevronRight, ClipboardCopy, Loader2, Radio, RotateCcw, X } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fetchCheckpointTrace, fetchRuntimeLogTrace, replayDeliveryLog } from '../../api/gdcRuntime'
 import type { CheckpointTraceResponse, DeliveryLogReplayResponse, RuntimeTraceResponse } from '../../api/types/gdcApi'
@@ -10,7 +10,6 @@ import {
   governanceWorkspacePath,
   NAV_PATH,
   routeEditPath,
-  runtimeOverviewPath,
   streamApiTestPath,
   streamEditPath,
   streamMappingPath,
@@ -18,9 +17,11 @@ import {
 } from '../../config/nav-paths'
 import { resolveStreamRouteIdentifier } from '../../utils/streamWorkflow'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import {
   buildRetryTimelineEntries,
+  governanceDecisionFacts,
   retryTimelineSummary,
   deliveryStatusPresentation,
   formatLatencyMs,
@@ -30,11 +31,12 @@ import {
 import { governanceOutcomePresentation } from './delivery-log-stages'
 import { LevelBadge } from './logs-level-badge'
 import { getEventPreview, getHost, getRequestId, getWorker, pipelineStageLabel, type LogExplorerRow } from './logs-types'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 export type LogDetailTab = 'overview' | 'payload' | 'trace' | 'retry' | 'checkpoint'
 
 function formatTableTime(iso: string) {
-  return iso.slice(0, 23).replace('T', ' ')
+  return formatTimestampWithResolvedTimezone(iso, { precision: 'millisecond' })
 }
 
 function JsonSyntaxBlock({ json }: { json: Record<string, unknown> }) {
@@ -371,12 +373,16 @@ function DetailDd({ children, className }: { children: ReactNode; className?: st
   return <dd className={cn('min-w-0 text-slate-900 dark:text-slate-100', className)}>{children}</dd>
 }
 
-function StreamDrilldownLinks({ streamName }: { streamName: string }) {
+function StreamDrilldownLinks({ streamName, streamId }: { streamName: string; streamId?: number | null }) {
   const trimmed = (streamName ?? '').trim()
   if (!trimmed) return <span className="text-slate-500 dark:text-gdc-muted">—</span>
-  const { id, slug } = resolveStreamRouteIdentifier(trimmed)
+  const resolved = resolveStreamRouteIdentifier(trimmed)
+  // The row's own stream id wins over its label, which can be a name (BFS F-601/F-701).
+  const id = streamId ?? resolved.id
+  const slug = resolved.slug
   const target = id != null ? String(id) : slug
-  const runtimeHref = id != null ? runtimeOverviewPath({ stream_id: id }) : streamRuntimePath(target)
+  // The stream's own runtime page; the monitoring overview path drops the id (BFS F-801).
+  const runtimeHref = streamRuntimePath(id != null ? String(id) : target)
   return (
     <span className="flex flex-wrap items-center gap-2">
       <span className="font-medium text-slate-800 dark:text-slate-200">{trimmed}</span>
@@ -433,6 +439,9 @@ export function LogDetailDrawer({
   const [replayResult, setReplayResult] = useState<DeliveryLogReplayResponse | null>(null)
   const [replayError, setReplayError] = useState<string | null>(null)
   const [liveReplayConfirmOpen, setLiveReplayConfirmOpen] = useState(false)
+  // Set when the backend reports the same events were already delivered (Logs replay or a
+  // Replay Center job); replaying again then needs an explicit duplicate-delivery override.
+  const [redeliveryBlocked, setRedeliveryBlocked] = useState(false)
   const preview = useMemo(() => getEventPreview(row), [row])
   const payloadObject = useMemo(() => {
     const base: Record<string, unknown> = { ...row.contextJson }
@@ -456,20 +465,18 @@ export function LogDetailDrawer({
   const connId = typeof row.contextJson.connector_id === 'number' ? row.contextJson.connector_id : null
 
   const { id: streamResolveId, slug: streamSlug } = resolveStreamRouteIdentifier(row.stream)
-  const streamTarget = streamResolveId != null ? String(streamResolveId) : streamSlug
+  // The row's own stream id wins over its display label, which can be a name the
+  // stream pages cannot open (BFS F-601).
+  const ctxStreamId = typeof row.contextJson.stream_id === 'number' ? row.contextJson.stream_id : null
+  const streamTarget =
+    ctxStreamId != null ? String(ctxStreamId) : streamResolveId != null ? String(streamResolveId) : streamSlug
 
   const runtimeHref = useMemo(() => {
     const ctxSid = typeof row.contextJson.stream_id === 'number' ? row.contextJson.stream_id : null
-    const ctxRid = typeof row.contextJson.route_id === 'number' ? row.contextJson.route_id : null
-    const ctxDid = typeof row.contextJson.destination_id === 'number' ? row.contextJson.destination_id : null
-    const ctxRun = typeof row.contextJson.run_id === 'string' && row.contextJson.run_id.trim() !== '' ? row.contextJson.run_id : null
     if (ctxSid != null) {
-      return runtimeOverviewPath({
-        stream_id: ctxSid,
-        route_id: ctxRid ?? undefined,
-        destination_id: ctxDid ?? undefined,
-        run_id: ctxRun ?? undefined,
-      })
+      // Open the stream's runtime page; the monitoring overview path redirects to the
+      // Streams list and loses the stream (BFS F-801).
+      return streamRuntimePath(String(ctxSid))
     }
     return streamTarget ? streamRuntimePath(streamTarget) : '/runtime'
   }, [row.contextJson, streamTarget])
@@ -480,6 +487,7 @@ export function LogDetailDrawer({
 
   const retryEntries = useMemo(() => buildRetryTimelineEntries(row), [row])
   const retrySummary = useMemo(() => retryTimelineSummary(row), [row])
+  const governanceFacts = useMemo(() => governanceDecisionFacts(row), [row])
 
   const runIdStr = typeof row.contextJson.run_id === 'string' && row.contextJson.run_id.trim() !== '' ? row.contextJson.run_id : null
 
@@ -500,15 +508,21 @@ export function LogDetailDrawer({
     row.level === 'ERROR' &&
     (stageRaw === 'route_send_failed' || stageRaw === 'route_retry_failed')
 
-  async function runReplay(dryRun: boolean) {
+  async function runReplay(dryRun: boolean, allowRedelivery = false) {
     if (logDbId == null) return
     setReplayBusy(true)
     setReplayError(null)
     setReplayResult(null)
     try {
-      const res = await replayDeliveryLog(logDbId, { dry_run: dryRun })
+      const res = await replayDeliveryLog(
+        logDbId,
+        allowRedelivery ? { dry_run: dryRun, allow_redelivery: true } : { dry_run: dryRun },
+      )
       setReplayResult(res)
-      if (!dryRun) setLiveReplayConfirmOpen(false)
+      if (!dryRun) {
+        setLiveReplayConfirmOpen(false)
+        setRedeliveryBlocked(false)
+      }
     } catch (err) {
       const msg =
         err instanceof Error
@@ -516,11 +530,14 @@ export function LogDetailDrawer({
           : typeof err === 'object' && err !== null && 'message' in err
             ? String((err as { message: unknown }).message)
             : 'Replay request failed'
+      if (/REPLAY_ALREADY_DELIVERED/.test(msg)) {
+        setRedeliveryBlocked(true)
+      }
       // F-169: older failed rows carry no events; say so and point to the working path.
       setReplayError(
         /REPLAY_PAYLOAD_INSUFFICIENT/.test(msg)
           ? 'This log row did not store the failed events, so it cannot be replayed from here. Use Governance > Replay to re-send the recorded events.'
-          : msg,
+          : formatApiErrorMessage(msg),
       )
     } finally {
       setReplayBusy(false)
@@ -623,6 +640,19 @@ export function LogDetailDrawer({
                     Reason: {row.contextJson.decision_reason}
                   </p>
                 ) : null}
+                {governanceFacts.length > 0 ? (
+                  <dl
+                    data-testid="log-detail-governance-facts"
+                    className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-slate-600 dark:text-gdc-muted"
+                  >
+                    {governanceFacts.map((fact) => (
+                      <Fragment key={fact.label}>
+                        <dt>{fact.label}</dt>
+                        <dd className="font-medium text-slate-800 dark:text-slate-100">{fact.value}</dd>
+                      </Fragment>
+                    ))}
+                  </dl>
+                ) : null}
                 <Link
                   to={governanceHref}
                   onClick={onClose}
@@ -664,7 +694,10 @@ export function LogDetailDrawer({
               <DetailDd className="font-medium">{row.connector}</DetailDd>
               <DetailDt>Stream</DetailDt>
               <DetailDd>
-                <StreamDrilldownLinks streamName={row.stream} />
+                <StreamDrilldownLinks
+                  streamName={row.stream}
+                  streamId={typeof row.contextJson.stream_id === 'number' ? row.contextJson.stream_id : null}
+                />
               </DetailDd>
               <DetailDt>Route</DetailDt>
               <DetailDd>
@@ -822,6 +855,7 @@ export function LogDetailDrawer({
                 disabled={replayBusy}
                 onClick={() => {
                   setReplayError(null)
+                  setRedeliveryBlocked(false)
                   setLiveReplayConfirmOpen(true)
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-gdc-primary bg-gdc-primary px-3 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
@@ -960,9 +994,10 @@ export function LogDetailDrawer({
           onOpenChange={(open) => {
             if (!open && !replayBusy) {
               setLiveReplayConfirmOpen(false)
+              setRedeliveryBlocked(false)
             }
           }}
-          title="Replay failed delivery live?"
+          title={redeliveryBlocked ? 'Events already delivered. Replay anyway?' : 'Replay failed delivery live?'}
           targetName={logDbId != null ? `delivery log #${logDbId}` : undefined}
           risk="high"
           impactBullets={[
@@ -971,10 +1006,10 @@ export function LogDetailDrawer({
             'Duplicate downstream delivery is possible; platform deduplication is not assumed.',
           ]}
           reversibility="Live replay cannot be undone. Prefer dry-run first when unsure."
-          primaryLabel="Replay delivery"
+          primaryLabel={redeliveryBlocked ? 'Replay anyway (duplicates possible)' : 'Replay delivery'}
           busy={replayBusy}
           error={replayError}
-          onConfirm={() => void runReplay(false)}
+          onConfirm={() => void runReplay(false, redeliveryBlocked)}
           dataTestId="delivery-log-live-replay-dialog"
         />
       ) : null}

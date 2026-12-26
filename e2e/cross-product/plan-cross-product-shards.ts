@@ -1,7 +1,7 @@
 #!/usr/bin/env npx tsx
 /**
  * Deterministic weighted bin-packing shard planner for Cross-Product combinations.
- * Fault scenarios are placed on isolated-compose shards.
+ * Fault scenarios are placed on isolated-fixture shards.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -51,7 +51,7 @@ export function planShards(opts?: { shardCount?: number }): {
       fault_count: 0,
       route_off_count: 0,
       route_on_count: 0,
-      isolated_compose: false,
+      isolated_fixtures: false,
     })
   }
 
@@ -82,7 +82,7 @@ export function planShards(opts?: { shardCount?: number }): {
       fault_count: 0,
       route_off_count: 0,
       route_on_count: 0,
-      isolated_compose: true,
+      isolated_fixtures: true,
     })
   }
   for (const row of faultRows) {
@@ -115,7 +115,7 @@ export function planShards(opts?: { shardCount?: number }): {
       fault_count: s.fault_count,
       route_off_count: s.route_off_count,
       route_on_count: s.route_on_count,
-      isolated_compose: s.isolated_compose,
+      isolated_fixtures: s.isolated_fixtures,
     })),
   }
 

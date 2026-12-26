@@ -7,6 +7,19 @@ import {
   type ConfigVersionDto,
 } from '../../api/gdcAdmin'
 import type { StreamRuntimeStatus } from '../../api/streamRows'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
+
+const RESTORE_BLOCKER_GUIDANCE: Record<string, string> = {
+  same_revision: 'The selected revision is already current. Review a different saved revision.',
+  unauthorized: 'An administrator session that is authorized to restore.',
+  mfa_required: 'A session verified with multi-factor authentication.',
+  backup_missing: 'A verified recovery backup.',
+  recovery_unavailable: 'A verified recovery path.',
+  out_of_band_required: 'An authorized out-of-band recovery procedure.',
+  nonreversible_field:
+    'This version of the product only compares revisions. Change the setting in Edit Stream to go back to the earlier value.',
+  audit_unavailable: 'Audit evidence for the restore itself.',
+}
 
 type Props = {
   streamId: number
@@ -46,7 +59,7 @@ export function StreamConfigurationRevisions({
     } catch (cause) {
       if (request !== historyRequestRef.current) return
       setVersions([])
-      setHistoryError(cause instanceof Error ? cause.message : String(cause))
+      setHistoryError(formatApiErrorMessage(cause))
     }
   }, [streamId])
 
@@ -88,7 +101,7 @@ export function StreamConfigurationRevisions({
     } catch (cause) {
       if (request !== previewRequestRef.current) return
       setPreview(null)
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(formatApiErrorMessage(cause))
     } finally {
       if (request === previewRequestRef.current) setBusy(false)
     }
@@ -113,7 +126,7 @@ export function StreamConfigurationRevisions({
       await onRestored()
     } catch (cause) {
       if (request !== previewRequestRef.current) return
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(formatApiErrorMessage(cause))
     } finally {
       if (request === previewRequestRef.current) setBusy(false)
     }
@@ -139,7 +152,7 @@ export function StreamConfigurationRevisions({
           type="button"
           onClick={() => void loadVersions()}
           disabled={busy}
-          className="font-semibold text-gdc-primary hover:underline disabled:opacity-60"
+          className="font-semibold text-gdc-primary dark:text-violet-300 hover:underline disabled:opacity-60"
         >
           Refresh history
         </button>
@@ -163,14 +176,18 @@ export function StreamConfigurationRevisions({
                 {' · '}
                 {version.summary || 'Saved configuration'}
               </span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void review(version)}
-                className="font-semibold text-gdc-primary hover:underline disabled:opacity-60"
-              >
-                Review v{version.version}
-              </button>
+              {version.version === currentVersion ? (
+                <span className="text-slate-500 dark:text-gdc-muted">Current revision</span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void review(version)}
+                  className="font-semibold text-gdc-primary dark:text-violet-300 hover:underline disabled:opacity-60"
+                >
+                  Review v{version.version}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -203,9 +220,22 @@ export function StreamConfigurationRevisions({
             </div>
           )}
           {preview.blockers.length > 0 ? (
-            <p role="status" className="text-amber-700 dark:text-amber-200">
-              Restore blocked: {preview.blockers.join(', ').replaceAll('_', ' ')}
-            </p>
+            <div role="status" className="text-amber-800 dark:text-amber-200">
+              {preview.blockers.includes('unsupported') ? (
+                <>
+                  <p className="font-semibold">This version compares revisions but cannot restore them</p>
+                  <p>To go back to an earlier value, change the setting in this editor and save.</p>
+                  <p className="mt-1">Conditions a restore would also need:</p>
+                </>
+              ) : (
+                <p className="font-semibold">Restore blocked by safety review</p>
+              )}
+              <ul className="list-disc pl-5">
+                {preview.blockers.filter((code) => code !== 'unsupported').map((code) => (
+                  <li key={code}>{RESTORE_BLOCKER_GUIDANCE[code] ?? `Unrecognized safety condition (${code}). Contact the administrator.`}</li>
+                ))}
+              </ul>
+            </div>
           ) : null}
           {!canRestore ? (
             <p className="text-slate-500 dark:text-gdc-muted">Administrator permission is required to restore.</p>

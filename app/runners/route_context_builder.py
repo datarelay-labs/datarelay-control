@@ -14,6 +14,7 @@ from app.runners.route_context import (
 )
 from app.route_protection.resolver import resolve_route_protection_config
 from app.route_classification.resolver import resolve_route_classification_config
+from app.route_policy.field_presence import STREAM_FIELD_SOURCES_KEY, field_sources
 from app.route_policy.resolver import resolve_route_policy_config
 from app.runners.route_transform_config import resolve_route_transform_config
 
@@ -46,6 +47,7 @@ def build_shared_batch_context(
     schema_observation: dict[str, Any] | None = None,
     sensitive_detection_result: Any = None,
     schema_drift_policy_result: Any = None,
+    route_drift_policy_evaluator: Any = None,
     checkpoint_cursor_before: dict[str, Any] | None = None,
     fetch_metadata: dict[str, Any] | None = None,
     events: list[dict[str, Any]] | None = None,
@@ -64,6 +66,15 @@ def build_shared_batch_context(
         observation.setdefault("observed_schema", dict(observed_schema))
 
     raw_events = extracted_events if events is None else events
+    runtime_data = dict(shared_runtime_data or {})
+    # Policy asks which governed fields a batch had, also after a rename or a removal.
+    runtime_data.setdefault(
+        STREAM_FIELD_SOURCES_KEY,
+        field_sources(
+            field_mappings=dict(_get(runtime_stream, "field_mappings", {}) or {}),
+            enrichment_json=dict(_get(runtime_stream, "enrichment", {}) or {}),
+        ),
+    )
 
     return SharedBatchContext(
         stream_id=int(stream_id),
@@ -74,8 +85,9 @@ def build_shared_batch_context(
         schema_observation=observation,
         sensitive_detection_result=sensitive_detection_result,
         schema_drift_policy_result=schema_drift_policy_result,
+        route_drift_policy_evaluator=route_drift_policy_evaluator,
         checkpoint_cursor_before=dict(checkpoint_cursor_before) if checkpoint_cursor_before else None,
-        shared_runtime_data=dict(shared_runtime_data or {}),
+        shared_runtime_data=runtime_data,
         fetch_metadata=dict(fetch_metadata) if fetch_metadata else None,
     )
 

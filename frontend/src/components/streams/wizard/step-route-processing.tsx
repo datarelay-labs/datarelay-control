@@ -13,6 +13,7 @@ import { StepMappingCombined } from './step-mapping-combined'
 import type { AdvancedTransformRuleDraft } from '../../../types/advancedTransform'
 import type { WizardEnrichmentRule } from './enrichment-rules-model'
 import { WizardDataProtectionDrawer } from './wizard-data-protection-drawer'
+import { WizardDestinationNamesContext } from './wizard-destination-names'
 import { WizardMappingOutputAside } from './wizard-mapping-output-aside'
 import { ProcessingPreviewDock } from '../../preview/processing-preview-dock'
 import { computeRouteDeployReadiness } from './wizard-deploy-readiness'
@@ -107,6 +108,7 @@ export function StepRouteProcessing({
   }, [])
 
   const destById = useMemo(() => new Map(destinations.map((d) => [d.id, d])), [destinations])
+  const destinationNames = useMemo(() => new Map(destinations.map((d) => [d.id, d.name])), [destinations])
   const routeDrafts = state.destinations.routeDrafts
 
   useEffect(() => {
@@ -178,6 +180,7 @@ export function StepRouteProcessing({
   }
 
   return (
+    <WizardDestinationNamesContext.Provider value={destinationNames}>
     <div className="space-y-5" data-testid="wizard-step-route-processing">
       <header className="space-y-1">
         <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">Route Processing</h3>
@@ -296,5 +299,6 @@ export function StepRouteProcessing({
         onChange={onChangeDataProtection}
       />
     </div>
+    </WizardDestinationNamesContext.Provider>
   )
 }

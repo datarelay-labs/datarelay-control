@@ -59,6 +59,8 @@ class RouteProcessingState:
     errors: list[dict[str, Any]] = field(default_factory=list)
     classification_result: RouteClassificationResult | None = None
     policy_result: RoutePolicyResult | None = None
+    # Set when the Route overrides the shared Transform (own output evaluated).
+    schema_drift_policy_result: Any = None
 
 
 @dataclass(slots=True)
@@ -82,6 +84,11 @@ class RouteRuntimeContext:
     readiness_reasons: list[str] = field(default_factory=list)
 
 
+def _ephemeral_rules(drift_result: Any) -> list[Any]:
+    rules = getattr(drift_result, "ephemeral_protection_rules", None)
+    return list(rules) if rules else []
+
+
 @dataclass(slots=True)
 class SharedBatchContext:
     """Stream-scoped shared phase output consumed by route processing (spec 091 §8)."""
@@ -97,6 +104,10 @@ class SharedBatchContext:
     shared_runtime_data: dict[str, Any]
     fetch_metadata: dict[str, Any] | None = None
     schema_drift_policy_result: Any = None
+    # Evaluates the drift policy on the output of a Route that overrides the shared
+    # Transform: (route_id, transform config, transformed events) -> policy result.
+    route_drift_policy_evaluator: Any = None
+    route_drift_policy_cache: dict[str, Any] = field(default_factory=dict)
     # Batch-local reuse of identical mapping+enrichment results across routes.
     # Lifetime is this SharedBatchContext only (never cross-run / cross-stream).
     transform_result_cache: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
@@ -109,11 +120,16 @@ class SharedBatchContext:
 
     @property
     def ephemeral_auto_protect_rules(self) -> list[Any]:
-        drift = self.schema_drift_policy_result
-        if drift is None:
-            return []
-        rules = getattr(drift, "ephemeral_protection_rules", None)
-        return list(rules) if rules else []
+        return _ephemeral_rules(self.schema_drift_policy_result)
+
+    def drift_policy_result_for(self, route_ctx: RouteRuntimeContext) -> Any:
+        """Route-output result when the Route overrides the Transform, else the shared one."""
+
+        own = route_ctx.processing_state.schema_drift_policy_result
+        return own if own is not None else self.schema_drift_policy_result
+
+    def ephemeral_rules_for(self, route_ctx: RouteRuntimeContext) -> list[Any]:
+        return _ephemeral_rules(self.drift_policy_result_for(route_ctx))
 
     @property
     def events(self) -> list[dict[str, Any]]:

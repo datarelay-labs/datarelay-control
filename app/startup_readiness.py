@@ -154,7 +154,6 @@ def evaluate_startup_readiness(eng: Engine | None = None) -> StartupSnapshot:
                 eng,
                 database_url=eff_url,
                 env_database_url=env_url,
-                compose_file=os.getenv("GDC_RELEASE_COMPOSE_FILE"),
             )
         except Exception as exc:  # pragma: no cover - defensive
             mig_report = MigrationIntegrityReport(
@@ -237,15 +236,14 @@ def build_startup_readiness_summary_payload(
     db_ready = snap.connection_error is None
     mig_ok = snap.migration_integrity.ok if snap.migration_integrity is not None else bool(snap.alembic_revision)
     migrations_ready = bool(snap.alembic_revision) and snap.schema_ready and mig_ok
-    fe_host = (settings.GDC_UPSTREAM_UI_HOST or "").strip()
-    proxy_health = (settings.GDC_PROXY_INTERNAL_HEALTH_URL or "").strip()
     return {
         "stage": "startup_readiness_summary",
         "db_ready": db_ready,
         "migrations_ready": migrations_ready,
         "scheduler_started": scheduler_started,
-        "frontend_expected": bool(fe_host),
-        "reverse_proxy_expected": bool(proxy_health),
+        # The native API process serves the UI shell; nginx is the native drop-in.
+        "frontend_expected": True,
+        "reverse_proxy_expected": bool(settings.GDC_TRUST_PROXY_HEADERS),
         "migration_integrity_status": (
             snap.migration_integrity.status if snap.migration_integrity is not None else None
         ),

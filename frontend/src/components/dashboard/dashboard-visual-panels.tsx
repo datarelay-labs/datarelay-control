@@ -356,7 +356,7 @@ export function OverallHealthBeaconCard({
       onClick={isClickable ? onFocusAlerts : undefined}
       role={isClickable ? 'button' : undefined}
     >
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Overall Health</p>
+      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-gdc-muted">Overall Health</p>
       <div className="mt-1.5 flex items-center gap-2">
         {isHealthy ? (
           <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden />
@@ -371,7 +371,7 @@ export function OverallHealthBeaconCard({
       </div>
       <p className="mt-1.5 text-[11px] leading-snug text-slate-400">{beacon.description}</p>
       {incidentLabel ? (
-        <p className="mt-1 text-[10px] text-slate-500">Last incident: {incidentLabel}</p>
+        <p className="mt-1 text-[10px] text-slate-500 dark:text-gdc-muted">Last incident: {incidentLabel}</p>
       ) : (
         <p className="mt-1 text-[10px] text-slate-600">No recent incidents</p>
       )}
@@ -430,14 +430,14 @@ export function SystemHealthSummaryStrip({ items }: { items: SystemHealthSummary
               <Icon
                 className={cn(
                   'h-4 w-4 shrink-0',
-                  isCritical ? 'text-red-400' : isWarning ? 'text-amber-400' : 'text-slate-500',
+                  isCritical ? 'text-red-400' : isWarning ? 'text-amber-400' : 'text-slate-500 dark:text-gdc-muted',
                 )}
                 aria-hidden
               />
               <p
                 className={cn(
                   'text-[9px] font-semibold uppercase leading-tight tracking-wide',
-                  isCritical ? 'text-red-300' : isWarning ? 'text-amber-300' : 'text-slate-500',
+                  isCritical ? 'text-red-300' : isWarning ? 'text-amber-300' : 'text-slate-500 dark:text-gdc-muted',
                 )}
               >
                 {item.label}
@@ -445,7 +445,7 @@ export function SystemHealthSummaryStrip({ items }: { items: SystemHealthSummary
               <p
                 className={cn(
                   'text-[1.1rem] font-bold tabular-nums leading-none',
-                  isCritical ? 'text-red-300' : isWarning ? 'text-amber-300' : hasIssue ? 'text-slate-300' : 'text-slate-500',
+                  isCritical ? 'text-red-300' : isWarning ? 'text-amber-300' : hasIssue ? 'text-slate-300' : 'text-slate-500 dark:text-gdc-muted',
                 )}
               >
                 {item.count}
@@ -510,7 +510,7 @@ function SuccessRateBullet({ value, target }: { value: number; target: number })
       </div>
       <div className="mt-1 flex justify-between text-[10px] text-slate-600">
         <span>0%</span>
-        <span className="text-slate-500">Target: {target}%</span>
+        <span className="text-slate-500 dark:text-gdc-muted">Target: {target}%</span>
         <span>100%</span>
       </div>
     </div>
@@ -576,7 +576,7 @@ export function DashboardKpiStrip({ items, onFocusAlerts }: { items: DashboardKp
             </div>
             <p className="mt-2 text-[1.75rem] font-bold tabular-nums leading-none tracking-tight text-slate-50">
               {primary}
-              {unit ? <span className="ml-1 text-[12px] font-normal text-slate-500">{unit}</span> : null}
+              {unit ? <span className="ml-1 text-[12px] font-normal text-slate-500 dark:text-gdc-muted">{unit}</span> : null}
             </p>
             {kpi.basisLabel ? (
               <p className="mt-1 text-[10px] font-medium text-slate-500 dark:text-gdc-muted">{kpi.basisLabel}</p>
@@ -589,12 +589,12 @@ export function DashboardKpiStrip({ items, onFocusAlerts }: { items: DashboardKp
               <SuccessRateBullet value={kpi.bulletValue} target={kpi.bulletTarget ?? 99} />
             ) : isAlertKpi && kpi.alertMeta ? (
               <div className="mt-1.5 space-y-0.5">
-                <p className={cn('text-[11px] font-medium', kpi.tone === 'red' ? 'text-red-400' : kpi.tone === 'amber' ? 'text-amber-400' : 'text-slate-500')}>
+                <p className={cn('text-[11px] font-medium', kpi.tone === 'red' ? 'text-red-400' : kpi.tone === 'amber' ? 'text-amber-400' : 'text-slate-500 dark:text-gdc-muted')}>
                   {kpi.alertMeta.critical > 0 ? `${kpi.alertMeta.critical} Critical` : ''}{kpi.alertMeta.critical > 0 && kpi.alertMeta.warning > 0 ? ', ' : ''}{kpi.alertMeta.warning > 0 ? `${kpi.alertMeta.warning} Warning` : ''}
                   {kpi.alertMeta.critical === 0 && kpi.alertMeta.warning === 0 ? 'No active alerts' : ''}
                 </p>
                 {kpi.alertMeta.oldestAgeLabel !== '—' && (kpi.alertMeta.critical > 0 || kpi.alertMeta.warning > 0) ? (
-                  <p className="text-[10px] text-slate-500">Oldest: {kpi.alertMeta.oldestAgeLabel}</p>
+                  <p className="text-[10px] text-slate-500 dark:text-gdc-muted">Oldest: {kpi.alertMeta.oldestAgeLabel}</p>
                 ) : null}
               </div>
             ) : isDeliveryGap && kpi.deliveryGap ? (
@@ -616,14 +616,14 @@ export function DashboardKpiStrip({ items, onFocusAlerts }: { items: DashboardKp
                   <span className={cn('inline-flex items-center gap-0.5 text-[11px] font-medium',
                     subPositive && 'text-emerald-400',
                     subNegative && 'text-red-400',
-                    !subPositive && !subNegative && 'text-slate-500',
+                    !subPositive && !subNegative && 'text-slate-500 dark:text-gdc-muted',
                   )}>
                     {subPositive ? <TrendingUp className="h-3 w-3" aria-hidden /> : null}
                     {subNegative ? <TrendingDown className="h-3 w-3" aria-hidden /> : null}
                     {badge}
                   </span>
                 ) : null}
-                {footnote ? <span className="text-[11px] text-slate-500">{footnote}</span> : null}
+                {footnote ? <span className="text-[11px] text-slate-500 dark:text-gdc-muted">{footnote}</span> : null}
               </div>
             )}
 
@@ -745,17 +745,18 @@ export function DashboardGroupSummaryPanel({ groupHealth }: { groupHealth: Strea
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         {criticalGroups.length > 0 ? (
           <div data-testid="dashboard-group-summary-critical">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-red-400">Critical groups</p>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-red-700 dark:text-red-400">Critical groups</p>
             <ul className="mt-2 space-y-2">
               {criticalGroups.map((group) => (
                 <li key={group.productLabel}>
                   <Link
                     to={streamsExpandedGroupPath(group.productLabel)}
+                    aria-label={`Open stream group ${group.productLabel}`}
                     data-testid={`dashboard-group-summary-critical-${group.productLabel}`}
                     className="block rounded-lg border border-red-500/25 bg-red-500/5 px-2.5 py-2 transition hover:border-red-500/40"
                   >
-                    <p className="text-[13px] font-semibold text-slate-100">{group.productLabel}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{affectedStreamsLabel(group.issueCount, group.rows.length)}</p>
+                    <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">{group.productLabel}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">{affectedStreamsLabel(group.issueCount, group.rows.length)}</p>
                   </Link>
                 </li>
               ))}
@@ -764,17 +765,18 @@ export function DashboardGroupSummaryPanel({ groupHealth }: { groupHealth: Strea
         ) : null}
         {warningGroups.length > 0 ? (
           <div data-testid="dashboard-group-summary-warning">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-amber-400">Warning groups</p>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-400">Warning groups</p>
             <ul className="mt-2 space-y-2">
               {warningGroups.map((group) => (
                 <li key={group.productLabel}>
                   <Link
                     to={streamsExpandedGroupPath(group.productLabel)}
+                    aria-label={`Open stream group ${group.productLabel}`}
                     data-testid={`dashboard-group-summary-warning-${group.productLabel}`}
                     className="block rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 transition hover:border-amber-500/40"
                   >
-                    <p className="text-[13px] font-semibold text-slate-100">{group.productLabel}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{affectedStreamsLabel(group.issueCount, group.rows.length)}</p>
+                    <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">{group.productLabel}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">{affectedStreamsLabel(group.issueCount, group.rows.length)}</p>
                   </Link>
                 </li>
               ))}
@@ -977,7 +979,7 @@ export function DataFlowOverview({
                 <p className="truncate text-[11px] font-semibold leading-tight text-sky-300/90">{src.label}</p>
                 <p className="text-[11px] tabular-nums leading-tight text-slate-400">
                   <span className="font-bold text-sky-200">{src.count}</span>
-                  <span className="ml-1 text-[10px] text-slate-500">{pct}%</span>
+                  <span className="ml-1 text-[10px] text-slate-500 dark:text-gdc-muted">{pct}%</span>
                 </p>
               </div>
             </div>
@@ -1012,7 +1014,7 @@ export function DataFlowOverview({
                 <p className="truncate text-[11px] font-semibold leading-tight text-violet-300/90">{dst.label}</p>
                 <p className="text-[11px] tabular-nums leading-tight text-slate-400">
                   <span className="font-bold text-violet-200">{dst.count}</span>
-                  <span className="ml-1 text-[10px] text-slate-500">{pct}%</span>
+                  <span className="ml-1 text-[10px] text-slate-500 dark:text-gdc-muted">{pct}%</span>
                 </p>
               </div>
               <span className="shrink-0 rounded-md bg-violet-500/15 p-1">
@@ -1028,17 +1030,17 @@ export function DataFlowOverview({
         <span className="inline-flex items-center gap-1.5 text-[11px]">
           <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden />
           <span className="tabular-nums font-bold text-emerald-400">{streamsStatus.running}</span>
-          <span className="text-slate-500">Running</span>
+          <span className="text-slate-500 dark:text-gdc-muted">Running</span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[11px]">
           <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden />
-          <span className="tabular-nums font-bold text-amber-400">{streamsStatus.warning}</span>
-          <span className="text-slate-500">Warning</span>
+          <span className="tabular-nums font-bold text-amber-800 dark:text-amber-400">{streamsStatus.warning}</span>
+          <span className="text-slate-500 dark:text-gdc-muted">Warning</span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[11px]">
           <span className="h-2 w-2 rounded-full bg-slate-500" aria-hidden />
           <span className="tabular-nums font-bold text-slate-400">{streamsStatus.stopped}</span>
-          <span className="text-slate-500">Stopped</span>
+          <span className="text-slate-500 dark:text-gdc-muted">Stopped</span>
         </span>
       </div>
     </section>
@@ -1216,7 +1218,7 @@ export function TopSourcesByIngestRatePanel({ sources, className }: { sources: T
               <li key={source.name}>
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="truncate font-medium text-slate-200">{source.name}</span>
-                  <span className={cn('shrink-0 tabular-nums', noThroughput ? 'text-[10px] italic text-slate-500' : 'font-semibold text-sky-400')}>
+                  <span className={cn('shrink-0 tabular-nums', noThroughput ? 'text-[10px] italic text-slate-500 dark:text-gdc-muted' : 'font-semibold text-sky-400')}>
                     {rateLabel}
                   </span>
                 </div>
@@ -1306,7 +1308,7 @@ export function RecentAlertsPanel({
                         <p className="mt-1 truncate text-[11px] text-slate-400">{item.connector_name}</p>
                       ) : null}
                       {/* Timestamp + event count */}
-                      <p className="mt-0.5 text-[10px] text-slate-500">
+                      <p className="mt-0.5 text-[10px] text-slate-500 dark:text-gdc-muted">
                         {fmtAlertTime(item.latest_occurrence)}
                         <span className="mx-1 text-slate-700">·</span>
                         <span className="tabular-nums">{item.count}</span> {item.count === 1 ? 'event' : 'events'}
@@ -1443,11 +1445,11 @@ const MATRIX_CELL_ICON: Record<import('./dashboard-charter-metrics').StreamHealt
 }
 
 const MATRIX_CELL_CLASS: Record<import('./dashboard-charter-metrics').StreamHealthMatrixCellStatus, string> = {
-  healthy: 'text-emerald-400 bg-emerald-500/10',
-  warning: 'text-amber-400 bg-amber-500/10',
-  failed: 'text-red-400 bg-red-500/10',
-  'no-data': 'text-slate-500 bg-slate-700/20',
-  'not-connected': 'text-slate-700 bg-transparent',
+  healthy: 'text-emerald-800 bg-emerald-500/10 dark:text-emerald-400',
+  warning: 'text-amber-800 bg-amber-500/10 dark:text-amber-400',
+  failed: 'text-red-700 bg-red-500/10 dark:text-red-400',
+  'no-data': 'text-slate-600 bg-slate-100 dark:bg-slate-700/20 dark:text-slate-400',
+  'not-connected': 'text-slate-600 bg-transparent dark:text-slate-400',
 }
 
 export function StreamHealthMatrix({
@@ -1462,14 +1464,14 @@ export function StreamHealthMatrix({
       <section
         aria-label="Stream Health Matrix"
         data-testid="dashboard-stream-health-matrix"
-        className={cn(dashboardCardClass, className)}
+        className={cn(dashboardCardClass, "min-w-0", className)}
       >
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="text-[14px] font-semibold text-slate-900 dark:text-slate-100">Stream Health Matrix</h2>
         </div>
         <div className="mt-4 flex flex-col items-center justify-center gap-1.5 py-6 text-center">
-          <p className="text-[12px] font-semibold text-slate-400">No delivery path data</p>
-          <p className="text-[10px] text-slate-500">Configure streams and destinations to see the matrix.</p>
+          <p className="text-[12px] font-semibold text-slate-600 dark:text-slate-400">No delivery path data</p>
+          <p className="text-[10px] text-slate-500 dark:text-gdc-muted">Configure streams and destinations to see the matrix.</p>
         </div>
       </section>
     )
@@ -1481,13 +1483,13 @@ export function StreamHealthMatrix({
     <section
       aria-label="Stream Health Matrix"
       data-testid="dashboard-stream-health-matrix"
-      className={cn(dashboardCardClass, className)}
+      className={cn(dashboardCardClass, "min-w-0", className)}
     >
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-[14px] font-semibold text-slate-900 dark:text-slate-100">Stream Health Matrix</h2>
         <div className="flex items-center gap-2">
           {showViewAll ? (
-            <Link to={NAV_PATH.streams} className="text-[11px] font-semibold text-violet-400 hover:underline">
+            <Link to={NAV_PATH.streams} aria-label="View all stream groups" className="inline-flex min-h-6 items-center text-[11px] font-semibold text-violet-700 hover:underline dark:text-violet-300">
               View all →
             </Link>
           ) : null}
@@ -1495,19 +1497,20 @@ export function StreamHealthMatrix({
       </div>
       <p className="text-[10px] text-slate-500 dark:text-gdc-muted">Source / Destination delivery status</p>
 
-      <div className="mt-3 overflow-x-auto">
+      <div role="region" aria-label="Scrollable delivery health matrix" tabIndex={0} className="mt-3 min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
         <table className="w-full min-w-[320px] text-[11px]">
           <thead>
             <tr>
-              <th className="pb-2 pr-3 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              <th className="pb-2 pr-3 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
                 Source / Destination
               </th>
               {matrix.columns.map((col) => (
-                <th key={col.id} className="pb-2 text-center text-[10px] font-semibold leading-tight text-slate-400">
+                <th key={col.id} className="pb-2 text-center text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-400">
                   <Link
                     to={destinationDetailPath(String(col.id))}
-                    className="truncate hover:text-violet-400"
+                    className="inline-flex min-h-6 items-center truncate hover:text-violet-700 dark:hover:text-violet-300"
                     title={col.name}
+                    aria-label={`Open destination ${col.name}`}
                   >
                     {col.name.length > 10 ? `${col.name.slice(0, 10)}…` : col.name}
                   </Link>
@@ -1521,10 +1524,11 @@ export function StreamHealthMatrix({
                 <td className="py-1.5 pr-3">
                   <Link
                     to={streamsExpandedGroupPath(row.label)}
-                    className="flex items-baseline gap-1.5 hover:text-violet-300"
+                    aria-label={`Open stream group ${row.label}`}
+                    className="flex min-h-6 items-center gap-1.5 hover:text-violet-700 dark:hover:text-violet-300"
                   >
-                    <span className="truncate font-medium text-slate-200">{row.label}</span>
-                    <span className="shrink-0 text-[10px] text-slate-500">{row.streamCount}</span>
+                    <span className="truncate font-medium text-slate-800 dark:text-slate-200">{row.label}</span>
+                    <span className="shrink-0 text-[10px] text-slate-500 dark:text-gdc-muted">{row.streamCount}</span>
                   </Link>
                 </td>
                 {row.cells.map((cell, ci) => {
@@ -1540,6 +1544,7 @@ export function StreamHealthMatrix({
                               : destinationDetailPath(String(colDest.id))
                           }
                           title={`${row.label} → ${colDest.name}: ${cell.status}${cell.problemRouteId != null ? ` · Route #${cell.problemRouteId}` : ''}`}
+                          aria-label={`${row.label} to ${colDest.name}: ${cell.status}${cell.problemRouteId != null ? ` · Route #${cell.problemRouteId}` : ''}`}
                           className={cn(
                             'inline-flex h-6 w-6 items-center justify-center rounded',
                             MATRIX_CELL_CLASS[cell.status],
@@ -1559,7 +1564,7 @@ export function StreamHealthMatrix({
 
       {/* Total streams row */}
       <div className="mt-3 border-t border-slate-700/30 pt-2">
-        <div className="flex items-center gap-2 text-[10px] text-slate-500">
+        <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-600 dark:text-slate-400">
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden /> Healthy</span>
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden /> Warning</span>
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-400" aria-hidden /> Failed</span>
@@ -1622,7 +1627,7 @@ export function OperationalProblemsList({
         <div className="mt-4 flex flex-col items-center justify-center gap-1.5 py-4 text-center">
           <CheckCircle2 className="h-5 w-5 text-emerald-500" aria-hidden />
           <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">No operational issues</p>
-          <p className="text-sm text-slate-500">All systems running normally.</p>
+          <p className="text-sm text-slate-500 dark:text-gdc-muted">All systems running normally.</p>
         </div>
       </section>
     )
@@ -1665,7 +1670,7 @@ export function OperationalProblemsList({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[12px] font-semibold text-slate-100">{problem.title}</p>
                     {timeAgo ? (
-                      <p className="mt-0.5 text-[10px] text-slate-500">
+                      <p className="mt-0.5 text-[10px] text-slate-500 dark:text-gdc-muted">
                         Last seen: {timeAgo}
                       </p>
                     ) : null}
@@ -1796,31 +1801,31 @@ export function TrafficOverviewPanel({
 const ISSUE_ROW_STYLES = {
   'no-data': {
     bar: 'bg-red-500',
-    count: 'text-red-400',
-    chip: 'border-red-500/40 bg-red-500/10 text-red-300',
+    count: 'text-red-800 dark:text-red-300',
+    chip: 'border-red-300 bg-red-50 text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300',
     icon: Flame,
-    iconClass: 'text-red-400',
+    iconClass: 'text-red-800 dark:text-red-400',
   },
   'low-volume': {
     bar: 'bg-orange-500',
-    count: 'text-orange-400',
-    chip: 'border-orange-500/40 bg-orange-500/10 text-orange-300',
+    count: 'text-orange-800 dark:text-orange-300',
+    chip: 'border-orange-300 bg-orange-50 text-orange-800 dark:border-orange-500/40 dark:bg-orange-500/10 dark:text-orange-300',
     icon: Zap,
-    iconClass: 'text-orange-400',
+    iconClass: 'text-orange-800 dark:text-orange-400',
   },
   'schema-drift': {
     bar: 'bg-amber-500',
-    count: 'text-amber-400',
-    chip: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+    count: 'text-amber-800 dark:text-amber-300',
+    chip: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300',
     icon: AlertTriangle,
-    iconClass: 'text-amber-400',
+    iconClass: 'text-amber-800 dark:text-amber-400',
   },
   'dest-capacity': {
     bar: 'bg-sky-500',
-    count: 'text-sky-400',
-    chip: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+    count: 'text-sky-800 dark:text-sky-300',
+    chip: 'border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-300',
     icon: Database,
-    iconClass: 'text-sky-400',
+    iconClass: 'text-sky-800 dark:text-sky-400',
   },
 } as const
 
@@ -1949,14 +1954,14 @@ export function OperationalIssuesPanel({
                   <span className={cn('block text-sm font-medium', hot ? 'text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-gdc-muted')}>
                     {row.label}
                   </span>
-                  <span className={cn('block text-[11px]', hot ? 'text-violet-700 dark:text-violet-300' : 'text-slate-400 dark:text-gdc-placeholder')}>
+                  <span className={cn('block text-[11px]', hot ? 'text-violet-700 dark:text-violet-300' : 'text-slate-600 dark:text-gdc-muted')}>
                     {!known ? 'Data unavailable' : stale ? hot ? 'Last reported — review' : 'Last reported — no issue' : hot ? row.action : 'No issue'}
                   </span>
                 </span>
                 <span
                   className={cn(
                     'text-lg font-semibold tabular-nums',
-                    hot ? `${style.count} dark:brightness-110` : 'text-slate-500',
+                    hot ? `${style.count} dark:brightness-110` : 'text-slate-500 dark:text-gdc-muted',
                   )}
                 >
                   {formatMetricCount(row.count)}

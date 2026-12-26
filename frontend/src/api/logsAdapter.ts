@@ -65,6 +65,7 @@ export function runtimeLogSearchItemToExplorerRow(log: RuntimeLogSearchItem): Lo
       delivery_disposition: log.delivery_disposition,
       skip_reason: log.skip_reason,
       quarantine_event_id: log.quarantine_event_id,
+      governance_facts: log.governance_facts ?? null,
     },
     relatedEventId: null,
   }

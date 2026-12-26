@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
-from app.pollers.http_query_params import httpx_body_kwargs
+from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
 from app.connectors.schemas import (
     ConnectorAuthLabEffectiveRequest,
     ConnectorAuthLabResponse,
@@ -511,7 +511,7 @@ def vendor_jwt_run_token_exchange(
             token_method_u,
             resolved_url,
             headers=tok_headers,
-            params=merged_q if merged_q else None,
+            params=merge_url_query_params(resolved_url, merged_q),
             follow_redirects=False,
             **body_kw,
         )
@@ -675,7 +675,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -692,7 +692,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 auth=(user, pw),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
@@ -709,7 +709,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -732,7 +732,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -806,7 +806,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -904,7 +904,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -930,7 +930,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -1154,7 +1154,7 @@ def _session_flow(
             target_method_u,
             target_url,
             headers=res_headers,
-            params=params or None,
+            params=merge_url_query_params(target_url, params),
             follow_redirects=False,
             **resource_json_kw(target_method_u, target_body, res_headers),
         )
@@ -1295,10 +1295,36 @@ def run_stream_api_authenticated_request(
     target_headers: dict[str, Any],
     target_params: dict[str, Any],
     target_body: Any,
+    approved_probe_route: Any = None,
 ) -> ConnectorAuthLabResponse:
     """Stream API Test: authenticated probe request against the connector base URL."""
 
     path_origin = connector_base_url.rstrip("/")
+    if approved_probe_route is not None:
+        from app.http.bounded_probe import ApprovedProbeRoute, BoundedProbeClient, ProbeRejected
+
+        normalized = normalize_auth_type(auth_type)
+        if (type(approved_probe_route) is not ApprovedProbeRoute
+                or target_url != approved_probe_route.url
+                or verify_ssl is not True or proxy is not None
+                or target_method != "GET" or target_params or target_body is not None
+                or normalized not in {"no_auth", "basic", "bearer", "api_key"}
+                or (normalized == "api_key" and str(auth_config.get("api_key_location") or "headers").lower()
+                    not in {"header", "headers"})):
+            raise ProbeRejected()
+        from app.http.saved_credential import resource_auth_for_executor, SavedCredentialRejected
+        try:
+            bounded_auth=resource_auth_for_executor({**dict(auth_config or {}),"auth_type":normalized})
+        except SavedCredentialRejected:
+            raise ProbeRejected() from None
+        return execute_authenticated_http(
+            BoundedProbeClient(approved_probe_route, reject_credential_echo=normalized!="no_auth"),
+            auth_type=normalized, auth_cfg=bounded_auth,
+            target_method=target_method, target_url=target_url,
+            target_headers=target_headers, target_params=target_params,
+            target_body=target_body, path_origin=path_origin,
+            mode="stream_api_test",
+        )
     with lab_client(
         api_origin,
         verify_ssl=verify_ssl,

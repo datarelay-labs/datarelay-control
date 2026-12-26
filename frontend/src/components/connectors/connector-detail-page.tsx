@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   buildConnectorExportPath,
   downloadBackupUrl,
@@ -7,6 +7,7 @@ import {
 } from '../../api/gdcBackup'
 import { deleteConnector, fetchConnectorById, updateConnector, type ConnectorWritePayload } from '../../api/gdcConnectors'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { CaptionedField } from './captioned-field'
 import { cn } from '../../lib/utils'
 import { ConnectorAuthTestPanel, type AuthTestHttpMethod } from './connector-auth-test-panel'
 import { connectorWritePayloadToInlineFlatSource } from './connector-write-to-inline-flat'
@@ -16,9 +17,10 @@ import { S3ConnectorFields } from './s3-connector-fields'
 import { DatabaseConnectorFields } from './database-connector-fields'
 import { RemoteFileConnectorFields } from './remote-file-connector-fields'
 import { WebhookReceiverFields } from './webhook-receiver-fields'
-import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { ConnectorDeleteDialog } from './connector-delete-dialog'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { EntityNotFound, parseEntityIdParam } from '../layout/require-entity-route'
 import { FormErrorBanner } from '../ui/form-error-banner'
 
 type ConfiguredSecrets = Partial<
@@ -30,6 +32,7 @@ type ConfiguredSecrets = Partial<
     | 'login_password'
     | 'refresh_token'
     | 'api_key'
+    | 'token_body'
     | 'secret_key'
     | 'db_password'
     | 'remote_password'
@@ -43,7 +46,15 @@ type ConfiguredSecrets = Partial<
 
 export function ConnectorDetailPage() {
   const { connectorId = '' } = useParams<{ connectorId: string }>()
+  if (parseEntityIdParam(connectorId) == null) {
+    return <EntityNotFound kind="connector" rawId={connectorId} malformed />
+  }
+  return <ConnectorDetailContent key={connectorId} connectorId={connectorId} />
+}
+
+function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const caps = useSessionCapabilities()
   const canMutateConnectors = caps.workspace_mutations === true
   const canTestConnectors = caps.validation_mutations === true
@@ -104,7 +115,7 @@ export function ConnectorDetailPage() {
           row.auth.session_cookie_name != null ? String(row.auth.session_cookie_name) : '',
         login_username: String(row.auth.login_username ?? ''),
         login_password: '',
-        refresh_token: '',
+        refresh_token: String(row.auth.refresh_token ?? ''),
         token_url: String(row.auth.token_url ?? ''),
         token_path: String(row.auth.token_path ?? ''),
         token_http_method: String(row.auth.token_http_method ?? 'POST').toUpperCase(),
@@ -121,7 +132,8 @@ export function ConnectorDetailPage() {
         token_content_type:
           row.auth.token_content_type != null ? String(row.auth.token_content_type as string) : '',
         token_body_mode: String(row.auth.token_body_mode ?? 'empty'),
-        token_body: String(row.auth.token_body ?? ''),
+        // The saved token body is a secret: it is never sent to the browser, only a configured flag.
+        token_body: '',
         access_token_injection: String(row.auth.access_token_injection ?? 'bearer_authorization'),
         access_token_query_name: String(row.auth.access_token_query_name ?? ''),
         token_custom_headers: (row.auth.token_custom_headers as Record<string, string> | undefined) ?? {},
@@ -143,6 +155,7 @@ export function ConnectorDetailPage() {
         db_username: row.db_username ?? '',
         db_password: row.db_password_configured ? '********' : '',
         ssl_mode: row.ssl_mode ?? 'PREFER',
+        ssl_ca_pem: row.ssl_ca_pem ?? '',
         connection_timeout_seconds: row.connection_timeout_seconds ?? 15,
         remote_username: row.remote_username ?? '',
         remote_password: row.remote_password_configured ? '********' : '',
@@ -153,12 +166,12 @@ export function ConnectorDetailPage() {
         remote_private_key: row.remote_private_key_configured ? '********' : '',
         remote_private_key_passphrase: row.remote_private_key_passphrase_configured ? '********' : '',
         known_hosts_policy: row.known_hosts_policy ?? 'strict',
-        known_hosts_text: '',
+        known_hosts_text: row.known_hosts_text ?? '',
         receiver_key: row.receiver_key ?? '',
         webhook_auth_mode: row.webhook_auth_mode ?? 'no_auth',
         webhook_auth_header_name: row.webhook_auth_header_name ?? 'X-GDC-Webhook-Secret',
-        webhook_shared_secret: row.webhook_shared_secret_configured ? '********' : '',
-        webhook_bearer_token: row.webhook_bearer_token_configured ? '********' : '',
+        webhook_shared_secret: '',
+        webhook_bearer_token: '',
         max_request_bytes: row.max_request_bytes ?? 1048576,
         payload_preview: row.payload_preview ?? '',
         auth_test_path: row.auth_test_path ?? '',
@@ -171,6 +184,7 @@ export function ConnectorDetailPage() {
         login_password: Boolean(row.auth.login_password_configured),
         refresh_token: Boolean(row.auth.refresh_token_configured),
         api_key: Boolean((row.auth as Record<string, unknown>).api_key_configured),
+        token_body: Boolean((row.auth as Record<string, unknown>).token_body_configured),
         secret_key: Boolean(row.secret_key_configured),
         db_password: Boolean(row.db_password_configured),
         remote_password: Boolean(row.remote_password_configured),
@@ -179,7 +193,7 @@ export function ConnectorDetailPage() {
         webhook_shared_secret: Boolean(row.webhook_shared_secret_configured),
         webhook_bearer_token: Boolean(row.webhook_bearer_token_configured),
       })
-      setConnectorSummary({ name: row.name, stream_count: row.stream_count ?? 0 })
+      setConnectorSummary({ name: row.name, stream_count: row.stream_count })
       setLoading(false)
     })()
     return () => {
@@ -225,7 +239,7 @@ export function ConnectorDetailPage() {
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev))
   }
   if (loading) return <p className={cn('text-sm', gdcUi.textMuted)}>Loading connector...</p>
-  if (!form) return <p className="text-sm text-red-600 dark:text-red-400">{error ?? 'Invalid connector'}</p>
+  if (!form) return <EntityNotFound kind="connector" rawId={connectorId} malformed={false} />
 
   const authType = (form.auth_type ?? 'no_auth') as AuthType
   const isS3 = ['S3_OBJECT_POLLING', 'S3'].includes(form.source_type ?? 'HTTP_API_POLLING')
@@ -348,6 +362,13 @@ export function ConnectorDetailPage() {
       setSuccess('Saved.')
       const refreshed = await fetchConnectorById(Number(connectorId))
       if (refreshed) {
+        setConnectorSummary({ name: refreshed.name, stream_count: refreshed.stream_count })
+        if (isWebhook) {
+          setForm((prev) => prev ? {
+            ...prev, webhook_shared_secret: '', webhook_bearer_token: '',
+            webhook_auth_mode: refreshed.webhook_auth_mode ?? 'no_auth',
+          } : prev)
+        }
         setConfiguredSecrets({
           basic_password: Boolean(refreshed.auth.basic_password_configured),
           bearer_token: Boolean(refreshed.auth.bearer_token_configured),
@@ -356,6 +377,7 @@ export function ConnectorDetailPage() {
           login_password: Boolean(refreshed.auth.login_password_configured),
           refresh_token: Boolean(refreshed.auth.refresh_token_configured),
           api_key: Boolean((refreshed.auth as Record<string, unknown>).api_key_configured),
+          token_body: Boolean((refreshed.auth as Record<string, unknown>).token_body_configured),
           secret_key: Boolean(refreshed.secret_key_configured),
           db_password: Boolean(refreshed.db_password_configured),
           remote_password: Boolean(refreshed.remote_password_configured),
@@ -366,7 +388,7 @@ export function ConnectorDetailPage() {
         })
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -379,23 +401,25 @@ export function ConnectorDetailPage() {
     try {
       await deleteConnector(Number(connectorId))
       setDeleteOpen(false)
-      navigate('/connectors')
+      navigate('/connectors', { state: { operationNotice: 'Connector deleted.' } })
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setDeleteBusy(false)
     }
   }
 
   async function onExportConnectorJson() {
+    setSuccess(null)
     setBackupBusy(true)
     setError(null)
     try {
       const id = Number(connectorId)
       const url = buildConnectorExportPath(id, { include_destinations: true })
       await downloadBackupUrl(url, `connector-${id}-export.json`)
+      setSuccess('Export downloaded.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setBackupBusy(false)
     }
@@ -408,9 +432,9 @@ export function ConnectorDetailPage() {
     try {
       const id = Number(connectorId)
       const res = await postCloneConnector(id)
-      navigate(res.redirect_path)
+      navigate(res.redirect_path, { state: { operationNotice: 'Connector cloned successfully. Review the copy before starting its streams.' } })
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setBackupBusy(false)
     }
@@ -429,8 +453,11 @@ export function ConnectorDetailPage() {
                 ? 'Edit Webhook Receiver Connector'
                 : 'Edit Generic HTTP Connector'}
       </h2>
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
       {success ? (
-        <p className="rounded border border-emerald-200 bg-emerald-50 p-2 text-[12px] text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{success}</p>
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-[12px] text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{success}</p>
       ) : null}
       <p className={cn('text-[11px]', gdcUi.textMuted)}>
         Source type: <span className="font-semibold">{String(form.source_type ?? '').replace(/_/g, ' ')}</span>
@@ -439,35 +466,41 @@ export function ConnectorDetailPage() {
       <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
         <h3 className={cn('mb-2 text-sm font-semibold', gdcUi.textTitle)}>Basic Information</h3>
         <div className="grid w-full min-w-0 gap-2 md:grid-cols-2">
-          <input
-            aria-label="Connector Name *"
-            placeholder="Connector Name *"
-            value={form.name ?? ''}
-            onChange={(e) => set('name', e.target.value)}
-            className={cn('h-9 w-full min-w-0', gdcUi.input)}
-          />
-          {!isS3 && !isDb && !isRemote && !isWebhook ? (
+          <CaptionedField caption="Connector Name *">
             <input
-              aria-label="Host / Base URL *"
-              placeholder="Host / Base URL *"
-              value={form.base_url ?? ''}
-              onChange={(e) =>
-                setForm((prev) =>
-                  prev ? { ...prev, base_url: e.target.value, host: e.target.value } : prev,
-                )
-              }
+              aria-label="Connector Name *"
+              placeholder="Connector Name *"
+              value={form.name ?? ''}
+              onChange={(e) => set('name', e.target.value)}
               className={cn('h-9 w-full min-w-0', gdcUi.input)}
             />
+          </CaptionedField>
+          {!isS3 && !isDb && !isRemote && !isWebhook ? (
+            <CaptionedField caption="Host / Base URL *">
+              <input
+                aria-label="Host / Base URL *"
+                placeholder="Host / Base URL *"
+                value={form.base_url ?? ''}
+                onChange={(e) =>
+                  setForm((prev) =>
+                    prev ? { ...prev, base_url: e.target.value, host: e.target.value } : prev,
+                  )
+                }
+                className={cn('h-9 w-full min-w-0', gdcUi.input)}
+              />
+            </CaptionedField>
           ) : (
             <div className="hidden md:block" aria-hidden />
           )}
-          <input
-            aria-label="Description"
-            placeholder="Description"
-            value={form.description ?? ''}
-            onChange={(e) => set('description', e.target.value)}
-            className={cn('h-9 w-full min-w-0 md:col-span-2', gdcUi.input)}
-          />
+          <CaptionedField caption="Description" className="md:col-span-2">
+            <input
+              aria-label="Description"
+              placeholder="Description"
+              value={form.description ?? ''}
+              onChange={(e) => set('description', e.target.value)}
+              className={cn('h-9 w-full min-w-0', gdcUi.input)}
+            />
+          </CaptionedField>
         </div>
       </section>
       {isS3 ? (
@@ -495,17 +528,19 @@ export function ConnectorDetailPage() {
           <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
             <h3 className={cn('mb-2 text-sm font-semibold', gdcUi.textTitle)}>Connection Options</h3>
             <div className="grid w-full min-w-0 gap-2 md:grid-cols-2">
-              <label className={cn('flex min-w-0 items-center gap-2 text-sm', gdcUi.textTitle)}>
+              <label className={cn('flex min-h-9 min-w-0 items-center gap-2 self-end text-sm', gdcUi.textTitle)}>
                 <input type="checkbox" checked={Boolean(form.verify_ssl)} onChange={(e) => set('verify_ssl', e.target.checked)} />
                 Verify SSL
               </label>
-              <input
-                aria-label="HTTP Proxy"
-                placeholder="HTTP Proxy"
-                value={form.http_proxy ?? ''}
-                onChange={(e) => set('http_proxy', e.target.value)}
-                className={cn('h-9 w-full min-w-0', gdcUi.input)}
-              />
+              <CaptionedField caption="HTTP Proxy">
+                <input
+                  aria-label="HTTP Proxy"
+                  placeholder="HTTP Proxy"
+                  value={form.http_proxy ?? ''}
+                  onChange={(e) => set('http_proxy', e.target.value)}
+                  className={cn('h-9 w-full min-w-0', gdcUi.input)}
+                />
+              </CaptionedField>
             </div>
           </section>
           <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
@@ -571,34 +606,21 @@ export function ConnectorDetailPage() {
         <button type="button" disabled={busy} onClick={() => void onSave()} className="h-9 rounded bg-violet-600 px-3 text-sm font-semibold text-white">
           {busy ? 'Saving...' : 'Save'}
         </button>
-        <button type="button" disabled={busy} onClick={() => setDeleteOpen(true)} className="h-9 rounded border border-red-300 px-3 text-sm text-red-700">
+        <button type="button" disabled={busy} onClick={() => { setError(null); setDeleteOpen(true) }} className="h-9 rounded border border-red-300 px-3 text-sm text-red-700 dark:border-red-500/40 dark:text-red-200">
           Delete
         </button>
       </div>
       ) : null}
-      <DangerousActionDialog
-        open={deleteOpen && canMutateConnectors}
-        onOpenChange={(open) => {
-          if (!open && !deleteBusy) setDeleteOpen(false)
-        }}
-        title="Delete connector permanently?"
-        targetName={connectorSummary?.name ?? form?.name}
-        impactBullets={[
-          'Removes this connector and its source configuration.',
-          'Delete fails while streams still reference this connector.',
-        ]}
-        dependencies={
-          (connectorSummary?.stream_count ?? 0) > 0
-            ? [{ label: 'Connected streams', count: connectorSummary?.stream_count }]
-            : []
-        }
-        reversibility="Delete is permanent. Stop or remove dependent streams first if needed."
-        primaryLabel="Delete connector"
-        busy={deleteBusy}
-        error={error ? formatApiErrorMessage(error) : error}
-        onConfirm={() => void executeDelete()}
-        dataTestId="connector-detail-delete-dialog"
-      />
+      {deleteOpen && canMutateConnectors && connectorSummary ? (
+        <ConnectorDeleteDialog
+          connector={{ id: Number(connectorId), ...connectorSummary }}
+          busy={deleteBusy}
+          error={error ? formatApiErrorMessage(error) : null}
+          onClose={() => setDeleteOpen(false)}
+          onConfirm={() => void executeDelete()}
+          dataTestId="connector-detail-delete-dialog"
+        />
+      ) : null}
     </div>
   )
 }

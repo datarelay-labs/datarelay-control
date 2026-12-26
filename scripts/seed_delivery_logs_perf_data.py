@@ -223,7 +223,7 @@ def main() -> int:
         print(f"rows/sec={rows_per_sec:.1f}")
         print("")
         print("===== VALIDATION PROCEDURE =====")
-        print("1) docker compose -f docker-compose.test.yml --profile test up -d postgres-test")
+        print("1) start a local PostgreSQL 16 server (native) listening on 127.0.0.1:55432")
         print("2) export DATABASE_URL=postgresql://gdc:gdc@127.0.0.1:55432/gdc")
         print("3) venv/bin/alembic upgrade head")
         print("4) venv/bin/python -m app.db.seed")

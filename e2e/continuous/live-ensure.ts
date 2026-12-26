@@ -13,14 +13,12 @@ export type LiveEnsureEnv = {
   wiremockBaseUrl: string
   wiremockHostUrl: string
   webhookCollectorUrl: string
-  webhookCollectorDockerUrl: string
+  webhookCollectorSinkUrl: string
   syslogHost: string
   syslogPort: number
   syslogTlsPort: number
   frappeBaseUrl: string
-  frappeDockerUrl: string
   wordpressBaseUrl: string
-  wordpressDockerUrl: string
   minioEndpoint: string
   minioAccessKey: string
   minioSecretKey: string
@@ -57,28 +55,31 @@ function env(): LiveEnsureEnv {
     apiBaseUrl: api,
     // Host-side probes
     wiremockHostUrl: (process.env.WIREMOCK_BASE_URL || 'http://127.0.0.1:28080').replace(/\/$/, ''),
-    // In-cluster URLs reachable from gdc-platform-api / scheduler
-    wiremockBaseUrl: (process.env.GDC_CONTINUOUS_WIREMOCK_URL || 'http://gdc-wiremock-test:8080').replace(/\/$/, ''),
-    webhookCollectorUrl: (process.env.GDC_E2E_WEBHOOK_COLLECTOR_URL || 'http://127.0.0.1:18192').replace(/\/$/, ''),
-    webhookCollectorDockerUrl: (
-      process.env.GDC_CONTINUOUS_WEBHOOK_DOCKER_URL || 'http://gdc-webhook-collector:8080/continuous-e2e'
+    // URLs used by the natively running platform API / scheduler (loopback fixtures)
+    wiremockBaseUrl: (
+      process.env.GDC_CONTINUOUS_WIREMOCK_URL ||
+      process.env.WIREMOCK_BASE_URL ||
+      'http://127.0.0.1:28080'
     ).replace(/\/$/, ''),
-    syslogHost: process.env.GDC_CONTINUOUS_SYSLOG_HOST || 'gdc-syslog-collector',
+    webhookCollectorUrl: (process.env.GDC_E2E_WEBHOOK_COLLECTOR_URL || 'http://127.0.0.1:18192').replace(/\/$/, ''),
+    webhookCollectorSinkUrl: (
+      process.env.GDC_CONTINUOUS_WEBHOOK_SINK_URL ||
+      `${(process.env.GDC_E2E_WEBHOOK_COLLECTOR_URL || 'http://127.0.0.1:18192').replace(/\/$/, '')}/continuous-e2e`
+    ).replace(/\/$/, ''),
+    syslogHost: process.env.GDC_CONTINUOUS_SYSLOG_HOST || '127.0.0.1',
     syslogPort: Number(process.env.GDC_E2E_SYSLOG_COLLECTOR_PORT || 5514),
     syslogTlsPort: Number(process.env.GDC_E2E_SYSLOG_TLS_PORT || 6514),
     frappeBaseUrl: (process.env.FRAPPE_BASE_URL || 'http://127.0.0.1:8087').replace(/\/$/, ''),
-    frappeDockerUrl: (process.env.FRAPPE_DOCKER_URL || 'http://gdc-frappe-session-lab:8087').replace(/\/$/, ''),
     wordpressBaseUrl: (process.env.WORDPRESS_BASE_URL || 'http://127.0.0.1:8088').replace(/\/$/, ''),
-    wordpressDockerUrl: (process.env.WORDPRESS_DOCKER_URL || 'http://gdc-wordpress-basic-lab:8088').replace(/\/$/, ''),
-    minioEndpoint: process.env.SOURCE_E2E_MINIO_ENDPOINT || 'http://gdc-minio-test:9000',
+    minioEndpoint: process.env.SOURCE_E2E_MINIO_ENDPOINT || 'http://127.0.0.1:59000',
     minioAccessKey: process.env.SOURCE_E2E_MINIO_ACCESS_KEY || 'gdcminioaccess',
     minioSecretKey: process.env.SOURCE_E2E_MINIO_SECRET_KEY || 'gdcminioaccesssecret12',
     minioBucket: process.env.SOURCE_E2E_MINIO_BUCKET || 'gdc-full-e2e',
     pgFixtureUrl:
-      process.env.SOURCE_E2E_PG_FIXTURE_DOCKER_URL ||
-      'postgresql://gdc_fixture:gdc_fixture_pw@gdc-postgres-query-test:5432/gdc_query_fixture',
-    sftpHost: process.env.SOURCE_E2E_SFTP_DOCKER_HOST || 'gdc-sftp-test',
-    sftpPort: Number(process.env.SOURCE_E2E_SFTP_PORT || 22),
+      process.env.SOURCE_E2E_PG_FIXTURE_URL ||
+      'postgresql://gdc_fixture:gdc_fixture_pw@127.0.0.1:55433/gdc_query_fixture',
+    sftpHost: process.env.SOURCE_E2E_SFTP_HOST || '127.0.0.1',
+    sftpPort: Number(process.env.SOURCE_E2E_SFTP_PORT || 22222),
     sftpUser: process.env.SOURCE_E2E_SFTP_USER || 'gdc',
     sftpPassword: process.env.SOURCE_E2E_SFTP_PASSWORD || 'devlab123',
   }
@@ -121,7 +122,7 @@ async function ensureDestination(e: LiveEnsureEnv): Promise<number> {
   const created = await api(e, 'POST', '/api/v1/destinations/', {
     name,
     destination_type: 'WEBHOOK_POST',
-    config_json: { url: e.webhookCollectorDockerUrl, method: 'POST' },
+    config_json: { url: e.webhookCollectorSinkUrl, method: 'POST' },
     enabled: true,
     status: 'ACTIVE',
   })
@@ -217,10 +218,7 @@ async function repairSyslogTlsDestinations(e: LiveEnsureEnv): Promise<void> {
 }
 
 function httpConnectorPayload(e: LiveEnsureEnv, name: string, stream: StreamProfile): Record<string, unknown> {
-  const useToxi = Boolean(stream.toxiproxy_target) || stream.id === 'latency-recovering-http'
-  const wiremockUrl = useToxi
-    ? (process.env.GDC_CONTINUOUS_TOXI_WIREMOCK_URL || 'http://gdc-toxiproxy-test:18080')
-    : e.wiremockBaseUrl
+  const wiremockUrl = e.wiremockBaseUrl
   const base: Record<string, unknown> = {
     name,
     connector_type: 'generic_http',
@@ -367,36 +365,9 @@ async function repairHttpMapping(e: LiveEnsureEnv, streamId: number): Promise<vo
   })
 }
 
-async function uploadSftpContinuousProof(e: LiveEnsureEnv): Promise<{ ok: boolean; file?: string; detail?: string }> {
-  const stamp = Date.now()
-  const file = `continuous-proof-${stamp}.ndjson`
-  const line =
-    JSON.stringify({
-      id: `sftp-proof-${stamp}`,
-      message: 'continuous sftp proof',
-      severity: 'info',
-      e2e_correlation_id: `continuous-sftp-${stamp}`,
-    }) + '\n'
-  const tmp = path.join('/tmp', file)
-  try {
-    fs.writeFileSync(tmp, line)
-    const { execFileSync } = await import('node:child_process')
-    const container = process.env.SOURCE_E2E_SFTP_CONTAINER || 'gdc-sftp-test'
-    execFileSync('docker', ['exec', container, 'mkdir', '-p', '/home/gdc/upload/full-e2e'], { stdio: 'ignore' })
-    execFileSync('docker', ['cp', tmp, `${container}:/home/gdc/upload/full-e2e/${file}`], { stdio: 'ignore' })
-    execFileSync('docker', ['exec', container, 'chown', 'gdc:users', `/home/gdc/upload/full-e2e/${file}`], {
-      stdio: 'ignore',
-    })
-    return { ok: true, file }
-  } catch (err) {
-    return { ok: false, detail: String(err) }
-  } finally {
-    try {
-      fs.unlinkSync(tmp)
-    } catch {
-      /* ignore */
-    }
-  }
+async function uploadSftpContinuousProof(_e: LiveEnsureEnv): Promise<{ ok: boolean; file?: string; detail?: string }> {
+  // Seeding the SFTP fixture is not automated; stage proof files under /upload/full-e2e out of band.
+  return { ok: false, detail: 'sftp proof upload not automated' }
 }
 
 async function ensureOneHttpStream(
@@ -504,8 +475,8 @@ async function ensurePostgresStream(
     source_type: 'DATABASE_QUERY',
     auth_type: 'no_auth',
     db_type: 'POSTGRESQL',
-    host: process.env.SOURCE_E2E_PG_DOCKER_HOST || 'gdc-postgres-query-test',
-    port: Number(process.env.SOURCE_E2E_PG_PORT || 5432),
+    host: process.env.SOURCE_E2E_PG_FIXTURE_HOST || '127.0.0.1',
+    port: Number(process.env.SOURCE_E2E_PG_FIXTURE_PORT || 55433),
     database: process.env.SOURCE_E2E_PG_DATABASE || 'gdc_query_fixture',
     db_username: process.env.SOURCE_E2E_PG_USER || 'gdc_fixture',
     db_password: process.env.SOURCE_E2E_PG_PASSWORD || 'gdc_fixture_pw',
@@ -958,10 +929,10 @@ async function ensureFrappeSessionStream(e: LiveEnsureEnv, destinationId: number
     name: `${CONTINUOUS_NAME_PREFIX} frappe connector`,
     connector_type: 'generic_http',
     source_type: 'HTTP_API_POLLING',
-    base_url: e.frappeDockerUrl,
+    base_url: e.frappeBaseUrl,
     verify_ssl: false,
     auth_type: 'session_login',
-    login_url: `${e.frappeDockerUrl}/api/method/login`,
+    login_url: `${e.frappeBaseUrl}/api/method/login`,
     login_method: 'POST',
     login_body_mode: 'form_urlencoded',
     login_body_template: { usr: '{{username}}', pwd: '{{password}}' },
@@ -1011,7 +982,7 @@ async function ensureWordpressBasicStream(e: LiveEnsureEnv, destinationId: numbe
     name: `${CONTINUOUS_NAME_PREFIX} wordpress connector`,
     connector_type: 'generic_http',
     source_type: 'HTTP_API_POLLING',
-    base_url: e.wordpressDockerUrl,
+    base_url: e.wordpressBaseUrl,
     verify_ssl: false,
     auth_type: 'basic',
     basic_username: process.env.WP_USER || 'wp-e2e-user',

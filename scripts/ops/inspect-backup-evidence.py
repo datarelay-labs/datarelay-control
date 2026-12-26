@@ -2,7 +2,7 @@
 """Read-only PF-12B archive byte-integrity and recovery readiness inspection.
 
 Explicit test/operator archive argument only; never runs pg_dump, pg_restore,
-Docker, a network request, key decryption or a database migration.
+a network request, key decryption or a database migration.
 """
 
 from __future__ import annotations

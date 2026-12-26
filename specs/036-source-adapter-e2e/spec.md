@@ -8,13 +8,13 @@ Direct **SYSLOG_UDP**, **SYSLOG_TCP**, and **SYSLOG_TLS** destination coverage (
 
 ## Rules
 
-- Fixture services live in `docker-compose.test.yml` under profiles **`test`** and **`dev-validation`** (MinIO, `postgres-query-test`, `sftp-test`).
-- Platform catalog database remains `gdc` on `postgres-test`; relational query fixtures use the isolated **`gdc_query_fixture`** database on `postgres-query-test`.
+- Fixtures are private loopback processes started by `scripts/test/native-source-fixtures.sh` (MinIO, fixture PostgreSQL on `55433`, SFTP on `22222`).
+- The platform catalog is the runner's private `gdc_pytest` catalog; relational query fixtures use the isolated **`gdc_query_fixture`** database on the fixture PostgreSQL cluster.
 - Checkpoint semantics follow `specs/002-runtime-pipeline/spec.md` (update only after successful destination delivery).
-- Tests are opt-in via pytest marker `source_e2e` and the script `scripts/test/run-source-e2e-tests.sh`.
+- Tests are opt-in via pytest marker `source_e2e` and the Native runner mode `source` (`scripts/test/run-native-backend.sh`).
 
 ## Operator entry points
 
 - Documentation: `docs/testing/source-adapter-e2e.md`
-- Seed: `scripts/testing/source-e2e/seed-fixtures.sh`
-- Run: `scripts/test/run-source-e2e-tests.sh`
+- Fixtures and seed: `scripts/test/native-source-fixtures.sh`, `scripts/test/native-source-seed.py`
+- Run: `scripts/test/run-native-backend.sh PYTHON PG_BIN NEW_EVIDENCE source`

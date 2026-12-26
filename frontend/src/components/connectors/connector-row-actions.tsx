@@ -5,6 +5,7 @@ import { connectorStreamsFilterPath, type ConnectorDashboardRow } from '../../li
 import { connectorDetailPath } from '../../config/nav-paths'
 import { runConnectorAuthCheck, runConnectorQueryTest } from '../../api/gdcConnectorsOperations'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type ConnectorRowActionsProps = {
   row: ConnectorDashboardRow
@@ -19,7 +20,9 @@ export function ConnectorRowActions({ row, onAuthCheckStart, onAuthCheckEnd, onA
   const navigate = useNavigate()
   const capabilities = useSessionCapabilities()
   const canEdit = capabilities.workspace_mutations === true
-  const canTest = capabilities.validation_mutations === true
+  // A Webhook Receiver is pushed to; it has no outbound credential to probe, so an auth test
+  // only produced a raw validation error (BFS F-203).
+  const canTest = capabilities.validation_mutations === true && row.connector_type !== 'webhook_receiver'
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<'auth' | 'query' | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -54,7 +57,7 @@ export function ConnectorRowActions({ row, onAuthCheckStart, onAuthCheckEnd, onA
       })
       setToast(res.success ? 'Auth test succeeded' : res.last_auth_error ?? 'Auth test failed')
     } catch (e) {
-      setToast(e instanceof Error ? e.message : String(e))
+      setToast(formatApiErrorMessage(e))
     } finally {
       setBusy(null)
       onAuthCheckEnd?.()
@@ -69,7 +72,7 @@ export function ConnectorRowActions({ row, onAuthCheckStart, onAuthCheckEnd, onA
       const res = await runConnectorQueryTest(row.id)
       setToast(res.message)
     } catch (e) {
-      setToast(e instanceof Error ? e.message : String(e))
+      setToast(formatApiErrorMessage(e))
     } finally {
       setBusy(null)
     }
@@ -102,7 +105,7 @@ export function ConnectorRowActions({ row, onAuthCheckStart, onAuthCheckEnd, onA
           {toast}
         </span>
       ) : null}
-      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" aria-hidden /> : null}
+      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500 dark:text-gdc-muted" aria-hidden /> : null}
       <Link
         to={connectorDetailPath(String(row.id))}
         aria-label={`${canEdit ? 'Edit' : 'View'} connector ${row.name}`}

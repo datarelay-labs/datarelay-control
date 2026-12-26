@@ -7,9 +7,14 @@ import {
 import { inferWizardSensitivityClass } from './wizard-data-protection-fields'
 import { normalizeWizardDetectedField } from './wizard-data-protection-fields'
 import {
+  isRouteCardOverride,
   isWizardOwnedPolicyRouteOverride,
+  routeAuditOnlyFieldPaths,
+  routeCardGovernanceRows,
   routeGovernanceConcernDisposition,
   routePolicyDeliveryBehavior,
+  sharedDeliveryByField,
+  type SharedDeliveryByField,
 } from './wizard-route-governance-bundle'
 import {
   resolveWizardRouteDraftId,
@@ -20,6 +25,7 @@ import {
   type WizardRouteProtectionOverride,
   type WizardState,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type RouteDraftKeyToIdMap = Map<string, number>
 
@@ -48,7 +54,7 @@ export function buildRouteDraftKeyToIdMap(
   return map
 }
 
-function normalizeOverrideFieldPath(path: string): string {
+export function normalizeOverrideFieldPath(path: string): string {
   const normalized = normalizeWizardDetectedField(path)
   return normalized || path.trim()
 }
@@ -169,6 +175,95 @@ function managedPolicyRouteIds(
   return ids
 }
 
+/** Routes whose Route Protection concern this save owns (loaded or authored). */
+function managedProtectionRouteIds(
+  routeDrafts: readonly WizardRouteDraft[],
+  routeIdsByDraftKey: Record<string, number>,
+): Set<number> {
+  const ids = new Set<number>()
+  for (const draft of routeDrafts) {
+    if (routeGovernanceConcernDisposition(draft, 'protection') === 'skip') continue
+    const routeId = resolveWizardRouteDraftId(draft, routeIdsByDraftKey)
+    if (routeId != null) ids.add(routeId)
+  }
+  return ids
+}
+
+/** Governance route overrides of the Route Protection overrides (BFS F-402, F-1904). */
+export function wizardRouteCardOverrides(
+  routeDrafts: readonly WizardRouteDraft[],
+  routeIdsByDraftKey: Record<string, number>,
+  shared: SharedDeliveryByField,
+): GovernanceRouteOverride[] {
+  const overrides: GovernanceRouteOverride[] = []
+  for (const draft of routeDrafts) {
+    if (routeGovernanceConcernDisposition(draft, 'protection') === 'skip') continue
+    const routeId = resolveWizardRouteDraftId(draft, routeIdsByDraftKey)
+    if (routeId == null) continue
+    for (const row of routeCardGovernanceRows(draft, shared)) {
+      overrides.push({
+        field_path: normalizeOverrideFieldPath(row.fieldPath),
+        route_id: routeId,
+        ...(row.audit ? { protection_action: 'audit' } : {}),
+        ...(row.delivery ? { delivery_behavior: row.delivery } : {}),
+        enabled: true,
+      })
+    }
+  }
+  return overrides
+}
+
+function routeFieldKey(override: GovernanceRouteOverride): string {
+  return `${override.route_id}:${normalizeOverrideFieldPath(override.field_path ?? '')}`
+}
+
+/** True for a stored row that the operator removed; an empty field stands for the Route floor. */
+function isRemovedRouteOverride(override: GovernanceRouteOverride, removedKeys: ReadonlySet<string>): boolean {
+  if (!removedKeys.has(routeFieldKey(override))) return false
+  if ((override.field_path ?? '').trim() !== '') return true
+  return (
+    (override.classification_level ?? '').trim() !== '' &&
+    (override.protection_action ?? '').trim() === '' &&
+    (override.delivery_behavior ?? '').trim() === ''
+  )
+}
+
+function routeCardReadBackErrors(
+  readBack: StreamGovernanceDocument,
+  managed: ReadonlySet<number>,
+  writtenOverrides: readonly GovernanceRouteOverride[],
+): string[] {
+  // Rows can come from a Route Protection override (route card) or from the Stream Data
+  // Protection route overrides; both are in the written document (BFS F-903).
+  const rowsOf = (overrides: readonly GovernanceRouteOverride[]) =>
+    new Map(
+      overrides
+        .filter((override) => override.enabled !== false && isRouteCardOverride(override) && managed.has(override.route_id))
+        .map((override) => [routeFieldKey(override), override]),
+    )
+  const kind = (override: GovernanceRouteOverride) =>
+    (override.protection_action ?? '').trim() === '' ? 'Delivery Behavior' : 'Audit only'
+  const desired = rowsOf(writtenOverrides)
+  const actual = rowsOf(readBack.route_overrides ?? [])
+  const errors: string[] = []
+  for (const [key, override] of desired) {
+    const stored = actual.get(key)
+    if (stored == null || kind(stored) !== kind(override)) {
+      errors.push(`route ${override.route_id} protection: governance read-back is missing the ${kind(override)} override`)
+    } else if ((stored.delivery_behavior ?? '') !== (override.delivery_behavior ?? '')) {
+      errors.push(
+        `route ${override.route_id} protection: governance read-back delivery_behavior=${stored.delivery_behavior ?? 'missing'} for ${override.field_path}, expected ${override.delivery_behavior ?? 'none'}`,
+      )
+    }
+  }
+  for (const [key, override] of actual) {
+    if (!desired.has(key)) {
+      errors.push(`route ${override.route_id} protection: governance read-back still has a removed ${kind(override)} override`)
+    }
+  }
+  return errors
+}
+
 function governanceRuleKey(rule: StreamGovernanceDocument['rules'][number]): string {
   return normalizeOverrideFieldPath(rule.field_path)
 }
@@ -231,6 +326,8 @@ export function mergeStreamGovernanceDocument(
   wizard: StreamGovernanceDocument,
   routeDrafts: readonly WizardRouteDraft[],
   routeIdsByDraftKey: Record<string, number>,
+  removedRuleFieldPaths: readonly string[] = [],
+  removedRouteOverrideKeys: ReadonlySet<string> = new Set(),
 ): StreamGovernanceDocument {
   const managed = managedPolicyRouteIds(routeDrafts, routeIdsByDraftKey)
   const policyOverrides = wizardPolicyRouteOverrides(
@@ -241,18 +338,47 @@ export function mergeStreamGovernanceDocument(
   const keptPolicy = currentOverrides.filter(
     (override) => isWizardOwnedPolicyRouteOverride(override) && !managed.has(override.route_id),
   )
-  const currentField = currentOverrides.filter((override) => !isWizardOwnedPolicyRouteOverride(override))
-  const wizardField = wizard.route_overrides.filter((override) => !isWizardOwnedPolicyRouteOverride(override))
+  // The rows of a Route Protection override this save owns are replaced as a set.
+  const managedProtection = managedProtectionRouteIds(routeDrafts, routeIdsByDraftKey)
+  const currentField = currentOverrides
+    .filter(
+      (override) =>
+        !isWizardOwnedPolicyRouteOverride(override) &&
+        !(isRouteCardOverride(override) && managedProtection.has(override.route_id)) &&
+        !isRemovedRouteOverride(override, removedRouteOverrideKeys),
+    )
+  const sharedOverrides = wizard.route_overrides.filter((override) => !isWizardOwnedPolicyRouteOverride(override))
+  const sharedKeys = new Set(sharedOverrides.map(routeFieldKey))
+  const cardOverrides = wizardRouteCardOverrides(
+    routeDrafts,
+    routeIdsByDraftKey,
+    sharedDeliveryByField(
+      wizard.rules.map((rule) => ({
+        fieldPath: rule.field_path,
+        behavior: rule.default_delivery_behavior,
+        enabled: rule.enabled !== false,
+      })),
+    ),
+  )
+  const wizardField = [
+    ...sharedOverrides,
+    // One row per Route and field: an override written in the shared Data Protection step wins.
+    ...cardOverrides.filter((override) => !sharedKeys.has(routeFieldKey(override))),
+  ]
   const fieldOverrides = mergeByStableKey(currentField, wizardField, (override) => {
     return fieldLevelOverrideKey(override) ?? `policy:${override.route_id}`
   })
-  const rules = mergeByStableKey(current?.rules ?? [], wizard.rules, governanceRuleKey)
+  // Rules the operator removed in Edit Stream (they were in the saved intents and are
+  // not in the draft any more) leave the document too; other persisted rows stay.
+  const removed = new Set(removedRuleFieldPaths.map((path) => normalizeOverrideFieldPath(path)))
+  const keptRules = (current?.rules ?? []).filter((rule) => !removed.has(governanceRuleKey(rule)))
+  const rules = mergeByStableKey(keptRules, wizard.rules, governanceRuleKey)
   const route_overrides = [...fieldOverrides, ...keptPolicy, ...policyOverrides]
   const enabled =
     wizard.enabled ||
-    Boolean(current?.enabled) ||
     rules.length > 0 ||
-    route_overrides.length > 0
+    route_overrides.length > 0 ||
+    (removed.size === 0 && Boolean(current?.enabled))
   return { enabled, rules, route_overrides }
 }
 
@@ -295,15 +421,43 @@ export async function persistWizardStreamGovernance(
   streamId: number,
   state: WizardState,
   routeIdsByDraftKey: Record<string, number>,
+  options: {
+    removedRuleFieldPaths?: readonly string[]
+    /**
+     * Route overrides that were loaded into this editor and that the operator removed.
+     * An empty field path stands for the Classification floor of the Route (BFS F-1907).
+     */
+    removedRouteOverrides?: ReadonlyArray<{ routeDraftKey: string; fieldPath: string }>
+  } = {},
 ): Promise<GovernancePersistResult> {
+  const removedRuleFieldPaths = options.removedRuleFieldPaths ?? []
   const routeDrafts = state.destinations.routeDrafts
   const routeDraftKeyToId = buildRouteDraftKeyToIdMap(routeDrafts, routeIdsByDraftKey)
   const wizardPayload = buildStreamGovernancePayload(state.dataProtection, routeDraftKeyToId)
+  const removedRouteOverrideKeys = new Set(
+    (options.removedRouteOverrides ?? []).flatMap(({ routeDraftKey, fieldPath }) => {
+      const routeId = routeDraftKeyToId.get(routeDraftKey)
+      return routeId == null ? [] : [`${routeId}:${normalizeOverrideFieldPath(fieldPath)}`]
+    }),
+  )
   const policyTouchesDraft = routeDrafts.some(
     (draft) => routeGovernanceConcernDisposition(draft, 'policy') !== 'skip',
   )
+  const protectionTouchesDraft = routeDrafts.some(
+    (draft) =>
+      routeGovernanceConcernDisposition(draft, 'protection') !== 'skip' &&
+      (routeCardGovernanceRows(draft, new Map()).length > 0 ||
+        routeAuditOnlyFieldPaths(draft).length > 0 ||
+        draft.governanceLoad?.protection === 'hydrated'),
+  )
 
-  if (!governancePayloadHasContent(wizardPayload) && !policyTouchesDraft) {
+  if (
+    !governancePayloadHasContent(wizardPayload) &&
+    !policyTouchesDraft &&
+    !protectionTouchesDraft &&
+    removedRouteOverrideKeys.size === 0 &&
+    removedRuleFieldPaths.length === 0
+  ) {
     return { saved: true, errors: [], warnings: [] }
   }
 
@@ -329,7 +483,7 @@ export async function persistWizardStreamGovernance(
   } catch (err) {
     return {
       saved: false,
-      errors: [`governance: could not read current governance; refusing to replace (${err instanceof Error ? err.message : String(err)})`],
+      errors: [`governance: could not read current governance; refusing to replace (${formatApiErrorMessage(err)})`],
       warnings,
     }
   }
@@ -348,7 +502,16 @@ export async function persistWizardStreamGovernance(
     }
   }
 
-  const payload = mergeStreamGovernanceDocument(current, wizardPayload, routeDrafts, routeIdsByDraftKey)
+  const payload = mergeStreamGovernanceDocument(
+    current,
+    wizardPayload,
+    routeDrafts,
+    routeIdsByDraftKey,
+    removedRuleFieldPaths,
+    removedRouteOverrideKeys,
+  )
+  const removedSet = new Set(removedRuleFieldPaths.map((path) => normalizeOverrideFieldPath(path)))
+  const removesExistingRule = (current.rules ?? []).some((rule) => removedSet.has(governanceRuleKey(rule)))
   const policyOverrides = wizardPolicyRouteOverrides(routeDrafts, routeDraftKeyToId)
   const managedPolicyIds = new Set(
     routeDrafts.flatMap((draft) => {
@@ -360,7 +523,20 @@ export async function persistWizardStreamGovernance(
   const removesExistingPolicy = (current.route_overrides ?? []).some(
     (override) => isWizardOwnedPolicyRouteOverride(override) && managedPolicyIds.has(override.route_id),
   )
-  if (!governancePayloadHasContent(wizardPayload) && policyOverrides.length === 0 && !removesExistingPolicy) {
+  const managedProtectionIds = managedProtectionRouteIds(routeDrafts, routeIdsByDraftKey)
+  const isManagedCardRow = (override: GovernanceRouteOverride) =>
+    isRouteCardOverride(override) && managedProtectionIds.has(override.route_id)
+  const writesCardRows = payload.route_overrides.some(isManagedCardRow)
+  const removesExistingCardRows = (current.route_overrides ?? []).some(isManagedCardRow)
+  if (
+    !governancePayloadHasContent(wizardPayload) &&
+    policyOverrides.length === 0 &&
+    !writesCardRows &&
+    !removesExistingPolicy &&
+    !removesExistingCardRows &&
+    removedRouteOverrideKeys.size === 0 &&
+    !removesExistingRule
+  ) {
     return { saved: true, errors: [], warnings }
   }
 
@@ -371,7 +547,7 @@ export async function persistWizardStreamGovernance(
   } catch (err) {
     return {
       saved: false,
-      errors: [`governance: ${err instanceof Error ? err.message : String(err)}`],
+      errors: [`governance: ${formatApiErrorMessage(err)}`],
       warnings,
     }
   }
@@ -382,8 +558,9 @@ export async function persistWizardStreamGovernance(
   } catch (err) {
     return {
       saved: false,
-      errors: [`governance: read-back failed (${err instanceof Error ? err.message : String(err)})`],
+      errors: [`governance: read-back failed (${formatApiErrorMessage(err)})`],
       warnings,
+      streamUpdatedAt: governanceWrittenAt,
     }
   }
   if (readBack == null) {
@@ -391,11 +568,29 @@ export async function persistWizardStreamGovernance(
       saved: false,
       errors: ['governance: read-back returned no result'],
       warnings,
+      streamUpdatedAt: governanceWrittenAt,
     }
   }
-  const readBackErrors = policyReadBackErrors(readBack, routeDrafts, routeIdsByDraftKey)
+  const readBackErrors = [
+    ...policyReadBackErrors(readBack, routeDrafts, routeIdsByDraftKey),
+    ...routeCardReadBackErrors(readBack, managedProtectionIds, payload.route_overrides),
+    ...(readBack.route_overrides ?? [])
+      .filter(
+        (override) =>
+          isRemovedRouteOverride(override, removedRouteOverrideKeys) &&
+          !payload.route_overrides.some((written) => fieldLevelOverrideKey(written) === fieldLevelOverrideKey(override)),
+      )
+      .map((override) => `route ${override.route_id}: governance read-back still has a removed override`),
+  ]
+  const keptWizardPaths = new Set(wizardPayload.rules.map((rule) => governanceRuleKey(rule)))
+  for (const rule of readBack.rules ?? []) {
+    const key = governanceRuleKey(rule)
+    if (removedSet.has(key) && !keptWizardPaths.has(key)) {
+      readBackErrors.push(`governance read-back still has the removed Data Protection rule for ${key}`)
+    }
+  }
   if (readBackErrors.length > 0) {
-    return { saved: false, errors: readBackErrors, warnings }
+    return { saved: false, errors: readBackErrors, warnings, streamUpdatedAt: governanceWrittenAt }
   }
   return { saved: true, errors: [], warnings, streamUpdatedAt: governanceWrittenAt }
 }

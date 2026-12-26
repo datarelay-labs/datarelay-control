@@ -110,6 +110,9 @@ class ProtectionRulePatchRequest(BaseModel):
 
 class ProtectionRuleResponse(BaseModel):
     rule: ProtectionRuleEntry
+    # True when an existing rule already protected the field: the finding was resolved
+    # against that rule and no rule was created (BFS F-401).
+    already_protected: bool = False
 
 
 class SensitiveFindingResolveRequest(BaseModel):
@@ -137,3 +140,25 @@ class IdentityVaultSummaryResponse(BaseModel):
     vault_entries: int = 0
     stream_count: int = 0
     last_created_at: datetime | None = None
+
+
+class WizardDataProtectionReplaceRequest(BaseModel):
+    """Full set of wizard-owned Stream rules after a wizard save (empty lists clear them)."""
+
+    protection_rules: list[ProtectionRuleDirectEntry] = Field(default_factory=list, max_length=64)
+    policy_rules: list["PolicyRuleCreateRequest"] = Field(default_factory=list, max_length=64)
+    classification_rules: list["ClassificationRuleCreateRequest"] = Field(default_factory=list, max_length=64)
+
+
+class WizardDataProtectionReplaceResponse(BaseModel):
+    stream_id: int
+    removed: dict[str, int] = Field(default_factory=dict)
+    created: dict[str, int] = Field(default_factory=dict)
+    skipped: list[ProtectionRuleDirectSkipEntry] = Field(default_factory=list)
+    rule_ids: dict[str, list[int]] = Field(default_factory=dict)
+
+
+from app.classification.schemas import ClassificationRuleCreateRequest  # noqa: E402
+from app.protection.policy_schemas import PolicyRuleCreateRequest  # noqa: E402
+
+WizardDataProtectionReplaceRequest.model_rebuild()

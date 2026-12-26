@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useContext, useId, useMemo } from 'react'
 import { cn } from '../../../lib/utils'
 import { computeRouteProtectionEffectivePreview } from '../../../lib/route-protection-effective-preview'
 import {
@@ -10,6 +10,7 @@ import {
   suggestLikelySensitiveFieldsFromState,
 } from './wizard-data-protection-fields'
 import { buildDataProtectionPersistPreview } from './wizard-data-protection-persist'
+import { WizardDestinationNamesContext, wizardRouteLabel } from './wizard-destination-names'
 import { isDuplicateRouteOverride } from './wizard-governance-persist'
 import { protectionActionLabel } from './wizard-data-protection-summary'
 import {
@@ -34,6 +35,8 @@ export type StepDataProtectionProps = {
    * state.dataProtection.intents; set it when `state` is scoped to one Route's override.
    */
   sharedIntents?: readonly WizardDataProtectionIntent[]
+  /** False inside a Route override: the Schema Drift Policy exists only for the whole Stream. */
+  showSchemaDriftPolicy?: boolean
 }
 
 const PROTECTION_ACTIONS: ReadonlyArray<{ value: WizardProtectionAction; label: string }> = [
@@ -76,16 +79,37 @@ function defaultRouteOverride(fieldPath: string): WizardRouteProtectionOverride 
   }
 }
 
+/** On a Route card: the shared step already overrides this field on this Route, and that row wins. */
+function SharedRouteOverrideNote({
+  intent,
+  overrides,
+}: {
+  intent: WizardDataProtectionIntent
+  overrides: readonly WizardRouteProtectionOverride[]
+}) {
+  const fieldPath = normalizeWizardDetectedField(intent.detectedField)
+  const shared = overrides.find((o) => o.enabled && normalizeWizardDetectedField(o.fieldPath) === fieldPath)
+  if (!fieldPath || !shared) return null
+  const delivery = DELIVERY_BEHAVIORS.find((opt) => opt.value === shared.deliveryBehavior)?.label
+  return (
+    <p
+      className="text-[11px] text-amber-700 dark:text-amber-200 md:col-span-4"
+      data-testid={`shared-route-override-note-${intent.key}`}
+    >
+      The shared Data Protection step has a Route override for this field ({protectionActionLabel(shared.protectionAction)}
+      {delivery ? `, ${delivery}` : ''}). It replaces this rule. Change or remove it there.
+    </p>
+  )
+}
+
 function RouteOverridesSection({
   intent,
   state,
   onChange,
-  sharedIntents,
 }: {
   intent: WizardDataProtectionIntent
   state: WizardState
   onChange: (patch: Partial<WizardDataProtectionState>) => void
-  sharedIntents?: readonly WizardDataProtectionIntent[]
 }) {
   const fieldPath = normalizeWizardDetectedField(intent.detectedField)
   const routeDrafts = state.destinations.routeDrafts
@@ -93,17 +117,18 @@ function RouteOverridesSection({
     (o) => normalizeWizardDetectedField(o.fieldPath) === fieldPath,
   )
 
+  const destinationNames = useContext(WizardDestinationNamesContext)
   const routeLabels = useMemo(() => {
     const labels = new Map<string, string>()
     routeDrafts.forEach((draft, index) => {
-      labels.set(draft.key, `Route ${index + 1} (dest #${draft.destinationId})`)
+      labels.set(draft.key, wizardRouteLabel(index, draft.destinationId, destinationNames))
     })
     return labels
-  }, [routeDrafts])
+  }, [destinationNames, routeDrafts])
 
   // Each Route resolves the field from its own configuration: its Route Protection override when
-  // it has one, otherwise the shared intents (not the intent of the panel being edited).
-  const sharedAction = (sharedIntents ?? state.dataProtection.intents).find(
+  // it has one, otherwise the shared intents.
+  const sharedAction = state.dataProtection.intents.find(
     (candidate) => normalizeWizardDetectedField(candidate.detectedField) === fieldPath,
   )?.protectionAction
 
@@ -369,7 +394,14 @@ function SchemaDriftPolicyOptionGroup<T extends string>({
   )
 }
 
-export function StepDataProtection({ state, onChange, section = 'full', sharedIntents }: StepDataProtectionProps) {
+export function StepDataProtection({
+  state,
+  onChange,
+  section = 'full',
+  sharedIntents,
+  showSchemaDriftPolicy = true,
+}: StepDataProtectionProps) {
+  const radioGroupId = useId()
   const candidates = useMemo(() => collectWizardDetectedFieldCandidates(state), [state])
   const likelySensitive = useMemo(() => suggestLikelySensitiveFieldsFromState(state), [state])
   const preview = useMemo(() => buildDataProtectionPersistPreview(state.dataProtection), [state.dataProtection])
@@ -383,9 +415,25 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
   }
 
   const removeIntent = (key: string) => {
-    onChange({
-      intents: state.dataProtection.intents.filter((intent) => intent.key !== key),
-    })
+    const intents = state.dataProtection.intents.filter((intent) => intent.key !== key)
+    const removed = state.dataProtection.intents.find((intent) => intent.key === key)
+    const removedPath = normalizeWizardDetectedField(removed?.detectedField ?? '')
+    const stillListed = intents.some((intent) => normalizeWizardDetectedField(intent.detectedField) === removedPath)
+    // Route overrides are listed under their field; without it nobody could see or remove them.
+    const dropsOverrides =
+      sharedIntents === undefined &&
+      !stillListed &&
+      state.dataProtection.routeOverrides.some((o) => normalizeWizardDetectedField(o.fieldPath) === removedPath)
+    onChange(
+      dropsOverrides
+        ? {
+            intents,
+            routeOverrides: state.dataProtection.routeOverrides.filter(
+              (o) => normalizeWizardDetectedField(o.fieldPath) !== removedPath,
+            ),
+          }
+        : { intents },
+    )
   }
 
   const addIntent = (fieldPath?: string) => {
@@ -407,9 +455,9 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
       </p>
       <div className="mt-4 space-y-4">
         <SchemaDriftPolicyOptionGroup
-          name="unknown-normal-field-policy"
+          name={`${radioGroupId}-unknown-normal-field-policy`}
           legend="Unknown Normal Field"
-          description="When a new non-sensitive field appears"
+          description="When a new non-sensitive field is confirmed over several runs. Until then it passes through."
           value={state.dataProtection.unknownNormalFieldPolicy}
           options={UNKNOWN_NORMAL_FIELD_POLICIES}
           onChange={(next) => onChange({ unknownNormalFieldPolicy: next })}
@@ -417,9 +465,9 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
         />
         <div className="border-t border-slate-200/80 dark:border-gdc-border" role="separator" />
         <SchemaDriftPolicyOptionGroup
-          name="unknown-sensitive-field-policy"
+          name={`${radioGroupId}-unknown-sensitive-field-policy`}
           legend="Unknown Sensitive Field"
-          description="When a new field is judged sensitive"
+          description="When a new field is judged sensitive. Applied from the first event that carries it."
           value={state.dataProtection.unknownSensitiveFieldPolicy}
           options={UNKNOWN_SENSITIVE_FIELD_POLICIES}
           onChange={(next) => onChange({ unknownSensitiveFieldPolicy: next })}
@@ -439,14 +487,26 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
 
   return (
     <div className="space-y-6" data-testid="wizard-step-data-protection">
-      <p className="text-[13px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-        First choose how <span className="font-semibold text-slate-800 dark:text-slate-100">new fields</span> should be
-        handled when they appear. Then define protection for{' '}
-        <span className="font-semibold text-slate-800 dark:text-slate-100">fields you already know</span> from your
-        sample and transform output.
-      </p>
+      {showSchemaDriftPolicy ? (
+        <>
+          <p className="text-[13px] leading-relaxed text-slate-600 dark:text-gdc-muted">
+            First choose how <span className="font-semibold text-slate-800 dark:text-slate-100">new fields</span> should
+            be handled when they appear. Then define protection for{' '}
+            <span className="font-semibold text-slate-800 dark:text-slate-100">fields you already know</span> from your
+            sample and transform output.
+          </p>
 
-      {schemaDriftSection}
+          {schemaDriftSection}
+        </>
+      ) : (
+        <p
+          className="text-[12px] leading-relaxed text-slate-600 dark:text-gdc-muted"
+          data-testid="schema-drift-policy-stream-scope-note"
+        >
+          The Schema Drift Policy for new fields is set once for the whole Stream, in the shared Data Protection
+          settings. It applies to this Route too.
+        </p>
+      )}
 
       <section
         className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-gdc-border dark:bg-gdc-card"
@@ -512,7 +572,7 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
         ) : (
           <div className="mt-4 space-y-3">
             <div
-              className="hidden gap-3 rounded-lg border border-dashed border-slate-200/90 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:border-gdc-border md:grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+              className="hidden gap-3 rounded-lg border border-dashed border-slate-200/90 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted dark:border-gdc-border md:grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
               aria-hidden
             >
               <span>Detected Fields</span>
@@ -600,12 +660,11 @@ export function StepDataProtection({ state, onChange, section = 'full', sharedIn
                       Category: {sensitivityClassLabel(sensitivityClass)}
                     </p>
                   ) : null}
-                  <RouteOverridesSection
-                    intent={intent}
-                    state={state}
-                    onChange={onChange}
-                    sharedIntents={sharedIntents}
-                  />
+                  {sharedIntents === undefined ? (
+                    <RouteOverridesSection intent={intent} state={state} onChange={onChange} />
+                  ) : (
+                    <SharedRouteOverrideNote intent={intent} overrides={state.dataProtection.routeOverrides} />
+                  )}
                 </div>
               )
             })}

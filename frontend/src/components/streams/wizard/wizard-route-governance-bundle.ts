@@ -38,6 +38,7 @@ import {
   type WizardRouteProtectionOverrideState,
   type WizardSensitivityClass,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export type RouteGovernanceConcern = 'protection' | 'classification' | 'policy'
 
@@ -56,11 +57,110 @@ type ClassificationRuleBody = {
 }
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return formatApiErrorMessage(err)
 }
 
 function routeProtectionIntents(draft: WizardRouteDraft): WizardDataProtectionIntent[] {
   return draft.overrides?.protection?.intents ?? []
+}
+
+/**
+ * Field paths a Route Protection override marks "Audit only". They need no field rule:
+ * they are stored as Governance route overrides, which take the shared rule off that
+ * route at runtime (BFS F-402).
+ */
+export function routeAuditOnlyFieldPaths(draft: WizardRouteDraft): string[] {
+  if (draft.inherit?.protection !== false) return []
+  const paths: string[] = []
+  for (const intent of routeProtectionIntents(draft)) {
+    if (!wizardDataProtectionIntentReady(intent) || intent.protectionAction !== 'audit') continue
+    const fieldPath = normalizeWizardDetectedField(intent.detectedField)
+    if (fieldPath && !paths.includes(fieldPath)) paths.push(fieldPath)
+  }
+  return paths
+}
+
+/** Delivery behavior that the shared Data Protection rules set, by field path. */
+export type SharedDeliveryByField = ReadonlyMap<string, WizardDeliveryBehavior>
+
+export function sharedDeliveryByField(
+  rules: ReadonlyArray<{ fieldPath: string; behavior: string | null | undefined; enabled?: boolean }>,
+): SharedDeliveryByField {
+  const byField = new Map<string, WizardDeliveryBehavior>()
+  for (const rule of rules) {
+    const path = normalizeWizardDetectedField(rule.fieldPath)
+    const behavior = String(rule.behavior ?? '').trim().toLowerCase() as WizardDeliveryBehavior
+    if (rule.enabled === false || !path || !POLICY_DELIVERY_BEHAVIORS.has(behavior)) continue
+    byField.set(path, behavior)
+  }
+  return byField
+}
+
+/**
+ * What a Route Protection override needs in Governance next to its field rules: the Audit only
+ * mark, and the Delivery Behavior that the operator chose for the field on this Route. Without
+ * it Save reported success and the Route followed the shared behavior (BFS F-1904). "Continue"
+ * is written only when it replaces another shared behavior.
+ */
+export function routeCardGovernanceRows(
+  draft: WizardRouteDraft,
+  shared: SharedDeliveryByField,
+): Array<{ fieldPath: string; audit: boolean; delivery: WizardDeliveryBehavior | null }> {
+  if (draft.inherit?.protection !== false) return []
+  const rows: Array<{ fieldPath: string; audit: boolean; delivery: WizardDeliveryBehavior | null }> = []
+  for (const intent of routeProtectionIntents(draft)) {
+    if (!wizardDataProtectionIntentReady(intent)) continue
+    const fieldPath = normalizeWizardDetectedField(intent.detectedField)
+    if (!fieldPath || rows.some((row) => row.fieldPath === fieldPath)) continue
+    const sharedBehavior = shared.get(fieldPath) ?? 'continue'
+    const delivery =
+      intent.deliveryBehavior !== 'continue' || sharedBehavior !== 'continue' ? intent.deliveryBehavior : null
+    rows.push({ fieldPath, audit: intent.protectionAction === 'audit', delivery })
+  }
+  return rows.filter((row) => row.audit || row.delivery != null)
+}
+
+/** A field-level Governance route override that a Route card writes: Audit only, or delivery only. */
+export function isRouteCardOverride(override: GovernanceRouteOverride): boolean {
+  if ((override.field_path ?? '').trim() === '' || (override.classification_level ?? '').trim() !== '') return false
+  const action = (override.protection_action ?? '').trim().toLowerCase()
+  return action === 'audit' || action === 'audit_only' || isDeliveryOnlyOverride(override)
+}
+
+function isDeliveryOnlyOverride(override: GovernanceRouteOverride): boolean {
+  return (override.protection_action ?? '').trim() === '' && (override.delivery_behavior ?? '').trim() !== ''
+}
+
+function fieldDeliveryForRoute(overrides: GovernanceRouteOverride[], routeId: number): SharedDeliveryByField {
+  return sharedDeliveryByField(
+    overrides
+      .filter((override) => override.route_id === routeId && isRouteCardOverride(override))
+      .map((override) => ({
+        fieldPath: override.field_path ?? '',
+        behavior: override.delivery_behavior,
+        enabled: override.enabled !== false,
+      })),
+  )
+}
+
+function auditOnlyIntentsForRoute(
+  overrides: GovernanceRouteOverride[],
+  routeId: number,
+): WizardRouteProtectionOverrideState['intents'] {
+  const intents: WizardRouteProtectionOverrideState['intents'] = []
+  for (const override of overrides) {
+    if (override.route_id !== routeId || override.enabled === false || !isRouteCardOverride(override)) continue
+    if (isDeliveryOnlyOverride(override)) continue
+    const fieldPath = normalizeWizardDetectedField(override.field_path ?? '')
+    if (!fieldPath || intents.some((intent) => intent.detectedField === fieldPath)) continue
+    intents.push({
+      key: `hydrated-audit-${intents.length + 1}`,
+      detectedField: fieldPath,
+      protectionAction: 'audit',
+      deliveryBehavior: 'continue',
+    })
+  }
+  return intents
 }
 
 export function routeProtectionOverridePersistPayload(draft: WizardRouteDraft): ProtectionRuleBody[] | null {
@@ -98,7 +198,9 @@ function classificationRuleName(sensitivityClass: WizardSensitivityClass): strin
 export function routeClassificationOverridePersistPayload(
   draft: WizardRouteDraft,
 ): ClassificationRuleBody[] | null {
-  if (draft.inherit.classification !== false) return null
+  // The rules come from the protected fields of this Route. With shared Protection the override
+  // is the floor alone: a copy of the shared fields would stay behind unseen (BFS F-2001).
+  if (draft.inherit.classification !== false || draft.inherit.protection !== false) return null
   const preview = buildDataProtectionPersistPreview({
     intents: routeProtectionIntents(draft),
     routeOverrides: [],
@@ -174,11 +276,24 @@ export function routeGovernanceConcernDisposition(
   const inherited =
     concern === 'protection' ? draft.inherit?.protection !== false : draft.inherit?.classification !== false
   if (inherited) return 'clear'
+  if (concern === 'classification' && draft.inherit.protection !== false) {
+    // Rules of a Protection override that this edit dropped go with it. Rules that were loaded
+    // without one stay until the operator turns the Classification override off.
+    return load === 'hydrated' && concernLoad(draft, 'protection') === 'hydrated' ? 'clear' : 'skip'
+  }
   const payload =
     concern === 'protection'
       ? routeProtectionOverridePersistPayload(draft)
       : routeClassificationOverridePersistPayload(draft)
-  return payload == null ? 'skip' : 'replace'
+  if (payload != null) return 'replace'
+  // A loaded override with nothing left to store (every rule removed, or only Audit only
+  // rows, which need no field rule) is an explicit empty rule set. Skipping it left the old
+  // route rules persisted while Save reported success (BFS F-304). A half-edited row is
+  // still skipped so it never erases saved rules.
+  // Only a hydrated override has stored route rules to clear; a new empty one stores nothing.
+  // Audit only rows are stored as Governance route overrides, so they always count.
+  if (load !== 'hydrated' && routeAuditOnlyFieldPaths(draft).length === 0) return 'skip'
+  return routeProtectionIntents(draft).every(wizardDataProtectionIntentReady) ? 'replace' : 'skip'
 }
 
 export function hasPersistableRouteProtectionOverride(draft: WizardRouteDraft): boolean {
@@ -228,9 +343,19 @@ export function hasGovernanceOverrideForConcern(
   draft: WizardRouteDraft,
   dataProtection: WizardDataProtectionState,
 ): boolean {
-  if (concern === 'protection') return hasProtectionGovernanceOverride(dataProtection, draft.key)
+  const cardRows = routeCardGovernanceRows(
+    draft,
+    sharedDeliveryByField(
+      dataProtection.intents
+        .filter(wizardDataProtectionIntentReady)
+        .map((intent) => ({ fieldPath: intent.detectedField, behavior: intent.deliveryBehavior })),
+    ),
+  )
+  if (concern === 'protection') {
+    return hasProtectionGovernanceOverride(dataProtection, draft.key) || cardRows.some((row) => row.audit)
+  }
   if (concern === 'classification') return hasClassificationGovernanceOverride(dataProtection, draft.key)
-  return hasPolicyGovernanceOverride(dataProtection, draft.key)
+  return hasPolicyGovernanceOverride(dataProtection, draft.key) || cardRows.some((row) => row.delivery != null)
 }
 
 /**
@@ -559,7 +684,15 @@ function classificationRulesReconstruct(
   rules: RouteClassificationRule[],
 ): 'inherited' | 'hydrated' | 'passthrough' {
   if (rules.length === 0) return 'inherited'
-  if (draft.inherit.protection !== false || draft.overrides?.protection == null) return 'passthrough'
+  if (draft.inherit.protection !== false || draft.overrides?.protection == null) {
+    // Written by this card before F-2001: show them as an override that can be turned off.
+    const written = rules.every(
+      (rule) =>
+        rule.enabled !== false &&
+        rule.name === classificationRuleName(String(rule.condition_json?.sensitivity_class) as WizardSensitivityClass),
+    )
+    return written ? 'hydrated' : 'passthrough'
+  }
   const candidate: WizardRouteDraft = {
     ...draft,
     inherit: { ...draft.inherit, classification: false },
@@ -591,6 +724,7 @@ export type RouteGovernanceHydrationInput = {
   classificationRules: RouteClassificationRule[]
   policyReadOk: boolean
   policyOverrides: GovernanceRouteOverride[]
+  sharedDelivery?: SharedDeliveryByField
 }
 
 /** Apply a successful or failed governance read onto one route draft. */
@@ -608,14 +742,39 @@ export function applyRouteGovernanceHydration(
 
   if (input.protectionReadOk) {
     const interpreted = protectionRulesReconstruct(input.protectionRules)
-    if (interpreted.kind === 'inherited') {
+    const auditIntents = input.policyReadOk ? auditOnlyIntentsForRoute(input.policyOverrides, input.routeId) : []
+    const ownDelivery = input.policyReadOk ? fieldDeliveryForRoute(input.policyOverrides, input.routeId) : new Map()
+    const cardFields = new Set([
+      ...auditIntents.map((intent) => intent.detectedField),
+      ...(interpreted.kind === 'hydrated' ? interpreted.protection.intents.map((intent) => intent.detectedField) : []),
+    ])
+    if ([...ownDelivery.keys()].some((field) => !cardFields.has(field))) {
+      // A delivery behavior without a Route rule for its field: this card cannot show it.
+      load.protection = 'passthrough'
+    } else if (interpreted.kind === 'inherited' && auditIntents.length === 0) {
       load.protection = 'inherited'
       inherit.protection = true
       delete overrides.protection
-    } else if (interpreted.kind === 'hydrated') {
+    } else if (interpreted.kind === 'inherited' || interpreted.kind === 'hydrated') {
+      // Audit only rows live in Governance route overrides; an override wins over a
+      // route field rule for the same field at runtime, so it does here too.
+      const base: WizardRouteProtectionOverrideState =
+        interpreted.kind === 'hydrated'
+          ? interpreted.protection
+          : { intents: [], unknownNormalFieldPolicy: 'pass_through', unknownSensitiveFieldPolicy: 'auto_protect' }
+      const auditFields = new Set(auditIntents.map((intent) => intent.detectedField))
       load.protection = 'hydrated'
       inherit.protection = false
-      overrides.protection = interpreted.protection
+      overrides.protection = {
+        ...base,
+        intents: [...base.intents.filter((intent) => !auditFields.has(intent.detectedField)), ...auditIntents].map(
+          (intent) => ({
+            ...intent,
+            deliveryBehavior:
+              ownDelivery.get(intent.detectedField) ?? input.sharedDelivery?.get(intent.detectedField) ?? 'continue',
+          }),
+        ),
+      }
     } else {
       load.protection = 'passthrough'
     }
@@ -675,6 +834,13 @@ export async function hydrateRouteGovernanceDrafts(
   }
   const policyReadOk = governance != null
   const policyOverrides = governance?.route_overrides ?? []
+  const sharedDelivery = sharedDeliveryByField(
+    (governance?.rules ?? []).map((rule) => ({
+      fieldPath: rule.field_path,
+      behavior: rule.default_delivery_behavior,
+      enabled: rule.enabled !== false,
+    })),
+  )
   const next: WizardRouteDraft[] = []
   for (const draft of drafts) {
     const routeId = Number(/^route-(\d+)$/.exec(draft.key)?.[1] ?? NaN)
@@ -695,6 +861,7 @@ export async function hydrateRouteGovernanceDrafts(
         classificationRules: classificationResult?.rules ?? [],
         policyReadOk,
         policyOverrides,
+        sharedDelivery,
       }),
     )
   }

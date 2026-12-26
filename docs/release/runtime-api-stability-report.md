@@ -124,7 +124,7 @@ AbortController만으로는 **이미 시작된 heavy SQL**을 중단하지 못�
 
 ## 5. API별 성능 개선 결과
 
-측정 환경: dev platform (`docker-compose.platform.yml`), `delivery_logs` 470만+ rows, 20라운드 × 30s 간격 (2026-06-22).
+측정 환경: dev platform, `delivery_logs` 470만+ rows, 20라운드 × 30s 간격 (2026-06-22).
 
 | Endpoint | Before (symptom) | After (soak avg / max) | Notes |
 |----------|------------------|------------------------|-------|

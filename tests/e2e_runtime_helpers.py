@@ -237,7 +237,7 @@ def delete_minio_prefix(prefix: str) -> None:
 
 
 def reset_pg_fixture_seed() -> None:
-    """Restore deterministic source_e2e_rows (same as scripts/testing/source-e2e/seed-fixtures.sh)."""
+    """Restore deterministic source_e2e_rows (same rows as scripts/testing/source-e2e/seed.sql)."""
 
     conn = psycopg2.connect(PG_FIXTURE_URL)
     try:
@@ -275,43 +275,28 @@ def insert_pg_fixture_rows(rows: list[tuple[str, str, str, str, int]]) -> None:
         conn.close()
 
 
-def _sftp_fixture_container() -> str:
-    """Resolve the compose SFTP container name (honors GDC_TEST_CONTAINER_PREFIX)."""
-
-    explicit = (os.getenv("SOURCE_E2E_SFTP_CONTAINER") or "").strip()
-    if explicit:
-        return explicit
-    prefix = (os.getenv("GDC_TEST_CONTAINER_PREFIX") or "gdc").strip() or "gdc"
-    return f"{prefix}-sftp-test"
-
-
 def upload_sftp_file(remote_name: str, content: bytes, *, remote_directory: str = "upload") -> None:
-    """Upload into the atmoz/sftp fixture (docker cp; SFTP write is read-only in the test image)."""
+    """Write into the native SFTP fixture root (scripts/test/native-sftp-fixture.py).
 
-    import subprocess
-    import tempfile
+    The native runner exports ``DRC_NATIVE_SFTP_ROOT`` and ``GDC_NATIVE_TEST_ONLY=1``;
+    any other environment fails closed instead of guessing a fixture location.
+    """
 
-    container = _sftp_fixture_container()
-    with tempfile.NamedTemporaryFile(delete=False) as tmp:
-        tmp.write(content)
-        tmp_path = tmp.name
-    remote_path = f"/home/gdc/{remote_directory.rstrip('/')}/{remote_name}"
-    result = subprocess.run(
-        ["docker", "cp", tmp_path, f"{container}:{remote_path}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    Path(tmp_path).unlink(missing_ok=True)
-    if result.returncode != 0:
+    if os.environ.get("GDC_NATIVE_TEST_ONLY") != "1" or not os.environ.get("DRC_NATIVE_SFTP_ROOT"):
         raise RuntimeError(
-            f"SFTP fixture upload failed ({container}:{remote_path}): {result.stderr or result.stdout}"
+            "native SFTP fixture not configured: run via scripts/test/run-native-backend.sh "
+            "(GDC_NATIVE_TEST_ONLY=1 and DRC_NATIVE_SFTP_ROOT are required)"
         )
-    subprocess.run(
-        ["docker", "exec", container, "chmod", "644", remote_path],
-        capture_output=True,
-        check=False,
-    )
+    root = Path(os.environ["DRC_NATIVE_SFTP_ROOT"]).resolve(strict=True)
+    if (root.name != "sftp" or root.parent.parent != Path("/tmp")
+            or not root.parent.name.startswith("drc-backend.") or root.stat().st_uid != os.getuid()
+            or root.stat().st_mode & 0o077 or remote_directory != "upload"
+            or Path(remote_name).name != remote_name or remote_name in (".", "..")):
+        raise RuntimeError("native SFTP seed scope refused")
+    target = root / "upload" / remote_name
+    if target.is_symlink() or target.parent.is_symlink():
+        raise RuntimeError("native SFTP seed link refused")
+    target.write_bytes(content)
 
 
 def post_webhook_ingest(

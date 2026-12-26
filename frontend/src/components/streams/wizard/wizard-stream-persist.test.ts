@@ -64,6 +64,7 @@ vi.mock('../../../api/gdcStreams', () => ({
 
 vi.mock('./wizard-data-protection-persist', () => ({
   persistWizardDataProtectionIntents: vi.fn(async () => ({ saved: true, errors: [] })),
+  resolveWizardProtectionIntents: vi.fn(async () => ({ resolved: [], errors: [], warnings: [] })),
 }))
 
 vi.mock('./wizard-schema-drift-policy-persist', async (importOriginal) => ({
@@ -155,7 +156,7 @@ vi.mock('../../../api/gdcRoutePolicy', () => ({
   patchRoutePolicyRule: vi.fn(),
 }))
 
-import { persistWizardDataProtectionIntents } from './wizard-data-protection-persist'
+import { persistWizardDataProtectionIntents, resolveWizardProtectionIntents } from './wizard-data-protection-persist'
 import { buildSchemaDriftPolicyPersistPayload, persistWizardSchemaDriftPolicy } from './wizard-schema-drift-policy-persist'
 import { saveStreamMappingUiConfigStrict } from '../../../api/gdcRuntimeUi'
 import {
@@ -1226,6 +1227,108 @@ describe('wizard-stream-persist route sync + transform', () => {
     const sameIntent = await persistWizardStreamEdits(100, renamed, { confirmedState: confirmed })
     expect(sameIntent.ok).toBe(true)
     expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
+  })
+
+  it('replaces wizard-owned Data Protection rules on change and keeps the saved document when that is refused (BFS F-003)', async () => {
+    const { persistWizardStreamGovernance } = await import('./wizard-governance-persist')
+    const intent = {
+      id: 'intent-1',
+      detectedField: 'email',
+      sensitivityClass: 'pii',
+      protectionAction: 'hash',
+      deliveryBehavior: 'deliver',
+      enabled: true,
+    }
+    const confirmed = editState((s) => {
+      s.dataProtection.intents = [intent as never]
+    })
+    const changed = editState((s) => {
+      s.dataProtection.intents = [{ ...intent, deliveryBehavior: 'quarantine' } as never]
+    })
+
+    vi.mocked(persistWizardStreamGovernance).mockClear()
+    vi.mocked(persistWizardDataProtectionIntents).mockClear()
+    const replaced = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(replaced.ok).toBe(true)
+    expect(replaced.dataProtectionPersisted).toBe(true)
+    expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, changed, { replaceExisting: true, saved: confirmed })
+    expect(persistWizardStreamGovernance).toHaveBeenCalledTimes(1)
+
+    vi.mocked(persistWizardStreamGovernance).mockClear()
+    vi.mocked(persistWizardDataProtectionIntents).mockResolvedValueOnce({
+      saved: false,
+      errors: ['data-protection: the Stream has data-protection rules that were not created by the Stream Wizard'],
+    } as never)
+    const refused = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(refused.ok).toBe(false)
+    expect(refused.errors.join(' ')).toMatch(/not created by the Stream Wizard/)
+    expect(refused.errors.join(' ')).toMatch(/Discard Data Protection changes/)
+
+    // A path-check error (prefixed by the field path) still reads as a Data Protection failure,
+    // so the page shows the Discard control it names (BFS F-202).
+    vi.mocked(persistWizardDataProtectionIntents).mockResolvedValueOnce({
+      saved: false,
+      errors: ['$.ssn: Protection path $.ssn does not exist on the runtime enriched event.'],
+    } as never)
+    const pathRefused = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(pathRefused.ok).toBe(false)
+    expect(pathRefused.errors.join(' ')).toMatch(/data-protection: \$\.ssn: Protection path/)
+    expect(persistWizardStreamGovernance).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing of a Data Protection change whose paths cannot be checked (BFS F-503)', async () => {
+    const intent = {
+      id: 'intent-1',
+      detectedField: 'email',
+      sensitivityClass: 'pii',
+      protectionAction: 'hash',
+      deliveryBehavior: 'deliver',
+      enabled: true,
+    }
+    const confirmed = editState((s) => {
+      s.dataProtection.intents = [intent as never]
+    })
+    const changed = editState((s) => {
+      s.dataProtection.intents = [{ ...intent, protectionAction: 'tokenize' } as never]
+      s.dataProtection.unknownSensitiveFieldPolicy = 'quarantine'
+    })
+    vi.mocked(persistWizardDataProtectionIntents).mockClear()
+    vi.mocked(updateStream).mockClear()
+    vi.mocked(resolveWizardProtectionIntents).mockResolvedValueOnce({
+      resolved: [],
+      errors: ['email: Protection path email cannot be checked because no sample event is loaded.'],
+      warnings: [],
+    } as never)
+    const result = await persistWizardStreamEdits(100, changed, { confirmedState: confirmed })
+    expect(result.ok).toBe(false)
+    expect(result.errors.join(' ')).toMatch(/no sample event is loaded/)
+    expect(result.errors.join(' ')).toMatch(/route protection included/)
+    // The drift policy of the same tab is not saved either (BFS F-1405).
+    const written = vi.mocked(updateStream).mock.calls[0]?.[1] as { config_json: { governance: { schema_drift_policy: Record<string, string> } } }
+    expect(written.config_json.governance.schema_drift_policy.unknown_sensitive_field_policy).toBe(
+      confirmed.dataProtection.unknownSensitiveFieldPolicy,
+    )
+    expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
+  })
+
+  it('clears wizard-owned Data Protection rules when every saved intent is removed', async () => {
+    const confirmed = editState((s) => {
+      s.dataProtection.intents = [
+        { id: 'intent-1', detectedField: 'email', protectionAction: 'hash', deliveryBehavior: 'deliver' } as never,
+      ]
+    })
+    const cleared = editState((s) => {
+      s.dataProtection.intents = []
+    })
+    vi.mocked(persistWizardDataProtectionIntents).mockClear()
+    const result = await persistWizardStreamEdits(100, cleared, { confirmedState: confirmed })
+    expect(result.ok).toBe(true)
+    expect(persistWizardDataProtectionIntents).toHaveBeenCalledWith(100, cleared, { replaceExisting: true, saved: confirmed })
+    const { persistWizardStreamGovernance } = await import('./wizard-governance-persist')
+    expect(vi.mocked(persistWizardStreamGovernance).mock.calls.at(-1)?.[3]).toEqual({
+      removedRuleFieldPaths: ['$.email'],
+      removedRouteOverrides: [],
+    })
   })
 
   it('does not create Data Protection rules when the server already has policy rows', async () => {

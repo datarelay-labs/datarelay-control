@@ -60,7 +60,17 @@ export type BuildStreamDiagnosisInput = {
   logsHref?: string | null
   /** Routes of this stream whose latest delivery evidence is a failure (F-146). */
   failingRoutes?: readonly FailingRoute[]
+  /** Set when a failure policy paused the Stream (BFS F-1807). */
+  pausedByFailurePolicy?: PausedByFailurePolicy | null
+  /** Routes that their own failure policy turned off (BFS F-1806). */
+  autoDisabledRoutes?: readonly FailingRoute[]
+  /** Deliveries that failed in the last hour, also when later ones succeeded (BFS F-1801). */
+  failedDeliveriesLastHour?: number | null
+  /** Policy decisions in the last hour that dropped events with "Block delivery" (BFS F-1804). */
+  blockedLastHour?: number | null
 }
+
+export type PausedByFailurePolicy = { route: FailingRoute | null }
 
 export type FailingRoute = {
   routeId: number
@@ -110,6 +120,56 @@ export function deriveFailingRoutes(
     })
   }
   return out
+}
+
+type FailurePolicyRow = {
+  route_id: number
+  destination_name: string
+  enabled: boolean
+  failure_policy: string
+  disable_reason: string | null
+  last_failure_at: string | null
+  last_error_message: string | null
+}
+
+/** The Route whose Pause Stream policy most recently saw a failure, or null when none is known. */
+export function derivePausedByFailurePolicy(
+  streamStatus: string | null | undefined,
+  rows: readonly FailurePolicyRow[],
+): PausedByFailurePolicy | null {
+  if ((streamStatus ?? '').trim().toUpperCase() !== 'PAUSED') return null
+  const newest = rows
+    .filter((row) => row.failure_policy === 'PAUSE_STREAM_ON_FAILURE' && row.last_failure_at)
+    .sort((a, b) => Date.parse(b.last_failure_at as string) - Date.parse(a.last_failure_at as string))[0]
+  if (!newest) return { route: null }
+  return {
+    route: {
+      routeId: newest.route_id,
+      destinationName: newest.destination_name,
+      message: humanizeRouteFailureMessage(newest.last_error_message),
+      allFailing: true,
+    },
+  }
+}
+
+/** Mirrors AUTO_DISABLE_REASON_PREFIX in app/routes/repository.py. */
+export const AUTO_DISABLE_REASON_PREFIX = 'Turned off by its failure policy'
+
+export function isAutoDisabledRoute(row: { enabled: boolean; disable_reason?: string | null }): boolean {
+  return !row.enabled && (row.disable_reason ?? '').startsWith(AUTO_DISABLE_REASON_PREFIX)
+}
+
+export function deriveAutoDisabledRoutes(rows: readonly FailurePolicyRow[]): FailingRoute[] {
+  return rows.filter(isAutoDisabledRoute).map((row) => ({
+    routeId: row.route_id,
+    destinationName: row.destination_name,
+    message: humanizeRouteFailureMessage(row.last_error_message),
+    allFailing: true,
+  }))
+}
+
+function nameRoute(route: FailingRoute): string {
+  return `Route #${route.routeId} \u2192 ${route.destinationName || 'unknown destination'}${route.message ? `: ${route.message}` : ''}`
 }
 
 function describeFailingRoutes(routes: readonly FailingRoute[]): string {
@@ -187,11 +247,20 @@ function buildSourceCause(input: BuildStreamDiagnosisInput): DiagnosisCause {
     return cause(
       'source',
       'critical',
-      `Latest Run Now failed at the source: ${input.currentRunFailureMessage.replace(/\.$/, '')}.`,
+      `The latest run failed at the source: ${input.currentRunFailureMessage.replace(/\.$/, '')}.`,
     )
   }
   if (!input.hasRuntimeEvidence) {
     return cause('source', 'unknown', 'Runtime status has not loaded, so the source cannot be confirmed.')
+  }
+  if (input.pausedByFailurePolicy) {
+    const by = input.pausedByFailurePolicy.route
+    return cause(
+      'source',
+      'critical',
+      `A failure policy paused this Stream${by ? ` (${nameRoute(by)})` : ''}. No events are accepted or processed until you start the Stream.`,
+      'Paused',
+    )
   }
   if (input.displayStatus === 'STOPPED') {
     return cause('source', 'inactive', 'Stream is stopped or paused. Scheduled collection is not running.', 'Stopped')
@@ -259,16 +328,32 @@ function buildProtectionCause(input: BuildStreamDiagnosisInput): DiagnosisCause 
   if (!gov || (gov.protection == null && gov.sensitive == null && gov.quarantine == null)) {
     return cause('protection', 'unknown', 'Protection summary is not available.')
   }
+  // Dropped events are gone, so they are named next to whatever else is open (BFS F-1902).
+  const blocked = input.blockedLastHour ?? 0
+  const dropped =
+    blocked > 0
+      ? `Block delivery dropped events ${blocked === 1 ? 'once' : `${blocked} times`} in the last hour. Dropped events cannot be released or replayed.`
+      : null
+  const withDropped = (detail: string) => (dropped ? `${detail.replace(/\.?$/, '.')} ${dropped}` : detail)
   const quarantined = gov.quarantine?.quarantined_count ?? 0
   if (quarantined > 0) {
     const issue = issueByKey(input.issues, 'quarantine')
-    return cause('protection', 'critical', issue?.detail ?? `${quarantined} event${quarantined === 1 ? '' : 's'} in quarantine.`)
+    return cause(
+      'protection',
+      'critical',
+      withDropped(issue?.detail ?? `${quarantined} event${quarantined === 1 ? '' : 's'} in quarantine.`),
+    )
   }
   const sensitive = gov.sensitive?.open_count ?? 0
   if (sensitive > 0) {
     const issue = issueByKey(input.issues, 'sensitive')
-    return cause('protection', 'attention', issue?.detail ?? `${sensitive} open sensitive finding${sensitive === 1 ? '' : 's'}.`)
+    return cause(
+      'protection',
+      'attention',
+      withDropped(issue?.detail ?? `${sensitive} open sensitive finding${sensitive === 1 ? '' : 's'}.`),
+    )
   }
+  if (dropped) return cause('protection', 'attention', dropped)
   return cause('protection', 'clear', 'No quarantine or open sensitive findings in the current summary.')
 }
 
@@ -286,9 +371,27 @@ function buildDestinationCause(input: BuildStreamDiagnosisInput): DiagnosisCause
   if (failing.length > 0) {
     return cause('destination', failing.some((route) => route.allFailing) ? 'critical' : 'attention', describeFailingRoutes(failing))
   }
+  const autoDisabled = input.autoDisabledRoutes ?? []
+  if (autoDisabled.length > 0) {
+    const more = autoDisabled.length > 2 ? ` and ${autoDisabled.length - 2} more` : ''
+    return cause(
+      'destination',
+      'critical',
+      `${autoDisabled.length === 1 ? 'A failure policy turned off 1 route' : `Failure policies turned off ${autoDisabled.length} routes`} (${autoDisabled.slice(0, 2).map(nameRoute).join('; ')}${more}). New events are not delivered there until you turn ${autoDisabled.length === 1 ? 'it' : 'them'} on again.`,
+    )
+  }
   if (degraded || lowSuccess) {
     const issue = degraded ?? lowSuccess
     return cause('destination', 'attention', issue?.detail ?? 'Delivery is below the healthy threshold.')
+  }
+  const failedDeliveries = input.failedDeliveriesLastHour ?? 0
+  if (input.deliveryPctKnown && failedDeliveries > 0) {
+    const waiting = input.governance?.replay?.pending_count ?? 0
+    return cause(
+      'destination',
+      'attention',
+      `${failedDeliveries} ${failedDeliveries === 1 ? 'delivery' : 'deliveries'} failed in the last hour (success ${input.deliveryPct.toFixed(1)}%). Later deliveries succeeded.${waiting > 0 ? ` ${waiting} event${waiting === 1 ? ' waits' : 's wait'} in Replay.` : ''}`,
+    )
   }
   if (input.deliveryPctKnown) {
     return cause('destination', 'clear', `Delivery success is ${input.deliveryPct.toFixed(1)}% with no destination failure.`)

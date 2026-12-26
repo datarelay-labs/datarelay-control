@@ -1,4 +1,4 @@
-"""Development-only validation lab: additive WireMock-backed entities (see docs/testing/dev-validation-lab.md)."""
+"""Development-only validation lab: additive WireMock-backed entities."""
 
 from __future__ import annotations
 

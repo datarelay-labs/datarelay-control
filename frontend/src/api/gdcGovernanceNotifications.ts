@@ -1,4 +1,4 @@
-import { GDC_DEFAULT_READ_JSON_TIMEOUT_MS, safeRequestJson } from '../api'
+import { GDC_DEFAULT_READ_JSON_TIMEOUT_MS, requestJson, safeRequestJson } from '../api'
 import { GDC_API_PREFIX } from './gdcApiPrefix'
 
 const GOV = `${GDC_API_PREFIX}/governance`
@@ -62,7 +62,8 @@ export async function fetchGovernanceNotificationConfig(): Promise<GovernanceNot
 export async function updateGovernanceNotificationConfig(
   payload: GovernanceNotificationConfigUpdate,
 ): Promise<GovernanceNotificationConfig> {
-  return safeRequestJson<GovernanceNotificationConfig>(`${GOV}/notifications/config`, {
+  // A refused save must reach the page as an error, never as an empty answer (BFS F-1414).
+  return requestJson<GovernanceNotificationConfig>(`${GOV}/notifications/config`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -72,7 +73,7 @@ export async function updateGovernanceNotificationConfig(
 export async function testGovernanceNotification(
   channel: 'email' | 'webhook',
 ): Promise<GovernanceNotificationTestResponse> {
-  return safeRequestJson<GovernanceNotificationTestResponse>(`${GOV}/notifications/test`, {
+  return requestJson<GovernanceNotificationTestResponse>(`${GOV}/notifications/test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ channel }),

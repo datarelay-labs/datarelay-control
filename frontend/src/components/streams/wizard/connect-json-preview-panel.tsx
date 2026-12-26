@@ -46,7 +46,7 @@ export function ConnectJsonPreviewPanel({ state }: ConnectJsonPreviewPanelProps)
 
       {topKeys.length > 0 ? (
         <div className="rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-gdc-border dark:bg-gdc-card">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Top-level keys</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Top-level keys</p>
           <p className="mt-1 font-mono text-[11px] text-slate-700 dark:text-slate-200">{topKeys.join(', ')}</p>
         </div>
       ) : null}
@@ -78,7 +78,7 @@ export function ConnectJsonPreviewPanel({ state }: ConnectJsonPreviewPanelProps)
 function PreviewStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2 dark:border-gdc-border dark:bg-gdc-card">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{label}</p>
       <p className="mt-0.5 text-[12px] font-semibold text-slate-900 dark:text-slate-50">{value}</p>
     </div>
   )

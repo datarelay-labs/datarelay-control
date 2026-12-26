@@ -1,0 +1,9 @@
+# Pinned Rust toolchain for the Data Relay Control data plane.
+#
+# Every build path (developer `pip install -r requirements.txt`, CI, the native
+# wheel build in scripts/native/build-wheel.sh and release qualification) uses
+# this exact version; tests/test_native_dataplane_build_contract.py checks it.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

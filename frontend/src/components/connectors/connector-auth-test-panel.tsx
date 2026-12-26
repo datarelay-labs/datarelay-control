@@ -6,6 +6,7 @@ import {
 } from '../../api/gdcRuntimePreview'
 import { redactConnectorAuthTestResponseForDisplay, RemoteFileProbeSummary } from './remote-file-probe-summary'
 import { getSessionCapabilities } from '../../lib/rbac'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 export type AuthTestHttpMethod = (typeof METHODS)[number]
@@ -141,7 +142,7 @@ export function ConnectorAuthTestPanel({
         }
       }
     } catch (err) {
-      setAuthDetail(err instanceof Error ? err.message : String(err))
+      setAuthDetail(formatApiErrorMessage(err))
       setAuthBusy(false)
       return
     }
@@ -149,7 +150,7 @@ export function ConnectorAuthTestPanel({
       const res = await runConnectorAuthTest(payload)
       setAuthDetail(JSON.stringify(redactConnectorAuthTestResponseForDisplay(res), null, 2))
     } catch (e) {
-      const raw = e instanceof Error ? e.message : String(e)
+      const raw = formatApiErrorMessage(e)
       try {
         const parsed = JSON.parse(raw) as ConnectorAuthTestResponse
         setAuthDetail(JSON.stringify(redactConnectorAuthTestResponseForDisplay(parsed), null, 2))
@@ -184,8 +185,8 @@ export function ConnectorAuthTestPanel({
             </>
           ) : mode === 'remote_file' ? (
             <>
-              Verifies SSH reachability, authentication, SFTP availability, and that the configured directory can be listed. Enter the same <span className="font-semibold">remote_directory</span> and{' '}
-              <span className="font-semibold">file_pattern</span> you use on the stream. Passwords and keys are never returned in responses.
+              Verifies SSH reachability, authentication, SFTP availability, and that the configured directory can be listed. Enter the same <span className="font-semibold">Remote directory</span> and{' '}
+              <span className="font-semibold">File pattern</span> you use on the stream. Passwords and keys are never returned in responses.
             </>
           ) : (
             <>

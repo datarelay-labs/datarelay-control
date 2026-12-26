@@ -106,10 +106,28 @@ def purge_runtime_analytics(
     if len(active) != 1:
         raise ValueError("purge_runtime_analytics requires exactly one of stream_id, route_id, destination_id")
     column_name, value = next(iter(active.items()))
-    removed = {"buckets_1m": 0, "buckets_5m": 0, "alert_history": 0}
+    removed = {"buckets_1m": 0, "buckets_5m": 0, "alert_history": 0, "aggregate_snapshots": 0}
     for key, model in (("buckets_1m", RuntimeAnalyticsBucket1m), ("buckets_5m", RuntimeAnalyticsBucket5m)):
         removed[key] = int(
             db.query(model).filter(getattr(model, column_name) == value).delete(synchronize_session=False)
+        )
+    if column_name == "stream_id":
+        # Materialized per-Stream metric responses are keyed "stream_id=<id>;window=<w>"
+        # and outlived the Stream (BFS run 834fb098 cleanup residue).
+        from sqlalchemy import or_
+
+        from app.runtime.models import RuntimeAggregateSnapshot
+
+        key = f"stream_id={int(value)}"
+        removed["aggregate_snapshots"] = int(
+            db.query(RuntimeAggregateSnapshot)
+            .filter(
+                or_(
+                    RuntimeAggregateSnapshot.snapshot_key == key,
+                    RuntimeAggregateSnapshot.snapshot_key.startswith(f"{key};", autoescape=True),
+                )
+            )
+            .delete(synchronize_session=False)
         )
     if include_alert_history and column_name == "stream_id":
         removed["alert_history"] = int(

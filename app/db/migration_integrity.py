@@ -102,11 +102,19 @@ def alembic_version_table_exists(engine: Engine) -> bool:
 
 
 def public_schema_table_names(engine: Engine) -> frozenset[str]:
+    """Visible public relations, excluding only required extension-owned objects."""
     with engine.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema = 'public'"
+                "SELECT t.table_name FROM information_schema.tables t "
+                "JOIN pg_namespace n ON n.nspname=t.table_schema "
+                "JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=t.table_name "
+                "WHERE t.table_schema='public' "
+                "AND NOT EXISTS (SELECT 1 FROM pg_depend d "
+                "JOIN pg_extension e ON e.oid=d.refobjid "
+                "WHERE d.classid='pg_class'::regclass AND d.objid=c.oid "
+                "AND d.objsubid=0 AND d.refclassid='pg_extension'::regclass "
+                "AND d.deptype='e' AND e.extname='pg_stat_statements')"
             )
         ).fetchall()
     return frozenset(str(r[0]) for r in rows)
@@ -143,7 +151,6 @@ def audit_database_url(
     url: str,
     *,
     env_url: str | None = None,
-    compose_file: str | None = None,
 ) -> list[str]:
     """Return human-readable warnings for common DATABASE_URL mis-targeting."""
 
@@ -162,18 +169,9 @@ def audit_database_url(
     if env_url is not None and env_url.strip() and env_url.strip() != url.strip():
         warnings.append(
             "Process env DATABASE_URL differs from settings.DATABASE_URL; host tools may target a different "
-            "catalog than the API container."
+            "catalog than the API service."
         )
 
-    compose = (compose_file or os.getenv("GDC_RELEASE_COMPOSE_FILE") or "").strip()
-    if compose.endswith("docker-compose.platform.yml") and dbname and dbname != "gdc":
-        warnings.append(
-            f"Compose file {compose!r} expects catalog gdc; DATABASE_URL database is {dbname!r}."
-        )
-    if "docker-compose.https.yml" in compose and dbname and dbname != "gdc":
-        warnings.append(
-            f"Compose file {compose!r} expects catalog gdc; DATABASE_URL database is {dbname!r}."
-        )
 
     if dbname == "gdc" and port not in (None, 5432, 55432, 55441, 55442) and host in ("127.0.0.1", "localhost", "::1"):
         warnings.append(
@@ -206,7 +204,6 @@ def evaluate_migration_integrity(
     env_database_url: str | None = None,
     root: Path | None = None,
     pre_upgrade: bool = False,
-    compose_file: str | None = None,
 ) -> MigrationIntegrityReport:
     """Compare Alembic scripts in the repo to the database ``alembic_version`` stamp."""
 
@@ -219,7 +216,6 @@ def evaluate_migration_integrity(
         audit_database_url(
             database_url,
             env_url=env_database_url,
-            compose_file=compose_file,
         )
     )
     warnings, infos_list = _partition_embedded_password_hints(warnings)

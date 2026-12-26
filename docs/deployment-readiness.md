@@ -1,51 +1,25 @@
-# Deployment readiness and development admin bootstrap
+# Deployment readiness and admin bootstrap
 
-This page defines the readiness contract for supported development platform rebuilds.
+This page defines the initial administrator contract. Native Linux (Ubuntu 24.04, Python 3.12, PostgreSQL 16, systemd, host nginx) is the only supported deployment path; see the [Native Linux installation guide](deployment/native-install-guide.md).
 
-## Canonical development admin contract
+## Canonical admin bootstrap contract
 
 - Username: `admin`
 - Default password: `admin`
 - Optional password source: `GDC_SEED_ADMIN_PASSWORD`
 
-`docker-compose.platform.yml`, `scripts/dev/start-platform.sh`, and `scripts/dev/validate-platform-ready.sh` all use the same source. If `GDC_SEED_ADMIN_PASSWORD` is unset, bootstrap creates `admin/admin` with `must_change_password=true`. Existing PostgreSQL volumes keep their current admin password.
+If `GDC_SEED_ADMIN_PASSWORD` is unset, bootstrap creates `admin/admin` with `must_change_password=true`. An existing database keeps its current admin password.
 
 ## Deterministic startup order
 
-The development platform startup contract is:
+1. PostgreSQL is reachable and the catalog exists.
+2. `alembic upgrade head` runs (the native migrate unit).
+3. `python -m app.db.seed --platform-admin-only` creates `admin` only when it is missing.
+4. FastAPI starts.
 
-1. PostgreSQL service is healthy.
-2. API container runs `alembic upgrade head`.
-3. API container runs `python -m app.db.seed --platform-admin-only`.
-4. FastAPI starts and bootstraps development validation inventory when enabled.
-5. Runtime telemetry is populated by the scheduler or by the readiness script's real `run-once` fallback.
-6. `scripts/dev/validate-platform-ready.sh` validates service health, Alembic head, admin login, runtime activity, logs, and analytics.
+Readiness is not allowed to pass only because an `admin` row exists: `POST /api/v1/auth/login` must succeed with `admin` and the configured bootstrap password and return an `access_token`.
 
-Readiness is not allowed to pass only because an `admin` row exists. By default it must successfully call `POST /api/v1/auth/login` with `admin` and the configured bootstrap password (from the environment, `.env`, or the first-install default `admin`), then verify that `access_token` is present.
-
-When the persisted admin password no longer matches bootstrap sources (for example after an in-UI password change or a regenerated `.env`), validation reports **bootstrap credential drift** with recovery steps instead of a generic auth failure. Options:
-
-- `./scripts/dev/validate-platform-ready.sh --admin-password '<current password>'` — full readiness including runtime APIs
-- `./scripts/dev/validate-platform-ready.sh --skip-auth-check` — service/DB/Alembic/inventory checks only
-- `./scripts/admin/reset-admin-password.sh` — explicit reset of the `admin` hash (never automatic; preserves connectors, streams, routes, and other operational data)
-
-Example (inside a running stack):
-
-```bash
-GDC_SEED_ADMIN_PASSWORD='YourNewPwd1!' ./scripts/admin/reset-admin-password.sh
-```
-
-Or via the API container directly:
-
-```bash
-docker compose exec \
-  -e GDC_SEED_ADMIN_PASSWORD='YourNewPwd1!' \
-  -e GDC_RECONCILE_ADMIN_PASSWORD=true \
-  api \
-  python -m app.db.seed --platform-admin-only
-```
-
-Expect `password_reconcile: true` and `password_reconcile_reason: explicit_reset` when the hash was stale.
+When the persisted admin password no longer matches the bootstrap source (for example after an in-UI password change), reset it explicitly as described in [Platform admin password reset](operations/admin-password-reset.md) (never automatic; preserves connectors, streams, routes and other operational data). Expect `password_reconcile: true` and `password_reconcile_reason: explicit_reset` when the hash was stale.
 
 ## Production safety
 

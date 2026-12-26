@@ -94,6 +94,7 @@ import {
   normalizeEventRootPath,
 } from '../../utils/eventExtractionPaths'
 import { normalizeCheckpointRelativePath } from '../../utils/recordSelectionPaths'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const NEXT_STEP_LABEL: Partial<Record<WizardStepKey, string>> = {
   connect: 'Sample & Record Selection',
@@ -130,6 +131,7 @@ export function NewStreamWizardPage() {
   const [busy, setBusy] = useState(false)
   const [creationError, setCreationError] = useState<string | null>(null)
   const [isStarting, setIsStarting] = useState(false)
+  const [schedulerActive, setSchedulerActive] = useState(false)
   const [draftNotice, setDraftNotice] = useState<string | null>(null)
   const draftNoticeRef = useRef<HTMLParagraphElement | null>(null)
   const draftNoticeTimerRef = useRef<number | null>(null)
@@ -302,20 +304,22 @@ export function NewStreamWizardPage() {
     if (!connectorCreateBusy) setConnectorCreateOpen(false)
   }
 
-  const handleConnectorCreated = useCallback((id: number) => {
+  const handleConnectorCreated = useCallback((id: number, streamDraft?: HttpImportWizardLocationState['streamDraft']) => {
     setConnectorCreateBusy(false)
-    // Keep the entire parent draft in React memory, including sample confirmation.
+    // Preserve unrelated draft inputs; changing the source invalidates sample evidence.
     // Connector credentials stay in the create form and are never copied into storage.
     clearWizardCatalogSnapshot()
     setOperationalSampleId(null)
-    setState((current) =>
-      applyWizardConnectorPatch(current, {
+    setState((current) => {
+      const next = applyWizardConnectorPatch(current, {
         connectorId: id,
         sourceId: null,
         registryModuleId: null,
         selectedTemplateIds: [],
-      }),
-    )
+      })
+      return streamDraft ? applyHttpImportToWizardState(next, { connectorId: id, streamDraft }) : next
+    })
+    if (streamDraft) setDraftNotice('Stream fields prefilled from import. Review polling and mapping before creating.')
     setConnectorCatalogEpoch((n) => n + 1)
     setConnectorCreateOpen(false)
   }, [])
@@ -332,6 +336,7 @@ export function NewStreamWizardPage() {
   const updateApiTest = useCallback(
     (next: WizardState['apiTest']) => {
       setState((s) => {
+        if (s.connector.sourceType === 'DATABASE_QUERY') return { ...s, apiTest: next }
         const hadConfirmedSelection =
           s.stream.recordPathConfirmedForApiTestAt != null &&
           s.stream.checkpointConfirmedForApiTestAt != null
@@ -660,7 +665,7 @@ export function NewStreamWizardPage() {
             outcome.enrichmentSaved = hasEnrichment
           } catch (err) {
             outcome.errors.push(
-              `mapping-ui/save failed: ${err instanceof Error ? err.message : String(err)}`,
+              `mapping-ui/save failed: ${formatApiErrorMessage(err)}`,
             )
           }
         }
@@ -690,7 +695,7 @@ export function NewStreamWizardPage() {
             outcome.errors.push(
               label(
                 target.streamId,
-                `data-protection persist failed: ${err instanceof Error ? err.message : String(err)}`,
+                `data-protection persist failed: ${formatApiErrorMessage(err)}`,
               ),
             )
           }
@@ -718,7 +723,7 @@ export function NewStreamWizardPage() {
           outcome.errors.push(
             label(
               target.streamId,
-              `schema-drift-policy persist failed: ${err instanceof Error ? err.message : String(err)}`,
+              `schema-drift-policy persist failed: ${formatApiErrorMessage(err)}`,
             ),
           )
         }
@@ -739,7 +744,7 @@ export function NewStreamWizardPage() {
             outcome.errors.push(
               label(
                 target.streamId,
-                `union-schema persist failed: ${err instanceof Error ? err.message : String(err)}`,
+                `union-schema persist failed: ${formatApiErrorMessage(err)}`,
               ),
             )
           }
@@ -765,7 +770,7 @@ export function NewStreamWizardPage() {
               outcome.errors.push(
                 label(
                   target.streamId,
-                  `POST /routes/ failed (destination_id=${routePayload.destination_id}): ${err instanceof Error ? err.message : String(err)}`,
+                  `POST /routes/ failed (destination_id=${routePayload.destination_id}): ${formatApiErrorMessage(err)}`,
                 ),
               )
             }
@@ -815,7 +820,7 @@ export function NewStreamWizardPage() {
           outcome.errors.push(
             label(
               target.streamId,
-              `governance persist failed: ${err instanceof Error ? err.message : String(err)}`,
+              `governance persist failed: ${formatApiErrorMessage(err)}`,
             ),
           )
         }
@@ -832,7 +837,7 @@ export function NewStreamWizardPage() {
         }
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = formatApiErrorMessage(err)
       outcome.errors.push(
         useTemplateMaterialization ? `Template materialization failed: ${message}` : `POST /streams/ failed: ${message}`,
       )
@@ -893,6 +898,8 @@ export function NewStreamWizardPage() {
       // Fail-closed: keep draft when configuration is incomplete so the operator can repair.
       if (wizardCreateIsStartEligible(outcome)) {
         clearWizardDraft()
+        // "No Stream exists" from Save as Draft is no longer true (BFS F-1601).
+        setDraftNotice(null)
       }
       navigateToWizardStep('deploy')
       setBusy(false)
@@ -908,10 +915,13 @@ export function NewStreamWizardPage() {
               ? [outcome.streamId]
               : []
         const messages: string[] = []
+        let allActive = ids.length > 0
         for (const sid of ids) {
           const res = await startRuntimeStream(sid)
+          allActive = allActive && res?.enabled === true
           messages.push(res?.message ?? `stream ${sid}: Runtime API unavailable.`)
         }
+        setSchedulerActive(allActive)
         setState((s) => ({
           ...s,
           startMessage: messages.length <= 1 ? (messages[0] ?? null) : messages.join(' · '),
@@ -938,10 +948,13 @@ export function NewStreamWizardPage() {
     if (ids.length === 0) return
     setIsStarting(true)
     const messages: string[] = []
+    let allActive = true
     for (const sid of ids) {
       const res = await startRuntimeStream(sid)
+      allActive = allActive && res?.enabled === true
       messages.push(res?.message ?? `stream ${sid}: Runtime API unavailable.`)
     }
+    setSchedulerActive(allActive)
     setState((s) => ({
       ...s,
       startMessage: messages.length <= 1 ? (messages[0] ?? null) : messages.join(' · '),
@@ -983,6 +996,7 @@ export function NewStreamWizardPage() {
     setState(buildInitialState())
     setStepIndex(0)
     setCreationError(null)
+    setSchedulerActive(false)
     setOperationalSampleId(null)
     setPendingDraft(null)
     setDraftBannerVisible(false)
@@ -1268,6 +1282,7 @@ export function NewStreamWizardPage() {
             state={state}
             busy={busy}
             isStarting={isStarting}
+            createdStreamActive={schedulerActive}
             onStart={() => void handleStart()}
             onNavigateToLegacySubstep={navigateToLegacySubstep}
           />

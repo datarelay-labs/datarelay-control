@@ -83,7 +83,8 @@ describe('formatSkipReason', () => {
     )
     expect(msg).toContain('http://api.example')
     expect(msg).toContain('ECONNREFUSED')
-    expect(msg).toContain('bootstrap-dev-platform.sh')
+    expect(msg).toContain('systemctl start datarelay-control.target')
+    expect(msg).toContain('uvicorn app.main:app')
   })
 
   it('explains invalid credentials and names the password source', () => {
@@ -93,7 +94,7 @@ describe('formatSkipReason', () => {
     )
     expect(msg).toContain('username "admin"')
     expect(msg).toContain('PLAYWRIGHT_E2E_PASSWORD')
-    expect(msg).toContain('reset-admin-password.sh')
+    expect(msg).toContain('python -m app.db.seed --reset-platform-admin-password')
   })
 
   it('explains must_change_password with steady-password remediation', () => {

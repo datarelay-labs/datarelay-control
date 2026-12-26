@@ -606,7 +606,7 @@ function RuleCard({
         <div className="border-t border-slate-100 px-3 py-3 dark:border-gdc-border">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Display name</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Display name</span>
               <input
                 value={rule.label}
                 onChange={(e) => onUpdate({ label: e.target.value })}
@@ -615,7 +615,7 @@ function RuleCard({
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Target field</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Target field</span>
               <input
                 value={rule.fieldName}
                 onChange={(e) => onUpdate({ fieldName: e.target.value })}
@@ -694,7 +694,7 @@ function renderRuleBody(
       return (
         <div className="space-y-2">
           <label className="block space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Value</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Value</span>
             <input
               value={rule.staticValue}
               onChange={(e) => onUpdate({ staticValue: e.target.value, staticPersistedValue: undefined })}
@@ -709,7 +709,7 @@ function renderRuleBody(
       return (
         <div className="space-y-2">
           <label className="block space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
               {calcPreview.calculatedValueLabel}
             </span>
             <div className="relative">
@@ -734,7 +734,7 @@ function renderRuleBody(
         <div className="space-y-2">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Lookup table</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Lookup table</span>
             <select
               value={rule.lookupTable}
               onChange={(e) => onUpdate({ lookupTable: e.target.value })}
@@ -745,7 +745,7 @@ function renderRuleBody(
             </select>
           </label>
           <label className="block space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Key field</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Key field</span>
             <input
               value={rule.lookupKeyField}
               onChange={(e) => onUpdate({ lookupKeyField: e.target.value })}
@@ -766,7 +766,7 @@ function renderRuleBody(
           {rule.conditions.map((cond, idx) => (
             <div key={cond.id} className="grid gap-2 rounded-md border border-slate-100 p-2 dark:border-gdc-border sm:grid-cols-[1fr_1fr_auto]">
               <label className="block space-y-1">
-                <span className="text-[10px] font-semibold text-slate-500">When</span>
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-gdc-muted">When</span>
                 <input
                   value={cond.when}
                   onChange={(e) => {
@@ -778,7 +778,7 @@ function renderRuleBody(
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-[10px] font-semibold text-slate-500">Then</span>
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-gdc-muted">Then</span>
                 <input
                   value={cond.then}
                   onChange={(e) => {
@@ -797,7 +797,7 @@ function renderRuleBody(
                 type="button"
                 onClick={() => onUpdate({ conditions: rule.conditions.filter((_, i) => i !== idx) })}
                 disabled={rule.conditions.length <= 1}
-                className="mt-5 inline-flex h-8 w-8 items-center justify-center self-end rounded-md text-slate-500 hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:hover:bg-red-950/40"
+                className="mt-5 inline-flex h-8 w-8 items-center justify-center self-end rounded-md text-slate-500 dark:text-gdc-muted hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:hover:bg-red-950/40"
                 aria-label="Remove condition"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -816,7 +816,7 @@ function renderRuleBody(
             + Add condition
           </button>
           <label className="block space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Default</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Default</span>
             <input
               value={rule.conditionalDefault}
               onChange={(e) =>
@@ -837,7 +837,7 @@ function renderRuleBody(
         <div className="space-y-2">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Source field</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Source field</span>
               <input
                 value={rule.normalizeSourceField}
                 onChange={(e) => onUpdate({ normalizeSourceField: e.target.value })}
@@ -846,7 +846,7 @@ function renderRuleBody(
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Format</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Format</span>
               <select
                 value={rule.normalizeFormat}
                 onChange={(e) =>
@@ -890,7 +890,7 @@ function TargetFieldPreview({
       <p className="mt-1 font-mono text-[11px] text-slate-700 dark:text-slate-200">
         {inputLabel != null ? (
           <>
-            Input: <span className="text-slate-500">&quot;{inputLabel}&quot;</span>
+            Input: <span className="text-slate-500 dark:text-gdc-muted">&quot;{inputLabel}&quot;</span>
             {' → '}
           </>
         ) : null}

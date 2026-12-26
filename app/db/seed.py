@@ -255,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         print("  --no-password-reconcile: disable password hash reconciliation.")
         print("  --reset-platform-admin-password: alias for explicit reset (--platform-admin-only).")
         print("")
-        print("  Official operator recovery: ./scripts/admin/reset-admin-password.sh")
+        print("  Official operator recovery: python -m app.db.seed --reset-platform-admin-password")
         print("  See docs/operations/admin-password-reset.md")
         return 0
 

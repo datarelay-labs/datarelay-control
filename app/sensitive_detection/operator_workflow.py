@@ -8,7 +8,13 @@ from typing import Any, Literal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.sensitive_detection.detection import _confirm_runs, is_api_visible, sensitive_detection_enabled
+from app.sensitive_detection.detection import (
+    _confirm_runs,
+    held_field_paths,
+    is_api_visible,
+    is_confirmed,
+    sensitive_detection_enabled,
+)
 from app.sensitive_detection.models import (
     FINDING_STATUS_ACKNOWLEDGED,
     FINDING_STATUS_OPEN,
@@ -82,7 +88,8 @@ def list_sensitive_findings(
     )
     rows = list(db.execute(stmt).scalars())
     include_resolved = status_filter == "all"
-    return [r for r in rows if is_api_visible(r, include_resolved=include_resolved)]
+    held = held_field_paths(db, stream_id)
+    return [r for r in rows if is_api_visible(r, include_resolved=include_resolved, held=held)]
 
 
 def get_sensitive_findings_read_payload(
@@ -106,17 +113,18 @@ def build_sensitive_summary(db: Session, stream_id: int) -> dict[str, Any]:
     rows = list(
         db.execute(select(StreamSensitiveFinding).where(StreamSensitiveFinding.stream_id == stream_id)).scalars()
     )
+    held = held_field_paths(db, stream_id)
     open_count = 0
     acknowledged_count = 0
     resolved_count = 0
     by_class: dict[str, int] = {c: 0 for c in _SENSITIVITY_CLASSES}
 
     for finding in rows:
-        if finding.status == FINDING_STATUS_OPEN and is_api_visible(finding):
+        if finding.status == FINDING_STATUS_OPEN and is_api_visible(finding, held=held):
             open_count += 1
             if finding.sensitivity_class in by_class:
                 by_class[finding.sensitivity_class] += 1
-        elif finding.status == FINDING_STATUS_ACKNOWLEDGED and is_api_visible(finding):
+        elif finding.status == FINDING_STATUS_ACKNOWLEDGED and is_api_visible(finding, held=held):
             acknowledged_count += 1
         elif finding.status == FINDING_STATUS_RESOLVED:
             resolved_count += 1
@@ -152,11 +160,13 @@ def acknowledge_sensitive_finding(
         raise SensitiveFindingStateError(
             f"finding {finding_id} cannot be acknowledged from status {finding.status!r}"
         )
-    if int(finding.confirm_run_count or 0) < _confirm_runs():
+    if not is_confirmed(finding, held=held_field_paths(db, stream_id)):
         raise SensitiveFindingStateError(
             f"finding {finding_id} not confirmed ({finding.confirm_run_count} < {_confirm_runs()})"
         )
     now = datetime.now(timezone.utc)
+    # The operator confirmed it; later steps (apply protection) rely on the count.
+    finding.confirm_run_count = max(int(finding.confirm_run_count or 0), _confirm_runs())
     finding.status = FINDING_STATUS_ACKNOWLEDGED
     finding.acknowledged_at = now
     finding.acknowledged_by = actor_username

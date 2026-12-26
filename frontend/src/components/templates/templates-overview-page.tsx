@@ -7,6 +7,7 @@ import { cn } from '../../lib/utils'
 import { TemplateDraftsPanel } from './template-drafts-panel'
 import { TemplatePreviewPanel } from './template-preview-panel'
 import { TemplateUseModal } from './template-use-modal'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type TemplatesTab = 'published' | 'drafts'
 
@@ -49,7 +50,7 @@ export function TemplatesOverviewPage() {
         if (!cancelled) setRows(list)
       })
       .catch((e) => {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : String(e))
+        if (!cancelled) setLoadError(formatApiErrorMessage(e))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)

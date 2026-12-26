@@ -155,11 +155,7 @@ def test_enrichment_validation_covers_advanced_fields() -> None:
     assert any(issue.code == "regex_pattern_invalid" for issue in invalid.issues)
 
 
-@pytest.fixture
-def jsonata_available() -> None:
-    pytest.importorskip("jsonata")
-
-def test_mapping_transform_rules_execute_jsonata(jsonata_available: None) -> None:
+def test_mapping_transform_rules_execute_jsonata() -> None:
     mapped = apply_mapping(
         {"username": "alice", "domain": "example.com"},
         {
@@ -175,7 +171,7 @@ def test_mapping_transform_rules_execute_jsonata(jsonata_available: None) -> Non
     assert mapped["principal"] == "alice@example.com"
 
 
-def test_enrichment_advanced_fields_execute_jsonata(jsonata_available: None) -> None:
+def test_enrichment_advanced_fields_execute_jsonata() -> None:
     result = execute_enrichment(
         {"vendor": "acme", "product": "edr"},
         {

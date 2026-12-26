@@ -52,8 +52,10 @@ Backfill execution may **reuse** destination send and route failure policy **sem
 | `DATABASE_QUERY` | Bounded SQL range / watermark replay per `specs/028-database-query-source/spec.md`. |
 | `REMOTE_FILE_POLLING` | Bounded directory + pattern + time window per `specs/029-remote-file-polling-source/spec.md`. |
 | `S3_OBJECT_POLLING` | Bounded keyspace / time / manifest per `docs/sources/s3-object-polling.md` and `specs/025-s3-object-polling-ui/spec.md`. |
+| `HTTP_API_POLLING` | The selected window replaces the checkpoint time and the current time in the request (`{{checkpoint.last_timestamp}}`, `{{start_ts}}`, `{{start_ms}}`, `{{now}}`, `{{end_ts}}`, `{{end_ms}}`). Events whose checkpoint field lies outside the window are dropped. A Stream without a time placeholder and without a timestamp checkpoint field, or one that continues from an opaque cursor, is refused. |
+| `WEBHOOK_RECEIVER` | Not applicable: the sender pushes the events. A manual run and a backfill are refused. |
 
-`HTTP_API_POLLING` backfill may follow in a later spec; it is **not** required for the initial backfill milestone.
+The job result states how many events Deduplication had already processed and how many were outside the window.
 
 ## Failure behavior
 
@@ -70,7 +72,7 @@ Backfill execution may **reuse** destination send and route failure policy **sem
 ## Testing strategy
 
 - **Unit tests**: range builder per source type; checkpoint isolation (mock persistence); admin-gated merge flag.
-- **Integration tests**: end-to-end backfill against test containers (DB / SFTP / MinIO) with webhook sink; assert runtime checkpoint unchanged when merge disabled; assert merge path only after confirmation.
+- **Integration tests**: end-to-end backfill against local test fixtures (DB / SFTP / MinIO) with webhook sink; assert runtime checkpoint unchanged when merge disabled; assert merge path only after confirmation.
 - **Regression**: existing StreamRunner and checkpoint tests remain untouched by this roadmap task.
 
 ## Future implementation note

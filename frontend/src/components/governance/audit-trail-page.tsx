@@ -20,6 +20,7 @@ import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestam
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WINDOWS: readonly AuditWindow[] = ['24h', '7d', '30d'] as const
 const EVENT_TYPES: readonly AuditEventType[] = [
@@ -381,7 +382,7 @@ export function AuditTrailPage() {
       setEvents(data?.events ?? [])
       if (data == null) setError(governanceAccessDeniedMessage('the Governance audit trail', 'governance_audit_read') ?? 'Governance audit APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -417,7 +418,7 @@ export function AuditTrailPage() {
         setDetail(d)
         if (d == null) setError('Audit detail unavailable.')
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setDetailLoading(false)
       }
@@ -476,10 +477,10 @@ export function AuditTrailPage() {
     <div className="flex w-full min-w-0 flex-col gap-5 pb-4" data-testid="audit-trail-page">
       <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-2">
-          <h1 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          <h2 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             <ClipboardList className="h-5 w-5 text-violet-600 dark:text-violet-400" aria-hidden />
             Governance Audit
-          </h1>
+          </h2>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-gdc-muted">
             Trace lifecycle events from policy activation through violation, quarantine, release, and
             recovery for an exact correlation.
@@ -756,7 +757,7 @@ export function AuditTrailPage() {
               <tbody>
                 {loading && events.length === 0 ? (
                   <tr className={opTr}>
-                    <td colSpan={6} className={cn(opTd, 'py-8 text-center text-slate-500')}>
+                    <td colSpan={6} className={cn(opTd, 'py-8 text-center text-slate-500 dark:text-gdc-muted')}>
                       <span className="inline-flex items-center gap-2" data-testid="audit-loading">
                         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                         Loading audit events…
@@ -787,7 +788,7 @@ export function AuditTrailPage() {
                         aria-pressed={selected}
                         data-testid={`audit-row-${row.correlation_id}-${row.event_type}`}
                       >
-                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500')}>
+                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500 dark:text-gdc-muted')}>
                           {formatTime(row.event_time)}
                         </td>
                         <td className={opTd}>

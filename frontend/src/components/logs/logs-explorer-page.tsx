@@ -40,7 +40,7 @@ import {
   deliveryStatusPresentation,
   destinationFromRouteLabel,
   formatLatencyMs,
-  formatLogTimeUtc,
+  formatLogTime,
   deliveryOutcomeCountsFromRows,
   metricsWindowFromTimeRangeLabel,
   safeCtxInt,
@@ -398,6 +398,7 @@ export function LogsExplorerPage() {
   const [runtimeLogsError, setRuntimeLogsError] = useState(false)
   const [logsSource, setLogsSource] = useState<'idle' | 'page' | 'search' | 'empty' | 'error'>('idle')
   const [logsFetchLoading, setLogsFetchLoading] = useState(false)
+  const [routeCatalogState, setRouteCatalogState] = useState<'loading' | 'available' | 'unavailable'>('loading')
   const [entityLabels, setEntityLabels] = useState<{
     streams: Map<number, string>
     routes: Map<number, string>
@@ -515,6 +516,7 @@ export function LogsExplorerPage() {
         if (typeof c.id === 'number') cm.set(c.id, (c.name ?? '').trim() || `Connector #${c.id}`)
       }
       setEntityLabels({ streams: sm, routes: rm, destinations: dm, connectors: cm })
+      setRouteCatalogState(routes == null ? 'unavailable' : 'available')
     })()
     return () => {
       cancelled = true
@@ -745,10 +747,13 @@ export function LogsExplorerPage() {
     const names = [...streamDisplayLabels.values()].sort((a, b) => a.localeCompare(b))
     return [ALL_STREAMS_LABEL, ...names] as const
   }, [streamDisplayLabels])
+  const missingRouteLabel = routeIdFromQuery != null && !routeDisplayLabels.has(routeIdFromQuery)
+    ? `Route #${routeIdFromQuery} (${routeCatalogState === 'available' ? 'not in current catalog' : 'catalog unverified'})`
+    : null
   const routeFilterOptions = useMemo(() => {
     const names = [...routeDisplayLabels.values()].sort((a, b) => a.localeCompare(b))
-    return [ALL_ROUTES_LABEL, ...names] as const
-  }, [routeDisplayLabels])
+    return [ALL_ROUTES_LABEL, ...(missingRouteLabel ? [missingRouteLabel] : []), ...names] as const
+  }, [routeDisplayLabels, missingRouteLabel])
 
   const streamFilterId = useMemo(() =>
     streamFilter === ALL_STREAMS_LABEL ? null
@@ -789,6 +794,7 @@ export function LogsExplorerPage() {
   }
 
   function changeRouteFilter(label: string) {
+    if (missingRouteLabel && label === missingRouteLabel) return
     const selectedId = filterEntityId(label, routeDisplayLabels, entityLabels.routes)
     const next = new URLSearchParams(searchParams)
     if (selectedId == null) next.delete('route_id')
@@ -824,9 +830,9 @@ export function LogsExplorerPage() {
       return
     }
     const label = routeDisplayLabels.get(routeIdFromQuery)
-    if (label) setRouteFilter(label)
+    setRouteFilter(label ?? missingRouteLabel ?? ALL_ROUTES_LABEL)
     lastUrlRouteId.current = routeIdFromQuery
-  }, [routeIdFromQuery, routeDisplayLabels])
+  }, [routeIdFromQuery, routeDisplayLabels, missingRouteLabel])
 
   const baseLogRows = useMemo(
     () => enrichLogExplorerRows(logRows, entityLabels),
@@ -1369,6 +1375,14 @@ export function LogsExplorerPage() {
                   </button>
                 </span>
               ) : null}
+              {missingRouteLabel && routeCatalogState !== 'loading' ? (
+                <p role="status" data-testid="logs-route-catalog-warning" className="basis-full text-xs text-amber-800 dark:text-amber-200">
+                  {routeCatalogState === 'available'
+                    ? `Route #${routeIdFromQuery} is not in the current catalog. It may have been deleted or be inaccessible.`
+                    : `Route #${routeIdFromQuery} could not be verified because the route catalog is unavailable.`}
+                  {' '}The original route ID filter is retained. Remove it explicitly to view broader logs; detached history may no longer carry the route ID.
+                </p>
+              ) : null}
               {routeIdFromQuery != null ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-0.5 pl-2 pr-1 text-[11px] font-medium text-slate-800 dark:border-gdc-border dark:bg-gdc-input dark:text-slate-100">
                   Route · {summaryRouteLabel ?? `Route #${searchParams.get('route_id')}`}
@@ -1510,7 +1524,7 @@ export function LogsExplorerPage() {
         </div>
         <div className="flex flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <div className="flex min-w-[140px] flex-1 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 shadow-sm dark:border-gdc-inputBorder dark:bg-gdc-input">
+            <div className="flex min-w-[10.5rem] items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 shadow-sm dark:border-gdc-inputBorder dark:bg-gdc-input">
               <Clock className="h-4 w-4 shrink-0 text-slate-400 dark:text-gdc-muted" aria-hidden />
               <SelectField id="logs-time-range" label="Time range" value={timeRange} options={TIME_RANGE_OPTIONS} onChange={changeTimeRange} />
             </div>
@@ -1539,7 +1553,7 @@ export function LogsExplorerPage() {
                 setSearchParams(next, { replace: true })
               }}
             />
-            <div className="relative min-w-0 flex-[2]">
+            <div className="relative min-w-[16rem] flex-[2]">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gdc-muted"
                 aria-hidden
@@ -1656,7 +1670,7 @@ export function LogsExplorerPage() {
               className="rounded-full border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:border-gdc-border dark:text-gdc-muted dark:hover:bg-gdc-card"
               onClick={() => applyLogsQuickFilter('clear')}
             >
-              Clear URL filters
+              Clear preset
             </button>
           </div>
         </div>
@@ -2123,7 +2137,7 @@ export function LogsExplorerPage() {
                       ) : null}
                       {visibleCols.time ? (
                         <td className={cn(opTd, 'whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-gdc-mutedStrong')}>
-                          {formatLogTimeUtc(row.timeIso)}
+                          {formatLogTime(row.timeIso)}
                         </td>
                       ) : null}
                       {visibleCols.level ? (

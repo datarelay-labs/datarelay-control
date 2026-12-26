@@ -74,8 +74,17 @@ class OAuth2ClientCredentialsStrategy(AuthStrategy):
         except Exception as exc:
             raise PreviewRequestError(
                 400,
-                {"code": "OAUTH2_TOKEN_REQUEST_FAILED", "message": str(exc)},
+                {"code": "OAUTH2_TOKEN_REQUEST_FAILED", "message": _token_failure_text(exc)},
             ) from exc
+
+
+def _token_failure_text(exc: Exception) -> str:
+    """What the token endpoint answered, without the HTTP library's link to its status-code docs."""
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        response = exc.response
+        return f"token endpoint answered {response.status_code} {response.reason_phrase} ({exc.request.url})".strip()
+    return str(exc)
 
 
 class SessionLoginAuthStrategy(AuthStrategy):
@@ -146,4 +155,4 @@ class JwtRefreshTokenAuthStrategy(AuthStrategy):
         except PreviewRequestError:
             raise
         except Exception as exc:
-            raise PreviewRequestError(400, {"error_type": "token_refresh_failed", "message": str(exc)}) from exc
+            raise PreviewRequestError(400, {"error_type": "token_refresh_failed", "message": _token_failure_text(exc)}) from exc

@@ -2,8 +2,11 @@
 
 from typing import Any
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+API_IMPLEMENTATION_VERSION = "0.1.0"
 
 
 class Settings(BaseSettings):
@@ -11,10 +14,10 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    APP_NAME: str = "Generic Data Connector Platform API"
+    APP_NAME: str = "Data Relay Control API"
     APP_ENV: str = "development"
     API_PREFIX: str = "/api/v1"
-    DATABASE_URL: str = "postgresql://gdc:gdc@postgres:5432/gdc"
+    DATABASE_URL: str = "postgresql://gdc:gdc@127.0.0.1:5432/gdc"
 
     # SQLAlchemy pool (moderate defaults; tune per host RAM / expected concurrency).
     GDC_DB_POOL_SIZE: int = 5
@@ -45,6 +48,9 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 60 * 24
     REQUIRE_AUTH: bool = False
     AUTH_DEV_HEADER_TRUST: bool = False
+    # Server-owner configured exact restricted scheduler profiles. No MCP
+    # configuration endpoint. Empty by default; initial profile is dev/test only.
+    GDC_MCP_SCHEDULED_NETWORK: dict[str, Any] = Field(default_factory=dict)
     # When APP_ENV is production, OpenAPI/docs are off unless this is true.
     EXPOSE_OPENAPI: bool = False
     ENCRYPTION_KEY: str = "replace-with-fernet-or-aes-key-placeholder"
@@ -104,36 +110,24 @@ class Settings(BaseSettings):
     GDC_TLS_CERT_PATH: str = "data/tls/server.crt"
     GDC_TLS_KEY_PATH: str = "data/tls/server.key"
 
-    # PEM paths as seen by the reverse proxy container (for generated nginx config).
-    GDC_NGINX_TLS_CERT_CONTAINER_PATH: str = "/var/gdc/tls/server.crt"
-    GDC_NGINX_TLS_KEY_CONTAINER_PATH: str = "/var/gdc/tls/server.key"
-
-    # Operator-written nginx site config (bind-mount this path into the proxy conf.d directory).
+    # Native nginx drop-in path (``/etc/nginx/conf.d/datarelay-control.conf`` on installed hosts).
     GDC_NGINX_CONF_PATH: str = "data/nginx/default.conf"
-    # Upstream API hostname:port used inside generated nginx config (Docker DNS name is typical).
+    # Loopback API listener proxied by the native nginx drop-in.
     GDC_UPSTREAM_API_HOST: str = "127.0.0.1"
     GDC_UPSTREAM_API_PORT: int = 8000
-    # Static UI (Vite build) served by the optional ``frontend`` compose service.
-    GDC_UPSTREAM_UI_HOST: str = "frontend"
-    GDC_UPSTREAM_UI_PORT: int = 80
+    # Root-owned queue watched by the native nginx apply helper (section 9.4 of
+    # docs/architecture/native-linux-install.md). The API only publishes requests.
+    GDC_NATIVE_NGINX_REQUEST_DIR: str = "/etc/datarelay-control/nginx-apply/requests"
 
-    # Optional: POST target to trigger ``nginx -t`` + ``nginx -s reload`` inside the proxy container.
-    GDC_PROXY_RELOAD_URL: str = ""
-    GDC_PROXY_RELOAD_TOKEN: str = ""
-
-    # Published reverse-proxy browser ports used by docker-compose.platform.yml.
+    # Native nginx HTTP/HTTPS listener ports.
     GDC_HTTP_PORT: int = 18080
     GDC_HTTPS_PORT: int = 18443
-    # Host project paths mounted into the API container for the controlled reverse-proxy apply action.
+    # Root-owned native env file; the API reads the current listener ports from it.
     GDC_PLATFORM_ENV_PATH: str = ""
-    GDC_PLATFORM_COMPOSE_ROOT: str = ""
 
-    # Published browser ports (for Admin Settings URL hints when behind port-mapped compose).
+    # Browser-facing ports when a load balancer maps different ports (URL hints only).
     GDC_PUBLIC_HTTP_PORT: int = 0
     GDC_PUBLIC_HTTPS_PORT: int = 0
-
-    # Optional: HTTP GET health URL for the reverse proxy (e.g. http://reverse-proxy/health).
-    GDC_PROXY_INTERNAL_HEALTH_URL: str = ""
 
     # Operational retention overrides (PostgreSQL batch cleanup). None = use built-in defaults.
     GDC_DELIVERY_LOG_RETENTION_DAYS: int | None = None
@@ -142,6 +136,8 @@ class Settings(BaseSettings):
     GDC_RETENTION_BACKFILL_PROGRESS_EVENTS_DAYS: int | None = None
     GDC_RETENTION_VALIDATION_SNAPSHOTS_DAYS: int | None = None
     # Monthly partition ensure (delivery_logs). Fail-open on errors.
+    # Export path metadata; native installation supplies an absolute state directory.
+    GDC_PARTITION_ARCHIVE_DIR: str = "/var/lib/gdc/archive"
     GDC_PARTITION_MAINTENANCE_ENABLED: bool = True
     GDC_PARTITION_MAINTENANCE_MONTHS_AHEAD: int = 2
     GDC_PARTITION_MAINTENANCE_TICK_SECONDS: float = 3600.0
@@ -223,10 +219,10 @@ class Settings(BaseSettings):
     WEBHOOK_TIMEOUT: float = 10.0
 
     # When True, trust ``X-Forwarded-Proto`` / ``X-Forwarded-For`` from ``GDC_PROXY_FORWARD_TRUSTED_HOSTS``.
-    # Enable behind the bundled nginx reverse proxy; keep False for direct local API exposure.
+    # Enable behind the native nginx drop-in; keep False for direct local API exposure.
     GDC_TRUST_PROXY_HEADERS: bool = False
     # Safe default when proxy header support is enabled: only loopback peers.
-    # A containerized ingress must configure its exact trusted proxy address.
+    # Another ingress must configure its exact trusted proxy address.
     GDC_PROXY_FORWARD_TRUSTED_HOSTS: str = "127.0.0.1,::1"
 
     @model_validator(mode="after")

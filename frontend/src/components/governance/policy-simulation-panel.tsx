@@ -6,6 +6,7 @@ import type {
 } from '../../api/gdcGovernancePolicies'
 import { simulatePolicy, simulateSavedPolicy } from '../../api/gdcGovernancePolicies'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function JsonBlock({ title, value }: { title: string; value: unknown }) {
   const text = JSON.stringify(value ?? {}, null, 2)
@@ -119,7 +120,7 @@ export function PolicySimulationPanel({
       }
       setResult(response)
     } catch (e) {
-      setSimulationError(e instanceof Error ? e.message : String(e))
+      setSimulationError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -217,7 +218,7 @@ export function PolicySimulationPanel({
       </button>
 
       {loading ? (
-        <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500">
+        <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-gdc-muted">
           <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           Running dry run…
         </p>

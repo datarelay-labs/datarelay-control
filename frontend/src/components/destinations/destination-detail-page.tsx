@@ -10,6 +10,7 @@ import {
 import { useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { useSessionCapabilities } from '../../lib/rbac'
 import { formatThroughputEps } from '../../lib/observability-format'
 import { NAV_PATH, logsExplorerPath, routeEditPath, streamRuntimePath } from '../../config/nav-paths'
@@ -122,14 +123,18 @@ export function DestinationDetailPage() {
 
   async function onTestConnection() {
     const result = await runtime.runConnectivityTest()
-    setTestMessage(`${result.success ? 'Success' : 'Failed'}: ${result.message}`)
+    setTestMessage(`${result.success ? ((runtime.destination ?? runtime.listRow)?.destination_type === 'SYSLOG_UDP' ? 'Sent — receipt unconfirmed' : 'Success') : 'Failed'}: ${result.message}`)
   }
 
   if (backendDestinationNumericId == null) {
     return (
-      <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-6 text-[13px] text-red-900 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-100">
-        Invalid destination id. Open a destination from the Destinations list.
-      </div>
+      <section role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-6 text-[13px] text-red-900 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-100">
+        <h2 className="font-semibold">Destination unavailable</h2>
+        <p className="mt-1">Invalid destination id. Open a destination from the Destinations list.</p>
+        <Link to={NAV_PATH.destinations} className="mt-3 inline-flex font-semibold text-violet-700 hover:underline dark:text-violet-300">
+          Back to Destinations
+        </Link>
+      </section>
     )
   }
 
@@ -338,7 +343,7 @@ export function DestinationDetailPage() {
             <section className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-gdc-border dark:bg-gdc-card">
               <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">Connected streams</h3>
               {runtime.connectedStreams.length === 0 ? (
-                <p className="mt-2 text-[12px] text-slate-500">No streams route to this destination.</p>
+                <p className="mt-2 text-[12px] text-slate-500 dark:text-gdc-muted">No streams route to this destination.</p>
               ) : (
                 <ul className="mt-2 space-y-1.5">
                   {runtime.connectedStreams.map((s) => (
@@ -349,7 +354,7 @@ export function DestinationDetailPage() {
                       >
                         {s.streamName}
                       </Link>
-                      <span className="ml-2 font-mono text-[10px] text-slate-500">#{s.streamId}</span>
+                      <span className="ml-2 font-mono text-[10px] text-slate-500 dark:text-gdc-muted">#{s.streamId}</span>
                     </li>
                   ))}
                 </ul>
@@ -368,8 +373,8 @@ export function DestinationDetailPage() {
               enabled={runtime.destination?.enabled ?? false}
               capacityLimitEps={capacityLimitEps}
               capacityUsagePct={capacityUsagePct}
-              createdAt={runtime.destination?.created_at?.slice(0, 19).replace('T', ' ') ?? '—'}
-              lastUpdated={runtime.destination?.updated_at?.slice(0, 19).replace('T', ' ') ?? '—'}
+              createdAt={formatTimestampWithResolvedTimezone(runtime.destination?.created_at, { precision: 'second' })}
+              lastUpdated={formatTimestampWithResolvedTimezone(runtime.destination?.updated_at, { precision: 'second' })}
             />
             <RuntimeHealthSidebar
               uiHealth={runtime.uiHealth}
@@ -658,41 +663,41 @@ function DestinationInfoPanel({
       <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Destination info</h3>
       <dl className="mt-3 space-y-2 text-[12px]">
         <div className="flex justify-between gap-2">
-          <dt className="text-slate-500">Name</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Name</dt>
           <dd className="font-medium text-slate-900 dark:text-slate-100">{name}</dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="text-slate-500">Type</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Type</dt>
           <dd className="font-mono text-[11px]">{typeLabel}</dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="text-slate-500">Host / URL</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Host / URL</dt>
           <dd className="max-w-[55%] truncate font-mono text-[11px]">{host}</dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="text-slate-500">Port</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Port</dt>
           <dd className="font-mono tabular-nums">{port}</dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="text-slate-500">Enabled</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Enabled</dt>
           <dd>{enabled ? 'Yes' : 'No'}</dd>
         </div>
         <div className="flex justify-between gap-2" data-testid="destination-capacity-maximum">
-          <dt className="text-slate-500">Maximum EPS</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Maximum EPS</dt>
           <dd className="font-medium tabular-nums">
             {capacityLimitEps != null ? capacityLimitEps.toLocaleString() : 'No limit'}
           </dd>
         </div>
         <div className="flex justify-between gap-2" data-testid="destination-capacity-usage">
-          <dt className="text-slate-500">Capacity usage</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Capacity usage</dt>
           <dd className="font-medium tabular-nums">{capacityUsagePct != null ? `${capacityUsagePct}%` : '—'}</dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="text-slate-500">Created</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Created</dt>
           <dd className="text-[11px]">{createdAt}</dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="text-slate-500">Updated</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Updated</dt>
           <dd className="text-[11px]">{lastUpdated}</dd>
         </div>
       </dl>
@@ -718,11 +723,11 @@ function RuntimeHealthSidebar({
         </StatusBadge>
         <ul className="mt-3 space-y-1.5 text-[11px]">
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Last activity</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Last activity</span>
             <span className="font-medium">{lastDeliveryAt ? relativeShort(lastDeliveryAt) : '—'}</span>
           </li>
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Current throughput</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Current throughput</span>
             <span className="font-medium">See KPI strip</span>
           </li>
         </ul>
@@ -778,13 +783,13 @@ export function RecentFailuresList({
       : evidenceState === 'unavailable'
         ? 'Recent failure log evidence unavailable. No results do not verify zero failures.'
         : 'No recent failures in window.'
-    return <p className={cn('text-[12px] text-slate-500', compact ? 'mt-3' : 'px-1 py-2')}>{emptyCopy}</p>
+    return <p className={cn('text-[12px] text-slate-500 dark:text-gdc-muted', compact ? 'mt-3' : 'px-1 py-2')}>{emptyCopy}</p>
   }
   return (
     <ul className={cn('space-y-3', compact ? 'mt-3' : 'mt-2')}>
       {failures.map((f) => (
         <li key={f.id} className="border-b border-slate-100 pb-3 last:border-0 dark:border-gdc-border">
-          <p className="font-mono text-[10px] text-slate-500">{f.at}</p>
+          <p className="font-mono text-[10px] text-slate-500 dark:text-gdc-muted">{f.at}</p>
           <span
             className={cn(
               'mt-1 inline-flex rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide',

@@ -990,6 +990,7 @@ policy_result.decision == "require_review"
   → metrics: route_delivery_review_count
   → audit: policy_review_required + decision_reason
   → delivered_review_required: NOT USED on route path
+  → events held as a quarantine record (spec 069, Require review); push sources cannot re-send them
 ```
 
 **Rationale:**

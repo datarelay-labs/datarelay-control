@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { buildRetryTimelineEntries, retryTimelineSummary } from './logs-console-helpers'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { setDisplayTimezoneCache } from '../../lib/display-timezone-cache'
+import { buildRetryTimelineEntries, governanceDecisionFacts, retryTimelineSummary } from './logs-console-helpers'
 import type { LogExplorerRow } from './logs-types'
 
 function row(contextJson: Record<string, unknown>): LogExplorerRow {
@@ -21,6 +22,9 @@ function row(contextJson: Record<string, unknown>): LogExplorerRow {
 // F-168: the Retry Timeline used to be synthesized from retry_count with invented 1500 ms * 2^n
 // backoff and "No retries recorded" for rows that did retry.
 describe('retry timeline shows only recorded evidence (F-168)', () => {
+  beforeEach(() => setDisplayTimezoneCache({ userTimezone: 'UTC' }))
+  afterEach(() => setDisplayTimezoneCache({ userTimezone: null }))
+
   const failed = row({
     stage: 'route_retry_failed',
     retry_count: 2,
@@ -62,5 +66,37 @@ describe('retry timeline shows only recorded evidence (F-168)', () => {
 
   it('has no summary for a row that was never retried', () => {
     expect(retryTimelineSummary(row({ stage: 'route_send_success', retry_count: 0 }))).toBeNull()
+  })
+})
+
+describe('governance decision facts (BFS F-403)', () => {
+  it('shows the recorded policy decision and audit count of a governance-stage row', () => {
+    const facts = governanceDecisionFacts(
+      row({
+        stage: 'policy_evaluation_complete',
+        payload_sample: { decision: 'audit', matched_policy_count: 1, audit_event_count: 1 },
+      }),
+    )
+    expect(facts).toEqual([
+      { label: 'Policy decision', value: 'audit' },
+      { label: 'Policies matched', value: '1' },
+      { label: 'Audit decisions', value: '1' },
+    ])
+  })
+
+  it('shows nothing for a row without governance fields', () => {
+    expect(governanceDecisionFacts(row({ stage: 'route_send_success' }))).toEqual([])
+  })
+})
+
+describe('governance decision facts from a Logs list row (BFS F-502)', () => {
+  it('reads the values the list row carries as governance_facts', () => {
+    const facts = governanceDecisionFacts(
+      row({ stage: 'policy_complete', governance_facts: { decision: 'audit', matched_policy_count: 1 } }),
+    )
+    expect(facts).toEqual([
+      { label: 'Policy decision', value: 'audit' },
+      { label: 'Policies matched', value: '1' },
+    ])
   })
 })

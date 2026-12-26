@@ -15,7 +15,6 @@ set +a
 [[ "${GDC_E2E_PID_DIR}" = /* ]] || GDC_E2E_PID_DIR="$ROOT/${GDC_E2E_PID_DIR}"
 [[ "${GDC_E2E_LOG_DIR}" = /* ]] || GDC_E2E_LOG_DIR="$ROOT/${GDC_E2E_LOG_DIR}"
 export GDC_E2E_PID_DIR GDC_E2E_LOG_DIR
-mkdir -p "$GDC_E2E_PID_DIR" "$GDC_E2E_LOG_DIR"
 
 MODE="all"
 RUN_ID="${ULC_RUN_ID:-}"
@@ -39,6 +38,14 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
+
+# This runner does not start fixtures. Use --skip-up only with an independently
+# admitted, isolated native lab (fixtures, database, API and UI already running).
+if [[ "$SKIP_UP" != "1" ]]; then
+  echo "ERROR: fixture bring-up is not provided; use --skip-up only with an independently admitted isolated native lab" >&2
+  exit 3
+fi
+mkdir -p "$GDC_E2E_PID_DIR" "$GDC_E2E_LOG_DIR"
 
 if [[ -z "$RUN_ID" ]]; then
   RUN_ID="ulc-$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 3)"
@@ -256,7 +263,7 @@ PY2
 
 activate_python_runtime() {
   local runtime_dir="$1"
-  "$runtime_dir/bin/python" -c 'import fastapi, jsonata, psycopg2, sqlalchemy' >/dev/null 2>&1 || return 1
+  "$runtime_dir/bin/python" -c 'import fastapi, datarelay_dataplane, psycopg2, sqlalchemy' >/dev/null 2>&1 || return 1
   export VIRTUAL_ENV="$runtime_dir"
   export PATH="$runtime_dir/bin:$PATH"
   export GDC_E2E_PYTHON_RUNTIME="$runtime_dir"
@@ -319,7 +326,7 @@ ensure_python_runtime() {
   printf '%s\n' "$requirements_hash" >"$marker"
   "$runtime_dir/bin/python" -m pip freeze >"$GDC_E2E_LOG_DIR/python_runtime_${RUN_ID}.freeze.txt"
   if [[ "$(tr -d '[:space:]' <"$marker")" != "$requirements_hash" ]] || \
-     ! "$runtime_dir/bin/python" -c 'import fastapi, jsonata, psycopg2, sqlalchemy' >/dev/null 2>&1; then
+     ! "$runtime_dir/bin/python" -c 'import fastapi, datarelay_dataplane, psycopg2, sqlalchemy' >/dev/null 2>&1; then
     rm -rf -- "$runtime_dir"
     echo "ERROR: staged browser-runtime validation failed; preserved runtime remains available for cleanup" >&2
     flock -u 8
@@ -350,24 +357,6 @@ ensure_python_runtime() {
     return 1
   }
   echo "PYTHON_RUNTIME=$runtime_dir REQUIREMENTS_SHA256=$requirements_hash RESOLUTION=fresh-per-run"
-}
-
-ensure_cleanup_database_fixture() {
-  local container="gdc-postgres-test"
-  if ! docker inspect "$container" >/dev/null 2>&1; then
-    echo "ERROR: local PostgreSQL fixture is missing: $container" >&2
-    return 1
-  fi
-  docker start "$container" >/dev/null
-  for _ in $(seq 1 60); do
-    if pg_isready -h 127.0.0.1 -p 55441 -U gdc >/dev/null 2>&1; then
-      echo "CLEANUP_DB_FIXTURE=$container READY=YES"
-      return 0
-    fi
-    sleep 1
-  done
-  echo "ERROR: cleanup PostgreSQL fixture did not become ready: $container" >&2
-  return 1
 }
 
 ensure_cleanup_python_runtime() {
@@ -415,48 +404,6 @@ ensure_cleanup_python_runtime() {
   fi
 
   echo "ERROR: cleanup-only requires a preserved run runtime or a fully cleanup-capable local interpreter; refusing network dependency resolution" >&2
-  return 1
-}
-
-ensure_fixtures() {
-  local syslog_fixture_present=0
-  for c in gdc-postgres-test gdc-wiremock-test gdc-webhook-receiver-test gdc-minio-test gdc-postgres-query-test gdc-sftp-test gdc-syslog-test; do
-    if docker inspect "$c" >/dev/null 2>&1; then
-      docker start "$c" >/dev/null 2>&1 || true
-      [[ "$c" == "gdc-syslog-test" ]] && syslog_fixture_present=1
-    else
-      if [[ "$c" == "gdc-syslog-test" ]]; then
-        echo "Starting missing Syslog fixture from docker-compose.test.yml" >&2
-        docker compose -f "$ROOT/docker-compose.test.yml" --profile e2e up -d syslog-test >/dev/null
-        docker inspect "$c" >/dev/null 2>&1 || {
-          echo "ERROR: unable to create Syslog fixture $c" >&2
-          return 1
-        }
-        syslog_fixture_present=1
-      else
-        echo "WARN: missing fixture container $c" >&2
-      fi
-    fi
-  done
-  local syslog_plain_port="${GDC_TEST_SYSLOG_HOST_PORT:-15514}"
-  local syslog_tls_port="${GDC_TEST_SYSLOG_TLS_HOST_PORT:-16514}"
-  for _ in $(seq 1 60); do
-    local wiremock_ready=0 syslog_ready=1
-    curl -sf "$WIREMOCK_BASE_URL/__admin/mappings" >/dev/null && wiremock_ready=1 || true
-    if [[ "$syslog_fixture_present" -eq 1 ]]; then
-      python3 - "$syslog_plain_port" "$syslog_tls_port" <<'PY' >/dev/null 2>&1 || syslog_ready=0
-import socket, sys
-for raw in sys.argv[1:]:
-    with socket.create_connection(("127.0.0.1", int(raw)), timeout=1.0):
-        pass
-PY
-    fi
-    if [[ "$wiremock_ready" -eq 1 && "$syslog_ready" -eq 1 ]]; then
-      return 0
-    fi
-    sleep 1
-  done
-  echo "ERROR: required browser E2E fixtures did not become ready" >&2
   return 1
 }
 
@@ -654,22 +601,6 @@ cleanup_python_runtime() {
   flock -u 8
   exec 8>&-
 }
-
-if [[ "$SKIP_UP" != "1" ]]; then
-  trap cleanup_owned_services EXIT
-  if [[ "$MODE" == "cleanup" ]]; then
-    ensure_cleanup_database_fixture
-    ensure_cleanup_python_runtime
-    start_api
-  else
-    ensure_python_runtime
-    ensure_fixtures
-    ensure_db
-    start_api
-    start_scheduler
-    start_ui
-  fi
-fi
 
 if [[ ! -d "$ROOT/e2e/node_modules/@playwright/test" ]]; then
   (cd "$ROOT/e2e" && npm ci)

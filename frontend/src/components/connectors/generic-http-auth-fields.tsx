@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ConnectorWritePayload } from '../../api/gdcConnectors'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { CaptionedField } from './captioned-field'
 import { cn } from '../../lib/utils'
 
 /** Compact controls for this form (shared light/dark surfaces via design tokens). */
@@ -32,6 +33,17 @@ export type AuthType =
   | 'jwt_refresh_token'
   | 'vendor_jwt_exchange'
 
+const AUTH_TYPE_LABELS: Record<AuthType, string> = {
+  no_auth: 'No authentication',
+  basic: 'Basic',
+  bearer: 'Bearer token',
+  api_key: 'API key',
+  oauth2_client_credentials: 'OAuth2 client credentials',
+  session_login: 'Session login',
+  jwt_refresh_token: 'JWT refresh token',
+  vendor_jwt_exchange: 'Vendor JWT exchange',
+}
+
 export const AUTH_TYPE_OPTIONS: AuthType[] = [
   'no_auth',
   'basic',
@@ -51,7 +63,14 @@ type Props = {
   set: <K extends keyof ConnectorWritePayload>(key: K, value: ConnectorWritePayload[K]) => void
   configured?: Partial<
     Record<
-      'basic_password' | 'bearer_token' | 'api_key_value' | 'oauth2_client_secret' | 'login_password' | 'refresh_token' | 'api_key',
+      | 'basic_password'
+      | 'bearer_token'
+      | 'api_key_value'
+      | 'oauth2_client_secret'
+      | 'login_password'
+      | 'refresh_token'
+      | 'api_key'
+      | 'token_body',
       boolean
     >
   >
@@ -95,6 +114,8 @@ function buildSessionLoginTemplatePreview(
 
 export function GenericHttpAuthFields({ form, authType, set, configured }: Props) {
   /** Local textarea text so invalid JSON while typing does not snap back (controlled parse-only onChange bug). */
+  const [tokenHeadersDraft, setTokenHeadersDraft] = useState<string | null>(null)
+  const tokenMode = form.token_auth_mode === 'basic_user_id_api_key' ? 'basic_user_api_key' : (form.token_auth_mode ?? 'basic_user_api_key')
   const [loginHeadersDraft, setLoginHeadersDraft] = useState<string | null>(null)
   const [loginBodyDraft, setLoginBodyDraft] = useState<string | null>(null)
   const [preflightHeadersDraft, setPreflightHeadersDraft] = useState<string | null>(null)
@@ -137,59 +158,91 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-3">
-      <select aria-label="Authentication Type" value={authType} onChange={(e) => set('auth_type', e.target.value as AuthType)} className={httpSelectMb}>
-        {AUTH_TYPE_OPTIONS.map((option) => (
-          <option key={option} value={option}>{option}</option>
-        ))}
-      </select>
+      <CaptionedField caption="Authentication Type">
+        <select aria-label="Authentication Type" value={authType} onChange={(e) => set('auth_type', e.target.value as AuthType)} className={httpSelectMb}>
+          {AUTH_TYPE_OPTIONS.map((option) => (
+            <option key={option} value={option}>{AUTH_TYPE_LABELS[option]}</option>
+          ))}
+        </select>
+      </CaptionedField>
       {authType === 'basic' ? (
         <div className="grid gap-2 md:grid-cols-2">
-          <input aria-label="Basic Username" placeholder="Basic Username" value={form.basic_username ?? ''} onChange={(e) => set('basic_username', e.target.value)} className={httpField} />
-          <input aria-label="Basic Password" type="password" placeholder={configured?.basic_password ? MASK_PLACEHOLDER : 'Basic Password'} value={form.basic_password ?? ''} onChange={(e) => set('basic_password', e.target.value)} className={httpField} />
+          <CaptionedField caption="Basic Username">
+            <input aria-label="Basic Username" placeholder="Basic Username" value={form.basic_username ?? ''} onChange={(e) => set('basic_username', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="Basic Password">
+            <input aria-label="Basic Password" type="password" placeholder={configured?.basic_password ? MASK_PLACEHOLDER : 'Basic Password'} value={form.basic_password ?? ''} onChange={(e) => set('basic_password', e.target.value)} className={httpField} />
+          </CaptionedField>
         </div>
       ) : null}
-      {authType === 'bearer' ? <input aria-label="Bearer Token" type="password" placeholder={configured?.bearer_token ? MASK_PLACEHOLDER : 'Bearer Token'} value={form.bearer_token ?? ''} onChange={(e) => set('bearer_token', e.target.value)} className={httpField} /> : null}
+      {authType === 'bearer' ? <CaptionedField caption="Bearer Token">
+        <input aria-label="Bearer Token" type="password" placeholder={configured?.bearer_token ? MASK_PLACEHOLDER : 'Bearer Token'} value={form.bearer_token ?? ''} onChange={(e) => set('bearer_token', e.target.value)} className={httpField} />
+      </CaptionedField> : null}
       {authType === 'api_key' ? (
         <div className="grid gap-2 md:grid-cols-3">
-          <input aria-label="API Key Name" placeholder="API Key Name" value={form.api_key_name ?? ''} onChange={(e) => set('api_key_name', e.target.value)} className={httpField} />
-          <input aria-label="API Key Value" type="password" placeholder={configured?.api_key_value ? MASK_PLACEHOLDER : 'API Key Value'} value={form.api_key_value ?? ''} onChange={(e) => set('api_key_value', e.target.value)} className={httpField} />
-          <select aria-label="API Key Location" value={form.api_key_location ?? 'headers'} onChange={(e) => set('api_key_location', e.target.value as 'headers' | 'query_params')} className={httpSelect}>
-            <option value="headers">headers</option>
-            <option value="query_params">query_params</option>
-          </select>
+          <CaptionedField caption="API Key Name">
+            <input aria-label="API Key Name" placeholder="API Key Name" value={form.api_key_name ?? ''} onChange={(e) => set('api_key_name', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="API Key Value">
+            <input aria-label="API Key Value" type="password" placeholder={configured?.api_key_value ? MASK_PLACEHOLDER : 'API Key Value'} value={form.api_key_value ?? ''} onChange={(e) => set('api_key_value', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="API Key Location">
+            <select aria-label="API Key Location" value={form.api_key_location ?? 'headers'} onChange={(e) => set('api_key_location', e.target.value as 'headers' | 'query_params')} className={httpSelect}>
+              <option value="headers">headers</option>
+              <option value="query_params">query_params</option>
+            </select>
+          </CaptionedField>
         </div>
       ) : null}
       {authType === 'oauth2_client_credentials' ? (
         <div className="grid gap-2 md:grid-cols-2">
-          <input aria-label="OAuth2 Client ID" placeholder="OAuth2 Client ID" value={form.oauth2_client_id ?? ''} onChange={(e) => set('oauth2_client_id', e.target.value)} className={httpField} />
-          <input aria-label="OAuth2 Client Secret" type="password" placeholder={configured?.oauth2_client_secret ? MASK_PLACEHOLDER : 'OAuth2 Client Secret'} value={form.oauth2_client_secret ?? ''} onChange={(e) => set('oauth2_client_secret', e.target.value)} className={httpField} />
-          <input aria-label="OAuth2 Token URL" placeholder="OAuth2 Token URL" value={form.oauth2_token_url ?? ''} onChange={(e) => set('oauth2_token_url', e.target.value)} className={httpField} />
-          <input aria-label="OAuth2 Scope" placeholder="OAuth2 Scope" value={form.oauth2_scope ?? ''} onChange={(e) => set('oauth2_scope', e.target.value)} className={httpField} />
+          <CaptionedField caption="OAuth2 Client ID">
+            <input aria-label="OAuth2 Client ID" placeholder="OAuth2 Client ID" value={form.oauth2_client_id ?? ''} onChange={(e) => set('oauth2_client_id', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="OAuth2 Client Secret">
+            <input aria-label="OAuth2 Client Secret" type="password" placeholder={configured?.oauth2_client_secret ? MASK_PLACEHOLDER : 'OAuth2 Client Secret'} value={form.oauth2_client_secret ?? ''} onChange={(e) => set('oauth2_client_secret', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="OAuth2 Token URL">
+            <input aria-label="OAuth2 Token URL" placeholder="OAuth2 Token URL" value={form.oauth2_token_url ?? ''} onChange={(e) => set('oauth2_token_url', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="OAuth2 Scope">
+            <input aria-label="OAuth2 Scope" placeholder="OAuth2 Scope" value={form.oauth2_scope ?? ''} onChange={(e) => set('oauth2_scope', e.target.value)} className={httpField} />
+          </CaptionedField>
         </div>
       ) : null}
       {authType === 'session_login' ? (
         <div className="grid gap-4 md:grid-cols-2">
-          <input
-            aria-label="Login Base URL"
-            placeholder="Login Base URL (scheme + host, optional path if no endpoint path below)"
-            value={form.login_url ?? ''}
-            onChange={(e) => set('login_url', e.target.value)}
-            className={httpField}
-          />
-          <input
-            aria-label="Login Endpoint Path"
-            placeholder="/login.html"
-            value={form.login_path ?? ''}
-            onChange={(e) => set('login_path', e.target.value)}
-            className={httpField}
-          />
-          <select aria-label="Login Method" value={form.login_method ?? 'POST'} onChange={(e) => set('login_method', e.target.value)} className={httpSelect}>
-            <option value="POST">POST</option>
-            <option value="PUT">PUT</option>
-            <option value="PATCH">PATCH</option>
-          </select>
-          <input aria-label="Login Username" placeholder="Login Username" value={form.login_username ?? ''} onChange={(e) => set('login_username', e.target.value)} className={httpField} />
-          <input aria-label="Login Password" type="password" placeholder={configured?.login_password ? MASK_PLACEHOLDER : 'Login Password'} value={form.login_password ?? ''} onChange={(e) => set('login_password', e.target.value)} className={httpField} />
+          <CaptionedField caption="Login Base URL">
+            <input
+              aria-label="Login Base URL"
+              placeholder="Login Base URL (scheme + host, optional path if no endpoint path below)"
+              value={form.login_url ?? ''}
+              onChange={(e) => set('login_url', e.target.value)}
+              className={httpField}
+            />
+          </CaptionedField>
+          <CaptionedField caption="Login Endpoint Path">
+            <input
+              aria-label="Login Endpoint Path"
+              placeholder="/login.html"
+              value={form.login_path ?? ''}
+              onChange={(e) => set('login_path', e.target.value)}
+              className={httpField}
+            />
+          </CaptionedField>
+          <CaptionedField caption="Login Method">
+            <select aria-label="Login Method" value={form.login_method ?? 'POST'} onChange={(e) => set('login_method', e.target.value)} className={httpSelect}>
+              <option value="POST">POST</option>
+              <option value="PUT">PUT</option>
+              <option value="PATCH">PATCH</option>
+            </select>
+          </CaptionedField>
+          <CaptionedField caption="Login Username">
+            <input aria-label="Login Username" placeholder="Login Username" value={form.login_username ?? ''} onChange={(e) => set('login_username', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="Login Password">
+            <input aria-label="Login Password" type="password" placeholder={configured?.login_password ? MASK_PLACEHOLDER : 'Login Password'} value={form.login_password ?? ''} onChange={(e) => set('login_password', e.target.value)} className={httpField} />
+          </CaptionedField>
           <label className="flex flex-col gap-1 md:col-span-2 text-[12px] font-medium text-slate-700 dark:text-slate-200">
             Login body mode
             <select
@@ -219,13 +272,15 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
             />
             Follow redirects during login (leave off for Cybereason-style form login)
           </label>
-          <input
-            aria-label="Expected session cookie name"
-            placeholder="Session cookie name (optional, e.g. JSESSIONID)"
-            value={form.session_cookie_name ?? ''}
-            onChange={(e) => set('session_cookie_name', e.target.value || null)}
-            className={cn(httpField, 'md:col-span-2')}
-          />
+          <CaptionedField caption="Session cookie name (optional)" className="md:col-span-2">
+            <input
+              aria-label="Expected session cookie name"
+              placeholder="Session cookie name (optional, e.g. JSESSIONID)"
+              value={form.session_cookie_name ?? ''}
+              onChange={(e) => set('session_cookie_name', e.target.value || null)}
+              className={httpField}
+            />
+          </CaptionedField>
           {(form.login_body_mode ?? 'json') === 'form_urlencoded' ? (
             <label className="md:col-span-2 block space-y-1">
               <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
@@ -337,30 +392,36 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
               </label>
               {form.preflight_enabled ? (
                 <>
-                  <select
-                    aria-label="Preflight method"
-                    value={(form.preflight_method ?? 'GET').toUpperCase()}
-                    onChange={(e) => set('preflight_method', e.target.value)}
-                    className={httpSelect}
-                  >
-                    <option value="GET">GET</option>
-                    <option value="POST">POST</option>
-                    <option value="PUT">PUT</option>
-                  </select>
-                  <input
-                    aria-label="Preflight path"
-                    placeholder="/login (path on connector base URL)"
-                    value={form.preflight_path ?? ''}
-                    onChange={(e) => set('preflight_path', e.target.value || null)}
-                    className={httpField}
-                  />
-                  <input
-                    aria-label="Preflight absolute URL optional"
-                    placeholder="Preflight URL (optional, overrides path)"
-                    value={form.preflight_url ?? ''}
-                    onChange={(e) => set('preflight_url', e.target.value || null)}
-                    className={cn(httpField, 'md:col-span-2')}
-                  />
+                  <CaptionedField caption="Preflight method">
+                    <select
+                      aria-label="Preflight method"
+                      value={(form.preflight_method ?? 'GET').toUpperCase()}
+                      onChange={(e) => set('preflight_method', e.target.value)}
+                      className={httpSelect}
+                    >
+                      <option value="GET">GET</option>
+                      <option value="POST">POST</option>
+                      <option value="PUT">PUT</option>
+                    </select>
+                  </CaptionedField>
+                  <CaptionedField caption="Preflight path">
+                    <input
+                      aria-label="Preflight path"
+                      placeholder="/login (path on connector base URL)"
+                      value={form.preflight_path ?? ''}
+                      onChange={(e) => set('preflight_path', e.target.value || null)}
+                      className={httpField}
+                    />
+                  </CaptionedField>
+                  <CaptionedField caption="Preflight absolute URL (optional)" className="md:col-span-2">
+                    <input
+                      aria-label="Preflight absolute URL optional"
+                      placeholder="Preflight URL (optional, overrides path)"
+                      value={form.preflight_url ?? ''}
+                      onChange={(e) => set('preflight_url', e.target.value || null)}
+                      className={httpField}
+                    />
+                  </CaptionedField>
                   <label className="md:col-span-2 block space-y-1">
                     <span className="text-[12px] font-medium text-slate-700 dark:text-slate-200">Preflight headers (JSON)</span>
                     <textarea
@@ -452,52 +513,58 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
               </label>
               {csrf.enabled ? (
                 <>
-                  <input
-                    aria-label="Extraction variable name"
-                    placeholder="Variable name (e.g. csrf_token)"
-                    value={String(csrf.name ?? '')}
-                    onChange={(e) =>
-                      set('csrf_extract', {
-                        ...csrf,
-                        enabled: true,
-                        name: e.target.value,
-                      })
-                    }
-                    className={httpField}
-                  />
-                  <select
-                    aria-label="Extraction source"
-                    value={String(csrf.source ?? 'body')}
-                    onChange={(e) =>
-                      set('csrf_extract', {
-                        ...csrf,
-                        enabled: true,
-                        source: e.target.value,
-                      })
-                    }
-                    className={httpSelect}
-                  >
-                    <option value="body">body</option>
-                    <option value="header">header</option>
-                    <option value="cookie">cookie</option>
-                  </select>
-                  <select
-                    aria-label="Extraction mode"
-                    value={String(csrf.extraction_mode ?? 'regex')}
-                    onChange={(e) =>
-                      set('csrf_extract', {
-                        ...csrf,
-                        enabled: true,
-                        extraction_mode: e.target.value,
-                      })
-                    }
-                    className={cn(httpSelect, 'md:col-span-2')}
-                  >
-                    <option value="regex">regex (body)</option>
-                    <option value="jsonpath">jsonpath (body)</option>
-                    <option value="header_name">header_name</option>
-                    <option value="cookie_name">cookie_name</option>
-                  </select>
+                  <CaptionedField caption="Extraction variable name">
+                    <input
+                      aria-label="Extraction variable name"
+                      placeholder="Variable name (e.g. csrf_token)"
+                      value={String(csrf.name ?? '')}
+                      onChange={(e) =>
+                        set('csrf_extract', {
+                          ...csrf,
+                          enabled: true,
+                          name: e.target.value,
+                        })
+                      }
+                      className={httpField}
+                    />
+                  </CaptionedField>
+                  <CaptionedField caption="Extraction source">
+                    <select
+                      aria-label="Extraction source"
+                      value={String(csrf.source ?? 'body')}
+                      onChange={(e) =>
+                        set('csrf_extract', {
+                          ...csrf,
+                          enabled: true,
+                          source: e.target.value,
+                        })
+                      }
+                      className={httpSelect}
+                    >
+                      <option value="body">body</option>
+                      <option value="header">header</option>
+                      <option value="cookie">cookie</option>
+                    </select>
+                  </CaptionedField>
+                  <CaptionedField caption="Extraction mode" className="md:col-span-2">
+                    <select
+                      aria-label="Extraction mode"
+                      value={String(csrf.extraction_mode ?? 'regex')}
+                      onChange={(e) =>
+                        set('csrf_extract', {
+                          ...csrf,
+                          enabled: true,
+                          extraction_mode: e.target.value,
+                        })
+                      }
+                      className={httpSelect}
+                    >
+                      <option value="regex">regex (body)</option>
+                      <option value="jsonpath">jsonpath (body)</option>
+                      <option value="header_name">header_name</option>
+                      <option value="cookie_name">cookie_name</option>
+                    </select>
+                  </CaptionedField>
                   <label className="md:col-span-2 block space-y-1">
                     <span className="text-[12px] font-medium text-slate-700 dark:text-slate-200">
                       Pattern / JSONPath / header name / cookie name
@@ -573,10 +640,18 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
       ) : null}
       {authType === 'jwt_refresh_token' ? (
         <div className="grid gap-2 md:grid-cols-2">
-          <input aria-label="Refresh Token" type="password" placeholder={configured?.refresh_token ? MASK_PLACEHOLDER : 'Refresh Token'} value={form.refresh_token ?? ''} onChange={(e) => set('refresh_token', e.target.value)} className={httpField} />
-          <input aria-label="Token URL" placeholder="Token URL" value={form.token_url ?? ''} onChange={(e) => set('token_url', e.target.value)} className={httpField} />
-          <input aria-label="Token Path" placeholder="Token Path" value={form.token_path ?? ''} onChange={(e) => set('token_path', e.target.value)} className={httpField} />
-          <input aria-label="Access Token JSONPath" placeholder="$.access_token" value={form.access_token_json_path ?? '$.access_token'} onChange={(e) => set('access_token_json_path', e.target.value)} className={httpField} />
+          <CaptionedField caption="Refresh Token">
+            <input aria-label="Refresh Token" type="password" placeholder={configured?.refresh_token ? MASK_PLACEHOLDER : 'Refresh Token'} value={form.refresh_token ?? ''} onChange={(e) => set('refresh_token', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="Token URL">
+            <input aria-label="Token URL" placeholder="Token URL" value={form.token_url ?? ''} onChange={(e) => set('token_url', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="Token Path">
+            <input aria-label="Token Path" placeholder="Token Path" value={form.token_path ?? ''} onChange={(e) => set('token_path', e.target.value)} className={httpField} />
+          </CaptionedField>
+          <CaptionedField caption="Access Token JSONPath">
+            <input aria-label="Access Token JSONPath" placeholder="$.access_token" value={form.access_token_json_path ?? '$.access_token'} onChange={(e) => set('access_token_json_path', e.target.value)} className={httpField} />
+          </CaptionedField>
         </div>
       ) : null}
       {authType === 'vendor_jwt_exchange' ? (
@@ -588,110 +663,170 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
             requires it.
           </p>
           <div className="grid gap-2 md:grid-cols-2">
-            <input aria-label="User ID" placeholder="User ID" value={form.user_id ?? ''} onChange={(e) => set('user_id', e.target.value)} className={httpField} />
-            <input aria-label="API Key" type="password" placeholder={configured?.api_key ? MASK_PLACEHOLDER : 'API Key'} value={form.api_key ?? ''} onChange={(e) => set('api_key', e.target.value)} className={httpField} />
-            <input
-              aria-label="Token exchange URL"
-              placeholder="/connect/api/v1/access_token"
-              value={form.token_url ?? ''}
-              onChange={(e) => set('token_url', e.target.value)}
-              className={cn(httpField, 'md:col-span-2')}
-            />
-            <input
-              aria-label="Token Path"
-              placeholder="$.access_token"
-              value={form.token_path ?? '$.access_token'}
-              onChange={(e) => set('token_path', e.target.value)}
-              className={cn(httpField, 'md:col-span-2 font-mono text-[13px]')}
-            />
+            {(tokenMode === 'basic_user_api_key' || tokenMode === 'basic_user_password') && (
+              <CaptionedField caption="User ID">
+                <input aria-label="User ID" placeholder="User ID" value={form.user_id ?? ''} onChange={(e) => set('user_id', e.target.value)} className={httpField} />
+              </CaptionedField>
+            )}
+            {tokenMode === 'basic_user_api_key' && (
+              <CaptionedField caption="API Key">
+                <input aria-label="API Key" type="password" placeholder={configured?.api_key ? MASK_PLACEHOLDER : 'API Key'} value={form.api_key ?? ''} onChange={(e) => set('api_key', e.target.value)} className={httpField} />
+              </CaptionedField>
+            )}
+            {tokenMode === 'basic_user_password' && (
+              <CaptionedField caption="Token exchange password">
+                <input aria-label="Token exchange password" type="password" placeholder={configured?.basic_password ? MASK_PLACEHOLDER : 'Password'} value={form.basic_password ?? ''} onChange={(e) => set('basic_password', e.target.value)} className={httpField} />
+              </CaptionedField>
+            )}
+            {tokenMode === 'basic_client_secret' && <>
+              <CaptionedField caption="Token client ID">
+                <input aria-label="Token client ID" placeholder="Client ID" value={form.oauth2_client_id ?? ''} onChange={(e) => set('oauth2_client_id', e.target.value)} className={httpField} />
+              </CaptionedField>
+              <CaptionedField caption="Token client secret">
+                <input aria-label="Token client secret" type="password" placeholder={configured?.oauth2_client_secret ? MASK_PLACEHOLDER : 'Client secret'} value={form.oauth2_client_secret ?? ''} onChange={(e) => set('oauth2_client_secret', e.target.value)} className={httpField} />
+              </CaptionedField>
+            </>}
+            {tokenMode === 'bearer' && (
+              <CaptionedField caption="Token exchange bearer token">
+                <input aria-label="Token exchange bearer token" type="password" placeholder={configured?.bearer_token || configured?.refresh_token ? MASK_PLACEHOLDER : 'Bearer token'} value={form.bearer_token ?? ''} onChange={(e) => set('bearer_token', e.target.value)} className={httpField} />
+              </CaptionedField>
+            )}
+            {(tokenMode === 'api_key_header' || tokenMode === 'api_key_query') && <>
+              <CaptionedField caption="Token API key name">
+                <input aria-label="Token API key name" placeholder="API key name" value={form.api_key_name ?? ''} onChange={(e) => set('api_key_name', e.target.value)} className={httpField} />
+              </CaptionedField>
+              <CaptionedField caption="Token API key value">
+                <input aria-label="Token API key value" type="password" placeholder={configured?.api_key_value ? MASK_PLACEHOLDER : 'API key value'} value={form.api_key_value ?? ''} onChange={(e) => set('api_key_value', e.target.value)} className={httpField} />
+              </CaptionedField>
+            </>}
+            <CaptionedField caption="Token exchange URL" className="md:col-span-2">
+              <input
+                aria-label="Token exchange URL"
+                placeholder="/connect/api/v1/access_token"
+                value={form.token_url ?? ''}
+                onChange={(e) => set('token_url', e.target.value)}
+                className={httpField}
+              />
+            </CaptionedField>
+            <CaptionedField caption="Token Path" className="md:col-span-2">
+              <input
+                aria-label="Token Path"
+                placeholder="$.access_token"
+                value={form.token_path ?? '$.access_token'}
+                onChange={(e) => set('token_path', e.target.value)}
+                className={cn(httpField, 'font-mono text-[13px]')}
+              />
+            </CaptionedField>
           </div>
           <details className="rounded-lg border border-slate-200 dark:border-gdc-border">
             <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-slate-800 dark:text-slate-100">Advanced Token Exchange Options</summary>
             <div className="grid gap-2 border-t border-slate-200 p-3 md:grid-cols-2 dark:border-gdc-border">
-              <select aria-label="Token method" value={(form.token_method ?? 'POST').toUpperCase()} onChange={(e) => set('token_method', e.target.value)} className={httpSelect}>
-                <option value="POST">POST</option>
-                <option value="GET">GET</option>
-              </select>
-              <select
-                aria-label="Token auth mode"
-                value={form.token_auth_mode ?? 'basic_user_api_key'}
-                onChange={(e) => set('token_auth_mode', e.target.value)}
-                className={httpSelect}
-              >
-                <option value="basic_user_api_key">basic_user_api_key</option>
-                <option value="basic_user_password">basic_user_password</option>
-                <option value="basic_client_secret">basic_client_secret</option>
-                <option value="bearer">bearer</option>
-                <option value="api_key_header">api_key_header</option>
-                <option value="api_key_query">api_key_query</option>
-                <option value="custom_headers">custom_headers</option>
-                <option value="none">none</option>
-              </select>
-              <select
-                aria-label="Token Content-Type"
-                value={form.token_content_type ?? ''}
-                onChange={(e) => set('token_content_type', e.target.value === '' ? null : e.target.value)}
-                className={cn(httpSelect, 'md:col-span-2')}
-              >
-                <option value="">Default (omit header)</option>
-                <option value="application/x-www-form-urlencoded">application/x-www-form-urlencoded</option>
-                <option value="application/json">application/json</option>
-                <option value="none">none (omit)</option>
-              </select>
-              <select aria-label="Token body mode" value={form.token_body_mode ?? 'empty'} onChange={(e) => set('token_body_mode', e.target.value)} className={cn(httpSelect, 'md:col-span-2')}>
-                <option value="empty">empty</option>
-                <option value="form">form</option>
-                <option value="json">json</option>
-                <option value="raw">raw</option>
-              </select>
+              <CaptionedField caption="Token method">
+                <select aria-label="Token method" value={(form.token_method ?? 'POST').toUpperCase()} onChange={(e) => set('token_method', e.target.value)} className={httpSelect}>
+                  <option value="POST">POST</option>
+                  <option value="GET">GET</option>
+                </select>
+              </CaptionedField>
+              <CaptionedField caption="Token auth mode">
+                <select
+                  aria-label="Token auth mode"
+                  value={tokenMode}
+                  onChange={(e) => set('token_auth_mode', e.target.value)}
+                  className={httpSelect}
+                >
+                  <option value="basic_user_api_key">basic_user_api_key</option>
+                  <option value="basic_user_password">basic_user_password</option>
+                  <option value="basic_client_secret">basic_client_secret</option>
+                  <option value="bearer">bearer</option>
+                  <option value="api_key_header">api_key_header</option>
+                  <option value="api_key_query">api_key_query</option>
+                  <option value="custom_headers">custom_headers</option>
+                  <option value="none">none</option>
+                </select>
+              </CaptionedField>
+              <CaptionedField caption="Token Content-Type" className="md:col-span-2">
+                <select
+                  aria-label="Token Content-Type"
+                  value={form.token_content_type ?? ''}
+                  onChange={(e) => set('token_content_type', e.target.value === '' ? null : e.target.value)}
+                  className={httpSelect}
+                >
+                  <option value="">Default (omit header)</option>
+                  <option value="application/x-www-form-urlencoded">application/x-www-form-urlencoded</option>
+                  <option value="application/json">application/json</option>
+                  <option value="none">none (omit)</option>
+                </select>
+              </CaptionedField>
+              <CaptionedField caption="Token body mode" className="md:col-span-2">
+                <select aria-label="Token body mode" value={form.token_body_mode ?? 'empty'} onChange={(e) => set('token_body_mode', e.target.value)} className={httpSelect}>
+                  <option value="empty">empty</option>
+                  <option value="form">form</option>
+                  <option value="json">json</option>
+                  <option value="raw">raw</option>
+                </select>
+              </CaptionedField>
               <label className="md:col-span-2 block space-y-1">
                 <span className="text-[12px] font-medium text-slate-700 dark:text-slate-200">Token body</span>
                 <textarea
                   aria-label="Token body"
                   disabled={(form.token_body_mode ?? 'empty') === 'empty'}
-                  placeholder="{ }"
+                  placeholder={configured?.token_body ? `${MASK_PLACEHOLDER} (saved)` : '{ }'}
                   value={form.token_body ?? ''}
                   onChange={(e) => set('token_body', e.target.value)}
                   rows={3}
                   className={cn(gdcUi.input, 'w-full py-1.5 font-mono text-[12px] disabled:opacity-50')}
                 />
+                {configured?.token_body ? (
+                  <span className="block text-[11px] text-slate-500 dark:text-gdc-muted" data-testid="token-body-saved-hint">
+                    The saved token body is hidden because it may contain credentials. Leave this blank to keep it, or type
+                    the complete new body to replace it.
+                  </span>
+                ) : null}
               </label>
-              <select
-                aria-label="Access token injection"
-                value={form.access_token_injection ?? 'bearer_authorization'}
-                onChange={(e) => set('access_token_injection', e.target.value)}
-                className={cn(httpSelect, 'md:col-span-2')}
-              >
-                <option value="bearer_authorization">bearer_authorization</option>
-                <option value="custom_header">custom_header</option>
-                <option value="query_param">query_param</option>
-              </select>
+              <CaptionedField caption="Access token injection" className="md:col-span-2">
+                <select
+                  aria-label="Access token injection"
+                  value={form.access_token_injection ?? 'bearer_authorization'}
+                  onChange={(e) => set('access_token_injection', e.target.value)}
+                  className={httpSelect}
+                >
+                  <option value="bearer_authorization">bearer_authorization</option>
+                  <option value="custom_header">custom_header</option>
+                  <option value="query_param">query_param</option>
+                </select>
+              </CaptionedField>
               {(form.access_token_injection ?? 'bearer_authorization') === 'custom_header' ? (
                 <>
-                  <input
-                    aria-label="Access token header name"
-                    placeholder="Authorization"
-                    value={form.access_token_header_name ?? 'Authorization'}
-                    onChange={(e) => set('access_token_header_name', e.target.value)}
-                    className={httpField}
-                  />
-                  <input
-                    aria-label="Access token header prefix"
-                    placeholder="Bearer"
-                    value={form.access_token_header_prefix ?? 'Bearer'}
-                    onChange={(e) => set('access_token_header_prefix', e.target.value)}
-                    className={httpField}
-                  />
+                  <CaptionedField caption="Access token header name">
+                    <input
+                      aria-label="Access token header name"
+                      placeholder="Authorization"
+                      value={form.access_token_header_name ?? 'Authorization'}
+                      onChange={(e) => set('access_token_header_name', e.target.value)}
+                      className={httpField}
+                    />
+                  </CaptionedField>
+                  <CaptionedField caption="Access token header prefix">
+                    <input
+                      aria-label="Access token header prefix"
+                      placeholder="Bearer"
+                      value={form.access_token_header_prefix ?? 'Bearer'}
+                      onChange={(e) => set('access_token_header_prefix', e.target.value)}
+                      className={httpField}
+                    />
+                  </CaptionedField>
                 </>
               ) : null}
               {(form.access_token_injection ?? 'bearer_authorization') === 'query_param' ? (
-                <input
-                  aria-label="Access token query parameter name"
-                  placeholder="access_token"
-                  value={form.access_token_query_name ?? ''}
-                  onChange={(e) => set('access_token_query_name', e.target.value)}
-                  className={cn(httpField, 'md:col-span-2')}
-                />
+                <CaptionedField caption="Access token query parameter name" className="md:col-span-2">
+                  <input
+                    aria-label="Access token query parameter name"
+                    placeholder="access_token"
+                    value={form.access_token_query_name ?? ''}
+                    onChange={(e) => set('access_token_query_name', e.target.value)}
+                    className={httpField}
+                  />
+                </CaptionedField>
               ) : null}
               {(form.token_auth_mode ?? 'basic_user_api_key') === 'custom_headers' ? (
                 <label className="md:col-span-2 block space-y-1">
@@ -699,14 +834,20 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
                   <textarea
                     aria-label="Token custom headers JSON"
                     placeholder='{"Authorization": "Bearer …"}'
-                    value={JSON.stringify(form.token_custom_headers ?? {}, null, 2)}
+                    value={tokenHeadersDraft ?? JSON.stringify(form.token_custom_headers ?? {}, null, 2)}
                     onChange={(e) => {
+                      setTokenHeadersDraft(e.target.value)
                       const parsed = parseJsonObject(e.target.value)
-                      if (parsed) set('token_custom_headers', parsed as Record<string, string>)
+                      set('token_custom_headers', parsed && Object.values(parsed).every((v) => typeof v === 'string')
+                        ? parsed as Record<string, string> : {})
                     }}
                     rows={4}
                     className={cn(gdcUi.input, 'w-full py-1.5 font-mono text-[12px]')}
                   />
+                  {tokenHeadersDraft !== null && (!parseJsonObject(tokenHeadersDraft) ||
+                    !Object.values(parseJsonObject(tokenHeadersDraft) ?? {}).every((v) => typeof v === 'string')) && (
+                    <span role="alert" className="text-xs text-red-600 dark:text-red-300">Enter a JSON object with string header values.</span>
+                  )}
                 </label>
               ) : null}
             </div>

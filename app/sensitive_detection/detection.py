@@ -15,14 +15,12 @@ from app.schema_observation.models import (
     DRIFT_STATUS_OPEN,
     StreamSchemaFieldDrift,
 )
-from app.schema_observation.path_walker import TYPE_STRING, collect_paths_from_events
 from app.sensitive_detection.models import (
     FINDING_STATUS_OPEN,
     FINDING_STATUS_RESOLVED,
     StreamSensitiveFinding,
 )
-from app.sensitive_detection.path_rules import evaluate_field_name_rules, leaf_segment
-from app.sensitive_detection.pattern_rules import evaluate_pattern_rules
+from app.sensitive_detection.path_rules import SENSITIVE_DETECTOR, leaf_segment
 
 logger = logging.getLogger(__name__)
 
@@ -74,117 +72,37 @@ def _sanitize_finding_json(
     return payload
 
 
-def collect_string_samples_from_events(
-    events: list[Any],
-    *,
-    max_depth: int,
-    max_paths: int,
-    max_events: int,
-) -> dict[str, str]:
-    """First string sample per path across up to max_events events."""
+def detection_limits() -> tuple[int, int, int]:
+    """``(max_depth, max_paths, max_events)`` for one detection run."""
 
-    samples: dict[str, str] = {}
-
-    def _walk(value: Any, path: str, depth: int) -> None:
-        if len(samples) >= max_paths or depth > max_depth:
-            return
-        if isinstance(value, str):
-            if path not in samples:
-                samples[path] = value
-            return
-        if isinstance(value, dict):
-            for key, child in value.items():
-                if not isinstance(key, str):
-                    continue
-                child_path = f"{path}.{key}" if path != "$" else f"$.{key}"
-                _walk(child, child_path, depth + 1)
-                if len(samples) >= max_paths:
-                    return
-        elif isinstance(value, list):
-            array_path = f"{path}[]"
-            for item in value[:3]:
-                if isinstance(item, dict):
-                    for key, child in item.items():
-                        if not isinstance(key, str):
-                            continue
-                        _walk(child, f"{array_path}.{key}", depth + 1)
-                else:
-                    _walk(item, f"{array_path}[]", depth + 1)
-                if len(samples) >= max_paths:
-                    return
-
-    for event in events[:max_events]:
-        if not isinstance(event, dict):
-            _walk(event, "$", 0)
-            continue
-        for key, value in event.items():
-            if not isinstance(key, str):
-                continue
-            _walk(value, f"$.{key}", 0)
-            if len(samples) >= max_paths:
-                break
-    return samples
+    return _max_depth(), _max_paths(), _max_events()
 
 
 def detect_hits_for_batch(
     events: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Evaluate field-name and pattern rules for one run's enriched events."""
+    """Evaluate field-name and pattern rules for one run's enriched events.
+
+    The batch is scanned by the Rust data plane in a single pass (path
+    inventory, first string sample per path, field-name and pattern rules).
+    """
 
     if not events:
         return []
-
-    batch_paths = collect_paths_from_events(
-        events,
-        max_depth=_max_depth(),
-        max_paths=_max_paths(),
-        max_events=_max_events(),
-    )
-    string_samples = collect_string_samples_from_events(
-        events,
-        max_depth=_max_depth(),
-        max_paths=_max_paths(),
-        max_events=_max_events(),
-    )
-
-    hits: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
-
-    for field_path in sorted(batch_paths.keys()):
-        inferred_type = batch_paths[field_path]
-        for hit in evaluate_field_name_rules(field_path):
-            key = (field_path, hit["sensitivity_class"])
-            if key in seen:
-                continue
-            seen.add(key)
-            hits.append(
-                {
-                    "field_path": field_path,
-                    "inferred_type": inferred_type,
-                    **hit,
-                }
-            )
-
-        if inferred_type == TYPE_STRING:
-            sample = string_samples.get(field_path)
-            pattern_hit = evaluate_pattern_rules(
-                field_path,
-                inferred_type=inferred_type,
-                sample_value=sample,
-            )
-            if pattern_hit is not None:
-                key = (field_path, pattern_hit["sensitivity_class"])
-                if key not in seen:
-                    seen.add(key)
-                    hits.append(
-                        {
-                            "field_path": field_path,
-                            "inferred_type": inferred_type,
-                            **pattern_hit,
-                        }
-                    )
-
+    hits, _paths_scanned = SENSITIVE_DETECTOR.detect(events, *detection_limits())
     return hits
+
+
+def count_scanned_paths(events: list[Any]) -> int:
+    """Distinct field paths in the batch inventory used by detection."""
+
+    return SENSITIVE_DETECTOR.count_paths(events, *detection_limits())
+
+
+def findings_from_text(text: str) -> list[dict[str, Any]]:
+    """Findings for free text inspected as prompt/response fields, plus embedded emails."""
+
+    return SENSITIVE_DETECTOR.findings_from_text(text, *detection_limits())
 
 
 def _hit_key(hit: dict[str, Any]) -> tuple[str, str]:
@@ -380,22 +298,45 @@ def persist_sensitive_hits(
         upserted = 0
 
     return {
-        "paths_scanned": len(
-            collect_paths_from_events(
-                events,
-                max_depth=_max_depth(),
-                max_paths=_max_paths(),
-                max_events=_max_events(),
-            )
-        ),
+        "paths_scanned": count_scanned_paths(events),
         "hits": len(hits),
         "upserted": upserted,
     }
 
 
-def is_api_visible(finding: StreamSensitiveFinding, *, include_resolved: bool = False) -> bool:
+def held_field_paths(db: Session, stream_id: int) -> frozenset[str]:
+    """Fields that hold at least one event in quarantine until an operator decides about them."""
+
+    from app.quarantine.models import QUARANTINE_STATUS_QUARANTINED, StreamQuarantineEvent
+
+    rows = db.execute(
+        select(StreamQuarantineEvent.metadata_json).where(
+            StreamQuarantineEvent.stream_id == int(stream_id),
+            StreamQuarantineEvent.status == QUARANTINE_STATUS_QUARANTINED,
+        )
+    ).scalars()
+    return frozenset(
+        str(item[key])
+        for metadata in rows
+        if isinstance(metadata, dict)
+        for item in (metadata.get("held_fields") or [])
+        if isinstance(item, dict)
+        for key in ("field_path", "source_path")
+        if item.get(key)
+    )
+
+
+def is_confirmed(finding: StreamSensitiveFinding, *, held: frozenset[str] = frozenset()) -> bool:
+    """Seen in enough runs, or already holding an event: the operator is asked to decide about it (F-1501)."""
+
+    return int(finding.confirm_run_count or 0) >= _confirm_runs() or str(finding.field_path) in held
+
+
+def is_api_visible(
+    finding: StreamSensitiveFinding, *, include_resolved: bool = False, held: frozenset[str] = frozenset()
+) -> bool:
     """Apply confirm gate for open/acknowledged; resolved only in ``all`` listings."""
 
     if finding.status == FINDING_STATUS_RESOLVED:
         return include_resolved
-    return int(finding.confirm_run_count or 0) >= _confirm_runs()
+    return is_confirmed(finding, held=held)

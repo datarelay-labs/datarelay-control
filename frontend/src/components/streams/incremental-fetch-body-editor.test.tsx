@@ -23,7 +23,7 @@ describe('IncrementalFetchBodyEditor', () => {
     render(<IncrementalFetchBodyEditor value='{"limit":1000}' onChange={vi.fn()} />)
     expect(screen.getByTestId('incremental-fetch-compatibility-hints')).toBeInTheDocument()
     expect(screen.getByText(/No checkpoint variable found/)).toBeInTheDocument()
-    expect(screen.getByText(/GDC only injects checkpoint variables where configured/)).toBeInTheDocument()
+    expect(screen.getByText(/Data Relay only injects checkpoint variables where configured/)).toBeInTheDocument()
   })
 
   it('renders deprecated checkpoint compatibility hint', () => {

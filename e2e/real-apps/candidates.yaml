@@ -60,9 +60,9 @@ candidates:
       OPERATIONAL_COST: 4
     purpose: session_login + cookie persistence + ERP/CRM business data
     notes: >
-      Highest-priority session_login reference. Lab compose under
-      e2e/real-apps/frappe/ (lightweight Frappe API-compatible harness when full
-      ERPNext Docker exceeds host memory). Exercises real Data Relay session_login.
+      Highest-priority session_login reference. Lab harness under
+      e2e/real-apps/frappe/ (lightweight Frappe API-compatible harness when a full
+      ERPNext deployment exceeds host memory). Exercises real Data Relay session_login.
 
   - id: wordpress
     priority: P0
@@ -95,7 +95,7 @@ candidates:
     purpose: HTTP Basic authentication + real REST data
     notes: >
       Basic Auth reference against WP REST shapes. Full WordPress+MySQL may be
-      deferred when Docker memory is constrained; lightweight WP-REST-compatible
+      deferred when host memory is constrained; lightweight WP-REST-compatible
       harness preferred over duplicating WireMock Basic protocol tests.
 
   - id: salesforce

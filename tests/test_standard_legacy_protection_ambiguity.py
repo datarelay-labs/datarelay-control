@@ -109,21 +109,27 @@ def test_explicit_tokenization_key_is_still_collected_safely():
 
 
 def test_drop_helper_handles_explicit_numeric_index_and_literal_dot():
-    from app.protection.field_drop import remove_field_at_path
+    from app.protection.engine import apply_rule_to_event
+    from app.protection.models import PROTECTION_MODE_DROP_FIELD
     event = {
         "items": [{"a.b": "one"}, {"a.b": "two", "keep": "stay"}],
         "keep": "outer",
     }
-    assert remove_field_at_path(event, "$['items'][1]['a.b']") == 1
+    rule = Rule("$['items'][1]['a.b']")
+    rule.protection_mode = PROTECTION_MODE_DROP_FIELD
+    assert apply_rule_to_event(event, rule) == (1, None)
     assert event == {
         "items": [{"a.b": "one"}, {"keep": "stay"}], "keep": "outer",
     }
 
 
 def test_drop_helper_preserves_legacy_array_wildcard_behavior():
-    from app.protection.field_drop import remove_field_at_path
+    from app.protection.engine import apply_rule_to_event
+    from app.protection.models import PROTECTION_MODE_DROP_FIELD
     event = {"items": [{"token": "first"}, {"token": "second"}]}
-    assert remove_field_at_path(event, "$.items[].token") == 2
+    rule = Rule("$.items[].token")
+    rule.protection_mode = PROTECTION_MODE_DROP_FIELD
+    assert apply_rule_to_event(event, rule) == (2, None)
     assert event == {"items": [{}, {}]}
 
 

@@ -1,3 +1,4 @@
+import { formatTimestampWithResolvedTimezone } from '../lib/platform-timestamps'
 import type { VisualizationMeta, VisualizationMetaMap } from './types/gdcApi'
 
 export function visualizationMeta(
@@ -13,7 +14,7 @@ export function formatVisualizationSnapshot(meta: VisualizationMeta | null | und
   try {
     const d = new Date(raw)
     if (!Number.isFinite(d.getTime())) return `snapshot ${raw}`
-    return `snapshot ${d.toISOString().slice(0, 19).replace('T', ' ')} UTC`
+    return `snapshot ${formatTimestampWithResolvedTimezone(d.toISOString(), { precision: 'second' })}`
   } catch {
     return `snapshot ${raw}`
   }

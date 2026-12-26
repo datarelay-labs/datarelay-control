@@ -158,6 +158,24 @@ describe('computeConnectorHealth', () => {
     expect(computeConnectorHealth(connector, undefined).health).toBe('Critical')
   })
 
+  it('does not report a connector as Stopped while one of its Streams is running (BFS F-002)', () => {
+    const connector = baseConnector({ status: 'STOPPED', last_auth_check_status: null })
+    const ops = opsWithStreams([stream(1, 'healthy')])
+    expect(computeConnectorHealth(connector, ops).health).not.toBe('Stopped')
+    const idle = opsWithStreams([{ ...stream(1, 'stopped'), status: 'STOPPED' }])
+    expect(computeConnectorHealth(connector, idle)).toEqual({ health: 'Stopped', reason: 'Disabled' })
+  })
+
+  it('keeps an idle webhook receiver at Warning, never Critical, when no producer has posted (BFS F-302)', () => {
+    const idle = { ...stream(1, 'healthy', 'No Data (1h)'), events_1h: 0 }
+    const lastEvent = new Date(Date.now() - 2 * 3_600_000).toISOString()
+    const ops = opsWithStreams([idle], { last_event_at: lastEvent, last_event_at_active: null })
+    const push = baseConnector({ connector_type: 'webhook_receiver', source_type: 'WEBHOOK_RECEIVER', stream_count: 1 })
+    expect(computeConnectorHealth(push, ops).health).toBe('Warning')
+    const polled = baseConnector({ stream_count: 1 })
+    expect(computeConnectorHealth(polled, ops).health).toBe('Critical')
+  })
+
   it('marks stopped connectors as Stopped', () => {
     const connector = baseConnector({ status: 'STOPPED' })
     expect(computeConnectorHealth(connector, undefined)).toEqual({ health: 'Stopped', reason: 'Disabled' })

@@ -1,9 +1,7 @@
-"""CLI exit codes and install pre-migration validate flow."""
+"""validate_migrations CLI exit codes."""
 
 from __future__ import annotations
 
-import subprocess
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -20,8 +18,6 @@ from app.db.validate_migrations import (
 )
 from app.db.migration_integrity import MigrationIntegrityReport
 
-ROOT = Path(__file__).resolve().parents[1]
-MIG_VALIDATE_SH = ROOT / "scripts" / "release" / "_release_migration_validate.sh"
 
 
 def _fresh_bootstrap_report(*, status: str = "ok", warnings: tuple[str, ...] = ()) -> MigrationIntegrityReport:
@@ -166,124 +162,3 @@ def test_validate_migrations_cli_exit_codes_non_bootstrap(
     if strict:
         argv.append("--strict")
     assert main(argv) == expected_exit
-
-
-@pytest.mark.parametrize(
-    ("rc", "expect_success", "expect_fresh_info"),
-    [
-        (EXIT_OK, True, False),
-        (EXIT_FRESH_BOOTSTRAP, True, True),
-        (EXIT_WARN, True, False),
-        (EXIT_ERROR, False, False),
-        (1, False, False),
-    ],
-)
-def test_install_pre_migration_validate_flow(
-    rc: int,
-    expect_success: bool,
-    expect_fresh_info: bool,
-) -> None:
-    proc = subprocess.run(
-        [
-            "bash",
-            "-c",
-            f'source "{MIG_VALIDATE_SH}"; gdc_release_handle_pre_migration_validate_rc {rc}',
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if expect_success:
-        assert proc.returncode == 0, proc.stderr
-    else:
-        assert proc.returncode != 0
-    if expect_fresh_info:
-        assert "Fresh database bootstrap state detected" in proc.stdout
-        assert "Proceeding with initial Alembic upgrade" in proc.stdout
-    else:
-        assert "Fresh database bootstrap state detected" not in proc.stdout
-
-
-def test_normalize_maps_docker_compose_rc1_with_fresh_output_to_bootstrap(tmp_path: Path) -> None:
-    log_file = tmp_path / "validate.log"
-    log_file.write_text(
-        "=== GDC migration integrity ===\n"
-        "status: warn\n"
-        "INFO: Fresh database detected (no alembic_version found).\n"
-        "INFO: Proceeding with initial Alembic bootstrap.\n",
-        encoding="utf-8",
-    )
-    proc = subprocess.run(
-        [
-            "bash",
-            "-c",
-            f'source "{MIG_VALIDATE_SH}"; gdc_release_normalize_pre_migration_validate_rc 1 "{log_file}"',
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert proc.stdout.strip() == "2"
-
-
-def test_normalize_does_not_map_rc1_when_errors_present(tmp_path: Path) -> None:
-    log_file = tmp_path / "validate.log"
-    log_file.write_text(
-        "INFO: Fresh database detected (no alembic_version found).\n"
-        "ERROR: Application tables exist but alembic_version is missing\n",
-        encoding="utf-8",
-    )
-    proc = subprocess.run(
-        [
-            "bash",
-            "-c",
-            f'source "{MIG_VALIDATE_SH}"; gdc_release_normalize_pre_migration_validate_rc 1 "{log_file}"',
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert proc.stdout.strip() == "1"
-
-
-def test_install_sh_pattern_with_err_trap_and_rc1_fresh_output(tmp_path: Path) -> None:
-    """Simulate install.sh: set -E + ERR trap, compose RC=1, fresh bootstrap output → continue."""
-    log_file = tmp_path / "validate.log"
-    log_file.write_text(
-        "INFO: Fresh database detected (no alembic_version found).\n"
-        "INFO: Proceeding with initial Alembic bootstrap.\n",
-        encoding="utf-8",
-    )
-    proc = subprocess.run(
-        [
-            "bash",
-            "-c",
-            f"""
-set -Eeuo pipefail
-err_trap() {{ exit 99; }}
-trap err_trap ERR
-source "{MIG_VALIDATE_SH}"
-CURRENT_STEP="Pre-migration integrity check (read-only)"
-set +e
-cat "{log_file}" >/dev/null
-_mig_val_rc=1
-set -e
-normalized_rc="$(gdc_release_normalize_pre_migration_validate_rc "${{_mig_val_rc}}" "{log_file}")"
-gdc_release_handle_pre_migration_validate_rc "${{normalized_rc}}"
-""",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert "Fresh database bootstrap state detected" in proc.stdout
-    assert "Proceeding with initial Alembic upgrade" in proc.stdout
-
-
-def test_install_sh_sources_run_helper() -> None:
-    install_sh = ROOT / "scripts" / "release" / "install.sh"
-    text = install_sh.read_text(encoding="utf-8")
-    assert "gdc_release_run_pre_migration_validate" in text
-    assert "source \"$SCRIPT_DIR/_release_migration_validate.sh\"" in text
-    assert "docker compose -f \"$COMPOSE_REL\" run --rm --no-deps api python -m app.db.validate_migrations --pre-upgrade" not in text

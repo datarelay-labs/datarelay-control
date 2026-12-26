@@ -525,3 +525,40 @@ describe('evaluateExactRunDelivery', () => {
     expect(proof.status).toBe('unverified')
   })
 })
+
+describe('runs that sent nothing (BFS F-1502)', () => {
+  const run = (aggregates: Parameters<typeof evaluateExactRunDelivery>[0]['aggregates'], evidence: DeliveryEvidenceRow[] = []) =>
+    evaluateExactRunDelivery({ streamId: 42, runtimeRunId: 'run-1', commandAccepted: true, evidence, aggregates })
+
+  it('says that a policy held the events instead of missing evidence', () => {
+    const proof = run({ ...counts(0), reviewCount: 2, attemptCount: 2, outcome: 'completed' })
+    expect(proof.status).toBe('held')
+    const text = deliveryProofLines(proof).join(' ')
+    expect(text).toContain('Held by policy')
+    expect(text).toContain('2 Routes')
+    expect(text).toContain('Governance > Quarantine')
+    expect(text).not.toContain('Evidence')
+  })
+
+  it('says that the source had nothing new, and why', () => {
+    expect(run({ ...counts(0), outcome: 'no_events' }).reason).toContain('no new events')
+    const duplicates = run({ ...counts(0), outcome: 'no_events', duplicateCount: 1 })
+    expect(duplicates.status).toBe('no_events')
+    expect(duplicates.reason).toContain('1 event that Deduplication had already processed')
+  })
+
+  it('names both sides when one Route delivered and a policy held the other', () => {
+    const proof = run({ ...counts(1), quarantineCount: 1, attemptCount: 2, outcome: 'completed' }, [
+      row({ route_id: 7, destination_id: 11, stage: 'route_send_success', sequence: 1 }),
+    ])
+    expect(proof.status).toBe('partial')
+    expect(proof.reason).toBe(
+      'Delivered on 1 Route. A policy held the events on 1 Route; review them in Governance > Quarantine.',
+    )
+  })
+
+  it('keeps an unresolved failure when the next run sent nothing', () => {
+    const prior = { streamId: 42, runtimeRunId: 'run-0', status: 'failed' as const }
+    expect(nextDeliveryProofPrior(42, prior, run({ ...counts(0), outcome: 'no_events' }))).toBe(prior)
+  })
+})

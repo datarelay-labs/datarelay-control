@@ -426,6 +426,7 @@ export type WebhookIngestObservabilityResponse = {
   failed_deliveries: number
   auth_failures: number
   malformed_payload_count: number
+  busy_rejection_count?: number
   recent_ingest: WebhookIngestRecentResult
   recent_logs: RecentDeliveryLogItem[]
 }
@@ -595,10 +596,12 @@ export type StreamMetricsRecentRun = {
   run_id: string
   started_at: string
   duration_ms: number
-  status: 'SUCCESS' | 'PARTIAL' | 'FAILED' | 'NO_EVENTS'
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED' | 'HELD' | 'NO_EVENTS'
   events: number
   delivered: number
   failed: number
+  /** Events a policy kept back; not a delivery failure. */
+  held?: number
 }
 
 export type RouteRuntimeConnectivityState = 'HEALTHY' | 'DEGRADED' | 'ERROR' | 'DISABLED' | 'IDLE'
@@ -728,6 +731,8 @@ export type RuntimeLogSearchItem = {
   delivery_disposition?: string | null
   skip_reason?: string | null
   quarantine_event_id?: number | null
+  /** Decision values a governance-stage row recorded (BFS F-502). */
+  governance_facts?: Record<string, unknown> | null
   stage: string
   level: string
   status: string | null
@@ -929,6 +934,8 @@ export type RuntimeStreamRunOnceResponse = {
   route_delivery_blocked_count?: number | null
   route_delivery_review_count?: number | null
   route_delivery_quarantine_count?: number | null
+  /** Events the source returned that Deduplication had already processed. */
+  duplicate_event_count?: number | null
   checkpoint_updated: boolean
   transaction_committed: boolean
   runtime_run_id?: string | null

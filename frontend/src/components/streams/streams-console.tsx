@@ -105,6 +105,7 @@ import { useMountAbortController } from '../../hooks/use-mount-abort-signal'
 import { isRequestAborted } from '../../lib/request-abort'
 import { deriveStreamHealthMatrix } from '../dashboard/dashboard-charter-metrics'
 import { StreamHealthMatrix } from '../dashboard/dashboard-visual-panels'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const STREAMS_CONNECTOR_ENRICH_CONCURRENCY = 12
 
@@ -634,7 +635,7 @@ export function StreamsConsole() {
       } catch (e) {
         if (isRequestAborted(e)) return
         if (loadGenRef.current === gen) {
-          setStreamsListError(e instanceof Error ? e.message : 'Failed to load streams.')
+          setStreamsListError(formatApiErrorMessage(e, 'Failed to load streams.'))
           setDisplayRows([])
           setWorkflowExtrasByStreamId({})
         }
@@ -705,9 +706,11 @@ export function StreamsConsole() {
     return () => window.clearTimeout(timer)
   }, [highlightedGroupLabel, productGroups.length, selectedGroupLabel])
 
+  // The health card and its operations counts describe the same full catalog.
+  // Search and quick filters affect only the list below.
   const streamsPageKpi = useMemo(
-    () => computeStreamsPageKpi(productGroups, filteredRows),
-    [productGroups, filteredRows],
+    () => computeStreamsPageKpi(groupRowsBySourceProduct(displayRows), displayRows),
+    [displayRows],
   )
 
   const toggleProductGroup = useCallback((productLabel: string) => {
@@ -793,6 +796,9 @@ export function StreamsConsole() {
       data-testid="streams-console"
     >
     <div className={cn('flex min-w-0 flex-col gap-5', selectedStreamRow ? 'flex-1' : 'w-full')}>
+      {typeof location.state?.operationNotice === 'string' ? (
+        <p role="status" className="rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">{location.state.operationNotice}</p>
+      ) : null}
       <PagePurposeHeader
         title="Streams"
         showTitle={false}
@@ -830,7 +836,7 @@ export function StreamsConsole() {
       <StreamsHealthOverview
         kpi={streamsPageKpi}
         summary={operationsSummary}
-        groupCount={productGroups.length}
+        groupCount={streamsPageKpi.totalGroups}
         loading={initialLoading}
       />
       <section
@@ -906,16 +912,12 @@ export function StreamsConsole() {
                     Create First Stream
                   </Link>
                 ) : null}
-                <div className="max-w-xl rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-left text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
-                  <p className="font-semibold">Optional demo learning path</p>
-                  <p className="mt-1">Development installs can load the bundled <span className="font-semibold">Sample Alerts Stream</span> with the documented seed command. Demo rows are create-only, explicitly labeled <span className="font-semibold">Demo seed</span>, and never overwrite operator data. Production UI never creates demo data automatically.</p>
-                </div>
               </div>
             ) : null}
           </div>
         ) : (
           <>
-            <div className="relative overflow-x-auto">
+            <div role="region" aria-label="Scrollable stream groups" tabIndex={0} className="relative min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]">
               <table className="w-full min-w-[40rem] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-slate-200/80 dark:border-gdc-border">

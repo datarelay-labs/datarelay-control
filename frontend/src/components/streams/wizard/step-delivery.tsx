@@ -47,6 +47,7 @@ import {
   type WizardRouteDraft,
   type WizardState,
 } from './wizard-state'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 function normalizeWebhookPayloadMode(raw: unknown): 'SINGLE_EVENT_OBJECT' | 'BATCH_JSON_ARRAY' {
   if (raw === 'BATCH_JSON_ARRAY') return 'BATCH_JSON_ARRAY'
@@ -617,7 +618,7 @@ export function StepDelivery({
     try {
       payload = inlineDestinationPayload(inlineDraft)
     } catch (error) {
-      setInlineCreateError(error instanceof Error ? error.message : 'Check the destination fields and retry.')
+      setInlineCreateError(formatApiErrorMessage(error, 'Check the destination fields and retry.'))
       return
     }
 
@@ -820,7 +821,8 @@ export function StepDelivery({
       setTestDeliveryFeedback({
         kind: 'success',
         message:
-          `Sent ${result.logical_event_count} synthetic logical test event${result.logical_event_count === 1 ? '' : 's'} to ${result.target} as ${result.transport_format}. This did not run or start the Stream or move its checkpoint.`,
+          `Sent ${result.logical_event_count} synthetic logical test event${result.logical_event_count === 1 ? '' : 's'} to ${result.target} as ${result.transport_format}. This did not run or start the Stream or move its checkpoint.` +
+          (result.destination_type === 'SYSLOG_UDP' ? ' UDP receipt is unconfirmed. Verify the test delivery ID at the receiver.' : ''),
         testDeliveryId: result.test_delivery_id,
       })
     } catch {
@@ -846,12 +848,15 @@ export function StepDelivery({
     try {
       const result = await testDestination(destinationId)
       const detail = typeof result?.message === 'string' ? result.message.trim() : ''
+      const udp = destinations.find((d) => d.id === destinationId)?.destination_type === 'SYSLOG_UDP'
       setTestFeedbackByDestinationId((prev) => ({
         ...prev,
         [destinationId]: result?.success === true
           ? {
               kind: 'success',
-              message: `Connection check passed.${detail ? ` ${detail}.` : ''} This tests connectivity, not end-to-end Stream delivery.`,
+              message: udp
+                ? 'UDP sent — receipt unconfirmed. Verify the event at the receiver; this is not end-to-end Stream delivery.'
+                : `Connection check passed.${detail ? ` ${detail}.` : ''} This tests connectivity, not end-to-end Stream delivery.`,
             }
           : {
               kind: 'failed',
@@ -870,7 +875,7 @@ export function StepDelivery({
     } finally {
       setTestBusyId(null)
     }
-  }, [canValidate, testBusyId])
+  }, [canValidate, testBusyId, destinations])
 
   return (
     <section className="space-y-4">
@@ -1321,7 +1326,7 @@ export function StepDelivery({
                 })}
               </ul>
               {drafts.length === 0 ? (
-                <p className="mt-2 text-[10px] text-slate-500">Add delivery paths above to tune prefix per destination.</p>
+                <p className="mt-2 text-[10px] text-slate-500 dark:text-gdc-muted">Add delivery paths above to tune prefix per destination.</p>
               ) : null}
             </div>
           </div>
@@ -1412,7 +1417,7 @@ export function StepDelivery({
                       <span className="mt-0.5 shrink-0 rounded-md bg-white p-1 shadow-sm dark:bg-gdc-card">{icon}</span>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[12px] font-semibold text-slate-900 dark:text-slate-50">{d.name}</p>
-                        <p className="truncate text-[10px] text-slate-500">{formatWizardSyslogLabel(d.destination_type)}</p>
+                        <p className="truncate text-[10px] text-slate-500 dark:text-gdc-muted">{formatWizardSyslogLabel(d.destination_type)}</p>
                         <p className="truncate text-[10px] text-slate-400">{destinationEndpointLine(d)}</p>
                       </div>
                       {readOnly ? (
@@ -1454,23 +1459,23 @@ export function StepDelivery({
               <h4 className="text-[12px] font-semibold text-slate-800 dark:text-slate-100">Routing summary</h4>
               <dl className="mt-2 space-y-1.5 text-[11px]">
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Total delivery paths</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Total delivery paths</dt>
                   <dd className="font-semibold text-slate-800 dark:text-slate-100">{summary.total}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Enabled delivery paths</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Enabled delivery paths</dt>
                   <dd className="font-semibold text-slate-800 dark:text-slate-100">{summary.enabledN}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Destinations used</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Destinations used</dt>
                   <dd className="font-semibold text-slate-800 dark:text-slate-100">{summary.destCount}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Reliable delivery routes</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Reliable delivery routes</dt>
                   <dd className="font-semibold text-slate-800 dark:text-slate-100">{summary.reliableN}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Best effort routes</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Best effort routes</dt>
                   <dd className="font-semibold text-slate-800 dark:text-slate-100">{summary.bestN}</dd>
                 </div>
               </dl>
@@ -1480,7 +1485,7 @@ export function StepDelivery({
                   Potential issues
                 </p>
                 {issueChips.length === 0 ? (
-                  <p className="mt-1 text-[10px] text-slate-500">None detected.</p>
+                  <p className="mt-1 text-[10px] text-slate-500 dark:text-gdc-muted">None detected.</p>
                 ) : (
                   <ul className="mt-1.5 flex flex-wrap gap-1">
                     {issueChips.map((c) => (

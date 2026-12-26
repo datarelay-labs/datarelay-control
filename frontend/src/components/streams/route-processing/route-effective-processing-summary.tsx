@@ -1,6 +1,7 @@
 import type { RouteProcessingStatus } from '../wizard/wizard-state'
 import { ROUTE_PROCESSING_CONCERN_LABEL, ROUTE_PROCESSING_CONCERN_KEYS } from './route-processing-labels'
 import { RouteProcessingStatusBadge } from './route-processing-status-badge'
+import { formatTimestampWithResolvedTimezone } from '../../../lib/platform-timestamps'
 
 type EffectiveStatuses = Record<(typeof ROUTE_PROCESSING_CONCERN_KEYS)[number], RouteProcessingStatus | null>
 
@@ -66,7 +67,7 @@ export function RouteEffectiveProcessingSummary({
               </p>
               {concern !== 'transform' && latestChangeAt?.[concern] ? (
                 <p className="mt-1 text-[9px] text-slate-400" data-testid={`route-effective-change-${concern}`}>
-                  Rule change: {new Date(latestChangeAt[concern] as string).toLocaleString()}
+                  Rule change: {formatTimestampWithResolvedTimezone(latestChangeAt[concern])}
                 </p>
               ) : null}
             </div>
@@ -75,8 +76,8 @@ export function RouteEffectiveProcessingSummary({
       </div>
       {(routeUpdatedAt || destinationUpdatedAt) ? (
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-400" data-testid="route-effective-config-markers">
-          {routeUpdatedAt ? <span>Route config: {new Date(routeUpdatedAt).toLocaleString()}</span> : null}
-          {destinationUpdatedAt ? <span>Destination config: {new Date(destinationUpdatedAt).toLocaleString()}</span> : null}
+          {routeUpdatedAt ? <span>Route config: {formatTimestampWithResolvedTimezone(routeUpdatedAt)}</span> : null}
+          {destinationUpdatedAt ? <span>Destination config: {formatTimestampWithResolvedTimezone(destinationUpdatedAt)}</span> : null}
         </div>
       ) : null}
       <p className="mt-2 text-[10px] text-slate-500 dark:text-gdc-muted">

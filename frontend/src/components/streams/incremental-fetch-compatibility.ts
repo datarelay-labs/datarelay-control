@@ -10,10 +10,10 @@ export type IncrementalFetchCompatibilityHint =
   | 'DEPRECATED_CHECKPOINT_VARIABLE'
 
 export const INCREMENTAL_FETCH_INJECTION_NOTE =
-  'GDC only injects checkpoint variables where configured.'
+  'Data Relay only injects checkpoint variables where configured.'
 
 export const INCREMENTAL_FETCH_NO_INFERENCE_NOTE =
-  'GDC does not infer vendor-specific incremental query semantics.'
+  'Data Relay does not infer vendor-specific incremental query semantics.'
 
 export const EXPLICIT_CHECKPOINT_VARIABLES = [
   '{{checkpoint.last_timestamp}}',

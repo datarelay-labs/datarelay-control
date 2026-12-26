@@ -59,7 +59,7 @@ def _assert_search_requests_no_cursor_or_limit(wiremock_base: str) -> None:
 pytestmark = [pytest.mark.wiremock_integration, pytest.mark.e2e_regression]
 skip_no_wiremock = pytest.mark.skipif(
     not _wiremock_reachable(_DEFAULT_WIREMOCK),
-    reason=f"WireMock not reachable at {_DEFAULT_WIREMOCK} (start: docker compose --profile test up -d wiremock)",
+    reason=f"WireMock not reachable at {_DEFAULT_WIREMOCK} (run via scripts/test/run-native-backend.sh, which starts the native WireMock fixture)",
 )
 
 

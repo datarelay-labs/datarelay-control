@@ -1711,7 +1711,7 @@ async function main(): Promise<number> {
       store.setFlag('TWO_ROUTE_DELIVERY_PROVEN', a && b ? 'YES' : 'NO')
       store.rec('07_TWO_ROUTE_DELIVERY', a && b ? 'PASS' : 'FAIL', `a=${a} b=${b}`, ['ACTUAL_DELIVERY', 'RUNTIME_E2E'])
 
-      const logs = echoLogsTail()
+      const logs = await echoLogsTail()
       const blockA = extractEchoBlock(logs, m, `/ulc-${runId}-a`)
       const blockB = extractEchoBlock(logs, m, `/ulc-${runId}-b`)
       const aHasPlain = blockA.includes('test@example.invalid')
@@ -1799,7 +1799,7 @@ async function main(): Promise<number> {
           await api.runOnce(streamId)
           delivered = await waitForDelivery(marker, `/ulc-${runId}-a`, 25_000)
         }
-        const block = extractEchoBlock(echoLogsTail(), marker, `/ulc-${runId}-a`)
+        const block = extractEchoBlock(await echoLogsTail(), marker, `/ulc-${runId}-a`)
         const runtimePass = delivered && block.includes(markerField)
         store.rec(
           recId,
@@ -1920,7 +1920,7 @@ async function main(): Promise<number> {
       const marker = `DSTFAIL-${runId}-001`
       const pathA = `/ulc-${runId}-a`
       const pathB = `/ulc-${runId}-b`
-      const baselineLogs = echoLogsTail()
+      const baselineLogs = await echoLogsTail()
       const baselineA = countMarkerInEcho(baselineLogs, marker)
       const baselineB = deliveredInEcho(baselineLogs, marker, pathB)
       store.writeJson('dest-fail-baseline.json', {
@@ -2368,7 +2368,7 @@ async function main(): Promise<number> {
         const streamsList = await api.listStreams()
         const mine = streamsList.filter((s) => String(s.name || '').includes(runId))
         const running = mine.filter((s) => /run|active|start/i.test(String(s.status || s.state || ''))).length
-        const logs = echoLogsTail(2000)
+        const logs = await echoLogsTail(2000)
         const markers = countMarkerInEcho(logs, runId)
         fs.appendFileSync(observePath, `${new Date().toISOString()}\t${running}\t${markers}\n`)
         await new Promise((r) => setTimeout(r, 60_000))

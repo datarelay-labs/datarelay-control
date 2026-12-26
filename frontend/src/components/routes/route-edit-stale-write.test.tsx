@@ -128,6 +128,23 @@ describe('RouteEditPage stale-write conflict', () => {
     fetchDestinationsList.mockResolvedValue([{ id: 5, name: 'Dest A' }])
   })
 
+  it('says why the failure policy turned the Route off until it is enabled again (BFS F-1806)', async () => {
+    fetchRouteById.mockResolvedValue({
+      id: 42,
+      name: 'Route A',
+      enabled: false,
+      disable_reason: 'Turned off by its failure policy after a failed delivery: Connection refused',
+      stream_id: 10,
+      destination_id: 5,
+      failure_policy: 'DISABLE_ROUTE_ON_FAILURE',
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    renderRouteEdit()
+    expect(await screen.findByTestId('route-disable-reason')).toHaveTextContent('Connection refused. To deliver new events again')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Disabled' })[0])
+    expect(screen.queryByTestId('route-disable-reason')).not.toBeInTheDocument()
+  })
+
   it('sends expected_updated_at and preserves dirty edits on ROUTE_STALE_WRITE 409', async () => {
     updateRoute.mockRejectedValue(new Error('409: [ROUTE_STALE_WRITE] Route changed since you started editing.'))
     renderRouteEdit()
@@ -146,6 +163,37 @@ describe('RouteEditPage stale-write conflict', () => {
     expect(screen.getByDisplayValue('77')).toBeInTheDocument()
     expect(screen.getByTestId('route-edit-save-status')).toHaveTextContent('Conflict')
     expect(screen.getByTestId('route-edit-unsaved-hint')).toBeInTheDocument()
+  })
+
+  it('F-1306 stores retry and batch settings while the rate limit is off', async () => {
+    fetchRouteById.mockResolvedValue({
+      id: 42,
+      name: 'Route A',
+      description: 'desc',
+      enabled: true,
+      stream_id: 10,
+      destination_id: 5,
+      failure_policy: 'RETRY_AND_BACKOFF',
+      formatter_config_json: { delivery_mode: 'Reliable' },
+      rate_limit_json: { enabled: false },
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    updateRoute.mockRejectedValue(new Error('Synthetic transport failure after request capture'))
+    renderRouteEdit()
+    // Without a stored value the form shows what the runtime really does (2 retries).
+    fireEvent.change(await screen.findByDisplayValue('2'), { target: { value: '7' } })
+    fireEvent.click(screen.getByTestId('route-edit-save'))
+    await waitFor(() => expect(updateRoute).toHaveBeenCalled())
+    const sent = (updateRoute.mock.calls[0][1] as { rate_limit_json: Record<string, unknown> }).rate_limit_json
+    expect(sent).toEqual({
+      enabled: false,
+      max_retry: 7,
+      retry_backoff: 'Exponential',
+      initial_backoff_sec: 1,
+      max_backoff_sec: 60,
+      max_delivery_time_sec: 0,
+      batch_size: 100,
+    })
   })
 
   it('retains the strict Retry API enum when editing unrelated fields on an existing route', async () => {

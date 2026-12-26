@@ -26,6 +26,7 @@ import { useDashboardOverviewData } from './use-dashboard-overview-data'
 import { RuntimeFixtureModeBanner } from '../runtime/runtime-fixture-mode-banner'
 import { PagePurposeHeader, type PageHelpContent } from '../ui/page-purpose-header'
 import { buttonClassName } from '../ui/button-classes'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const DashboardLiveFlowsPanel = lazy(() => import('./dashboard-live-flows-panel')
   .then((module) => ({ default: module.DashboardLiveFlowsPanel })))
@@ -248,7 +249,7 @@ export function DashboardOverview() {
           <p className="min-w-0 flex-1">
             Operational snapshot last reported
             {snapshotTimestampValid ? (
-              <> at <time dateTime={snapshotUpdatedAt}>{new Date(snapshotUpdatedAt!).toLocaleString()}</time></>
+              <> at <time dateTime={snapshotUpdatedAt}>{formatTimestampWithResolvedTimezone(snapshotUpdatedAt)}</time></>
             ) : ' with an unverified timestamp'}.
             {' '}Current collection, Route delivery and configured inventory are not verified. Refresh before treating a status as live.
           </p>
@@ -319,7 +320,7 @@ export function DashboardOverview() {
                 className={cn(
                   'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
                   hasAnyAttention || attentionUnknown
-                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-300'
+                    ? 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
                     : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300',
                 )}
                 aria-hidden
@@ -421,7 +422,7 @@ export function DashboardOverview() {
                     to={item.to}
                     className="group flex items-center gap-2 rounded-lg border border-slate-200/80 px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-gdc-border dark:text-slate-100 dark:hover:bg-gdc-rowHover"
                   >
-                    <span className="font-semibold tabular-nums text-amber-600 dark:text-amber-300">{item.count}</span>
+                    <span className="font-semibold tabular-nums text-amber-800 dark:text-amber-300">{item.count}</span>
                     <span className="min-w-0 flex-1">{item.label}</span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-slate-600 dark:group-hover:text-slate-200" aria-hidden />
                   </Link>

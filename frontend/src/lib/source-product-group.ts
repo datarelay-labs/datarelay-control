@@ -9,7 +9,7 @@ import {
   effectiveStreamSeverity,
   normalizeSeverityInput,
   severityToRuntimeStatus,
-  worstOperationalSeverity,
+  groupOperationalSeverity,
   type StreamOperationalSeverity,
 } from './stream-operational-status'
 
@@ -99,7 +99,7 @@ export function worstStreamRowStatus(
   rows: readonly { status: StreamRuntimeStatus; routesError?: number; routesDegraded?: number; deliveryPctKnown?: boolean; deliveryPct?: number }[],
 ): StreamRuntimeStatus {
   const severities = rows.map((r) => effectiveStreamSeverity(normalizeSeverityInput(r)))
-  return severityToRuntimeStatus(worstOperationalSeverity(severities))
+  return severityToRuntimeStatus(groupOperationalSeverity(severities))
 }
 
 export type ProductStreamGroup<T> = {

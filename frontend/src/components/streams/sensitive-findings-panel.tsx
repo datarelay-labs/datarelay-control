@@ -17,11 +17,13 @@ import { notifyStreamGovernanceChanged } from '../../lib/stream-governance-event
 import { compatibleGovernancePreload } from '../../lib/stream-governance-snapshot'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }
@@ -51,6 +53,14 @@ function classBadgeClass(sensitivityClass: string): string {
     default:
       return 'bg-slate-100 text-slate-800 dark:bg-gdc-rowHover dark:text-slate-200'
   }
+}
+
+const PROTECTION_MODE_LABELS: Record<string, string> = {
+  full_mask: 'Mask (full)',
+  partial_mask: 'Mask (partial)',
+  hash: 'Hash',
+  tokenization: 'Tokenize',
+  drop_field: 'Drop field',
 }
 
 export function SensitiveFindingsPanel({
@@ -108,7 +118,7 @@ export function SensitiveFindingsPanel({
         setError('Sensitive findings APIs unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -129,7 +139,7 @@ export function SensitiveFindingsPanel({
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -149,18 +159,27 @@ export function SensitiveFindingsPanel({
     setActionBusy(true)
     setMessage(null)
     try {
-      await createProtectionRule(streamId, {
+      const saved = await createProtectionRule(streamId, {
         field_path: finding.field_path,
         sensitivity_class: finding.sensitivity_class,
         protection_mode: applyMode,
         source_finding_id: finding.id,
       })
-      setMessage('Protection rule created (finding resolved).')
+      if (saved?.already_protected) {
+        // The field already had a rule (for example from Data Protection in the Stream
+        // editor). The finding is resolved against it; that rule keeps its action (BFS F-401).
+        const mode = PROTECTION_MODE_LABELS[saved.rule.protection_mode] ?? saved.rule.protection_mode
+        setMessage(
+          `${finding.field_path} is already protected (${mode}), so the finding is resolved and no new rule was added. To change the action, edit Data Protection in the Stream editor.`,
+        )
+      } else {
+        setMessage('Protection rule saved; finding resolved. It applies when the runtime loads the updated configuration. In-flight events may still use the previous rule set.')
+      }
       setApplyFindingId(null)
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -176,7 +195,7 @@ export function SensitiveFindingsPanel({
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -358,13 +377,14 @@ export function SensitiveFindingsPanel({
           <p className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">Protection mode</p>
           <select
             className="mt-2 w-full max-w-xs rounded border border-slate-200/90 bg-white px-2 py-1 text-[11px] dark:border-gdc-border dark:bg-gdc-card"
+            aria-label="Protection mode"
             value={applyMode}
             onChange={(e) => setApplyMode(e.target.value as ProtectionMode)}
           >
-            <option value="full_mask">Full mask</option>
-            <option value="partial_mask">Partial mask</option>
+            <option value="full_mask">Mask (full)</option>
+            <option value="partial_mask">Mask (partial)</option>
             <option value="hash">Hash</option>
-            <option value="tokenization">Tokenization</option>
+            <option value="tokenization">Tokenize</option>
           </select>
           <div className="mt-2 flex gap-2">
             <button

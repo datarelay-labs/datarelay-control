@@ -6,11 +6,13 @@ import {
   postAdminNetworkSettingsApply,
   putAdminNetworkSettings,
   type NetworkSettingsApplyDto,
+  type NetworkSettingsApplyStatus,
   type NetworkSettingsDto,
   type NetworkSettingsSaveDto,
 } from '../../api/gdcAdmin'
 import { gdcUi, isAdminUiReadOnly, readAdminUiRole } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type Draft = {
   http_port: string
@@ -50,7 +52,7 @@ export function validateNetworkPortDraft(draft: Draft): { errors: FieldErrors; f
 }
 
 function cleanApiError(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e)
+  const raw = formatApiErrorMessage(e)
   return raw.replace(/^\d+:\s+(?:\[[^\]]+\]\s*)?/, '')
 }
 
@@ -69,8 +71,41 @@ function reconnectUrls(draft: Draft): { httpUrl: string; httpsUrl: string } {
 
 function isApplyNetworkInterruption(e: unknown): boolean {
   if (e instanceof TypeError) return true
-  const message = e instanceof Error ? e.message : String(e)
+  const message = formatApiErrorMessage(e)
   return /failed to fetch|networkerror|load failed|connection.*(reset|closed|aborted)/i.test(message)
+}
+
+const APPLY_STATUS_TITLES: Record<NetworkSettingsApplyStatus, string> = {
+  applied: 'Nginx listeners applied',
+  pending: 'Nginx apply pending',
+  unavailable: 'Nginx apply unavailable on this host',
+  failed: 'Nginx apply failed',
+}
+
+function applyStatusOf(result: NetworkSettingsApplyDto): NetworkSettingsApplyStatus {
+  // Only an explicit "applied" result with success counts as applied.
+  if (result.status === 'applied' && result.success) return 'applied'
+  if (result.status === 'applied') return 'failed'
+  return result.status
+}
+
+function applyResultTone(status: NetworkSettingsApplyStatus): { shell: string; title: string } {
+  if (status === 'applied') {
+    return {
+      shell: 'border-emerald-500/25 p-4 dark:border-emerald-500/30 md:p-6',
+      title: 'text-emerald-900 dark:text-emerald-100',
+    }
+  }
+  if (status === 'failed') {
+    return {
+      shell: 'border-red-500/25 p-4 dark:border-red-500/30 md:p-6',
+      title: 'text-red-900 dark:text-red-100',
+    }
+  }
+  return {
+    shell: 'border-amber-500/25 p-4 dark:border-amber-500/30 md:p-6',
+    title: 'text-amber-950 dark:text-amber-100',
+  }
 }
 
 function workflowStepClass(active: boolean, complete: boolean): string {
@@ -91,6 +126,7 @@ export function AdminNetworkSettingsPage() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [saveResult, setSaveResult] = useState<NetworkSettingsSaveDto | null>(null)
   const [applyResult, setApplyResult] = useState<NetworkSettingsApplyDto | null>(null)
+  const [appliedPortsChanged, setAppliedPortsChanged] = useState(false)
   const [applyInterruption, setApplyInterruption] = useState<ApplyInterruption | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -169,14 +205,22 @@ export function AdminNetworkSettingsPage() {
     if (readOnly) return
 
     setApplying(true)
+    const currentPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80')
     try {
       const result = await postAdminNetworkSettingsApply()
+      // The browser moves to a new port when the port it uses is no longer one of the listener ports.
+      setAppliedPortsChanged(currentPort !== draft.http_port.trim() && currentPort !== draft.https_port.trim())
       setApplyResult(result)
+      if (applyStatusOf(result) === 'applied') {
+        // The saved ports are live now: drop the "Restart required / Next: click Apply" card.
+        setSaveResult(null)
+        setSettings((current) => (current ? { ...current, restart_required: false } : current))
+      }
     } catch (e) {
       if (isApplyNetworkInterruption(e)) {
         setApplyInterruption({
           message:
-            'The reverse proxy may have restarted and interrupted this browser request. Check the configured port and reconnect.',
+            'Nginx may have reloaded its listeners and interrupted this browser request. Check the configured port and reconnect.',
           ...reconnectUrls(draft),
         })
       } else {
@@ -187,11 +231,12 @@ export function AdminNetworkSettingsPage() {
     }
   }
 
+  const applyStatus = applyResult ? applyStatusOf(applyResult) : null
+  const applySucceeded = applyStatus === 'applied'
   const saveComplete = Boolean(saveResult)
-  const applyComplete = Boolean(applyResult?.success || applyInterruption)
-  const reconnectComplete = Boolean(
-    (applyResult?.success && !applyInterruption) || applyInterruption,
-  )
+  const applyComplete = Boolean(applySucceeded || applyInterruption)
+  const reconnectComplete = Boolean((applySucceeded && !applyInterruption) || applyInterruption)
+  const applyTone = applyStatus ? applyResultTone(applyStatus) : null
   const activeStep = applying ? 2 : saveComplete && !applyComplete ? 2 : dirty || !saveComplete ? 1 : 3
 
   return (
@@ -202,8 +247,8 @@ export function AdminNetworkSettingsPage() {
             Network / Reverse Proxy Settings
           </h2>
           <p className="max-w-3xl text-sm leading-relaxed text-slate-600 dark:text-gdc-muted">
-            Review the published browser ports, save the desired values, then apply the reverse-proxy change and reconnect
-            if the browser session moves to a new port.
+            Configure the native nginx HTTP/HTTPS listener ports. Save stores the desired ports; Apply asks the native nginx
+            apply helper to reconfigure nginx. Reconnect if the browser session moves to a new port.
           </p>
         </div>
         <button
@@ -223,7 +268,7 @@ export function AdminNetworkSettingsPage() {
           data-testid="admin-network-readonly"
           className="rounded-lg border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-sm text-amber-950 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100"
         >
-          Administrator role is required to save reverse-proxy network settings.
+          Administrator role is required to save or apply nginx listener settings.
         </div>
       ) : null}
 
@@ -244,7 +289,7 @@ export function AdminNetworkSettingsPage() {
           role="status"
           className="rounded-lg border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-sm text-amber-950 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100"
         >
-          Applying reverse-proxy change...
+          Applying nginx listener change...
         </div>
       ) : null}
 
@@ -254,9 +299,9 @@ export function AdminNetworkSettingsPage() {
         aria-label="Save, apply, and reconnect workflow"
       >
         {[
-          { step: 1, title: 'Save ports', detail: 'Persist database and .env values' },
-          { step: 2, title: 'Apply reverse proxy', detail: 'Recreate reverse-proxy only' },
-          { step: 3, title: 'Reconnect / result', detail: 'Confirm access on published ports' },
+          { step: 1, title: 'Save ports', detail: 'Store the desired listener ports' },
+          { step: 2, title: 'Apply to nginx', detail: 'Native apply helper reconfigures nginx' },
+          { step: 3, title: 'Reconnect / result', detail: 'Confirm access on the listener ports' },
         ].map((item) => (
           <li
             key={item.step}
@@ -283,7 +328,7 @@ export function AdminNetworkSettingsPage() {
             </span>
             <div>
               <h3 id="network-settings-heading" className="text-base font-semibold text-slate-900 dark:text-slate-50">
-                Published reverse-proxy ports
+                Nginx listener ports
               </h3>
               <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-gdc-muted">
                 Defaults are HTTP 18080 and HTTPS 18443. The backend validates duplicate, reserved, and out-of-range ports.
@@ -291,7 +336,7 @@ export function AdminNetworkSettingsPage() {
             </div>
           </div>
           <span className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:border-gdc-border dark:text-gdc-muted">
-            Browser apply supported
+            Native nginx apply
           </span>
         </div>
 
@@ -323,7 +368,7 @@ export function AdminNetworkSettingsPage() {
             <div>
               <p className={sectionStepLabel}>Configuration</p>
               <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">
-                Edit the published ports, save, then apply. Saving alone does not recreate the reverse-proxy container.
+                Edit the listener ports, save, then apply. Saving alone does not reconfigure nginx.
               </p>
             </div>
 
@@ -332,7 +377,7 @@ export function AdminNetworkSettingsPage() {
                 <label className={fieldLabel} htmlFor="network-http-port">
                   HTTP Port
                 </label>
-                <p className={fieldHint}>Browser HTTP listener published by nginx.</p>
+                <p className={fieldHint}>Browser HTTP listener served by the native nginx.</p>
                 <input
                   id="network-http-port"
                   inputMode="numeric"
@@ -350,7 +395,7 @@ export function AdminNetworkSettingsPage() {
                 <label className={fieldLabel} htmlFor="network-https-port">
                   HTTPS Port
                 </label>
-                <p className={fieldHint}>Browser HTTPS listener published by nginx.</p>
+                <p className={fieldHint}>Browser HTTPS listener served by the native nginx.</p>
                 <input
                   id="network-https-port"
                   inputMode="numeric"
@@ -374,9 +419,9 @@ export function AdminNetworkSettingsPage() {
                 Apply required after saving
               </p>
               <p className="mt-2">
-                The platform keeps serving on currently active published ports until the reverse-proxy container is
-                recreated. After apply, reconnect using the newly configured HTTP or HTTPS port if this browser session
-                disconnects.
+                Nginx keeps serving on the currently active listener ports until the native nginx apply helper
+                reconfigures it. After apply, reconnect using the newly configured HTTP or HTTPS port if this browser
+                session disconnects.
               </p>
             </div>
 
@@ -403,14 +448,14 @@ export function AdminNetworkSettingsPage() {
                   (loading || saving || applying || readOnly) && 'cursor-not-allowed opacity-55',
                 )}
               >
-                {applying ? 'Applying…' : 'Apply reverse-proxy change'}
+                {applying ? 'Applying…' : 'Apply nginx listener change'}
               </button>
             </div>
 
             <details className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-3 dark:border-gdc-border dark:bg-gdc-section/60">
               <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
                 <ChevronDown className="h-4 w-4 shrink-0 opacity-70" aria-hidden />
-                Environment values (.env)
+                Environment values (native env file)
               </summary>
               <pre
                 data-testid="network-env-example"
@@ -450,54 +495,76 @@ export function AdminNetworkSettingsPage() {
           </div>
 
           <p className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3 text-sm leading-relaxed text-amber-950 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100">
-            Next: click Apply reverse-proxy change to recreate the reverse-proxy container. Reconnect using HTTP{' '}
+            Next: click Apply nginx listener change to reconfigure nginx. Reconnect using HTTP{' '}
             {saveResult.http_port} or HTTPS {saveResult.https_port} if the browser disconnects.
           </p>
         </section>
       ) : null}
 
-      {applyResult ? (
+      {applyResult && applyStatus && applyTone ? (
         <section
-          className={cn(
-            gdcUi.cardShell,
-            applyResult.success
-              ? 'border-emerald-500/25 p-4 dark:border-emerald-500/30 md:p-6'
-              : 'border-red-500/25 p-4 dark:border-red-500/30 md:p-6',
-          )}
+          className={cn(gdcUi.cardShell, applyTone.shell)}
           aria-labelledby="network-apply-result-heading"
           data-testid="admin-network-apply-result"
+          data-apply-status={applyStatus}
         >
           <h3
             id="network-apply-result-heading"
-            className={cn(
-              'flex items-center gap-2 text-base font-semibold',
-              applyResult.success ? 'text-emerald-900 dark:text-emerald-100' : 'text-red-900 dark:text-red-100',
-            )}
+            className={cn('flex items-center gap-2 text-base font-semibold', applyTone.title)}
           >
-            <CheckCircle2 className="h-4 w-4" aria-hidden />
-            {applyResult.success ? 'Reverse proxy applied' : 'Reverse proxy apply failed'}
+            {applySucceeded ? (
+              <CheckCircle2 className="h-4 w-4" aria-hidden />
+            ) : (
+              <AlertTriangle className="h-4 w-4" aria-hidden />
+            )}
+            {APPLY_STATUS_TITLES[applyStatus]}
           </h3>
           <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">{applyResult.message}</p>
-          <details className="mt-4 rounded-xl border border-slate-200/90 bg-slate-50/60 p-3 dark:border-gdc-border dark:bg-gdc-section/60">
-            <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
-              <ChevronDown className="h-4 w-4 shrink-0 opacity-70" aria-hidden />
-              Command and output
-            </summary>
-            <div className="mt-3 space-y-2 text-sm">
-              <p className="font-mono text-xs text-slate-600 dark:text-gdc-muted" data-testid="admin-network-apply-command">
-                {applyResult.command} exited with {applyResult.exit_code}
-              </p>
-              {applyResult.stdout || applyResult.stderr ? (
-                <pre
-                  data-testid="admin-network-apply-output"
-                  className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs text-slate-800 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-100"
-                >
-                  {applyResult.stdout}
-                  {applyResult.stderr ? `\n${applyResult.stderr}` : ''}
-                </pre>
-              ) : null}
-            </div>
-          </details>
+          {applyStatus === 'pending' ? (
+            <p className="mt-2 text-sm text-slate-600 dark:text-gdc-muted" data-testid="admin-network-apply-pending">
+              The request is queued for the native nginx apply helper and has not completed yet. The listeners are not
+              confirmed as changed; refresh later to check the result.
+            </p>
+          ) : null}
+          {applyStatus === 'unavailable' ? (
+            <p className="mt-2 text-sm text-slate-600 dark:text-gdc-muted" data-testid="admin-network-apply-unavailable">
+              This host has no native nginx apply queue, so nothing was changed. The saved ports take effect once nginx is
+              reconfigured on this host.
+            </p>
+          ) : null}
+          {applyStatus === 'failed' ? (
+            <p className="mt-2 text-sm text-slate-600 dark:text-gdc-muted">
+              The previous nginx configuration is kept.
+            </p>
+          ) : null}
+          {applySucceeded && appliedPortsChanged ? (
+            <p
+              className="mt-2 text-sm text-slate-600 dark:text-gdc-muted"
+              data-testid="admin-network-apply-reconnect"
+            >
+              Reconnect using HTTP {draft.http_port.trim()} or HTTPS {draft.https_port.trim()} if this browser session
+              disconnects.
+            </p>
+          ) : null}
+          {applyResult.request_id ? (
+            <p className="mt-2 font-mono text-xs text-slate-500 dark:text-gdc-muted" data-testid="admin-network-apply-request-id">
+              Request {applyResult.request_id}
+            </p>
+          ) : null}
+          {applyResult.nginx_test_output ? (
+            <details className="mt-4 rounded-xl border border-slate-200/90 bg-slate-50/60 p-3 dark:border-gdc-border dark:bg-gdc-section/60">
+              <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
+                <ChevronDown className="h-4 w-4 shrink-0 opacity-70" aria-hidden />
+                nginx -t output
+              </summary>
+              <pre
+                data-testid="admin-network-apply-output"
+                className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs text-slate-800 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-100"
+              >
+                {applyResult.nginx_test_output}
+              </pre>
+            </details>
+          ) : null}
         </section>
       ) : null}
 
@@ -512,7 +579,7 @@ export function AdminNetworkSettingsPage() {
             className="flex items-center gap-2 text-base font-semibold text-amber-950 dark:text-amber-100"
           >
             <AlertTriangle className="h-4 w-4" aria-hidden />
-            Reverse proxy request interrupted
+            Nginx apply request interrupted
           </h3>
           <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">{applyInterruption.message}</p>
           <div className={cn('mt-4 rounded-xl border p-4 text-sm', gdcUi.innerWell)}>

@@ -1,9 +1,9 @@
 """External-service runtime E2E: StreamRunner pipeline against real MinIO, PostgreSQL, SFTP, WireMock.
 
-Run: ./scripts/test/run-external-runtime-e2e-tests.sh
-     python3 -m pytest -m e2e_runtime tests/test_external_runtime_e2e.py -v
+Run: bash scripts/test/run-native-backend.sh "$(command -v python3)" /usr/lib/postgresql/16/bin <evidence-dir> runtime
 
-Requires docker-compose.test.yml fixtures (see docs/testing/external-runtime-e2e.md).
+Requires the native fixtures started by that runner (scripts/test/native-source-fixtures.sh;
+see docs/testing/external-runtime-e2e.md).
 Does not bypass StreamRunner or use mock-only delivery shortcuts for pipeline assertions.
 """
 
@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.checkpoints.models import Checkpoint
 from app.database import get_db
@@ -647,7 +647,7 @@ def test_webhook_multi_route_partial_failure_isolation(
     assert "run_complete" in stages
 
 
-@skip_no_wiremock
+# Rejected requests never enter the external delivery pipeline.
 @pytest.mark.webhook
 @pytest.mark.e2e_runtime
 def test_webhook_invalid_auth_rejected(client: TestClient, db_session: Session) -> None:
@@ -667,9 +667,15 @@ def test_webhook_invalid_auth_rejected(client: TestClient, db_session: Session) 
     )
     assert resp.status_code == 401
     assert resp.json()["detail"]["error_code"] == "WEBHOOK_AUTH_FAILED"
-    assert (
-        db_session.query(DeliveryLog).filter(DeliveryLog.stream_id == stream_id).count() == log_n
-    )
+    rows = db_session.query(DeliveryLog).filter(DeliveryLog.stream_id == stream_id).order_by(DeliveryLog.id).all()
+    assert len(rows) == log_n + 1
+    rejection = rows[-1]
+    assert rejection.stage == "webhook_auth_failed"
+    assert rejection.error_code == "WEBHOOK_AUTH_FAILED"
+    assert rejection.http_status == 401
+    assert rejection.payload_sample == {}
+    assert rejection.run_id is None and rejection.route_id is None
+    assert not any(row.stage in {"run_started", "route_send_success", "route_send_failed"} for row in rows[log_n:])
 
 
 @skip_no_wiremock
@@ -732,6 +738,15 @@ def test_webhook_concurrent_ingest_burst(client: TestClient, db_session: Session
     reset_wiremock_journal(WIREMOCK_BASE)
     wiremock_route(client, stream_id, wm_path)
 
+    # Parallel posts need a session each, as in production; the fixture shares one.
+    factory = sessionmaker(bind=db_session.get_bind(), autocommit=False, autoflush=False)
+
+    def _session_per_request() -> Any:
+        with factory() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = _session_per_request
+
     def _post(i: int) -> tuple[int, str | None, str | None]:
         r = post_webhook_ingest(
             client,
@@ -748,17 +763,12 @@ def test_webhook_concurrent_ingest_burst(client: TestClient, db_session: Session
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         results = [f.result() for f in as_completed(pool.submit(_post, i) for i in range(5))]
-    # One run executes (200); concurrent lock contention must be explicit 409 — never silent 2xx skip.
-    assert sum(1 for code, _, _ in results if code == 200) == 1
-    assert sum(1 for code, _, _ in results if code == 409) == 4
-    assert all(code in (200, 409) for code, _, _ in results)
-    outcomes = [outcome for _, outcome, _ in results]
-    assert outcomes.count("completed") == 1
-    error_codes = [err for _, _, err in results if err]
-    assert error_codes.count("RUN_ALREADY_ACTIVE") == 4
-    wait_for_delivery_log_stage(db_session, stream_id, "route_send_success", min_count=1)
+    # The runs take turns; no post of the burst is refused or lost (BFS F-1602).
+    assert [code for code, _, _ in results] == [200] * 5
+    assert [outcome for _, outcome, _ in results] == ["completed"] * 5
+    wait_for_delivery_log_stage(db_session, stream_id, "route_send_success", min_count=5)
     bodies = wiremock_received_json_bodies(WIREMOCK_BASE, path_contains=wm_path)
-    assert len(bodies) == 1
+    assert len(bodies) == 5
 
 
 # --- Multi-route fan-out (polling sources) ---

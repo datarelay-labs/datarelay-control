@@ -23,6 +23,7 @@ import {
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { StatusBadge, type StatusTone } from '../shell/status-badge'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type ProcessingStatus = GovernanceProcessingStatus
 
@@ -155,7 +156,7 @@ export function GovernanceWorkspacePage() {
     } catch (e) {
       if (abort.signal.aborted) return
       if (gen !== snapshotsLoadGenRef.current) return
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       if (gen === snapshotsLoadGenRef.current) {
         setSnapshotsLoading(false)
@@ -214,7 +215,7 @@ export function GovernanceWorkspacePage() {
       setRoutesByStream({})
       setSelectedStreamId(null)
       setContext({ kind: 'none' })
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -330,7 +331,7 @@ export function GovernanceWorkspacePage() {
               <tbody>
                 {loading && streams.length === 0 ? (
                   <tr className={opTr}>
-                    <td className={cn(opTd, 'text-slate-500')} colSpan={3}>Loading streams…</td>
+                    <td className={cn(opTd, 'text-slate-500 dark:text-gdc-muted')} colSpan={3}>Loading streams…</td>
                   </tr>
                 ) : streams.length === 0 ? (
                   <tr className={opTr}>
@@ -388,7 +389,7 @@ export function GovernanceWorkspacePage() {
             </p>
           ) : null}
           {loading && !summary && snapshotsLoading ? (
-            <p className="mt-3 text-[11px] text-slate-500">Loading summary…</p>
+            <p className="mt-3 text-[11px] text-slate-500 dark:text-gdc-muted">Loading summary…</p>
           ) : !selectedStream ? (
             <p className="mt-3 text-[11px] text-slate-500 dark:text-gdc-muted">Select a stream to view governance summary.</p>
           ) : (
@@ -448,7 +449,7 @@ export function GovernanceWorkspacePage() {
               <tbody>
                 {snapshotsLoading && selectedSnapshots.length === 0 ? (
                   <tr className={opTr}>
-                    <td className={cn(opTd, 'text-slate-500')} colSpan={5}>Loading routes…</td>
+                    <td className={cn(opTd, 'text-slate-500 dark:text-gdc-muted')} colSpan={5}>Loading routes…</td>
                   </tr>
                 ) : selectedStreamId == null ? (
                   <tr className={opTr}>

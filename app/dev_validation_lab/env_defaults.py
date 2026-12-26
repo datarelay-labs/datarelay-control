@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Any
 
 _SLICE_FLAGS = (
@@ -21,29 +20,8 @@ _CREDENTIAL_DEFAULTS: dict[str, str] = {
 }
 
 
-def _in_docker() -> bool:
-    return Path("/.dockerenv").exists()
-
-
 def _fixture_endpoint_defaults() -> dict[str, str | int]:
-    if _in_docker():
-        return {
-            "DEV_VALIDATION_WIREMOCK_BASE_URL": "http://gdc-platform-wiremock-test:8080",
-            "DEV_VALIDATION_WEBHOOK_BASE_URL": "http://gdc-webhook-receiver-test:8080",
-            "DEV_VALIDATION_SYSLOG_HOST": "gdc-syslog-test",
-            "DEV_VALIDATION_SYSLOG_PORT": 5514,
-            "MINIO_ENDPOINT": "http://gdc-minio-test:9000",
-            "DEV_VALIDATION_PG_QUERY_HOST": "gdc-postgres-query-test",
-            "DEV_VALIDATION_PG_QUERY_PORT": 5432,
-            "DEV_VALIDATION_MYSQL_QUERY_HOST": "gdc-mysql-query-test",
-            "DEV_VALIDATION_MYSQL_QUERY_PORT": 3306,
-            "DEV_VALIDATION_MARIADB_QUERY_HOST": "gdc-mariadb-query-test",
-            "DEV_VALIDATION_MARIADB_QUERY_PORT": 3306,
-            "DEV_VALIDATION_SFTP_HOST": "gdc-sftp-test",
-            "DEV_VALIDATION_SFTP_PORT": 22,
-            "DEV_VALIDATION_SSH_SCP_HOST": "gdc-ssh-scp-test",
-            "DEV_VALIDATION_SSH_SCP_PORT": 22,
-        }
+    """Loopback defaults for the native lab fixtures."""
     return {
         "MINIO_ENDPOINT": "http://127.0.0.1:59000",
         "DEV_VALIDATION_PG_QUERY_HOST": "127.0.0.1",

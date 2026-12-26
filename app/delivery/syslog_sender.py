@@ -20,7 +20,7 @@ from app.delivery.syslog_tls import (
 )
 from app.formatters.config_resolver import resolve_formatter_config
 from app.formatters.message_prefix import MessagePrefixResolveContext, format_delivery_lines_syslog
-from app.formatters.rfc5425_format import rfc5424_json, rfc5425_frame
+from app.formatters.rfc5425_format import rfc5424_messages, rfc5425_frame
 from app.rate_limit.process_destination_limiter import get_process_destination_rate_limiter
 from app.runtime.errors import DestinationSendError
 
@@ -203,16 +203,13 @@ class SyslogSender:
             if syslog_wire_mode == "rfc5425":
                 if protocol != "tls":
                     raise ValueError("RFC 5425 mode requires SYSLOG_TLS transport")
-                if formatter_override and (
-                    formatter_override.get("message_prefix_enabled") is True
-                    or "message_prefix_template" in formatter_override
+                # A switched-off prefix keeps its template and must not block the mode (BFS F-1409).
+                if formatter_override and formatter_override.get(
+                    "message_prefix_enabled", "message_prefix_template" in formatter_override
                 ):
                     raise ValueError("RFC 5425 mode cannot combine with legacy message_prefix templates")
                 stamp = (prefix_context or {}).get("timestamp_iso")
-                payloads = [
-                    rfc5424_json(event, formatter_cfg, timestamp_iso=stamp)
-                    for event in events
-                ]
+                payloads = rfc5424_messages(events, formatter_cfg, timestamp_iso=stamp)
                 # One RFC 5424 message per event.
                 self._send_tls_with_progress(
                     payloads,
@@ -262,7 +259,7 @@ class SyslogSender:
 
         # Private, runtime-only Route pacing policy. Keep existing legacy
         # max_events/per_seconds batch gating unchanged and never persist this.
-        udp_pacing = config.get("_route_udp_event_rate") if protocol == "udp" else None
+        udp_pacing = config.get("_route_udp_event_rate") if protocol in ("udp", "tcp") else None
         udp_limiter = None
         if udp_pacing is not None:
             try:
@@ -311,6 +308,15 @@ class SyslogSender:
 
             sock = _borrow_tcp_socket(pool_key=pool_key, host=host, port=port, timeout=timeout)
             for payload in payloads:
+                if udp_limiter is not None:
+                    wait = udp_limiter.reserve_event(
+                        route_id,
+                        per_second=per_second,
+                        burst_size=burst_size,
+                        now=time.monotonic(),
+                    )
+                    if wait > 0:
+                        time.sleep(wait)
                 sock.sendall(payload + b"\n")
                 sent_payload_count += 1
         except OSError as exc:

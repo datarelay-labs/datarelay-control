@@ -3,6 +3,7 @@ import {
   runDeliveryPrefixFormatPreview,
   type DeliveryPrefixFormatPreviewRequest,
 } from '../../api/gdcRuntimePreview'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const PREVIEW_PANEL =
   'max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-md border border-slate-200/80 bg-slate-950/[0.03] p-2 font-mono text-[11px] leading-snug text-slate-800 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-100'
@@ -34,7 +35,7 @@ export function MessagePrefixDeliveryPreview({ request }: MessagePrefixDeliveryP
         })
         .catch((e: unknown) => {
           if (cancelled) return
-          setError(e instanceof Error ? e.message : 'Preview failed')
+          setError(formatApiErrorMessage(e, 'Preview failed'))
         })
         .finally(() => {
           if (!cancelled) setLoading(false)

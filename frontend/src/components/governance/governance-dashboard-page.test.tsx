@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as gdcGovernanceDashboard from '../../api/gdcGovernanceDashboard'
 import * as gdcGovernanceViolations from '../../api/gdcGovernanceViolations'
 import * as operationalSnapshot from '../../api/operationalSnapshot'
+import * as runtimeApi from '../../api/gdcRuntime'
+import { NAV_PATH } from '../../config/nav-paths'
 import { GovernanceDashboardPage } from './governance-dashboard-page'
 
 const sampleSummary: gdcGovernanceDashboard.GovernanceDashboardSummaryResponse = {
@@ -56,9 +58,64 @@ describe('GovernanceDashboardPage', () => {
       ],
     })
     vi.spyOn(operationalSnapshot, 'getOperationalSnapshot').mockRejectedValue(new Error('snapshot unavailable'))
+    vi.spyOn(runtimeApi, 'fetchRuntimeDashboardSummary').mockResolvedValue(null)
   })
 
-  it('renders governance overview layout sections', async () => {
+  it('E-132 routes notification-only failures to notification history, not the violation center', async () => {
+    vi.spyOn(gdcGovernanceDashboard, 'fetchGovernanceDashboardSummary').mockResolvedValue({
+      ...sampleSummary, open_violations: 0, quarantined_events: 0,
+      failed_replays: 0, notification_failures: 20, pending_approvals: 0,
+      risk: { critical: 20, high: 0, medium: 0, low: 0 },
+      policy_health: { healthy: 0, warning: 0, critical: 0 },
+    })
+    vi.spyOn(gdcGovernanceViolations, 'fetchGovernanceViolations').mockResolvedValue({
+      window: '24h', total: 0, violations: [],
+    })
+    render(<MemoryRouter><GovernanceDashboardPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('dashboard-kpi-overall-risk')).toHaveTextContent('Critical'))
+    expect(screen.getByTestId('governance-posture-summary')).not.toHaveTextContent(/critical violation/i)
+    expect(screen.getByTestId('governance-posture-summary')).toHaveTextContent('20 failed notification deliveries')
+    expect(screen.getByTestId('dashboard-kpi-critical-violations')).toHaveTextContent('0')
+    expect(screen.getByTestId('gov-action-critical-violations')).toHaveTextContent('Review 0 high-severity violations')
+    expect(screen.getByTestId('gov-action-notification-failures')).toHaveTextContent('Review 20 failed notification deliveries')
+    expect(screen.getByTestId('gov-action-notification-failures')).toHaveAttribute('href', NAV_PATH.governanceNotifications)
+    expect(screen.getByTestId('governance-recommended-actions').querySelector('a')).toHaveAttribute('href', NAV_PATH.governanceNotifications)
+  })
+
+  it('E-132 separates failed replay jobs and high-severity violations in a mixed summary', async () => {
+    vi.spyOn(gdcGovernanceDashboard, 'fetchGovernanceDashboardSummary').mockResolvedValue({
+      ...sampleSummary, open_violations: 4, failed_replays: 1, notification_failures: 2,
+      risk: { critical: 3, high: 4, medium: 0, low: 0 },
+    })
+    render(<MemoryRouter><GovernanceDashboardPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('dashboard-kpi-overall-risk')).toHaveTextContent('Critical'))
+    const posture = screen.getByTestId('governance-posture-summary')
+    expect(posture).toHaveTextContent('1 failed replay job')
+    expect(posture).toHaveTextContent('2 failed notification deliveries')
+    expect(posture).toHaveTextContent('4 high-severity violations')
+    expect(screen.getByTestId('gov-action-failed-replays')).toHaveTextContent('Review 1 failed replay job')
+    expect(screen.getByTestId('gov-action-failed-replays')).toHaveAttribute('href', `${NAV_PATH.governanceReplay}?status=FAILED`)
+    expect(screen.getByTestId('gov-action-critical-violations')).toHaveTextContent('Review 4 high-severity violations')
+    expect(screen.getByTestId('gov-action-critical-violations')).toHaveAttribute('href', NAV_PATH.governanceViolations)
+  })
+
+  it('uses the same verified open schema drift count as Dashboard even when the operational snapshot fails', async () => {
+    vi.spyOn(runtimeApi, 'fetchRuntimeDashboardSummary').mockResolvedValue({
+      open_schema_field_drift_count: 17,
+    } as Awaited<ReturnType<typeof runtimeApi.fetchRuntimeDashboardSummary>>)
+    render(<MemoryRouter><GovernanceDashboardPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('gov-action-schema-drift')).toHaveTextContent('Check 17 schema changes'))
+    expect(screen.getByTestId('gov-issue-schema-drift')).toHaveTextContent('17')
+  })
+
+  it('renders governance overview layout sections after the summary resolves', async () => {
+    // The page shell deliberately renders before the asynchronous summary.
+    // Hold the response to exercise that intermediate state deterministically.
+    let resolveSummary!: (value: gdcGovernanceDashboard.GovernanceDashboardSummaryResponse) => void
+    const pendingSummary = new Promise<gdcGovernanceDashboard.GovernanceDashboardSummaryResponse>((resolve) => {
+      resolveSummary = resolve
+    })
+    vi.spyOn(gdcGovernanceDashboard, 'fetchGovernanceDashboardSummary').mockReturnValue(pendingSummary)
     render(
       <MemoryRouter>
         <GovernanceDashboardPage />
@@ -67,7 +124,11 @@ describe('GovernanceDashboardPage', () => {
 
     expect(await screen.findByTestId('governance-dashboard-page')).toBeInTheDocument()
     expect(screen.getByText('Governance Dashboard')).toBeInTheDocument()
-    expect(screen.getByTestId('governance-posture-overview')).toBeInTheDocument()
+    expect(screen.getByTestId('governance-posture-overview-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('governance-posture-overview')).not.toBeInTheDocument()
+    resolveSummary(sampleSummary)
+    expect(await screen.findByTestId('governance-posture-overview')).toBeInTheDocument()
+    expect(screen.queryByTestId('governance-posture-overview-loading')).not.toBeInTheDocument()
     expect(screen.getByTestId('dashboard-kpi-strip')).toBeInTheDocument()
     expect(screen.getByTestId('governance-what-happened')).toBeInTheDocument()
     expect(screen.getByTestId('dashboard-recent-activity')).toBeInTheDocument()
@@ -137,7 +198,9 @@ describe('GovernanceDashboardPage', () => {
     )
 
     await screen.findByTestId('governance-dashboard-page')
-    await user.click(screen.getByRole('button', { name: 'Refresh governance dashboard' }))
+    const refresh = screen.getByRole('button', { name: 'Refresh governance dashboard' })
+    await waitFor(() => expect(refresh).toBeEnabled())
+    await user.click(refresh)
     await waitFor(() => expect(clearSpy).toHaveBeenCalledTimes(1))
   })
 

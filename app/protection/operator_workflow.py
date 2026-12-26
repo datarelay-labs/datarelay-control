@@ -303,27 +303,7 @@ def create_protection_rule(
     if protection_mode not in PROTECTION_MODES:
         raise ProtectionRuleValidationError(f"invalid protection_mode: {protection_mode!r}")
     path = field_path.strip()
-    if not path.startswith("$"):
-        raise ProtectionRuleValidationError("field_path must start with $")
-
-    finding = db.execute(
-        select(StreamSensitiveFinding).where(
-            StreamSensitiveFinding.id == source_finding_id,
-            StreamSensitiveFinding.stream_id == stream_id,
-        )
-    ).scalar_one_or_none()
-    if finding is None:
-        raise SensitiveFindingNotFoundError(source_finding_id)
-    if finding.status != FINDING_STATUS_ACKNOWLEDGED:
-        raise SensitiveFindingStateError(
-            f"finding {source_finding_id} must be acknowledged (status={finding.status!r})"
-        )
-    if int(finding.confirm_run_count or 0) < _confirm_runs():
-        raise SensitiveFindingStateError(
-            f"finding {source_finding_id} not confirmed ({finding.confirm_run_count} < {_confirm_runs()})"
-        )
-    if finding.field_path != path:
-        raise ProtectionRuleValidationError("field_path must match the source finding field_path")
+    finding = _acknowledged_finding_for_path(db, stream_id=stream_id, source_finding_id=source_finding_id, path=path)
 
     now = datetime.now(timezone.utc)
     rule = StreamProtectionRule(
@@ -350,6 +330,88 @@ def create_protection_rule(
             now=now,
         )
     return rule
+
+
+def apply_finding_protection(
+    db: Session,
+    *,
+    stream_id: int,
+    field_path: str,
+    sensitivity_class: str,
+    protection_mode: str,
+    source_finding_id: int,
+    enabled: bool,
+    actor_username: str,
+) -> tuple[StreamProtectionRule, bool]:
+    """Apply protection for a finding. Returns ``(rule, already_protected)``.
+
+    When an enabled rule already protects the finding's field (for example one the
+    Stream wizard wrote), the finding is resolved against that rule instead of failing
+    with a conflict the operator cannot act on (BFS F-401). The existing rule is left
+    as it is; its owner page changes it.
+    """
+
+    if protection_mode not in PROTECTION_MODES:
+        raise ProtectionRuleValidationError(f"invalid protection_mode: {protection_mode!r}")
+    path = field_path.strip()
+    finding = _acknowledged_finding_for_path(db, stream_id=stream_id, source_finding_id=source_finding_id, path=path)
+    existing = db.execute(
+        select(StreamProtectionRule).where(
+            StreamProtectionRule.stream_id == stream_id,
+            StreamProtectionRule.field_path == path,
+            StreamProtectionRule.enabled.is_(True),
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        _resolve_finding_protection_applied(
+            finding,
+            actor_username=actor_username,
+            now=datetime.now(timezone.utc),
+            note=f"Already protected by rule {int(existing.id)} ({existing.protection_mode}).",
+        )
+        return existing, True
+    rule = create_protection_rule(
+        db,
+        stream_id=stream_id,
+        field_path=path,
+        sensitivity_class=sensitivity_class,
+        protection_mode=protection_mode,
+        source_finding_id=source_finding_id,
+        enabled=enabled,
+        actor_username=actor_username,
+    )
+    return rule, False
+
+
+def _acknowledged_finding_for_path(
+    db: Session,
+    *,
+    stream_id: int,
+    source_finding_id: int,
+    path: str,
+) -> StreamSensitiveFinding:
+    if not path.startswith("$"):
+        raise ProtectionRuleValidationError("field_path must start with $")
+
+    finding = db.execute(
+        select(StreamSensitiveFinding).where(
+            StreamSensitiveFinding.id == source_finding_id,
+            StreamSensitiveFinding.stream_id == stream_id,
+        )
+    ).scalar_one_or_none()
+    if finding is None:
+        raise SensitiveFindingNotFoundError(source_finding_id)
+    if finding.status != FINDING_STATUS_ACKNOWLEDGED:
+        raise SensitiveFindingStateError(
+            f"finding {source_finding_id} must be acknowledged (status={finding.status!r})"
+        )
+    if int(finding.confirm_run_count or 0) < _confirm_runs():
+        raise SensitiveFindingStateError(
+            f"finding {source_finding_id} not confirmed ({finding.confirm_run_count} < {_confirm_runs()})"
+        )
+    if finding.field_path != path:
+        raise ProtectionRuleValidationError("field_path must match the source finding field_path")
+    return finding
 
 
 def patch_protection_rule(

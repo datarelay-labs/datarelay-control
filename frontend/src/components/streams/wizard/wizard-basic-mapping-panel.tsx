@@ -455,7 +455,7 @@ export function WizardBasicMappingPanel({
                 </pre>
               ) : null}
               {!unionSchema && !sampleEvent ? (
-                <p className="px-1 py-3 text-[11px] italic text-slate-500">No sample event available yet.</p>
+                <p className="px-1 py-3 text-[11px] italic text-slate-500 dark:text-gdc-muted">No sample event available yet.</p>
               ) : null}
             </div>
           </div>
@@ -509,7 +509,7 @@ export function WizardBasicMappingPanel({
             </div>
             <div className="min-h-0 overflow-auto">
               {state.mapping.length === 0 ? (
-                <p className="p-3 text-[11px] italic text-slate-500">
+                <p className="p-3 text-[11px] italic text-slate-500 dark:text-gdc-muted">
                   No transform rules yet. Choose a source field on the left or use Auto-suggest.
                 </p>
               ) : (
@@ -542,13 +542,14 @@ export function WizardBasicMappingPanel({
                           <li
                             key={row.id}
                             className={cn(
-                              'group/row flex items-start gap-2 px-3 py-2.5 transition-colors',
+                              'group/row flex flex-wrap items-start gap-x-2 gap-y-1 px-3 py-2.5 transition-colors',
                               isNew && 'bg-violet-500/[0.12]',
                               warn?.dup && 'bg-amber-500/[0.06] dark:bg-amber-500/[0.08]',
                               !isNew && !warn?.dup && 'hover:bg-slate-50/80 dark:hover:bg-gdc-rowHover/60',
                             )}
                           >
-                            <div className="min-w-0 flex-1">
+                            {/* The minimum width moves the output field to its own line in a narrow panel. */}
+                            <div className="min-w-[min(100%,11rem)] flex-1">
                               <div className="flex items-center gap-1.5">
                                 <input
                                   value={row.sourceJsonPath}
@@ -564,7 +565,7 @@ export function WizardBasicMappingPanel({
                                   aria-label="Source JSONPath"
                                 />
                                 <span className="shrink-0 rounded-full bg-violet-500/15 px-1.5 py-px text-[9px] font-semibold capitalize text-violet-800 dark:text-violet-200">
-                                  {typ}
+                                  {resolved === undefined ? 'No value' : typ}
                                 </span>
                                 {row.origin === 'stellar' ? (
                                   <span
@@ -600,7 +601,7 @@ export function WizardBasicMappingPanel({
                                 <code className="truncate">{sampleText}</code>
                               </p>
                             </div>
-                            <div className="flex shrink-0 items-center gap-0.5">
+                            <div className="flex min-w-0 max-w-full items-center gap-0.5">
                               <DestinationFieldChip
                                 value={row.outputField}
                                 warning={warn?.dup ? 'duplicate' : null}
@@ -625,7 +626,7 @@ export function WizardBasicMappingPanel({
                               <button
                                 type="button"
                                 onClick={() => onChangeMapping(state.mapping.filter((m) => m.id !== row.id))}
-                                className="invisible inline-flex h-7 w-7 items-center justify-center rounded border border-transparent text-slate-500 hover:bg-red-50 hover:text-red-600 group-hover/row:visible dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                                className="invisible inline-flex h-7 w-7 items-center justify-center rounded border border-transparent text-slate-500 dark:text-gdc-muted hover:bg-red-50 hover:text-red-600 group-hover/row:visible dark:hover:bg-red-950/40 dark:hover:text-red-300"
                                 aria-label="Remove mapping row"
                                 title="Remove row"
                               >
@@ -649,7 +650,7 @@ export function WizardBasicMappingPanel({
                 const names = suggestionsExpanded ? group.names : group.names.slice(0, 6)
                 return (
                   <div key={group.title}>
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{group.title}</p>
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{group.title}</p>
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {names.map((name) => {
                         const exists = findSuggestionPath(name, quickFields) != null

@@ -116,7 +116,11 @@ def _seed(
         source_id=source.id,
         name=f"pytest-r2-stream-{suffix}",
         stream_type="HTTP_API_POLLING",
-        config_json={"endpoint": "/events", "event_array_path": "$.items"},
+        config_json={
+            "endpoint": "/events",
+            "event_array_path": "$.items",
+            "params": {"since": "{{checkpoint.last_timestamp}}"},
+        },
         polling_interval=60,
         enabled=True,
         status="RUNNING",

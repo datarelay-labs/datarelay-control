@@ -36,6 +36,7 @@ import {
 import { PolicyRuntimeNotice } from './policy-runtime-notice'
 import { PolicySimulationPanel } from './policy-simulation-panel'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const CATEGORIES: { value: PolicyCategory; label: string }[] = [
   { value: 'DATA_PROTECTION', label: 'Data Protection' },
@@ -150,7 +151,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
       setPreview(result)
     } catch (e) {
       setPreview(null)
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setPreviewLoading(false)
     }
@@ -267,7 +268,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
         // The server is authoritative: offer the explicit override instead of a bare error.
         setActivateOverrideKind(kind)
       } else {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       }
     } finally {
       setLifecycleLoading(false)
@@ -285,7 +286,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
       setStatus(result.policy.status)
       onSaved()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLifecycleLoading(false)
     }
@@ -302,7 +303,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
       setRetireDialogOpen(false)
       onSaved()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLifecycleLoading(false)
     }
@@ -336,7 +337,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
       onSaved()
       onClose()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setSaving(false)
     }
@@ -364,7 +365,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
               {readOnly ? 'View policy' : isEdit ? 'Edit policy' : 'New policy'}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-gdc-muted">
-              Guided Policy Builder (M18.1){readOnly ? ' — read-only' : ''}
+              Guided Policy Builder{readOnly ? ' — read-only' : ''}
             </p>
           </div>
           <button
@@ -674,7 +675,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
               Preview only — runtime enforcement not enabled.
             </p>
             {previewLoading ? (
-              <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500">
+              <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-gdc-muted">
                 <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
                 Building preview…
               </p>

@@ -34,8 +34,9 @@ export function StreamIssueRail({
   numericId: number | null
   controlBusy: boolean
   runOnceBusy: boolean
-  onRunOnce: () => void
-  onStop: () => void
+  /** Undefined when the source pushes events or the role may not run it. */
+  onRunOnce?: () => void
+  onStop?: () => void
 }) {
   const product = resolveSourceProductLabel(ctx.connectorName, { product_group: ctx.connectorProductGroup })
   const why = issueWhySummary(ctx)
@@ -129,16 +130,16 @@ export function StreamIssueRail({
               Delivery analytics
             </Link>
           ) : null}
-          <button
+          {onRunOnce ? <button
             type="button"
             disabled={numericId == null || runOnceBusy}
             onClick={onRunOnce}
             className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800 disabled:opacity-50 dark:border-gdc-border dark:text-slate-200"
           >
             {runOnceBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-            Run now
-          </button>
-          {ctx.status === 'RUNNING' ? (
+            Run Now
+          </button> : null}
+          {ctx.status === 'RUNNING' && onStop ? (
             <button
               type="button"
               disabled={numericId == null || controlBusy}

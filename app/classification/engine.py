@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.classification.field_keys import stamp_classification_level
+from app.classification.field_keys import read_classification_levels, stamp_classification_levels
 from app.classification.levels import (
     _SUPPORTED_RULE_CONDITION_CLASSES,
     default_level_from_findings,
@@ -105,12 +105,7 @@ def classify_batch(
         rules=rules,
     )
 
-    classified = 0
-    for raw in events:
-        if not isinstance(raw, dict):
-            continue
-        stamp_classification_level(raw, level)
-        classified += 1
+    classified = stamp_classification_levels(events, level)
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
     return ClassificationBatchResult(
@@ -151,13 +146,8 @@ def evaluate_batch(
 
 
 def classification_levels_from_events(events: list[dict[str, Any]]) -> set[str]:
-    from app.classification.field_keys import read_classification_level
-
     levels: set[str] = set()
-    for ev in events:
-        if not isinstance(ev, dict):
-            continue
-        raw = read_classification_level(ev)
+    for raw in set(read_classification_levels(events)):
         if raw is not None:
             normalized = normalize_level(raw)
             if normalized is not None:

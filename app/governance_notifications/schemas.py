@@ -9,6 +9,8 @@ import re
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.governance_notifications.webhook_sender import is_https_webhook_url
+
 NotificationChannel = Literal["email", "webhook"]
 
 # Deliberately small shape check (one "@", a dotted domain, no whitespace or list separators).
@@ -49,6 +51,16 @@ class GovernanceNotificationConfigUpdateRequest(BaseModel):
         if bad:
             raise ValueError(f"not a valid email address: {', '.join(bad[:3])}")
         return value
+
+    @field_validator("webhook_url")
+    @classmethod
+    def _webhook_url_is_a_usable_https_url(cls, value: str | None) -> str | None:
+        text = (value or "").strip()
+        if not text:
+            return None
+        if not is_https_webhook_url(text):
+            raise ValueError("webhook URL must be a full https:// address with a host name and the default port")
+        return text
 
 
 class GovernanceNotificationTestRequest(BaseModel):

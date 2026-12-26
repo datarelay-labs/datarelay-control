@@ -422,6 +422,213 @@ describe('wizard-governance-persist', () => {
     ])
   })
 
+  it('stores Audit only rows of a Route Protection override as Governance route overrides (BFS F-402)', () => {
+    const auditDraft = {
+      key: 'r1',
+      destinationId: 10,
+      enabled: true,
+      failurePolicy: 'LOG_AND_CONTINUE' as const,
+      rateLimitJson: {},
+      inherit: { transform: true, protection: false, classification: true, policy: true },
+      overrides: {
+        protection: {
+          intents: [{ key: 'a', detectedField: '$.email_like', protectionAction: 'audit' as const, deliveryBehavior: 'continue' as const }],
+          unknownNormalFieldPolicy: 'pass_through' as const,
+          unknownSensitiveFieldPolicy: 'auto_protect' as const,
+        },
+      },
+      governanceLoad: { protection: 'hydrated' as const, classification: 'inherited' as const, policy: 'inherited' as const },
+    }
+    const current = {
+      enabled: true,
+      rules: [],
+      route_overrides: [
+        { field_path: '$.stale_field', route_id: 900, protection_action: 'audit', enabled: true },
+        { field_path: '$.other_route', route_id: 901, protection_action: 'audit', enabled: true },
+      ],
+    }
+    const state = buildInitialState()
+    const payload = buildStreamGovernancePayload(state.dataProtection, new Map())
+    const merged = mergeStreamGovernanceDocument(current, payload, [auditDraft], { r1: 900 })
+    expect(merged.route_overrides).toEqual([
+      { field_path: '$.other_route', route_id: 901, protection_action: 'audit', enabled: true },
+      { field_path: '$.email_like', route_id: 900, protection_action: 'audit', enabled: true },
+    ])
+
+    const shared = { ...auditDraft, inherit: { ...auditDraft.inherit, protection: true }, overrides: undefined }
+    const cleared = mergeStreamGovernanceDocument(current, payload, [shared], { r1: 900 })
+    expect(cleared.route_overrides).toEqual([
+      { field_path: '$.other_route', route_id: 901, protection_action: 'audit', enabled: true },
+    ])
+  })
+
+  it('accepts an Audit only Data Protection route override in the governance read-back (BFS F-903)', async () => {
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [
+      {
+        key: 'r1',
+        destinationId: 10,
+        enabled: true,
+        failurePolicy: 'LOG_AND_CONTINUE',
+        rateLimitJson: {},
+        inherit: { transform: true, protection: true, classification: true, policy: true },
+        governanceLoad: { protection: 'hydrated', classification: 'inherited', policy: 'inherited' },
+      },
+    ]
+    state.dataProtection.routeOverrides = [
+      {
+        key: 'o1',
+        fieldPath: '$.email',
+        routeDraftKey: 'r1',
+        protectionAction: 'audit',
+        deliveryBehavior: 'continue',
+        enabled: true,
+      },
+    ] as typeof state.dataProtection.routeOverrides
+
+    const result = await persistWizardStreamGovernance(42, state, { r1: 900 })
+    expect(result.errors).toEqual([])
+    expect(result.saved).toBe(true)
+  })
+
+  const cardDraft = (deliveryBehavior: 'continue' | 'quarantine' | 'block') => ({
+    key: 'r1',
+    destinationId: 10,
+    enabled: true,
+    failurePolicy: 'LOG_AND_CONTINUE' as const,
+    rateLimitJson: {},
+    inherit: { transform: true, protection: false, classification: true, policy: true },
+    overrides: {
+      protection: {
+        intents: [{ key: 'a', detectedField: '$.dob', protectionAction: 'hash' as const, deliveryBehavior }],
+        unknownNormalFieldPolicy: 'pass_through' as const,
+        unknownSensitiveFieldPolicy: 'auto_protect' as const,
+      },
+    },
+  })
+  const memoryGovernance = (route_overrides: Array<Record<string, unknown>> = []) => {
+    let stored = { stream_id: 42, updated_at: 'gov-1', enabled: true, rules: [] as unknown[], route_overrides }
+    fetchStreamGovernance.mockImplementation(async () => stored)
+    putStreamGovernance.mockImplementation(async (_id: number, body: typeof stored) => {
+      stored = { ...stored, updated_at: 'gov-2', rules: body.rules, route_overrides: body.route_overrides }
+      return stored
+    })
+    return () => stored.route_overrides
+  }
+
+  it('stores the delivery behavior of a Route Protection override (BFS F-1904)', async () => {
+    const stored = memoryGovernance()
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [cardDraft('block')]
+    expect(await persistWizardStreamGovernance(42, state, { r1: 900 })).toMatchObject({ saved: true, errors: [] })
+    expect(stored()).toEqual([{ field_path: '$.dob', route_id: 900, delivery_behavior: 'block', enabled: true }])
+
+    // "Continue" is a choice of its own when the shared rule holds the event.
+    state.dataProtection.intents = [
+      { key: 's', detectedField: '$.dob', protectionAction: 'mask_full', deliveryBehavior: 'quarantine' },
+    ]
+    state.destinations.routeDrafts = [cardDraft('continue')]
+    expect(await persistWizardStreamGovernance(42, state, { r1: 900 })).toMatchObject({ saved: true, errors: [] })
+    expect(stored()).toEqual([{ field_path: '$.dob', route_id: 900, delivery_behavior: 'continue', enabled: true }])
+  })
+
+  it('reports a delivery behavior that the server did not store', async () => {
+    memoryGovernance()
+    putStreamGovernance.mockImplementation(async () => ({ updated_at: 'gov-2' }))
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [cardDraft('block')]
+    const result = await persistWizardStreamGovernance(42, state, { r1: 900 })
+    expect(result.saved).toBe(false)
+    expect(result.errors.join(' ')).toContain('missing the Delivery Behavior override')
+  })
+
+  it('removes the Classification floor of a Route (BFS F-1907)', async () => {
+    const stored = memoryGovernance([
+      { field_path: null, route_id: 900, classification_level: 'RESTRICTED', enabled: true },
+      { field_path: null, route_id: 900, delivery_behavior: 'block', enabled: true },
+      { field_path: null, route_id: 901, classification_level: 'RESTRICTED', enabled: true },
+    ])
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [
+      {
+        ...cardDraft('continue'),
+        inherit: { transform: true, protection: true, classification: true, policy: false },
+        overrides: { policy: { deliveryBehavior: 'block' } },
+      },
+    ]
+    const result = await persistWizardStreamGovernance(42, state, { r1: 900 }, {
+      removedRouteOverrides: [{ routeDraftKey: 'r1', fieldPath: '' }],
+    })
+    expect(result).toMatchObject({ saved: true, errors: [] })
+    expect(stored()).toEqual([
+      { field_path: null, route_id: 901, classification_level: 'RESTRICTED', enabled: true },
+      { field_path: null, route_id: 900, delivery_behavior: 'block', enabled: true },
+    ])
+  })
+
+  it('returns the written Stream revision when the governance read-back check fails (BFS F-903)', async () => {
+    let stored = {
+      stream_id: 42,
+      updated_at: 'gov-1',
+      enabled: true,
+      rules: [] as Array<Record<string, unknown>>,
+      route_overrides: [] as Array<Record<string, unknown>>,
+    }
+    fetchStreamGovernance.mockImplementation(async () => stored)
+    putStreamGovernance.mockImplementation(async (_streamId: number, body: typeof stored) => {
+      // The server drops the Audit only row, so the read-back check fails after the write.
+      stored = { stream_id: 42, updated_at: 'gov-2', enabled: body.enabled, rules: body.rules, route_overrides: [] }
+      return stored
+    })
+    const state = buildInitialState()
+    state.destinations.routeDrafts = [
+      {
+        key: 'r1',
+        destinationId: 10,
+        enabled: true,
+        failurePolicy: 'LOG_AND_CONTINUE',
+        rateLimitJson: {},
+        inherit: { transform: true, protection: false, classification: true, policy: true },
+        overrides: {
+          protection: {
+            intents: [{ key: 'a', detectedField: '$.email', protectionAction: 'audit', deliveryBehavior: 'continue' }],
+            unknownNormalFieldPolicy: 'pass_through',
+            unknownSensitiveFieldPolicy: 'auto_protect',
+          },
+        },
+        governanceLoad: { protection: 'hydrated', classification: 'inherited', policy: 'inherited' },
+      },
+    ] as typeof state.destinations.routeDrafts
+
+    const result = await persistWizardStreamGovernance(42, state, { r1: 900 })
+    expect(result.saved).toBe(false)
+    expect(result.errors.join(' ')).toContain('missing the Audit only override')
+    expect(result.streamUpdatedAt).toBe('gov-2')
+  })
+
+  it('drops the governance rules of Data Protection intents removed in Edit Stream (BFS F-103)', () => {
+    const state = buildInitialState()
+    state.dataProtection.intents = []
+    const current = {
+      enabled: true,
+      rules: [
+        { field_path: '$.email_like', default_protection_action: 'mask_full', default_delivery_behavior: 'continue', enabled: true },
+        { field_path: '$.other', default_protection_action: 'hash', default_delivery_behavior: 'continue', enabled: true },
+      ],
+      route_overrides: [],
+    }
+    const payload = buildStreamGovernancePayload(state.dataProtection, new Map())
+    const kept = mergeStreamGovernanceDocument(current, payload, [], {})
+    expect(kept.rules).toHaveLength(2)
+
+    const cleared = mergeStreamGovernanceDocument(current, payload, [], {}, ['$.email_like'])
+    expect(cleared.rules.map((rule) => rule.field_path)).toEqual(['$.other'])
+
+    const all = mergeStreamGovernanceDocument(current, payload, [], {}, ['$.email_like', '$.other'])
+    expect(all.rules).toEqual([])
+    expect(all.enabled).toBe(false)
+  })
+
   it('does not move a policy override onto a later route when an earlier route id is missing', () => {
     const state = buildInitialState()
     state.destinations.routeDrafts = [
@@ -761,4 +968,19 @@ describe('wizard-governance-persist', () => {
     }])
   })
 
+
+  it('F-1302 removes a stored Route override only when the operator removed it', () => {
+    const current = {
+      enabled: true,
+      rules: [],
+      route_overrides: [
+        { field_path: '$.email', route_id: 900, protection_action: 'hash', enabled: true },
+        { field_path: '$.phone', route_id: 900, protection_action: 'tokenize', enabled: true },
+      ],
+    }
+    const payload = buildStreamGovernancePayload(buildInitialState().dataProtection, new Map())
+    expect(mergeStreamGovernanceDocument(current, payload, [], {}).route_overrides).toHaveLength(2)
+    const merged = mergeStreamGovernanceDocument(current, payload, [], {}, [], new Set(['900:$.email']))
+    expect(merged.route_overrides.map((o) => o.field_path)).toEqual(['$.phone'])
+  })
 })

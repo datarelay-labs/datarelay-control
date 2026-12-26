@@ -15,11 +15,8 @@
 | 1 | **Frontend build** | `cd frontend && npm run build` — exit 0 | ☐ |
 | 2 | **Frontend tests** | `cd frontend && npm test` — all pass | ☐ |
 | 3 | **Frontend validate** | `cd frontend && npm run validate` (tsc + test) | ☐ |
-| 4 | **Backend full suite** | `./scripts/test/run-backend-full.sh` — exit 0 | ☐ |
-| 5 | **Docker build (API)** | `docker compose -f docker-compose.platform.yml build api` | ☐ |
-| 6 | **Docker build (Frontend)** | `docker compose -f docker-compose.platform.yml build frontend` | ☐ |
-| 7 | **Fresh install validation** | `./scripts/release/validate-clean-install.sh` (if available) | ☐ |
-| 8 | **Alembic head aligned** | Container and host migration revision match | ☐ |
+| 4 | **Backend full suite** | `bash scripts/test/run-native-backend.sh PYTHON PG_BIN NEW_EVIDENCE full` — exit 0 | ☐ |
+| 8 | **Alembic head aligned** | Database migration revision matches the repository head | ☐ |
 
 ---
 

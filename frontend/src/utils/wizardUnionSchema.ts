@@ -98,6 +98,24 @@ export function buildApiTestExtractedEventsPatch(
   }
 }
 
+/**
+ * A saved Stream already has its record path. A new sample shows its events right away,
+ * so later steps do not say that no sample is available until the path is chosen again.
+ */
+export function apiTestWithSavedRecordPath(
+  state: Pick<WizardState, 'connector' | 'stream'>,
+  apiTest: WizardApiTestState,
+): WizardApiTestState {
+  const { connector, stream } = state
+  if (connector.sourceType === 'DATABASE_QUERY' || apiTest.status !== 'success' || !apiTest.ok) return apiTest
+  if (apiTest.extractedEvents.length > 0) return apiTest
+  if (!stream.useWholeResponseAsEvent && !stream.eventArrayPath.trim()) return apiTest
+  const raw = apiTest.parsedJson ?? apiTest.rawResponse
+  if (raw === null || typeof raw !== 'object') return apiTest
+  const patch = buildApiTestSamplePatch(raw, apiTest.analysis, stream, { stream, apiTest })
+  return patch.extractedEvents.length > 0 ? { ...apiTest, ...patch } : apiTest
+}
+
 export function buildApiTestSuccessPatch(
   parsedJson: unknown,
   analysis: WizardHttpApiAnalysis | null,

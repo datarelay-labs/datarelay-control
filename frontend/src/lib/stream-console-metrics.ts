@@ -10,7 +10,7 @@ import {
   effectiveStreamSeverity,
   normalizeSeverityInput,
   severityToRuntimeStatus,
-  worstOperationalSeverity,
+  groupOperationalSeverity,
   type StreamOperationalSeverity,
 } from './stream-operational-status'
 import { formatOperationalPercentKnown, formatThroughputEps } from './observability-format'
@@ -351,7 +351,7 @@ export type GroupOperationalStats = {
 
 /**
  * Group status = worst stream operational severity (inheritance, not count/average).
- * Critical > Warning > Stopped > Healthy.
+ * Critical > Warning > Healthy > Stopped: the group is Stopped only when every Stream is.
  */
 export function computeGroupOperationalStats(rows: readonly StreamConsoleRow[]): GroupOperationalStats {
   let criticalCount = 0
@@ -371,7 +371,7 @@ export function computeGroupOperationalStats(rows: readonly StreamConsoleRow[]):
     if (row.hasRuntimeApiSnapshot) totalEvents += row.events1h
   }
 
-  const operationalSeverity = rows.length ? worstOperationalSeverity(severities) : 'healthy'
+  const operationalSeverity = rows.length ? groupOperationalSeverity(severities) : 'healthy'
 
   return {
     operationalSeverity,
