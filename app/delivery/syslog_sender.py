@@ -272,7 +272,10 @@ class SyslogSender:
                 ):
                     raise ValueError("invalid UDP pacing parameters")
             except (TypeError, KeyError, ValueError, OverflowError) as exc:
-                raise DestinationSendError("Invalid UDP Route rate-limit policy") from exc
+                raise DestinationSendError(
+                    "The rate limit of this Route cannot be used: events per second must be greater "
+                    "than 0 and Burst a whole number of 1 or more. Correct it in the Route editor."
+                ) from exc
             udp_limiter = get_process_destination_rate_limiter()
 
         pool_key = f"syslog-tcp:{host}:{port}"

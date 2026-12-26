@@ -383,6 +383,52 @@ def apply_finding_protection(
     return rule, False
 
 
+
+def routes_not_protecting_field(db: Session, *, stream_id: int, field_path: str) -> list[dict[str, Any]]:
+    """Enabled Routes that still deliver a field the Stream rules protect (BFS F-2401).
+
+    A Route with its own Protection rules does not use the Stream rules (specs/093 AC-9),
+    so a rule added from a finding does not reach it. The operator has to be told which.
+    """
+
+    from app.route_protection.models import RouteProtectionRule
+    from app.route_protection.resolver import resolve_route_protection_config
+    from app.routes.models import Route
+    from app.streams.models import Stream
+
+    stream = db.get(Stream, stream_id)
+    config = stream.config_json if stream is not None and isinstance(stream.config_json, dict) else {}
+    governance = config.get("governance")
+    overrides = governance.get("route_overrides") if isinstance(governance, dict) else None
+    overrides = [item for item in overrides or [] if isinstance(item, dict)]
+    stream_rules = load_enabled_rules(db, stream_id)
+    routes = db.execute(
+        select(Route).where(Route.stream_id == stream_id, Route.enabled.is_(True)).order_by(Route.id)
+    ).scalars().all()
+    own_rules: dict[int, list[Any]] = {}
+    for row in db.execute(
+        select(RouteProtectionRule).where(RouteProtectionRule.route_id.in_([int(r.id) for r in routes]))
+    ).scalars():
+        own_rules.setdefault(int(row.route_id), []).append(row)
+
+    missing: list[dict[str, Any]] = []
+    for route in routes:
+        route_id = int(route.id)
+        effective = resolve_route_protection_config(
+            route_id=route_id,
+            stream_id=stream_id,
+            route_protection_rules=own_rules.get(route_id),
+            stream_protection_rules=stream_rules,
+            route_overrides=overrides,
+        )
+        if not any(
+            field_path == rule.field_path or field_path.startswith((f"{rule.field_path}.", f"{rule.field_path}["))
+            for rule in effective.rules
+        ):
+            missing.append({"route_id": route_id, "name": (route.name or "").strip() or f"Route #{route_id}"})
+    return missing
+
+
 def _acknowledged_finding_for_path(
     db: Session,
     *,

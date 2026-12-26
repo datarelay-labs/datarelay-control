@@ -1,3 +1,4 @@
+import { routeRateLimitError } from '../../../lib/route-rate-limit'
 import {
   SUPPORTED_CHECKPOINT_PLACEHOLDER_NAMES,
   findCheckpointPlaceholderNames,
@@ -330,15 +331,26 @@ export function wizardSampleStepBlockReason(state: WizardState): string {
 }
 
 /** At least one enabled Route, and all enabled Routes must target a valid destination. */
+/** The first delivery limit that cannot be saved, with the position of its delivery path (BFS F-2402). */
+export function wizardRateLimitBlockReason(state: Pick<WizardState, 'destinations'>): string | null {
+  for (const [index, route] of state.destinations.routeDrafts.entries()) {
+    const error = routeRateLimitError(route.rateLimitJson)
+    if (error) return `Delivery path ${index + 1}: ${error}`
+  }
+  return null
+}
+
 export function wizardDestinationGateReady(state: Pick<WizardState, 'destinations'>): boolean {
   const routes = state.destinations.routeDrafts
   return routes.some((route) => route.enabled) && routes.every(
     (route) => !route.enabled || (Number.isSafeInteger(route.destinationId) && route.destinationId > 0),
-  )
+  ) && wizardRateLimitBlockReason(state) == null
 }
 
 /** Human-readable reason the route-processing Next control stays disabled. */
 export function wizardRouteProcessingStepBlockReason(state: Pick<WizardState, 'destinations'>): string {
+  const limitReason = wizardRateLimitBlockReason(state)
+  if (limitReason) return limitReason
   if (!wizardDestinationGateReady(state)) {
     if (state.destinations.routeDrafts.some((route) => route.enabled)) {
       return 'Select a valid destination for an enabled delivery path before continuing.'

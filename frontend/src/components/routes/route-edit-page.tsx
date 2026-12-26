@@ -26,6 +26,7 @@ import { governanceWorkspacePath, streamRuntimePath } from '../../config/nav-pat
 import { RouteDetailHealthPanel } from './route-detail-health-panel'
 import { useGovernanceCapabilities } from '../../lib/governance-rbac'
 import { useSessionCapabilities } from '../../lib/rbac'
+import { routeRateLimitError } from '../../lib/route-rate-limit'
 import { RouteEditTransformPanel } from './route-edit-transform-panel'
 import { ProtectionPanel } from '../streams/protection-panel'
 import { ClassificationPanel } from '../streams/classification-panel'
@@ -672,6 +673,24 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
       setSaveSuccess(null)
       return
     }
+    // Retry, backoff and batch settings apply whether or not the event rate is limited
+    // (BFS F-1306); only the rate itself belongs to the Rate Limit switch.
+    const rateLimitJson = {
+      enabled: rateLimitEnabled,
+      ...(rateLimitEnabled ? { per_second: perSecond, burst_size: burstSize } : {}),
+      max_retry: maxRetry,
+      retry_backoff: retryBackoff,
+      initial_backoff_sec: initialBackoffSec,
+      max_backoff_sec: maxBackoffSec,
+      max_delivery_time_sec: maxDeliveryTimeSec,
+      batch_size: batchSize,
+    }
+    const limitError = routeRateLimitError(rateLimitJson)
+    if (limitError) {
+      setSaveError(rateLimitEnabled ? limitError.replace('Leave it empty for no rate limit.', 'Switch Rate Limit off for no limit.') : limitError)
+      setSaveSuccess(null)
+      return
+    }
     if (syslogWireMode === 'rfc5425' && selectedDestinationType !== 'SYSLOG_TLS') {
       setSaveError('RFC 5425 octet-counting is supported only for a Syslog TLS Destination.')
       setSaveSuccess(null)
@@ -707,18 +726,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           delivery_mode: deliveryMode,
           syslog_wire_mode: selectedDestinationType === 'SYSLOG_TLS' ? syslogWireMode : 'legacy',
         },
-        // Retry, backoff and batch settings apply whether or not the event rate is limited
-        // (BFS F-1306); only the rate itself belongs to the Rate Limit switch.
-        rate_limit_json: {
-          enabled: rateLimitEnabled,
-          ...(rateLimitEnabled ? { per_second: perSecond, burst_size: burstSize } : {}),
-          max_retry: maxRetry,
-          retry_backoff: retryBackoff,
-          initial_backoff_sec: initialBackoffSec,
-          max_backoff_sec: maxBackoffSec,
-          max_delivery_time_sec: maxDeliveryTimeSec,
-          batch_size: batchSize,
-        },
+        rate_limit_json: rateLimitJson,
       }
       if (!isCreateMode) {
         if (!routeUpdatedAt) {

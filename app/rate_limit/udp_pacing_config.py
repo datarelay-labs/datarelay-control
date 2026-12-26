@@ -27,10 +27,13 @@ def udp_paced_destination_config(
     result.pop("_route_udp_event_rate", None)
     # Syslog TCP sends one message at a time too, so it is paced the same way (BFS F-702).
     if destination_type in PACED_DESTINATION_TYPES and rate_limit.get("enabled") is not False:
-        if "per_second" in rate_limit or "burst_size" in rate_limit:
+        # Both fields are optional in the editors: no rate means no pacing, and a rate
+        # without a burst sends one event at a time (BFS F-2402).
+        if rate_limit.get("per_second") is not None:
+            burst = rate_limit.get("burst_size")
             result["_route_udp_event_rate"] = {
                 "route_id": route_key,
                 "per_second": rate_limit.get("per_second"),
-                "burst_size": rate_limit.get("burst_size"),
+                "burst_size": 1 if burst is None else burst,
             }
     return result

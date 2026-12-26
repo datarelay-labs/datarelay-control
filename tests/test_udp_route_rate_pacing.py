@@ -211,7 +211,7 @@ def test_bad_enabled_rate_never_sends_unlimited_udp_datagrams(udp_lab) -> None:
     assert outcome.success is False
     assert sent == []
     assert outcome.primary_send_failed is True
-    assert outcome.error is not None and "UDP Route rate-limit" in outcome.error
+    assert outcome.error is not None and "rate limit of this Route cannot be used" in outcome.error
 
 
 def test_partial_udp_socket_failure_does_not_report_route_delivery_success(

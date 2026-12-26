@@ -238,6 +238,7 @@ def test_sensitive_finding_and_protection_audit_actor(admin_client, db_session):
     })
     assert response.status_code == 200, response.text
     rid = response.json()["rule"]["id"]
+    assert response.json()["unprotected_routes"] == []
     response = admin_client.patch(f"{prefix}/protection-rules/{rid}", json={"enabled": False})
     assert response.status_code == 200, response.text
     for action, entity_id in (("SENSITIVE_FINDING_ACKNOWLEDGED", fid),

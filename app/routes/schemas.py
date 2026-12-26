@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.rate_limit.route_limit_validation import route_rate_limit_error
+
 RouteFailurePolicy = Literal[
     "LOG_AND_CONTINUE",
     "PAUSE_STREAM_ON_FAILURE",
@@ -56,15 +58,34 @@ class RouteBase(BaseModel):
         return normalized
 
 
+def _check_rate_limit(value: dict | None) -> dict | None:
+    """Writes only: a Route saved before this check stays readable (BFS F-2402)."""
+
+    error = route_rate_limit_error(value)
+    if error:
+        raise ValueError(error)
+    return value
+
+
 class RouteCreate(RouteBase):
     stream_id: int
     destination_id: int
+
+    @field_validator("rate_limit_json")
+    @classmethod
+    def _usable_limits(cls, value: dict | None) -> dict | None:
+        return _check_rate_limit(value)
 
 
 class RouteUpdate(RouteBase):
     """Partial route update. ``expected_updated_at`` is the optimistic-concurrency token."""
 
     expected_updated_at: datetime
+
+    @field_validator("rate_limit_json")
+    @classmethod
+    def _usable_limits(cls, value: dict | None) -> dict | None:
+        return _check_rate_limit(value)
 
 
 class RouteRead(RouteBase):

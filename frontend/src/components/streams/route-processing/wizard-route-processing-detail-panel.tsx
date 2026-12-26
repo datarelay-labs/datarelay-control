@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { routeRateLimitError } from '../../../lib/route-rate-limit'
 import { cn } from '../../../lib/utils'
 import type { DestinationListItem } from '../../../api/gdcDestinations'
 import { StepDataProtection } from '../wizard/step-data-protection'
@@ -257,6 +258,7 @@ export function WizardRouteProcessingDetailPanel({
 
   const epsVal = typeof draft.rateLimitJson.per_second === 'number' ? String(draft.rateLimitJson.per_second) : ''
   const burstVal = typeof draft.rateLimitJson.burst_size === 'number' ? String(draft.rateLimitJson.burst_size) : ''
+  const rateLimitError = routeRateLimitError(draft.rateLimitJson)
 
   return (
     <section
@@ -483,6 +485,11 @@ export function WizardRouteProcessingDetailPanel({
                   />
                 </div>
               </div>
+              {rateLimitError ? (
+                <p role="alert" className="text-[11px] text-red-700 dark:text-red-300">
+                  {rateLimitError}
+                </p>
+              ) : null}
             </div>
           </div>
         ) : null}

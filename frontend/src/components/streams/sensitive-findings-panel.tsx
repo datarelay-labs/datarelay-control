@@ -165,15 +165,20 @@ export function SensitiveFindingsPanel({
         protection_mode: applyMode,
         source_finding_id: finding.id,
       })
+      // A Route with its own Protection settings does not use the Stream rules (BFS F-2401).
+      const uncovered = (saved?.unprotected_routes ?? []).map((route) => route.name).join(', ')
+      const uncoveredNote = uncovered
+        ? ` Not protected on: ${uncovered}. These Routes have their own Protection settings without ${finding.field_path} and still deliver it as before. Add the field under Edit Stream > Route Processing.`
+        : ''
       if (saved?.already_protected) {
         // The field already had a rule (for example from Data Protection in the Stream
         // editor). The finding is resolved against it; that rule keeps its action (BFS F-401).
         const mode = PROTECTION_MODE_LABELS[saved.rule.protection_mode] ?? saved.rule.protection_mode
         setMessage(
-          `${finding.field_path} is already protected (${mode}), so the finding is resolved and no new rule was added. To change the action, edit Data Protection in the Stream editor.`,
+          `${finding.field_path} is already protected (${mode}), so the finding is resolved and no new rule was added. To change the action, edit Data Protection in the Stream editor.${uncoveredNote}`,
         )
       } else {
-        setMessage('Protection rule saved; finding resolved. It applies when the runtime loads the updated configuration. In-flight events may still use the previous rule set.')
+        setMessage(`Protection rule saved; finding resolved.${uncoveredNote} It applies when the runtime loads the updated configuration. In-flight events may still use the previous rule set.`)
       }
       setApplyFindingId(null)
       await load()

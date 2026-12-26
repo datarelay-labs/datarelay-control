@@ -268,6 +268,29 @@ describe('StreamEditWizardPage workspace capability visibility', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('does not save a delivery path whose rate limit cannot be used (BFS F-2402)', async () => {
+    signIn('OPERATOR')
+    hydrateHolder.factory = () => {
+      const result = hydratedStream()
+      result.destinations.routeDrafts = [{
+        key: 'route-1',
+        destinationId: 5,
+        enabled: true,
+        failurePolicy: 'LOG_AND_CONTINUE',
+        rateLimitJson: { per_second: 0, burst_size: 0 },
+        inherit: { transform: true, protection: true, classification: true, policy: true },
+      }]
+      return result
+    }
+    renderStreamEdit()
+    const page = await screen.findByTestId('edit-stream-wizard')
+    fireEvent.click(within(page).getByTestId('wizard-save-now'))
+    expect(
+      (await within(page).findAllByText(/Delivery path 1: Events per second must be greater than 0.*Nothing was saved/)).length,
+    ).toBeGreaterThan(0)
+    expect(persistWizardStreamEdits).not.toHaveBeenCalled()
+  })
+
   it('preserves existing protection settings after Add field in Stream Edit', async () => {
     signIn('OPERATOR')
     hydrateHolder.factory = () => {

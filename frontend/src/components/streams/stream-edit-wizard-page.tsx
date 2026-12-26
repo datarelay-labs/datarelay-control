@@ -48,6 +48,7 @@ import {
 import {
   applySampleConfirmationToWizardState,
   mergeStreamSampleConfirmations,
+  wizardRateLimitBlockReason,
 } from './wizard/wizard-step-gates'
 import { wizardExtractEvents } from './wizard/wizard-json-extract'
 import { apiTestWithSavedRecordPath, buildApiTestExtractedEventsPatch, buildApiTestSuccessPatch } from '../../utils/wizardUnionSchema'
@@ -659,6 +660,12 @@ export function StreamEditWizardPage({
     if (manual && saveTimerRef.current != null) {
       window.clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
+    }
+    const limitError = wizardRateLimitBlockReason(stateToSave)
+    if (limitError) {
+      setSaveSuccess(null)
+      setSaveError(`${limitError} Nothing was saved.`)
+      return false
     }
     isSavingRef.current = true
     setIsSaving(true)

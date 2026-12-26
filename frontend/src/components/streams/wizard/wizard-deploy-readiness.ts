@@ -10,6 +10,7 @@ import {
   wizardApiTestReady,
   wizardCheckpointConfirmed,
   wizardDestinationGateReady,
+  wizardRateLimitBlockReason,
   wizardRecordPathConfirmed,
   wizardSourceRequiresHttpRecordSelection,
 } from './wizard-step-gates'
@@ -121,7 +122,9 @@ function reviewGateBlockers(state: WizardState): DeployGateBlocker[] {
   if (!terms.destinationsReady) {
     blockers.push({
       category: 'delivery',
-      message: 'Every enabled delivery path needs a valid destination, and at least one must be enabled.',
+      message:
+        wizardRateLimitBlockReason(state) ??
+        'Every enabled delivery path needs a valid destination, and at least one must be enabled.',
     })
   }
   if (!terms.dataProtectionReady) {

@@ -108,11 +108,19 @@ class ProtectionRulePatchRequest(BaseModel):
     sensitivity_class: SensitivityClass | None = None
 
 
+class UnprotectedRouteRef(BaseModel):
+    route_id: int
+    name: str
+
+
 class ProtectionRuleResponse(BaseModel):
     rule: ProtectionRuleEntry
     # True when an existing rule already protected the field: the finding was resolved
     # against that rule and no rule was created (BFS F-401).
     already_protected: bool = False
+    # Enabled Routes with their own Protection settings that do not protect the field, so the
+    # Stream rule does not reach them (BFS F-2401). Filled when a finding is resolved.
+    unprotected_routes: list[UnprotectedRouteRef] = Field(default_factory=list)
 
 
 class SensitiveFindingResolveRequest(BaseModel):

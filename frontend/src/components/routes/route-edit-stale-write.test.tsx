@@ -222,6 +222,14 @@ describe('RouteEditPage stale-write conflict', () => {
     })
   })
 
+  it('does not save delivery limits the runtime cannot use (BFS F-2402)', async () => {
+    renderRouteEdit()
+    fireEvent.change(await screen.findByDisplayValue('50'), { target: { value: '0' } })
+    fireEvent.click(screen.getByTestId('route-edit-save'))
+    expect(await screen.findByText(/Events per second must be greater than 0/)).toBeInTheDocument()
+    expect(updateRoute).not.toHaveBeenCalled()
+  })
+
   it('names the persisted existing Route in discard confirmation, not a new or unsaved Route', async () => {
     renderRouteEdit()
     fireEvent.change(await screen.findByDisplayValue('50'), { target: { value: '77' } })
