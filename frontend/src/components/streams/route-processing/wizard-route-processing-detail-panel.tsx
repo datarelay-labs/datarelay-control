@@ -11,6 +11,7 @@ import {
   buildRouteProtectionOverrideFromGlobal,
   buildRouteTransformOverrideFromGlobal,
   computeWizardRouteProcessingStatuses,
+  newWizardRouteClassificationOverrideKey,
   type WizardDataProtectionState,
   type WizardDestinationsState,
   type WizardMappingRow,
@@ -140,6 +141,10 @@ export function WizardRouteProcessingDetailPanel({
         ...floors,
       ],
     })
+    // Without a floor nothing is left of an override that has no Route rules.
+    if (floors.length === 0 && draft.inherit.protection !== false && draft.inherit.classification === false) {
+      patchRoute({ inherit: { ...draft.inherit, classification: draft.governanceLoad?.classification !== 'hydrated' } })
+    }
   }
 
   const patchRouteMode = (mode: RouteProcessingMode) => {
@@ -157,6 +162,7 @@ export function WizardRouteProcessingDetailPanel({
   const setConcernOverride = (concern: RouteProcessingConcernKey, override: boolean) => {
     const inherit = { ...draft.inherit, [concern]: !override }
     if (!override) {
+      setOverrideRequestedKey(draft.key) // stay in this mode until the operator picks the shared one
       if (concern === 'classification' && routeFloors.length > 0) patchRouteFloors([])
       patchRoute({ inherit })
       return
@@ -165,8 +171,18 @@ export function WizardRouteProcessingDetailPanel({
     if (concern === 'transform' && !nextOverrides.transform) {
       nextOverrides.transform = buildRouteTransformOverrideFromGlobal(state)
     }
-    // Route Classification rules are derived from the Route protection intents.
-    if ((concern === 'protection' || concern === 'classification') && !nextOverrides.protection) {
+    // With shared Protection the Classification override is a floor for this Route.
+    if (concern === 'classification' && draft.inherit.protection !== false && routeFloors.length === 0) {
+      patchRouteFloors([
+        {
+          key: newWizardRouteClassificationOverrideKey(),
+          routeDraftKey: draft.key,
+          classificationLevel: 'CONFIDENTIAL',
+          enabled: true,
+        },
+      ])
+    }
+    if (concern === 'protection' && !nextOverrides.protection) {
       nextOverrides.protection = buildRouteProtectionOverrideFromGlobal(state.dataProtection)
     }
     if (concern === 'policy' && !nextOverrides.policy) nextOverrides.policy = { deliveryBehavior: 'continue' }
@@ -261,6 +277,9 @@ export function WizardRouteProcessingDetailPanel({
         {usesShared ? (
           <p className="text-[11px] text-slate-600 dark:text-gdc-muted" data-testid="route-shared-mode-summary">
             {ROUTE_PROCESSING_COPY.routeUsesShared} {ROUTE_PROCESSING_COPY.routeUsesSharedHint}
+            {processingStatuses.protection !== 'Inherited'
+              ? ' The shared Data Protection step has Route overrides for this Route.'
+              : ''}
           </p>
         ) : null}
       </div>
@@ -325,11 +344,19 @@ export function WizardRouteProcessingDetailPanel({
             {!isOverridden('classification') ? (
               inheritedNote('classification')
             ) : (
+              <>
+              {routeFloors.length === 0 && draft.inherit.protection !== false ? (
+                <p className="text-[11px] text-amber-700 dark:text-amber-200" data-testid="route-classification-own-rules">
+                  This Route has classification rules of its own from an earlier save. Turn the override off to follow
+                  the Stream again.
+                </p>
+              ) : null}
               <RouteClassificationOverridesSection
                 state={{ routeClassificationOverrides: routeFloors }}
                 routeDrafts={[draft]}
                 onChange={(patch) => patchRouteFloors(patch.routeClassificationOverrides ?? [])}
               />
+              </>
             )}
             {overrideToggle('policy')}
             {draft.inherit.policy !== false ? inheritedNote('policy') : (

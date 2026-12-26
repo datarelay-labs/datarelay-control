@@ -334,7 +334,7 @@ function buildProtectionCause(input: BuildStreamDiagnosisInput): DiagnosisCause 
     blocked > 0
       ? `Block delivery dropped events ${blocked === 1 ? 'once' : `${blocked} times`} in the last hour. Dropped events cannot be released or replayed.`
       : null
-  const withDropped = (detail: string) => (dropped ? `${detail} ${dropped}` : detail)
+  const withDropped = (detail: string) => (dropped ? `${detail.replace(/\.?$/, '.')} ${dropped}` : detail)
   const quarantined = gov.quarantine?.quarantined_count ?? 0
   if (quarantined > 0) {
     const issue = issueByKey(input.issues, 'quarantine')

@@ -198,7 +198,9 @@ function classificationRuleName(sensitivityClass: WizardSensitivityClass): strin
 export function routeClassificationOverridePersistPayload(
   draft: WizardRouteDraft,
 ): ClassificationRuleBody[] | null {
-  if (draft.inherit.classification !== false) return null
+  // The rules come from the protected fields of this Route. With shared Protection the override
+  // is the floor alone: a copy of the shared fields would stay behind unseen (BFS F-2001).
+  if (draft.inherit.classification !== false || draft.inherit.protection !== false) return null
   const preview = buildDataProtectionPersistPreview({
     intents: routeProtectionIntents(draft),
     routeOverrides: [],
@@ -274,6 +276,11 @@ export function routeGovernanceConcernDisposition(
   const inherited =
     concern === 'protection' ? draft.inherit?.protection !== false : draft.inherit?.classification !== false
   if (inherited) return 'clear'
+  if (concern === 'classification' && draft.inherit.protection !== false) {
+    // Rules of a Protection override that this edit dropped go with it. Rules that were loaded
+    // without one stay until the operator turns the Classification override off.
+    return load === 'hydrated' && concernLoad(draft, 'protection') === 'hydrated' ? 'clear' : 'skip'
+  }
   const payload =
     concern === 'protection'
       ? routeProtectionOverridePersistPayload(draft)
@@ -677,7 +684,15 @@ function classificationRulesReconstruct(
   rules: RouteClassificationRule[],
 ): 'inherited' | 'hydrated' | 'passthrough' {
   if (rules.length === 0) return 'inherited'
-  if (draft.inherit.protection !== false || draft.overrides?.protection == null) return 'passthrough'
+  if (draft.inherit.protection !== false || draft.overrides?.protection == null) {
+    // Written by this card before F-2001: show them as an override that can be turned off.
+    const written = rules.every(
+      (rule) =>
+        rule.enabled !== false &&
+        rule.name === classificationRuleName(String(rule.condition_json?.sensitivity_class) as WizardSensitivityClass),
+    )
+    return written ? 'hydrated' : 'passthrough'
+  }
   const candidate: WizardRouteDraft = {
     ...draft,
     inherit: { ...draft.inherit, classification: false },

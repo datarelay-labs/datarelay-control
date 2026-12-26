@@ -391,7 +391,7 @@ describe('failure policy and blocked evidence (BFS F-1801, F-1804, F-1806, F-180
     const governance = { ...base.governance!, quarantine: { ...base.governance!.quarantine!, quarantined_count: 3 } }
     const both = causeOf({ ...base, governance, blockedLastHour: 2 }, 'protection')
     expect(both?.tone).toBe('critical')
-    expect(both?.detail).toContain('3 events in quarantine')
+    expect(both?.detail).toContain('3 events in quarantine. Block delivery')
     expect(both?.detail).toContain('dropped events 2 times')
   })
 })

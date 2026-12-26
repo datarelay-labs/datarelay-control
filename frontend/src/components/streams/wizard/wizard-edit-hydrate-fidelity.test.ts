@@ -242,6 +242,27 @@ describe('edit hydrate fidelity', () => {
     ])
   })
 
+  it('keeps the order in which the operator wrote the Data Protection rules', async () => {
+    fetchStreamMappingUiConfig.mockResolvedValue(mappingConfig({ source_type: 'HTTP_API_POLLING' }))
+    const rule = (id: number, field_path: string) => ({
+      id, stream_id: 9, field_path, sensitivity_class: 'pii', protection_mode: 'full_mask', enabled: true,
+      source_finding_id: null, created_by: 'admin', created_at: '', updated_at: '',
+    })
+    fetchStreamProtectionRules.mockResolvedValue({
+      stream_id: 9, protection_enabled: true, rule_count: 2, rules: [rule(41, '$.email'), rule(42, '$.phone')],
+    })
+    const written = (field_path: string, action: string) => ({
+      field_path, default_protection_action: action, default_delivery_behavior: 'continue', enabled: true,
+    })
+    fetchStreamGovernance.mockResolvedValue({
+      stream_id: 9, enabled: true, route_overrides: [],
+      rules: [written('$.dob', 'audit'), written('$.phone', 'mask_full'), written('$.email', 'mask_full')],
+    })
+    const { hydrateWizardStateFromStream } = await import('./wizard-stream-hydrate')
+    const state = await hydrateWizardStateFromStream(9)
+    expect(state?.dataProtection.intents.map((intent) => intent.detectedField)).toEqual(['$.dob', '$.phone', '$.email'])
+  })
+
   it('hydrates persisted Union Schema and incremental query request state for browser read-back', async () => {
     fetchStreamMappingUiConfig.mockResolvedValue(mappingConfig({ source_type: 'HTTP_API_POLLING' }))
     fetchStreamById.mockResolvedValue({

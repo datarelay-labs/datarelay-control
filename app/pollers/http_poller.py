@@ -207,7 +207,19 @@ class HttpPoller:
                         break
                     time.sleep(max(initial_backoff * (2 ** (attempt - 1)), 0))
 
-        raise SourceFetchError(f"HTTP polling failed after retries: {last_error}")
+        raise SourceFetchError(f"HTTP polling failed after retries: {_failed_target(last_error)}{last_error}")
+
+
+def _failed_target(error: Exception | None) -> str:
+    """``host:port: `` of a request that got no answer; path and query may hold secrets."""
+
+    try:
+        url = error.request.url if isinstance(error, httpx.HTTPError) else None
+    except RuntimeError:  # httpx: the error has no request
+        return ""
+    if url is None:
+        return ""
+    return f"{url.host}:{url.port or (443 if url.scheme == 'https' else 80)}: "
 
 
 class HTTPPoller(HttpPoller):

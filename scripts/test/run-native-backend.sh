@@ -101,7 +101,7 @@ export PYTHONDONTWRITEBYTECODE=1
 # native JVM execution instead of a container. Do not trust a mutable hash.
 if [[ "$MODE" != focused ]]; then
     WIREMOCK_SHA256=723a880d50d3b0a145af0df07e578c2cb85e77feb2231e6991c9a1366926912c
-    curl --fail --silent --show-error --proto '=https' --max-time 120 \
+    curl --fail --silent --show-error --proto '=https' --max-time 120 --retry 5 --retry-delay 20 \
         https://repo.maven.apache.org/maven2/org/wiremock/wiremock-standalone/3.9.1/wiremock-standalone-3.9.1.jar \
         -o "$WORK/wiremock.jar"
     printf '%s  %s\n' "$WIREMOCK_SHA256" "$WORK/wiremock.jar" | sha256sum -c -

@@ -37,6 +37,7 @@ import {
   applyRouteGovernanceHydration,
   expectedRouteGovernanceProcessingStatus,
   hydrateRouteGovernanceDrafts,
+  routeClassificationOverridePersistPayload,
   persistWizardRouteGovernanceBundles,
   routeGovernanceConcernDisposition,
   sharedDeliveryByField,
@@ -78,10 +79,10 @@ function protectionBundleDraft(key: string): WizardRouteDraft {
 function classificationBundleDraft(key: string): WizardRouteDraft {
   return draft({
     key,
-    inherit: { transform: true, protection: true, classification: false, policy: true },
+    inherit: { transform: true, protection: false, classification: false, policy: true },
     overrides: {
       protection: {
-        intents: [emailIntent],
+        intents: [{ ...emailIntent, deliveryBehavior: 'continue' }],
         unknownNormalFieldPolicy: 'pass_through',
         unknownSensitiveFieldPolicy: 'auto_protect',
       },
@@ -168,6 +169,7 @@ describe('wizard route governance bundles', () => {
   })
 
   it('persists classification from route protection intents and matches Effective', async () => {
+    fetchRouteProtectionEffective.mockResolvedValue(effective(22, 'Overridden'))
     const errors = await persistWizardRouteGovernanceBundles([classificationBundleDraft('wr-b')], { 'wr-b': 22 })
     expect(errors).toEqual([])
     expect(replaceRouteClassificationRules).toHaveBeenCalledWith(
@@ -273,6 +275,7 @@ describe('wizard route governance bundles', () => {
   })
 
   it('fails closed when classification Effective mismatches or is missing', async () => {
+    fetchRouteProtectionEffective.mockResolvedValue(effective(22, 'Overridden'))
     fetchRouteClassificationEffective.mockRejectedValue(new Error('network down'))
     const failed = await verifyWizardRouteGovernanceEffective(
       [classificationBundleDraft('wr-b')],
@@ -577,6 +580,45 @@ describe('wizard route governance bundles', () => {
     expect(expectedRouteGovernanceProcessingStatus('policy', card, state.dataProtection)).toBe('Inherited')
     state.dataProtection.intents = [emailIntent]
     expect(expectedRouteGovernanceProcessingStatus('policy', card, state.dataProtection)).toBe('governance_retained')
+  })
+
+  it('stores no classification rules when only the Classification floor is overridden (BFS F-2001)', () => {
+    const floorOnly = {
+      ...classificationBundleDraft('r1'),
+      inherit: { transform: true, protection: true, classification: false, policy: true },
+    }
+    expect(routeClassificationOverridePersistPayload(floorOnly)).toBeNull()
+    expect(routeGovernanceConcernDisposition(floorOnly, 'classification')).toBe('skip')
+    // The rules of a Protection override that this edit dropped go with it.
+    const dropped = {
+      ...floorOnly,
+      governanceLoad: { protection: 'hydrated' as const, classification: 'hydrated' as const, policy: 'inherited' as const },
+    }
+    expect(routeGovernanceConcernDisposition(dropped, 'classification')).toBe('clear')
+  })
+
+  it('lets the operator turn off classification rules that were stored without a Protection override', () => {
+    const input = {
+      routeId: 22,
+      protectionReadOk: true,
+      protectionRules: [],
+      classificationReadOk: true,
+      classificationRules: [
+        {
+          id: 1, route_id: 22, stream_id: 100, enabled: true, name: 'Wizard route: personal data classification',
+          condition_json: { sensitivity_class: 'pii' }, classification_level: 'CONFIDENTIAL',
+        },
+      ] as never,
+      policyReadOk: true,
+      policyOverrides: [],
+    }
+    const hydrated = applyRouteGovernanceHydration(draft({ key: 'route-22' }), input)
+    expect(hydrated.inherit.classification).toBe(false)
+    expect(routeGovernanceConcernDisposition(hydrated, 'classification')).toBe('skip')
+    const off = { ...hydrated, inherit: { ...hydrated.inherit, classification: true } }
+    expect(routeGovernanceConcernDisposition(off, 'classification')).toBe('clear')
+    const foreign = { ...input, classificationRules: [{ ...(input.classificationRules as never[])[0], name: 'by api' }] as never }
+    expect(applyRouteGovernanceHydration(draft({ key: 'route-22' }), foreign).governanceLoad?.classification).toBe('passthrough')
   })
 
   it('keeps an unreadable concern unchanged and does not treat a read failure as inherited', async () => {

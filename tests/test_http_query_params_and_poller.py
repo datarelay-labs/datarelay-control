@@ -280,3 +280,13 @@ def test_poller_preserves_endpoint_query_with_query_auth(monkeypatch):
     assert query.get_list("tag") == ["a", "b"]
     assert query["offset"] == "3"
     assert query["api_key"] == "fixture"
+
+
+def test_a_request_without_an_answer_names_the_host_but_not_the_path() -> None:
+    from app.pollers.http_poller import _failed_target
+
+    request = httpx.Request("GET", "https://api.example.com/v1/x?token=secret")
+    assert _failed_target(httpx.ConnectError("refused", request=request)) == "api.example.com:443: "
+    assert _failed_target(httpx.ConnectError("refused")) == ""
+    assert _failed_target(ValueError("x")) == ""
+    assert _failed_target(None) == ""

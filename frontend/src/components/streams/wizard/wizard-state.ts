@@ -1153,7 +1153,7 @@ export function computeWizardRouteProcessingStatuses(
 
   let classification: RouteProcessingStatus
   if (!inherit.classification) {
-    classification = classificationOverride ? 'Mixed' : 'Overridden'
+    classification = classificationOverride && !inherit.protection ? 'Mixed' : 'Overridden'
   } else if (classificationOverride || draft.governanceLoad?.classification === 'passthrough') {
     classification = 'Overridden'
   } else {

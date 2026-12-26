@@ -354,8 +354,16 @@ describe('StepRouteProcessing', () => {
     expect(screen.queryByTestId('route-classification-override-row-f2')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByTestId('route-override-toggle-classification'))
-    expect(screen.getByTestId('floors')).toHaveTextContent('f2')
-    expect(screen.getByTestId('floors')).not.toHaveTextContent('f1')
+    expect(screen.getByTestId('floors').textContent).toBe('f2')
+
+    // Turning it on again adds a floor, because nothing else would be stored (BFS F-2001).
+    fireEvent.click(screen.getByTestId('route-processing-mode-override'))
+    fireEvent.click(screen.getByTestId('route-detail-tab-data_protection'))
+    fireEvent.click(screen.getByTestId('route-override-toggle-classification'))
+    expect(screen.getByTestId('floors').textContent).toMatch(/^f2,.+/)
+    fireEvent.click(screen.getByRole('button', { name: /^Remove$/ }))
+    expect(screen.getByTestId('floors').textContent).toBe('f2')
+    expect(screen.getByTestId('route-override-toggle-classification')).not.toBeChecked()
   })
 
   it('patches route draft when enabled is toggled in delivery tab', async () => {

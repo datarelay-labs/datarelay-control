@@ -826,6 +826,17 @@ export function governanceOnlyIntents(
   return intents
 }
 
+/** The order in which the operator wrote the rules; the rule tables do not keep it. */
+function inGovernanceOrder(
+  governance: StreamGovernanceResponse | null,
+  intents: WizardState['dataProtection']['intents'],
+): WizardState['dataProtection']['intents'] {
+  const key = (path: string) => normalizeWizardDetectedField(path) || path.trim()
+  const order = new Map((governance?.rules ?? []).map((rule, index) => [key(rule.field_path), index]))
+  const rank = (path: string) => order.get(key(path)) ?? order.size
+  return [...intents].sort((a, b) => rank(a.detectedField) - rank(b.detectedField))
+}
+
 export async function hydrateWizardStateFromStream(streamId: number): Promise<WizardState | null> {
   const [found, mapping, allRoutes, destinations] = await Promise.all([
     fetchStreamById(streamId),
@@ -919,7 +930,7 @@ export async function hydrateWizardStateFromStream(streamId: number): Promise<Wi
       ...(schemaDrift.policy ?? {}),
       routeClassificationOverrides,
       routeOverrides: hydrateStreamRouteProtectionOverrides(streamGovernance, hydratedDestinations.routeDrafts),
-      intents: [
+      intents: inGovernanceOrder(streamGovernance, [
         ...(protectionRules?.rules ?? []).filter((rule) => rule.enabled).map((rule) => ({
           key: 'persisted-protection-' + rule.id,
           detectedField: rule.field_path,
@@ -934,7 +945,7 @@ export async function hydrateWizardStateFromStream(streamId: number): Promise<Wi
               .map((rule) => normalizeWizardDetectedField(rule.field_path) || rule.field_path.trim()),
           ),
         ),
-      ],
+      ]),
     },
     outcome: {
       streamId: found.id,

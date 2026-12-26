@@ -194,7 +194,7 @@ describe('projectRouteProcessingStatusFromDeployIntent', () => {
     const state = buildInitialState()
     const projection = projectRouteProcessingStatusFromDeployIntent(
       {
-        ...baseDraft('r1', { classification: false }),
+        ...baseDraft('r1', { protection: false, classification: false }),
         overrides: {
           protection: {
             intents: [
