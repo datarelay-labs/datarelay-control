@@ -10,6 +10,7 @@ import {
   isRouteCardOverride,
   isWizardOwnedPolicyRouteOverride,
   routeAuditOnlyFieldPaths,
+  routeCardFieldChoices,
   routeCardGovernanceRows,
   routeGovernanceConcernDisposition,
   routePolicyDeliveryBehavior,
@@ -213,6 +214,22 @@ export function wizardRouteCardOverrides(
   return overrides
 }
 
+function wizardRouteCardChoices(
+  routeDrafts: readonly WizardRouteDraft[],
+  routeIdsByDraftKey: Record<string, number>,
+): Map<string, { action: string; delivery: string }> {
+  const choices = new Map<string, { action: string; delivery: string }>()
+  for (const draft of routeDrafts) {
+    if (routeGovernanceConcernDisposition(draft, 'protection') === 'skip') continue
+    const routeId = resolveWizardRouteDraftId(draft, routeIdsByDraftKey)
+    if (routeId == null) continue
+    for (const [fieldPath, choice] of routeCardFieldChoices(draft)) {
+      choices.set(`${routeId}:${normalizeOverrideFieldPath(fieldPath)}`, choice)
+    }
+  }
+  return choices
+}
+
 function routeFieldKey(override: GovernanceRouteOverride): string {
   return `${override.route_id}:${normalizeOverrideFieldPath(override.field_path ?? '')}`
 }
@@ -360,9 +377,15 @@ export function mergeStreamGovernanceDocument(
       })),
     ),
   )
+  const cardChoices = wizardRouteCardChoices(routeDrafts, routeIdsByDraftKey)
   const wizardField = [
-    ...sharedOverrides,
-    // One row per Route and field: an override written in the shared Data Protection step wins.
+    // One row per Route and field. A Protection override on the Route itself is the closer choice,
+    // so its action and delivery replace those of the shared Data Protection step (BFS F-2301).
+    ...sharedOverrides.map((override) => {
+      const choice = cardChoices.get(routeFieldKey(override))
+      if (choice == null || (override.field_path ?? '').trim() === '') return override
+      return { ...override, protection_action: choice.action, delivery_behavior: choice.delivery }
+    }),
     ...cardOverrides.filter((override) => !sharedKeys.has(routeFieldKey(override))),
   ]
   const fieldOverrides = mergeByStableKey(currentField, wizardField, (override) => {

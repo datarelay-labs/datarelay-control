@@ -571,6 +571,32 @@ describe('wizard route governance bundles', () => {
     expect(routeGovernanceConcernDisposition(foreign, 'protection')).toBe('skip')
   })
 
+  it('restores the delivery behavior from a shared-step row of the same Route (BFS F-2301)', () => {
+    const hydrated = applyRouteGovernanceHydration(draft({ key: 'route-22' }), {
+      routeId: 22,
+      protectionReadOk: true,
+      protectionRules: [
+        {
+          id: 1, route_id: 22, stream_id: 100, field_path: '$.email', sensitivity_class: inferWizardSensitivityClass('$.email'),
+          protection_mode: 'full_mask', enabled: true, source_finding_id: null,
+        },
+      ] as never,
+      classificationReadOk: true,
+      classificationRules: [],
+      policyReadOk: true,
+      policyOverrides: [
+        { field_path: '$.email', route_id: 22, protection_action: 'mask_full', delivery_behavior: 'block', enabled: true },
+        // The shared step may have rows for fields that this card does not override.
+        { field_path: '$.dob', route_id: 22, protection_action: 'hash', delivery_behavior: 'quarantine', enabled: true },
+      ],
+      sharedDelivery: new Map(),
+    })
+    expect(hydrated.governanceLoad?.protection).toBe('hydrated')
+    expect(
+      hydrated.overrides?.protection?.intents.map((i) => [i.detectedField, i.protectionAction, i.deliveryBehavior]),
+    ).toEqual([['$.email', 'mask_full', 'block']])
+  })
+
   it('expects a policy override after a Route rule with its own delivery behavior', () => {
     const state = buildInitialState()
     const card = protectionBundleDraft('r1') // Quarantine on $.email

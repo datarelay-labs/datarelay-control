@@ -532,6 +532,34 @@ describe('wizard-governance-persist', () => {
     expect(stored()).toEqual([{ field_path: '$.dob', route_id: 900, delivery_behavior: 'continue', enabled: true }])
   })
 
+  it('lets the Protection override of a Route replace the shared-step row of that Route (BFS F-2301)', async () => {
+    const stored = memoryGovernance()
+    const state = buildInitialState()
+    state.dataProtection.intents = [
+      { key: 's', detectedField: '$.dob', protectionAction: 'drop_field', deliveryBehavior: 'continue' },
+    ]
+    state.dataProtection.routeOverrides = [
+      { key: 'o1', fieldPath: '$.dob', routeDraftKey: 'r1', protectionAction: 'tokenize', deliveryBehavior: 'continue', enabled: true },
+    ]
+    const card = cardDraft('block')
+    state.destinations.routeDrafts = [card]
+    expect(await persistWizardStreamGovernance(42, state, { r1: 900 })).toMatchObject({ saved: true, errors: [] })
+    const action = card.overrides!.protection!.intents[0].protectionAction
+    expect(action).not.toBe('tokenize')
+    expect(stored()).toEqual([
+      { field_path: '$.dob', route_id: 900, protection_action: action, delivery_behavior: 'block', enabled: true },
+    ])
+
+    // Without the Route override the row of the shared step counts again.
+    state.destinations.routeDrafts = [
+      { ...card, inherit: { transform: true, protection: true, classification: true, policy: true }, overrides: undefined },
+    ]
+    expect(await persistWizardStreamGovernance(42, state, { r1: 900 })).toMatchObject({ saved: true, errors: [] })
+    expect(stored()).toEqual([
+      { field_path: '$.dob', route_id: 900, protection_action: 'tokenize', delivery_behavior: 'continue', enabled: true },
+    ])
+  })
+
   it('reports a delivery behavior that the server did not store', async () => {
     memoryGovernance()
     putStreamGovernance.mockImplementation(async () => ({ updated_at: 'gov-2' }))

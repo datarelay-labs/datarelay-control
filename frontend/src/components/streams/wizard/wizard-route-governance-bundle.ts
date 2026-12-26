@@ -120,6 +120,28 @@ export function routeCardGovernanceRows(
   return rows.filter((row) => row.audit || row.delivery != null)
 }
 
+/**
+ * Action and Delivery Behavior that a Route Protection override sets, by field. They also apply
+ * when the shared Data Protection step has a row for the same Route and field: the runtime uses
+ * that row before the Route rule, so without them the Route card had no effect (BFS F-2301).
+ */
+export function routeCardFieldChoices(
+  draft: WizardRouteDraft,
+): Map<string, { action: WizardDataProtectionIntent['protectionAction']; delivery: WizardDeliveryBehavior }> {
+  const choices = new Map<
+    string,
+    { action: WizardDataProtectionIntent['protectionAction']; delivery: WizardDeliveryBehavior }
+  >()
+  if (draft.inherit?.protection !== false) return choices
+  for (const intent of routeProtectionIntents(draft)) {
+    if (!wizardDataProtectionIntentReady(intent)) continue
+    const fieldPath = normalizeWizardDetectedField(intent.detectedField)
+    if (!fieldPath || choices.has(fieldPath)) continue
+    choices.set(fieldPath, { action: intent.protectionAction, delivery: intent.deliveryBehavior })
+  }
+  return choices
+}
+
 /** A field-level Governance route override that a Route card writes: Audit only, or delivery only. */
 export function isRouteCardOverride(override: GovernanceRouteOverride): boolean {
   if ((override.field_path ?? '').trim() === '' || (override.classification_level ?? '').trim() !== '') return false
@@ -135,6 +157,19 @@ function fieldDeliveryForRoute(overrides: GovernanceRouteOverride[], routeId: nu
   return sharedDeliveryByField(
     overrides
       .filter((override) => override.route_id === routeId && isRouteCardOverride(override))
+      .map((override) => ({
+        fieldPath: override.field_path ?? '',
+        behavior: override.delivery_behavior,
+        enabled: override.enabled !== false,
+      })),
+  )
+}
+
+/** Delivery Behavior of the rows that the shared Data Protection step wrote for a Route (BFS F-2301). */
+function sharedStepDeliveryForRoute(overrides: GovernanceRouteOverride[], routeId: number): SharedDeliveryByField {
+  return sharedDeliveryByField(
+    overrides
+      .filter((override) => override.route_id === routeId && !isRouteCardOverride(override))
       .map((override) => ({
         fieldPath: override.field_path ?? '',
         behavior: override.delivery_behavior,
@@ -744,6 +779,9 @@ export function applyRouteGovernanceHydration(
     const interpreted = protectionRulesReconstruct(input.protectionRules)
     const auditIntents = input.policyReadOk ? auditOnlyIntentsForRoute(input.policyOverrides, input.routeId) : []
     const ownDelivery = input.policyReadOk ? fieldDeliveryForRoute(input.policyOverrides, input.routeId) : new Map()
+    const stepDelivery = input.policyReadOk
+      ? sharedStepDeliveryForRoute(input.policyOverrides, input.routeId)
+      : new Map()
     const cardFields = new Set([
       ...auditIntents.map((intent) => intent.detectedField),
       ...(interpreted.kind === 'hydrated' ? interpreted.protection.intents.map((intent) => intent.detectedField) : []),
@@ -771,7 +809,10 @@ export function applyRouteGovernanceHydration(
           (intent) => ({
             ...intent,
             deliveryBehavior:
-              ownDelivery.get(intent.detectedField) ?? input.sharedDelivery?.get(intent.detectedField) ?? 'continue',
+              ownDelivery.get(intent.detectedField) ??
+              stepDelivery.get(intent.detectedField) ??
+              input.sharedDelivery?.get(intent.detectedField) ??
+              'continue',
           }),
         ),
       }
