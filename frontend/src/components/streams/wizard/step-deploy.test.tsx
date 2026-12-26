@@ -415,6 +415,17 @@ function traceSuccess(runId: string, stage = 'route_send_success') {
 }
 
 describe('StepDeploy Flow-First next actions', () => {
+  it('does not offer to start a created Stream that already runs (F-1601)', () => {
+    const onStart = vi.fn()
+    render(
+      <MemoryRouter>
+        <StepDeploy state={createdDeployState()} createdStreamActive onStart={onStart} onNavigateToLegacySubstep={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: 'Already active' })).toBeDisabled()
+    expect(screen.getByRole('heading', { name: /^Stream created/ })).toBeInTheDocument()
+  })
+
   it('shows an existing active stream without a creation claim or a second start action', () => {
     const onStart = vi.fn()
     render(

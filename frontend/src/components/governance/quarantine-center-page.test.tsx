@@ -327,6 +327,43 @@ describe('QuarantineCenterPage', () => {
     await waitFor(() => expect(discardSpy).toHaveBeenCalled())
   })
 
+  it('says why the records of a bulk action were left out (F-1603)', async () => {
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
+      window: '24h',
+      total: 2,
+      quarantine_events: [sampleEntry, { ...sampleEntry, id: 43 }],
+    })
+    vi.spyOn(gdcGovernanceQuarantine, 'releaseGovernanceQuarantineEvents').mockResolvedValue({
+      total: 2,
+      succeeded: 0,
+      failed: 2,
+      results: [42, 43].map((id) => ({ id, outcome: 'skipped', message: 'Already released.' })),
+    })
+
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByLabelText('Select quarantine 42'))
+    await user.click(screen.getByLabelText('Select quarantine 43'))
+    await user.click(screen.getByRole('button', { name: /^Release Selected/ }))
+    await user.click(await screen.findByTestId('quarantine-center-release-dialog-confirm'))
+    expect((await screen.findAllByText('2 of 2 records were not released. Already released.')).length).toBeGreaterThan(0)
+  })
+
+  it('closes the investigation drawer with Escape', async () => {
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
+      window: '24h',
+      total: 1,
+      quarantine_events: [sampleEntry],
+    })
+    vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineDetail').mockResolvedValue(sampleDetail)
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByTestId('quarantine-row-42'))
+    await waitFor(() => expect(screen.getByTestId('quarantine-action-discard')).toBeInTheDocument())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('quarantine-action-discard')).not.toBeInTheDocument())
+  })
+
   it('names the new fields that wait for a decision, also before release (F-1324)', async () => {
     vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
       window: '24h',

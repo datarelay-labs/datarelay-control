@@ -56,8 +56,8 @@ function classBadgeClass(sensitivityClass: string): string {
 }
 
 const PROTECTION_MODE_LABELS: Record<string, string> = {
-  full_mask: 'Full mask',
-  partial_mask: 'Partial mask',
+  full_mask: 'Mask (full)',
+  partial_mask: 'Mask (partial)',
   hash: 'Hash',
   tokenization: 'Tokenize',
   drop_field: 'Drop field',
@@ -381,10 +381,10 @@ export function SensitiveFindingsPanel({
             value={applyMode}
             onChange={(e) => setApplyMode(e.target.value as ProtectionMode)}
           >
-            <option value="full_mask">Full mask</option>
-            <option value="partial_mask">Partial mask</option>
+            <option value="full_mask">Mask (full)</option>
+            <option value="partial_mask">Mask (partial)</option>
             <option value="hash">Hash</option>
-            <option value="tokenization">Tokenization</option>
+            <option value="tokenization">Tokenize</option>
           </select>
           <div className="mt-2 flex gap-2">
             <button

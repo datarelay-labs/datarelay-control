@@ -477,10 +477,10 @@ export function AuditTrailPage() {
     <div className="flex w-full min-w-0 flex-col gap-5 pb-4" data-testid="audit-trail-page">
       <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-2">
-          <h1 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          <h2 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             <ClipboardList className="h-5 w-5 text-violet-600 dark:text-violet-400" aria-hidden />
             Governance Audit
-          </h1>
+          </h2>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-gdc-muted">
             Trace lifecycle events from policy activation through violation, quarantine, release, and
             recovery for an exact correlation.

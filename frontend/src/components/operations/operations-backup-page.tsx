@@ -34,6 +34,17 @@ const MODE_HELP: Record<ImportMode, { title: string; body: string }> = {
   },
 }
 
+const NEW_WEBHOOK_URL_FIELD = 'Webhook URL (new)'
+
+/** A new webhook URL is copied from the connector, the other values are entered. */
+function reentrySteps(fields: string[]): string {
+  const secrets = fields.filter((field) => field !== NEW_WEBHOOK_URL_FIELD)
+  const steps: string[] = []
+  if (secrets.length > 0) steps.push(`re-enter ${secrets.join(', ')}`)
+  if (secrets.length < fields.length) steps.push('copy the new Webhook URL and give it to the sender')
+  return steps.join(', then ')
+}
+
 function describeImportCounts(res: ImportApplyResult): string {
   const c = res.created
   const parts = [
@@ -287,9 +298,9 @@ export function OperationsBackupPage() {
                 <Link to={item.edit_path} className="font-semibold text-gdc-primary hover:underline">
                   {item.entity_type === 'connector' ? 'Connector' : 'Destination'}: {item.name}
                 </Link>
-                <span className="ml-1">— re-enter {item.fields.join(', ')}.</span>
+                <span className="ml-1">— {reentrySteps(item.fields)}. </span>
                 {item.blocks_operation ? (
-                  <span className="ml-1 font-semibold">It cannot work until you do.</span>
+                  <span className="font-semibold">It cannot work until you do.</span>
                 ) : null}
               </li>
             ))}

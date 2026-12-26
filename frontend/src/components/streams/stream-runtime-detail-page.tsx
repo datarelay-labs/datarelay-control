@@ -161,7 +161,14 @@ function currentSourceRunFailureMessage(message: string | null): string | null {
 /** Zone of the datetime-local inputs: the browser's, which can differ from the display time zone. */
 const backfillInputZone = `your browser's time, ${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local'}`
 
-function backfillOutcomeLabel(status: unknown): string {
+/** A policy hold is a decision, not a failed delivery (BFS F-1606). */
+function backfillHeldByPolicy(summary: Record<string, unknown>): boolean {
+  return Number(summary.held ?? 0) > 0
+}
+
+function backfillOutcomeLabel(summary: Record<string, unknown>): string {
+  const status = summary.status
+  if (status === 'failed' && backfillHeldByPolicy(summary)) return 'Held by policy'
   switch (status) {
     case 'completed':
       return 'Delivered'
@@ -2122,7 +2129,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                   <ul className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-slate-800 dark:text-slate-100 dark:border-gdc-divider">
                     <li className="flex justify-between gap-2">
                       <span className="text-slate-600 dark:text-gdc-muted">Delivery outcome</span>
-                      <span className="font-semibold">{backfillOutcomeLabel(bfResult.delivery_summary_json.status)}</span>
+                      <span className="font-semibold">{backfillOutcomeLabel(bfResult.delivery_summary_json)}</span>
                     </li>
                     <li className="flex justify-between gap-2 tabular-nums">
                       <span className="text-slate-600 dark:text-gdc-muted">Sent</span>
@@ -2134,6 +2141,12 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                         {String(bfResult.delivery_summary_json.failed ?? '—')}
                       </span>
                     </li>
+                    {backfillHeldByPolicy(bfResult.delivery_summary_json) ? (
+                      <li className="flex justify-between gap-2 tabular-nums" data-testid="stream-backfill-held">
+                        <span className="text-slate-600 dark:text-gdc-muted">Held by policy</span>
+                        <span>{String(bfResult.delivery_summary_json.held)}</span>
+                      </li>
+                    ) : null}
                     <li className="flex justify-between gap-2 tabular-nums">
                       <span className="text-slate-600 dark:text-gdc-muted">
                         {bfResult.delivery_summary_json.status === 'dry_run' ? 'Would be processed (dry run)' : 'Skipped'}
@@ -2157,7 +2170,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                   <p className="mt-2 text-[11px] text-slate-600 dark:text-gdc-muted">Delivery summary unavailable.</p>
                 )}
                 {bfResult.error_summary ? (
-                  <p className="mt-2 text-[11px] text-red-700 dark:text-red-300">Error: {bfResult.error_summary}</p>
+                  <p className="mt-2 text-[11px] text-red-700 dark:text-red-300" role="alert">{bfResult.error_summary}</p>
                 ) : null}
               </div>
             ) : null}

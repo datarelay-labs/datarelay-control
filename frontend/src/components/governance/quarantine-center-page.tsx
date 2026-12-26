@@ -7,6 +7,7 @@ import {
   fetchGovernanceQuarantineEvents,
   releaseGovernanceQuarantineEvents,
   replayGovernanceQuarantineEvents,
+  type GovernanceQuarantineBulkResponse,
   type GovernanceQuarantineDetailResponse,
   type GovernanceQuarantineEntry,
   type QuarantineDisplayStatus,
@@ -42,6 +43,18 @@ const WINDOWS: readonly QuarantineWindow[] = ['24h', '7d', '30d'] as const
 const STATUSES: readonly QuarantineDisplayStatus[] = ['QUARANTINED', 'RELEASED', 'DISCARDED', 'REPLAYED'] as const
 const SEVERITIES: readonly QuarantineSeverity[] = ['HIGH', 'MEDIUM', 'LOW'] as const
 const CLASSIFICATIONS = ['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED'] as const
+
+/** Says how many records were left out of a bulk action and why (BFS F-1603). */
+function bulkFailureMessage(result: GovernanceQuarantineBulkResponse, done: string): string {
+  const reasons = new Map<string, number>()
+  for (const item of result.results) {
+    if (item.outcome === done) continue
+    const reason = item.message?.trim() || 'No reason was given.'
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1)
+  }
+  const details = [...reasons].map(([reason, count]) => (reasons.size > 1 ? `${reason} (${count})` : reason))
+  return `${result.failed} of ${result.total} records were not ${done}. ${details.join(' ')}`.trim()
+}
 
 function formatTime(iso: string) {
   return formatTimestampWithResolvedTimezone(iso, { withTimezoneLabel: true })
@@ -557,7 +570,7 @@ export function QuarantineCenterPage() {
         if (result.failed > 0) {
           const msg =
             ids.length > 1
-              ? `${result.failed} of ${result.total} operations failed.`
+              ? bulkFailureMessage(result, 'released')
               : (result.results.find((r) => r.outcome !== 'released')?.message ?? 'Release failed.')
           setActionError(msg)
           setError(msg)
@@ -568,7 +581,7 @@ export function QuarantineCenterPage() {
         if (result.failed > 0) {
           const msg =
             ids.length > 1
-              ? `${result.failed} of ${result.total} operations failed.`
+              ? bulkFailureMessage(result, 'discarded')
               : (result.results.find((r) => r.outcome !== 'discarded')?.message ?? 'Discard failed.')
           setActionError(msg)
           setError(msg)
@@ -677,10 +690,10 @@ export function QuarantineCenterPage() {
     <div className="flex w-full min-w-0 flex-col gap-5 pb-4" data-testid="quarantine-center-page">
       <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-2">
-          <h1 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          <h2 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden />
             Quarantine Center
-          </h1>
+          </h2>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-gdc-muted">
             Prioritize held events, open an investigation, then Release, Discard, or Replay with the
             same confirmation safeguards and policy evidence as before.

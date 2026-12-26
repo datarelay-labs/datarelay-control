@@ -131,6 +131,7 @@ export function NewStreamWizardPage() {
   const [busy, setBusy] = useState(false)
   const [creationError, setCreationError] = useState<string | null>(null)
   const [isStarting, setIsStarting] = useState(false)
+  const [schedulerActive, setSchedulerActive] = useState(false)
   const [draftNotice, setDraftNotice] = useState<string | null>(null)
   const draftNoticeRef = useRef<HTMLParagraphElement | null>(null)
   const draftNoticeTimerRef = useRef<number | null>(null)
@@ -897,6 +898,8 @@ export function NewStreamWizardPage() {
       // Fail-closed: keep draft when configuration is incomplete so the operator can repair.
       if (wizardCreateIsStartEligible(outcome)) {
         clearWizardDraft()
+        // "No Stream exists" from Save as Draft is no longer true (BFS F-1601).
+        setDraftNotice(null)
       }
       navigateToWizardStep('deploy')
       setBusy(false)
@@ -912,10 +915,13 @@ export function NewStreamWizardPage() {
               ? [outcome.streamId]
               : []
         const messages: string[] = []
+        let allActive = ids.length > 0
         for (const sid of ids) {
           const res = await startRuntimeStream(sid)
+          allActive = allActive && res?.enabled === true
           messages.push(res?.message ?? `stream ${sid}: Runtime API unavailable.`)
         }
+        setSchedulerActive(allActive)
         setState((s) => ({
           ...s,
           startMessage: messages.length <= 1 ? (messages[0] ?? null) : messages.join(' · '),
@@ -942,10 +948,13 @@ export function NewStreamWizardPage() {
     if (ids.length === 0) return
     setIsStarting(true)
     const messages: string[] = []
+    let allActive = true
     for (const sid of ids) {
       const res = await startRuntimeStream(sid)
+      allActive = allActive && res?.enabled === true
       messages.push(res?.message ?? `stream ${sid}: Runtime API unavailable.`)
     }
+    setSchedulerActive(allActive)
     setState((s) => ({
       ...s,
       startMessage: messages.length <= 1 ? (messages[0] ?? null) : messages.join(' · '),
@@ -987,6 +996,7 @@ export function NewStreamWizardPage() {
     setState(buildInitialState())
     setStepIndex(0)
     setCreationError(null)
+    setSchedulerActive(false)
     setOperationalSampleId(null)
     setPendingDraft(null)
     setDraftBannerVisible(false)
@@ -1272,6 +1282,7 @@ export function NewStreamWizardPage() {
             state={state}
             busy={busy}
             isStarting={isStarting}
+            createdStreamActive={schedulerActive}
             onStart={() => void handleStart()}
             onNavigateToLegacySubstep={navigateToLegacySubstep}
           />

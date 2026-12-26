@@ -148,6 +148,10 @@ class StreamNotWebhookReceiverError(Exception):
 _WEBHOOK_SOURCE_TYPES = frozenset({"WEBHOOK_RECEIVER", "WEBHOOK", "WEBHOOK_PUSH"})
 _WEBHOOK_AUTH_ERROR_CODES = frozenset({"WEBHOOK_AUTH_FAILED", "WEBHOOK_AUTH_MODE_INVALID"})
 _WEBHOOK_MALFORMED_ERROR_CODES = frozenset({"WEBHOOK_INVALID_PAYLOAD", "WEBHOOK_PAYLOAD_TOO_LARGE"})
+_WEBHOOK_BUSY_ERROR_CODES = frozenset({"RUN_ALREADY_ACTIVE"})
+_WEBHOOK_REJECTION_ERROR_CODES = (
+    _WEBHOOK_AUTH_ERROR_CODES | _WEBHOOK_MALFORMED_ERROR_CODES | _WEBHOOK_BUSY_ERROR_CODES
+)
 
 
 class RouteNotFoundError(Exception):
@@ -1120,7 +1124,7 @@ def _webhook_recent_ingest_from_logs(logs: list[DeliveryLog]) -> WebhookIngestRe
     """Derive latest ingest outcome from recent delivery_logs (newest-first list)."""
 
     latest_rejection = next(
-        (r for r in logs if r.error_code in (_WEBHOOK_AUTH_ERROR_CODES | _WEBHOOK_MALFORMED_ERROR_CODES)),
+        (r for r in logs if r.error_code in _WEBHOOK_REJECTION_ERROR_CODES),
         None,
     )
     run_complete = next((r for r in logs if r.stage == "run_complete"), None)
@@ -1242,6 +1246,13 @@ def get_webhook_ingest_observability(
             since=since,
             until=until,
             error_codes=_WEBHOOK_MALFORMED_ERROR_CODES,
+        ),
+        busy_rejection_count=_count_delivery_logs_in_window(
+            db,
+            stream_id=stream_id,
+            since=since,
+            until=until,
+            error_codes=_WEBHOOK_BUSY_ERROR_CODES,
         ),
         recent_ingest=_webhook_recent_ingest_from_logs(recent_rows),
         recent_logs=_recent_log_items(recent_rows),

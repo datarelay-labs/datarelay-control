@@ -96,4 +96,4 @@ Default CI/local runner targets **~20 tests** in `test_external_runtime_e2e.py` 
 - MySQL/MariaDB query fixtures are dev-validation-only, not in this suite.
 - HTTP_API_POLLING vendor connectors are covered by WireMock regression, not this file.
 - No browser/UI automation; API + fixture services only.
-- Concurrent webhook burst is best-effort (5 parallel posts); not a load test.
+- Concurrent webhook burst: 5 parallel posts take turns and are all delivered; not a load test.

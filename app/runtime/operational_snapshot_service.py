@@ -908,8 +908,12 @@ def _build_problems(
                     severity="warning",
                     scope="stream",
                     stream_id=stream.stream_id,
-                    title=f"Stream {stream.stream_name} has delivery failures",
-                    message=f"Failure rate (5m): {stream.failure_rate_5m:.2f}%",
+                    title=f"Stream {stream.stream_name} had failures in the last 5 minutes",
+                    # Failed source reads count as well as failed deliveries (BFS F-1604).
+                    message=(
+                        f"{stream.failure_rate_5m:.2f}% of runs and deliveries failed."
+                        + (f" Last error: {stream.last_error_message}" if stream.last_error_message else "")
+                    ),
                     last_seen_at=stream.last_error_at,
                 )
             )

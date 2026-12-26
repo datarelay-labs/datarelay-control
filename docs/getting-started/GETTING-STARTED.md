@@ -171,6 +171,9 @@ Confirm the pipeline is healthy and events are flowing.
 
 - Start / Stop / Run Once controls
 - Metrics, health, routes, delivery logs, checkpoint
+- Webhook receivers: posts that arrive together are processed one after another. A post that cannot get its turn
+  within 20 seconds is answered with HTTP 503 and `Retry-After`; its events were not taken, so the sender has to
+  send it again. The Stream page counts these posts as **Refused while busy**
 - Backfill (not for webhook receivers; an HTTP request needs a time placeholder such as `{{start_ts}}`)
 
 **Screen to open:** Stream runtime — overview tab with metrics.

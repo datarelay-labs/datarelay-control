@@ -388,6 +388,11 @@ describe('StreamRuntimeDetailPage backfill modal', () => {
   it.each([
     { status: 'COMPLETED', summary: { status: 'completed', sent: 2, failed: 0, skipped: 0 }, error: null },
     { status: 'FAILED', summary: null, error: 'Replay source unavailable' },
+    {
+      status: 'FAILED',
+      summary: { status: 'failed', sent: 0, failed: 0, held: 3, skipped: 0 },
+      error: 'Nothing was delivered. A policy kept the events back on 1 Route(s); see Quarantine and Violations in Governance.',
+    },
     { status: 'RUNNING', summary: null, error: null },
     { status: 'CANCELLED', summary: null, error: null },
   ])('shows replay job $status even without a delivery summary', async ({ status, summary, error }) => {
@@ -479,13 +484,15 @@ describe('StreamRuntimeDetailPage backfill modal', () => {
     const result = within(await screen.findByTestId('stream-backfill-result'))
     expect(result.getByText(status, { exact: true })).toBeInTheDocument()
     if (summary) {
-      expect(result.getByText('Sent').closest('li')).toHaveTextContent('2')
+      expect(result.getByText('Sent').closest('li')).toHaveTextContent(String(summary.sent))
       expect(result.getByText('Failed').closest('li')).toHaveTextContent('0')
+      // F-1606: a policy hold is named, not counted as a failure.
+      expect(result.queryAllByText('Held by policy')).toHaveLength('held' in summary ? 2 : 0)
     } else {
       expect(result.getByText('Delivery summary unavailable.')).toBeInTheDocument()
       expect(result.queryByText('Sent', { exact: true })).not.toBeInTheDocument()
     }
-    if (error) expect(result.getByText(`Error: ${error}`)).toBeInTheDocument()
+    if (error) expect(result.getByText(error)).toBeInTheDocument()
   })
 })
 

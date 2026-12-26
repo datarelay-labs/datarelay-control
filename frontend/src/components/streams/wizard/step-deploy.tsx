@@ -73,6 +73,8 @@ export type StepDeployProps = {
   onNavigateToLegacySubstep: (key: WizardLegacySubstepKey) => void
   /** Edit mode supplies the scheduler state of the existing Stream. */
   existingStreamSchedulerActive?: boolean
+  /** Create wizard: the created Stream was already started, so Start Stream has nothing left to do. */
+  createdStreamActive?: boolean
   /** Edit mode: block Start and Run Once until the visible draft matches a confirmed save. */
   runtimeVerificationBlocked?: boolean
   /** Edit mode shares one Run Once controller with the page header. */
@@ -706,6 +708,7 @@ function DeployCreatedPanel({
   runtimeVerificationBlocked = false,
   sharedRunOnce = null,
   existingStreamSchedulerActive,
+  createdStreamActive = false,
 }: {
   state: WizardState
   isStarting: boolean
@@ -715,7 +718,9 @@ function DeployCreatedPanel({
   runtimeVerificationBlocked?: boolean
   sharedRunOnce?: StepDeployProps['sharedRunOnce']
   existingStreamSchedulerActive?: boolean
+  createdStreamActive?: boolean
 }) {
+  const schedulerActive = existingStreamSchedulerActive === true || createdStreamActive
   const outcome = state.outcome
   const streamNumericId = outcome?.streamId ?? null
   const streamSlug = streamNumericId != null ? String(streamNumericId) : 'new'
@@ -877,10 +882,10 @@ function DeployCreatedPanel({
               <button
                 type="button"
                 onClick={() => {
-                  if (displayedRunBusy || isStarting || runtimeVerificationBlocked || existingStreamSchedulerActive) return
+                  if (displayedRunBusy || isStarting || runtimeVerificationBlocked || schedulerActive) return
                   onStart()
                 }}
-                disabled={!wizardCreateIsStartEligible(outcome) || isStarting || displayedRunBusy || runtimeVerificationBlocked || existingStreamSchedulerActive === true}
+                disabled={!wizardCreateIsStartEligible(outcome) || isStarting || displayedRunBusy || runtimeVerificationBlocked || schedulerActive}
                 className={buttonClassName({ variant: 'secondary' })}
                 title={
                   wizardCreateIsConfigurationIncomplete(outcome)
@@ -891,7 +896,7 @@ function DeployCreatedPanel({
                 {isStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Zap className="h-3.5 w-3.5" aria-hidden />}
                 {isStarting
                   ? 'Starting…'
-                  : existingStreamSchedulerActive
+                  : schedulerActive
                     ? 'Already active'
                     : wizardCreateIsConfigurationIncomplete(outcome)
                       ? 'Start Blocked'
@@ -1021,6 +1026,7 @@ export function StepDeploy({
   runtimeVerificationBlocked = false,
   sharedRunOnce = null,
   existingStreamSchedulerActive,
+  createdStreamActive = false,
 }: StepDeployProps) {
   const created = state.outcome?.streamId != null
   const [destinations, setDestinations] = useState<DestinationListItem[]>([])
@@ -1118,6 +1124,7 @@ export function StepDeploy({
               runtimeVerificationBlocked={runtimeVerificationBlocked}
               sharedRunOnce={sharedRunOnce}
               existingStreamSchedulerActive={existingStreamSchedulerActive}
+              createdStreamActive={createdStreamActive}
             />
           )}
 

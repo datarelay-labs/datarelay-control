@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -12,8 +13,13 @@ from app.database import get_db
 from app.ingest.body_limits import read_request_body_capped
 from app.runners.ai_proxy_receiver import AiProxyReceiver, AiProxyReceiverError
 from app.runners.webhook_receiver import WebhookReceiver, WebhookReceiverError
+from app.runners.webhook_turns import MAX_WAITING_POSTS
 
 router = APIRouter()
+
+# Posts wait here for their Stream; the shared default executor must stay free for the other endpoints, and
+# there are more threads than waiting posts so that the refusal past the limit is answered at once.
+_WEBHOOK_EXECUTOR = ThreadPoolExecutor(max_workers=MAX_WAITING_POSTS + 8, thread_name_prefix="webhook-ingest")
 
 
 @router.post("/webhook/{receiver_key}")
@@ -29,20 +35,27 @@ async def ingest_webhook(
     ``delivery_status`` (``complete`` | ``partial`` | ``failed``) and the
     ``X-GDC-Delivery-Status`` header say whether every Route delivered. Undelivered events
     are held for replay, so producers must not resend on ``partial`` / ``failed``.
+
+    Posts for a Stream that is still processing wait for their turn. HTTP 503 with ``Retry-After`` means
+    the wait ran out and the payload was not taken: the producer has to send it again.
     """
 
     receiver = WebhookReceiver()
-    max_bytes = receiver.max_request_bytes_for_key(db, receiver_key)
+    loop = asyncio.get_running_loop()
+    max_bytes = await loop.run_in_executor(
+        _WEBHOOK_EXECUTOR, partial(receiver.max_request_bytes_for_key, db, receiver_key)
+    )
+    # Do not keep a pooled connection while the body arrives or the post waits.
+    db.rollback()
     try:
         body = await read_request_body_capped(request, max_bytes)
     except HTTPException as exc:
         if exc.status_code == 413:
             receiver.record_oversized_request(db, receiver_key)
         raise
-    loop = asyncio.get_event_loop()
     try:
         summary = await loop.run_in_executor(
-            None,
+            _WEBHOOK_EXECUTOR,
             partial(
                 receiver.dispatch,
                 db,
@@ -53,21 +66,12 @@ async def ingest_webhook(
             ),
         )
     except WebhookReceiverError as exc:
+        retry_after = getattr(exc, "retry_after_seconds", None)
         raise HTTPException(
             status_code=exc.status_code,
             detail={"error_code": exc.error_code, "message": str(exc)},
+            headers={"Retry-After": str(retry_after)} if retry_after else None,
         ) from exc
-    # Same silent-no-op policy as run-once: lock contention is not a successful ingest.
-    if str((summary or {}).get("outcome") or "") == "skipped_lock":
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": (summary or {}).get("error_code") or "RUN_ALREADY_ACTIVE",
-                "message": (summary or {}).get("message") or "stream already running",
-                "stream_id": (summary or {}).get("stream_id"),
-                "runtime_run_id": (summary or {}).get("run_id"),
-            },
-        )
     delivery = (summary or {}).get("delivery") if isinstance(summary, dict) else None
     delivery_status = str((delivery or {}).get("status") or "complete")
     response.headers["X-GDC-Delivery-Status"] = delivery_status

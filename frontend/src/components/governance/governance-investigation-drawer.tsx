@@ -1,5 +1,5 @@
 import { Loader2, X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { OP_LABEL } from '../../lib/operator-vocabulary'
 
 type GovernanceInvestigationDrawerProps = {
@@ -39,7 +39,18 @@ export function GovernanceInvestigationDrawer({
   related,
   relatedTestId = 'governance-drawer-related',
 }: GovernanceInvestigationDrawerProps) {
-  if (!hasContent && !loading) return null
+  const open = hasContent || loading
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A confirmation dialog above the drawer handles its own Escape.
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose, open])
+
+  if (!open) return null
 
   return (
     <div
@@ -51,6 +62,8 @@ export function GovernanceInvestigationDrawer({
       <aside
         className="flex h-full w-full max-w-lg flex-col border-l border-slate-200 bg-white shadow-xl dark:border-gdc-border dark:bg-gdc-card"
         data-testid={testId}
+        role="dialog"
+        aria-label={title}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border-b border-slate-200 px-4 py-3 dark:border-gdc-border">

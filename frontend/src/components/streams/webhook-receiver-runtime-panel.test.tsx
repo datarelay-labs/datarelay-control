@@ -57,7 +57,7 @@ describe('WebhookReceiverRuntimePanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('webhook-ingest-metrics')).toBeInTheDocument()
     })
-    expect(screen.getByTestId('webhook-metric-ingest-attempts')).toHaveTextContent('3')
+    await waitFor(() => expect(screen.getByTestId('webhook-metric-ingest-attempts')).toHaveTextContent('3'))
     expect(screen.getByTestId('webhook-metric-deliveries-ok')).toHaveTextContent('2')
     expect(screen.getByTestId('webhook-recent-logs')).toBeInTheDocument()
     expect(screen.getByText('/api/v1/ingest/webhook/rx-7')).toBeInTheDocument()
@@ -74,6 +74,12 @@ describe('WebhookReceiverRuntimePanel', () => {
     expect(await screen.findByText('Rejected before delivery')).toBeInTheDocument()
     expect(screen.getByTestId('webhook-metric-auth-failures')).toHaveTextContent('2')
     expect(screen.getByTestId('webhook-metric-deliveries-failed')).toHaveTextContent('0')
+  })
+
+  it('counts posts that were refused because the Stream stayed busy (F-1602)', async () => {
+    vi.mocked(gdcRuntime.fetchStreamWebhookIngestObservability).mockResolvedValue({ ...basePayload, busy_rejection_count: 3 })
+    render(<MemoryRouter><WebhookReceiverRuntimePanel streamId={7} /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('webhook-metric-busy')).toHaveTextContent('Refused while busy3'))
   })
 
   it('does not present unavailable telemetry as observed zero', async () => {

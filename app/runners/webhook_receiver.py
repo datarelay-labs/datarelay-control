@@ -23,6 +23,7 @@ from app.replay.models import REPLAY_STATUS_PENDING, StreamReplayEvent
 from app.runtime.dataplane import json_loads, json_loads_many
 from app.runners.stream_loader import load_stream_context
 from app.runners.stream_runner import StreamRunner
+from app.runners.webhook_turns import RETRY_AFTER_SECONDS, NoTurn, turn
 from app.sources.adapters.webhook_receiver import WEBHOOK_PAYLOAD_CONFIG_KEY
 from app.sources.models import Source
 from app.streams.models import Stream
@@ -62,6 +63,14 @@ class WebhookPayloadTooLarge(WebhookReceiverError):
 class WebhookInvalidPayload(WebhookReceiverError):
     status_code = 400
     error_code = "WEBHOOK_INVALID_PAYLOAD"
+
+
+class WebhookStreamBusy(WebhookReceiverError):
+    """The payload was not taken: the sender still owns it and has to post it again."""
+
+    status_code = 503
+    error_code = "RUN_ALREADY_ACTIVE"
+    retry_after_seconds = RETRY_AFTER_SECONDS
 
 
 @dataclass(frozen=True)
@@ -197,10 +206,16 @@ class WebhookReceiver:
 
         # Ids first: a failed run rolls the session back and expires the rows.
         stream_ids = [int(row.id) for row in resolved.active_streams]
+        # A post may wait for its turn; it must not keep a pooled connection meanwhile.
+        db.rollback()
         if len(stream_ids) == 1:
-            return self._run_stream(
-                db, stream_id=stream_ids[0], receiver_key=receiver_key, payload=payload, content_type=content_type
-            )
+            try:
+                return self._run_stream(
+                    db, stream_id=stream_ids[0], receiver_key=receiver_key, payload=payload, content_type=content_type
+                )
+            except WebhookStreamBusy as exc:
+                self._persist_ingest_rejection(db, resolved, exc.error_code)
+                raise
         summaries: list[dict[str, Any]] = []
         first_error: Exception | None = None
         for stream_id in stream_ids:
@@ -215,6 +230,9 @@ class WebhookReceiver:
                         content_type=content_type,
                     )
                 )
+            except WebhookStreamBusy as exc:
+                self._persist_ingest_rejection(db, resolved, exc.error_code, stream_id=stream_id)
+                first_error = first_error or exc
             except Exception as exc:  # noqa: BLE001 - re-raised after the other Streams got the payload
                 logger.exception("webhook_stream_run_failed stream_id=%s", stream_id)
                 db.rollback()
@@ -228,8 +246,7 @@ class WebhookReceiver:
     def _combine_stream_summaries(summaries: list[dict[str, Any]]) -> dict[str, Any]:
         """One producer answer for a receiver that feeds several Streams."""
 
-        busy = next((item for item in summaries if str(item.get("outcome") or "") == "skipped_lock"), None)
-        combined = dict(busy or summaries[0])
+        combined = dict(summaries[0])
         reports = [dict(item.get("delivery") or {}) for item in summaries]
         statuses = {str(report.get("status") or "complete") for report in reports}
         status = statuses.pop() if len(statuses) == 1 else "partial"
@@ -262,17 +279,22 @@ class WebhookReceiver:
         payload: Any,
         content_type: str | None,
     ) -> dict[str, Any]:
-        context = load_stream_context(db, stream_id, require_enabled_stream=True)
-        context.persist_checkpoint = False
-        context.checkpoint = {"type": "WEBHOOK_PUSH", "value": {}}
-        source_config = dict(context.stream.get("source_config") or {})
-        source_config[WEBHOOK_PAYLOAD_CONFIG_KEY] = payload
-        source_config["webhook_content_type"] = content_type or ""
-        context.stream["source_config"] = source_config
-        context.stream["source_type"] = "WEBHOOK_RECEIVER"
-
-        run_started_at = datetime.now(timezone.utc)
-        summary = self.runner.run(context, db=db)
+        try:
+            with turn(stream_id, busy=StreamRunner.is_lock_held) as wait_until_free:
+                while True:
+                    wait_until_free()
+                    # Loaded inside the turn: the configuration may have changed during the wait.
+                    context = self._push_context(db, stream_id=stream_id, payload=payload, content_type=content_type)
+                    run_started_at = datetime.now(timezone.utc)
+                    summary = self.runner.run(context, db=db)
+                    if str(summary.get("outcome") or "") != "skipped_lock":
+                        break
+                    db.rollback()
+        except NoTurn as exc:
+            raise WebhookStreamBusy(
+                "The Stream is still processing earlier events, so this payload was not accepted. "
+                f"Send it again in {RETRY_AFTER_SECONDS} seconds."
+            ) from exc
         summary["receiver_key"] = _norm_receiver_key(receiver_key)
         summary["checkpoint_updated"] = False
         summary["delivery"] = self._delivery_report(
@@ -282,6 +304,21 @@ class WebhookReceiver:
             run_started_at=run_started_at,
         )
         return summary
+
+    @staticmethod
+    def _push_context(db: Session, *, stream_id: int, payload: Any, content_type: str | None) -> Any:
+        if not db.query(Stream.enabled).filter(Stream.id == stream_id).scalar():
+            # Stopped or deleted while the post waited for its turn.
+            raise WebhookReceiverDisabled("Webhook receiver stream is disabled")
+        context = load_stream_context(db, stream_id, require_enabled_stream=True)
+        context.persist_checkpoint = False
+        context.checkpoint = {"type": "WEBHOOK_PUSH", "value": {}}
+        source_config = dict(context.stream.get("source_config") or {})
+        source_config[WEBHOOK_PAYLOAD_CONFIG_KEY] = payload
+        source_config["webhook_content_type"] = content_type or ""
+        context.stream["source_config"] = source_config
+        context.stream["source_type"] = "WEBHOOK_RECEIVER"
+        return context
 
     @staticmethod
     def _delivery_report(
@@ -463,7 +500,9 @@ class WebhookReceiver:
         self._persist_ingest_rejection(db, resolved, WebhookPayloadTooLarge.error_code)
 
     @staticmethod
-    def _persist_ingest_rejection(db: Session, resolved: ResolvedWebhookReceiver, error_code: str) -> None:
+    def _persist_ingest_rejection(
+        db: Session, resolved: ResolvedWebhookReceiver, error_code: str, *, stream_id: int | None = None
+    ) -> None:
         """Commit one payload-free operational record, without entering the pipeline.
 
         Retain the producer's rejection even if telemetry storage is unavailable.
@@ -473,12 +512,18 @@ class WebhookReceiver:
             "WEBHOOK_AUTH_FAILED": ("webhook_auth_failed", "Webhook authentication rejected", 401),
             "WEBHOOK_PAYLOAD_TOO_LARGE": ("webhook_payload_too_large", "Webhook payload exceeds the configured size limit", 413),
             "WEBHOOK_INVALID_PAYLOAD": ("webhook_invalid_payload", "Webhook payload is invalid", 400),
+            "RUN_ALREADY_ACTIVE": (
+                "webhook_stream_busy",
+                "Webhook payload was not accepted because the Stream was still processing earlier events; "
+                "the sender was told to send it again",
+                503,
+            ),
         }
         stage, message, http_status = failures[error_code]
         try:
             db.add(DeliveryLog(
                 connector_id=int(resolved.source.connector_id),
-                stream_id=int(resolved.stream.id),
+                stream_id=stream_id if stream_id is not None else int(resolved.stream.id),
                 stage=stage, level="WARN", status="REJECTED",
                 message=message, error_code=error_code, http_status=http_status,
                 payload_sample={},

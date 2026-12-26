@@ -29,7 +29,7 @@ describe('PagePurposeHeader', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: 'Governance Dashboard', level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Governance Dashboard', level: 2 })).toBeInTheDocument()
     expect(screen.getByText(/what needs attention/i)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Help' }))

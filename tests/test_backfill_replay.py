@@ -387,6 +387,9 @@ def test_replay_policy_withheld_route_terminal_outcome(monkeypatch, client, db_s
     summary = job["delivery_summary_json"]
     assert summary["withheld_routes"] == 1
     assert summary["failed_routes"] == 0
+    # F-1606: the hold is named; no Destination refused anything.
+    assert summary["failed"] == 0
+    assert "A policy kept the events back on 1 Route(s)" in job["error_summary"]
     assert summary["status"] == ("partial_failure" if mixed else "failed")
     expected = [db_session.get(Destination, seed["destination_ids"][1]).config_json["url"]] if mixed else []
     assert [call["config"]["url"] for call in sender.calls] == expected

@@ -12,6 +12,7 @@ from app.auth.security import get_password_hash
 from app.database import get_db
 from app.main import app
 from app.platform_admin.models import PlatformUser
+from app.streams.models import Stream
 
 PASSWORD = "ExamplePassword9!"
 ADMIN = "acting-admin"
@@ -120,6 +121,9 @@ def test_backfill_replay_audit_actor(admin_client, db_session, monkeypatch):
     from datetime import datetime, timedelta, timezone
     from tests.test_stream_runner_e2e import _seed_stream_runtime
     sid = _seed_stream_runtime(db_session)["stream_id"]
+    stream = db_session.get(Stream, sid)
+    stream.config_json = {**stream.config_json, "params": {"since": "{{start_ts}}", "until": "{{end_ts}}"}}
+    db_session.commit()
     monkeypatch.setattr("app.backfill.worker.StreamRunner.run", lambda *args, **kwargs: {
         "outcome": "no_events", "extracted_event_count": 0, "delivered_batch_event_count": 0,
     })

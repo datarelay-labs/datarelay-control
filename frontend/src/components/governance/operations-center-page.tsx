@@ -277,9 +277,9 @@ export function OperationsCenterPage() {
     <div className="flex w-full min-w-0 flex-col gap-5 pb-4" data-testid="operations-center-page">
       <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-2">
-          <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             Operational Governance Center
-          </h1>
+          </h2>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-gdc-muted">
             What should I act on first? Scan queue posture, work the prioritized action queue, then open the matching
             investigation target with existing deep links preserved.

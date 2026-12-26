@@ -1670,7 +1670,7 @@ export function LogsExplorerPage() {
               className="rounded-full border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:border-gdc-border dark:text-gdc-muted dark:hover:bg-gdc-card"
               onClick={() => applyLogsQuickFilter('clear')}
             >
-              Clear URL filters
+              Clear preset
             </button>
           </div>
         </div>

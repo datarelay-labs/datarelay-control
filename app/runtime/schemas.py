@@ -138,6 +138,10 @@ class WebhookIngestObservabilityResponse(BaseModel):
         default=0,
         description="delivery_logs rows with WEBHOOK_INVALID_PAYLOAD or WEBHOOK_PAYLOAD_TOO_LARGE when logged.",
     )
+    busy_rejection_count: int = Field(
+        default=0,
+        description="Posts answered with 503 because the Stream stayed busy for the whole wait; the sender has to retry.",
+    )
     recent_ingest: WebhookIngestRecentResult
     recent_logs: list[RecentDeliveryLogItem]
 

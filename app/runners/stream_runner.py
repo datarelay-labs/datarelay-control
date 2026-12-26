@@ -3148,11 +3148,15 @@ class StreamRunner(BaseRunner):
             values = numeric.values(events,after=numeric.position(fetch_checkpoint))
             if values:
                 self._numeric_cursor_batch = (len(values),values[-1])
-        if source_type == "HTTP_API_POLLING" and run_opts.replay_start is not None and run_opts.replay_end is not None:
-            from app.backfill.http_window import events_in_window
+        if run_opts.replay_start is not None and run_opts.replay_end is not None:
+            from app.backfill.http_window import replayed_events
 
-            in_window = events_in_window(
-                events, stream_config=stream_config, start=run_opts.replay_start, end=run_opts.replay_end
+            in_window = replayed_events(
+                events,
+                source_type=source_type,
+                stream_config=stream_config,
+                start=run_opts.replay_start,
+                end=run_opts.replay_end,
             )
             self._events_outside_window = len(events) - len(in_window)
             events = in_window

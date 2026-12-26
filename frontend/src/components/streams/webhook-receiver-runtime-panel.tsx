@@ -151,6 +151,7 @@ export function WebhookReceiverRuntimePanel({ streamId, window = '1h' }: Webhook
             { label: 'Deliveries failed', value: data?.failed_deliveries, testId: 'webhook-metric-deliveries-failed' },
             { label: 'Auth failures', value: data?.auth_failures, testId: 'webhook-metric-auth-failures' },
             { label: 'Malformed payload', value: data?.malformed_payload_count, testId: 'webhook-metric-malformed' },
+            { label: 'Refused while busy', value: data ? (data.busy_rejection_count ?? 0) : undefined, testId: 'webhook-metric-busy' },
           ].map((m) => (
             <div
               key={m.testId}

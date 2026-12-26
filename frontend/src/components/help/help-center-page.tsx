@@ -171,7 +171,7 @@ function GuideDirectory() {
     <div className="mx-auto w-full max-w-5xl space-y-6" data-testid="help-guide-directory">
       <header className="rounded-2xl border border-violet-200/70 bg-gradient-to-br from-violet-50 via-white to-white p-6 dark:border-gdc-border dark:from-gdc-panel dark:via-gdc-card dark:to-gdc-card md:p-8">
         <p className="text-xs font-bold uppercase tracking-[0.14em] text-violet-700 dark:text-violet-300">Operator guidance</p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950 dark:text-slate-50 md:text-3xl">Help Center</h1>
+        <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950 dark:text-slate-50 md:text-3xl">Help Center</h2>
         <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 dark:text-gdc-mutedStrong">
           Start from the task you are trying to complete. These guides use the same workspaces and permissions as the product.
         </p>
@@ -204,7 +204,7 @@ export function HelpCenterPage() {
   if (!guide) {
     return (
       <section className="mx-auto w-full max-w-3xl space-y-4" data-testid="help-guide-unavailable">
-        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">This guide is not available.</h1>
+        <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">This guide is not available.</h2>
         <Link to="/help" className="inline-flex items-center gap-1 text-sm font-semibold text-violet-700 dark:text-violet-300">
           <ArrowLeft className="h-4 w-4" aria-hidden /> All guides
         </Link>
@@ -221,7 +221,7 @@ export function HelpCenterPage() {
         <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.12em] text-violet-700 dark:text-violet-300">
           <BookOpen className="h-4 w-4" aria-hidden /> Step-by-step guide
         </p>
-        <h1 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950 dark:text-slate-50 md:text-3xl">{guide.title}</h1>
+        <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950 dark:text-slate-50 md:text-3xl">{guide.title}</h2>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 dark:text-gdc-mutedStrong">{guide.summary}</p>
         <p className="mt-3 flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
           <Compass className="h-4 w-4 text-violet-700 dark:text-violet-300" aria-hidden /> {guide.question}

@@ -148,7 +148,7 @@ def _validate_http_base_url(value: str) -> str:
 
     text = value.strip()
     problem = (
-        "host/base_url must be a URL such as https://api.example.com or a host name such as api.example.com"
+        "Host / Base URL must be a URL such as https://api.example.com or a host name such as api.example.com"
     )
     if any(ch.isspace() for ch in text) or any(ord(ch) < 32 for ch in text):
         raise _bad_request(problem + " (no spaces).", "CONNECTOR_HOST_INVALID")

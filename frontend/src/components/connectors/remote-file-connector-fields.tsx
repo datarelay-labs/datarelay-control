@@ -128,7 +128,7 @@ export function RemoteFileConnectorFields({
         <div className="rounded border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-800 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-200">
           <p className="font-semibold">Strict mode</p>
           <p className="mt-1">
-            The server host key must be present in <span className="font-mono">known_hosts_text</span> below and/or the
+            The server host key must be present in Known hosts text below and/or the
             system OpenSSH <span className="font-mono">known_hosts</span> file. To capture a key safely out-of-band, run on a
             trusted admin workstation (replace host/port/key type as needed):
           </p>

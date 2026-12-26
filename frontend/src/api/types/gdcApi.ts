@@ -426,6 +426,7 @@ export type WebhookIngestObservabilityResponse = {
   failed_deliveries: number
   auth_failures: number
   malformed_payload_count: number
+  busy_rejection_count?: number
   recent_ingest: WebhookIngestRecentResult
   recent_logs: RecentDeliveryLogItem[]
 }

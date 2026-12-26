@@ -473,3 +473,26 @@ def test_degraded_source_outage_surfaces_dashboard_operational_problem() -> None
     assert problems[0].severity == "warning"
     assert problems[0].stream_id == 7
     assert "500" in (problems[0].message or "")
+
+
+def test_a_recovered_source_outage_is_not_called_a_delivery_failure() -> None:
+    """BFS F-1604: the 5 minute rate also counts failed source reads."""
+
+    from app.runtime.operational_snapshot_service import _build_problems
+
+    stream = SimpleNamespace(
+        stream_id=7,
+        stream_name="orders",
+        enabled=True,
+        status="RUNNING",
+        health_status="DEGRADED",
+        failure_rate_5m=40.0,
+        checkpoint_lag_seconds=None,
+        last_error_message="Connection refused",
+        last_error_at=NOW,
+        last_success_at=NOW,
+    )
+    (problem,) = _build_problems(stream_snapshots=[stream], route_snapshots=[], destination_snapshots=[], now=NOW)  # type: ignore[list-item]
+    assert problem.title == "Stream orders had failures in the last 5 minutes"
+    assert "delivery failures" not in problem.title
+    assert problem.message == "40.00% of runs and deliveries failed. Last error: Connection refused"

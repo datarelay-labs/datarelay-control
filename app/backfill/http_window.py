@@ -107,3 +107,18 @@ def events_in_window(
         if (keep_undated if at is None else low <= at <= high):
             kept.append(event)
     return kept
+
+
+def replayed_events(
+    events: list[dict[str, Any]],
+    *,
+    source_type: str,
+    stream_config: dict[str, Any],
+    start: datetime,
+    end: datetime,
+) -> list[dict[str, Any]]:
+    """What a backfill may process; only an HTTP API can answer with events outside the window."""
+
+    if source_type != "HTTP_API_POLLING":
+        return events
+    return events_in_window(events, stream_config=stream_config, start=start, end=end)

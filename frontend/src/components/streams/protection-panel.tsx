@@ -36,13 +36,13 @@ const MODES: ProtectionMode[] = ['full_mask', 'partial_mask', 'hash', 'tokenizat
 function modeLabel(mode: string): string {
   switch (mode) {
     case 'full_mask':
-      return 'Full mask'
+      return 'Mask (full)'
     case 'partial_mask':
-      return 'Partial mask'
+      return 'Mask (partial)'
     case 'hash':
       return 'Hash'
     case 'tokenization':
-      return 'Tokenization'
+      return 'Tokenize'
     case 'drop_field':
       return 'Remove field'
     default:
@@ -52,9 +52,9 @@ function modeLabel(mode: string): string {
 
 const OVERRIDE_ACTION_LABEL: Record<string, string> = {
   audit: 'Audit only',
-  mask_full: 'Full mask',
-  mask_partial: 'Partial mask',
-  tokenize: 'Tokenization',
+  mask_full: 'Mask (full)',
+  mask_partial: 'Mask (partial)',
+  tokenize: 'Tokenize',
   hash: 'Hash',
   drop_field: 'Remove field',
 }
@@ -336,11 +336,11 @@ export function ProtectionPanel({
           <dd className="font-semibold text-slate-900 dark:text-slate-100">{summary?.enabled_rule_count ?? '—'}</dd>
         </div>
         <div>
-          <dt className="text-slate-500 dark:text-gdc-muted">Full mask</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Mask (full)</dt>
           <dd className="font-semibold text-slate-900 dark:text-slate-100">{summary?.full_mask_count ?? '—'}</dd>
         </div>
         <div>
-          <dt className="text-slate-500 dark:text-gdc-muted">Partial mask</dt>
+          <dt className="text-slate-500 dark:text-gdc-muted">Mask (partial)</dt>
           <dd className="font-semibold text-slate-900 dark:text-slate-100">{summary?.partial_mask_count ?? '—'}</dd>
         </div>
         <div>

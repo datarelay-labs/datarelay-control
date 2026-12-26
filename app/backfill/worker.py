@@ -22,6 +22,36 @@ def _parse_iso_dt(raw: str) -> datetime:
     return datetime.fromisoformat(s)
 
 
+def _incomplete_message(
+    outcome: str,
+    *,
+    nothing_sent: bool,
+    failed: int,
+    failed_routes: int,
+    withheld_routes: int,
+    unavailable_routes: int,
+    dynamic_failures: int,
+) -> str:
+    """Tell the operator what kept a backfill from delivering everything, and where to look."""
+
+    if outcome == "skipped_lock":
+        return "The Stream was busy with another run, so the backfill did not run. Try again."
+    reasons: list[str] = []
+    if withheld_routes:
+        reasons.append(
+            f"A policy kept the events back on {withheld_routes} Route(s); see Quarantine and Violations in Governance."
+        )
+    if failed_routes:
+        reasons.append(f"Delivery failed on {failed_routes} Route(s); see Logs for the reason.")
+    if unavailable_routes:
+        reasons.append(f"{unavailable_routes} Route(s) could not be used because the Route or its Destination is off.")
+    if dynamic_failures:
+        reasons.append(f"Delivery failed on {dynamic_failures} dynamic Route(s); see Logs for the reason.")
+    if not reasons:
+        reasons.append(f"{failed} event(s) did not reach a Destination; see Logs for the reason.")
+    return " ".join(["Nothing was delivered." if nothing_sent else "Not everything was delivered.", *reasons])
+
+
 class BackfillWorker:
     """Runs operator replay in-process; commits short transactions for job metadata."""
 
@@ -154,6 +184,9 @@ class BackfillWorker:
         # Why fewer events than expected were sent; without these the operator only sees zeros (F-1503).
         duplicates = int((summary.get("dedup_summary") or {}).get("duplicate_events") or 0)
         outside_window = int(summary.get("events_outside_window") or 0)
+        # A policy that keeps events back is a decision, not a failed delivery (BFS F-1606).
+        held = failed if withheld_routes and not (failed_routes or unavailable_routes or dynamic_failures) else 0
+        failed -= held
         incomplete = (
             outcome not in ("completed", "no_events", "dry_run")
             or (outcome == "completed" and (
@@ -166,12 +199,14 @@ class BackfillWorker:
             result_status = "partial_failure" if sent or successful_routes or confirmed else "failed"
             if outcome not in ("completed", ""):
                 result_status = outcome
-            message = (
-                "Stream lock held; replay did not run" if outcome == "skipped_lock"
-                else f"Replay did not fully deliver: {outcome or 'unknown'}; "
-                     f"{failed} incomplete source event(s), {failed_routes} failed route(s), "
-                     f"{withheld_routes} withheld route(s), {unavailable_routes} unavailable route(s), "
-                     f"{dynamic_failures} dynamic delivery failure(s)"
+            message = _incomplete_message(
+                outcome,
+                nothing_sent=result_status == "failed",
+                failed=failed,
+                failed_routes=failed_routes,
+                withheld_routes=withheld_routes,
+                unavailable_routes=unavailable_routes,
+                dynamic_failures=dynamic_failures,
             )
         else:
             result_status = outcome
@@ -191,6 +226,7 @@ class BackfillWorker:
             "status": result_status,
             "sent": sent,
             "failed": failed,
+            "held": held,
             "skipped": skipped,
             "duplicates": duplicates,
             "outside_window": outside_window,
