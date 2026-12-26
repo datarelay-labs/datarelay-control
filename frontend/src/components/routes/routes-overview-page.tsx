@@ -665,9 +665,9 @@ export function RoutesOverviewPage() {
         >
           <div className="flex items-center gap-2">
             {allRoutesExpanded ? (
-              <ChevronDown className="h-4 w-4 text-slate-500" aria-hidden />
+              <ChevronDown className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
             ) : (
-              <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden />
+              <ChevronRight className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
             )}
             <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">All Routes ({operationalSnapshot ? consoleRows.length : '—'})</h3>
           </div>
@@ -748,7 +748,7 @@ export function RoutesOverviewPage() {
                   className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200/90 bg-white px-2.5 text-[12px] font-medium text-slate-700 hover:bg-slate-50 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-200 dark:hover:bg-gdc-rowHover"
                   aria-expanded={columnsMenuOpen}
                 >
-                  <Columns3 className="h-3.5 w-3.5 text-slate-500" aria-hidden />
+                  <Columns3 className="h-3.5 w-3.5 text-slate-500 dark:text-gdc-muted" aria-hidden />
                   Columns
                 </button>
                 {columnsMenuOpen ? (

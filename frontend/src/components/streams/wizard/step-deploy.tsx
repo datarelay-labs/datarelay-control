@@ -531,7 +531,7 @@ function DeployRouteDetailsDisclosure({
           </p>
         </div>
         <ChevronDown
-          className={cn('h-4 w-4 shrink-0 text-slate-500 transition-transform', expanded && 'rotate-180')}
+          className={cn('h-4 w-4 shrink-0 text-slate-500 dark:text-gdc-muted transition-transform', expanded && 'rotate-180')}
           aria-hidden
         />
       </button>
@@ -590,7 +590,7 @@ function DeployConfigurationSummary({
       >
         <span className="text-[12px] font-semibold text-slate-900 dark:text-slate-100">Configuration Summary</span>
         <ChevronDown
-          className={cn('h-4 w-4 shrink-0 text-slate-500 transition-transform', expanded && 'rotate-180')}
+          className={cn('h-4 w-4 shrink-0 text-slate-500 dark:text-gdc-muted transition-transform', expanded && 'rotate-180')}
           aria-hidden
         />
       </button>
@@ -1225,7 +1225,7 @@ function SummaryLine({
 function SummaryChip({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 dark:border-gdc-border dark:bg-gdc-elevated">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{label}</p>
       <p className="mt-1 text-[12px] font-semibold text-slate-900 dark:text-slate-100">{value}</p>
     </div>
   )
@@ -1243,7 +1243,7 @@ function ConfigBlock({
   return (
     <div className="rounded-lg border border-slate-200/80 p-3 dark:border-gdc-border">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{title}</p>
         {edit}
       </div>
       <dl className="mt-2 space-y-1.5">{children}</dl>
@@ -1254,7 +1254,7 @@ function ConfigBlock({
 function ConfigRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="grid gap-0.5">
-      <dt className="text-[10px] font-medium text-slate-500">{label}</dt>
+      <dt className="text-[10px] font-medium text-slate-500 dark:text-gdc-muted">{label}</dt>
       <dd className={cn('text-[11px] text-slate-800 dark:text-slate-200', mono && 'break-all font-mono')}>{value}</dd>
     </div>
   )

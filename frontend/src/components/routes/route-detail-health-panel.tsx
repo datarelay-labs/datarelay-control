@@ -200,11 +200,11 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
             <span className="text-slate-400"> · </span>
             avg {scopedFailures?.latency_ms_avg != null ? `${Math.round(scopedFailures.latency_ms_avg)} ms` : '—'}
           </p>
-          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500">Last successful delivery</p>
+          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Last successful delivery</p>
           <p className="font-mono text-sm text-slate-800 dark:text-slate-200">
             {timestamp(scopedFailures?.last_success_at)}
           </p>
-          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500">Last failed delivery</p>
+          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Last failed delivery</p>
           <p className="font-mono text-sm text-slate-800 dark:text-slate-200">
             {timestamp(scopedFailures?.last_failure_at)}
           </p>
@@ -230,7 +230,7 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
               />
             </div>
             <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Failure trend</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Failure trend</p>
               <HealthTrendMiniChart values={failureTrendValues} strokeClassName="text-rose-500 dark:text-rose-400" />
             </div>
           </div>

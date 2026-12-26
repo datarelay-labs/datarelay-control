@@ -649,7 +649,7 @@ function CapacityRecommendationCard({
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-slate-500 dark:text-gdc-muted">Recommended</span>
-            <span className={cn('tabular-nums font-semibold', recommendedEps != null ? 'text-slate-700 dark:text-slate-300' : 'text-slate-500 italic')}>
+            <span className={cn('tabular-nums font-semibold', recommendedEps != null ? 'text-slate-700 dark:text-slate-300' : 'text-slate-500 dark:text-gdc-muted italic')}>
               {recommendedEps != null ? `${recommendedEps.toLocaleString()} EPS` : 'Unavailable'}
             </span>
           </div>

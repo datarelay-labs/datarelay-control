@@ -295,7 +295,7 @@ export function OperationsBackupPage() {
           <ul className="mt-2 space-y-2">
             {applyResult.secrets_to_reenter.map((item) => (
               <li key={`${item.entity_type}-${item.entity_id}`} data-testid="backup-secrets-reentry-item">
-                <Link to={item.edit_path} className="font-semibold text-gdc-primary hover:underline">
+                <Link to={item.edit_path} className="font-semibold text-gdc-primary dark:text-violet-300 hover:underline">
                   {item.entity_type === 'connector' ? 'Connector' : 'Destination'}: {item.name}
                 </Link>
                 <span className="ml-1">— {reentrySteps(item.fields)}. </span>
@@ -607,7 +607,7 @@ export function OperationsBackupPage() {
       </section>
 
       <p className="text-sm text-slate-600 dark:text-gdc-muted">
-        <Link to={NAV_PATH.administration} className="font-semibold text-gdc-primary hover:underline">
+        <Link to={NAV_PATH.administration} className="font-semibold text-gdc-primary dark:text-violet-300 hover:underline">
           Back to Administration
         </Link>
       </p>

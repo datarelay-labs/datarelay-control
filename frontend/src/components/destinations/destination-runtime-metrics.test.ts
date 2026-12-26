@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest'
 import type { DestinationListItem } from '../../api/gdcDestinations'
 import type { OperationalSnapshotResponse } from '../../api/operationalSnapshot'
 import type { DestinationHealthRow } from '../../api/types/gdcApi'
+import type { RuntimeLogSearchItem } from '../../api/types/gdcApi'
+import { setDisplayTimezoneCache } from '../../lib/display-timezone-cache'
 import {
   buildDestinationRuntimeLookup,
   destinationDeliveryMetricsFromHealthRow,
   destinationIssuesForListRow,
   destinationUiHealthForListRow,
   listRuntimeMetricsForDestination,
+  mapLogToDeliveryActivity,
+  mapLogToRecentFailure,
   routeMetricsFromSnapshot,
   failureCountFromAnalytics,
   computeDestinationSuccessRate,
@@ -311,5 +315,15 @@ describe('destination-runtime-metrics', () => {
     expect(routeMetricsFromSnapshot(41, [base], []).successRate5m).toBeNull()
     const measured = { ...base, delivered_eps_1m: 3 } as OperationalSnapshotResponse['routes'][number]
     expect(routeMetricsFromSnapshot(41, [measured], []).successRate5m).toBe(100)
+  })
+})
+
+describe('destination activity times (F-1701)', () => {
+  it('uses the display time zone and names it', () => {
+    setDisplayTimezoneCache({ userTimezone: 'UTC' })
+    const log = { id: 1, created_at: '2026-12-26T17:04:41+09:00', route_id: 4, stream_id: 2 } as RuntimeLogSearchItem
+    expect(mapLogToDeliveryActivity(log, new Map()).time).toBe('2026-12-26 08:04:41 UTC')
+    expect(mapLogToRecentFailure(log, new Map()).at).toBe('2026-12-26 08:04:41 UTC')
+    setDisplayTimezoneCache({ userTimezone: null })
   })
 })

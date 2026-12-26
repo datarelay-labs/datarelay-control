@@ -300,11 +300,11 @@ export function CapacityGaugePreviewCard({
 
   return (
     <div className="space-y-3">
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Capacity Gauge Preview</p>
+      <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-500 dark:text-gdc-muted">Capacity Gauge Preview</p>
 
       {unlimited ? (
         <div className="flex items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 py-10 dark:border-gdc-border dark:bg-gdc-section">
-          <p className="text-[12px] italic text-slate-500">No capacity limit</p>
+          <p className="text-[12px] italic text-slate-500 dark:text-gdc-muted">No capacity limit</p>
         </div>
       ) : (
         <div className="flex justify-center rounded-xl border border-slate-200/80 bg-slate-50 py-3 dark:border-gdc-border dark:bg-gdc-section">
@@ -346,7 +346,7 @@ export function CapacityGaugePreviewCard({
         ].map(({ label, status, color }) => (
           <div key={label} className="flex items-center gap-2 text-[10px]">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-            <span className="text-slate-500">{label}</span>
+            <span className="text-slate-500 dark:text-gdc-muted">{label}</span>
             {status && <span className="ml-auto text-slate-600">{status}</span>}
           </div>
         ))}

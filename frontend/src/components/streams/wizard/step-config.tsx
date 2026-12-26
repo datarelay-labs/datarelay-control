@@ -640,7 +640,7 @@ function KeyValueEditor<T extends { id: string; key: string; value: string }>({
         </button>
       </div>
       {rows.length === 0 ? (
-        <p className="mt-1.5 text-[10px] italic text-slate-500">No rows.</p>
+        <p className="mt-1.5 text-[10px] italic text-slate-500 dark:text-gdc-muted">No rows.</p>
       ) : (
         <ul className="mt-1.5 space-y-1.5">
           {rows.map((row, idx) => (

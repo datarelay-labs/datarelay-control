@@ -115,7 +115,7 @@ describe('StepConnect UX simplification', () => {
     const connectorTab = screen.getByTestId('wizard-connect-tab-connector')
     const requestTab = screen.getByTestId('wizard-connect-tab-request')
 
-    expect(connectorTab.className).toMatch(/text-slate-900|dark:text-slate-50/)
+    expect(connectorTab.className).toContain('bg-violet-50')
     expect(within(connectorTab).getByText('Required')).toBeInTheDocument()
 
     fireEvent.change(await screen.findByTestId('wizard-saved-connector-select'), { target: { value: '1' } })
@@ -124,7 +124,8 @@ describe('StepConnect UX simplification', () => {
 
     expect(requestTab).toHaveAttribute('aria-selected', 'true')
     expect(connectorTab).toHaveAttribute('aria-selected', 'false')
-    expect(requestTab.className).toMatch(/text-slate-900|dark:text-slate-50/)
+    expect(connectorTab.className).not.toContain('bg-violet-50')
+    expect(requestTab.className).toContain('bg-violet-50')
     expect(within(requestTab).getByText('Required')).toBeInTheDocument()
   })
 

@@ -675,7 +675,7 @@ export function PolicyEditorDrawer({ open, policy, readOnly = false, onClose, on
               Preview only — runtime enforcement not enabled.
             </p>
             {previewLoading ? (
-              <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500">
+              <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-gdc-muted">
                 <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
                 Building preview…
               </p>

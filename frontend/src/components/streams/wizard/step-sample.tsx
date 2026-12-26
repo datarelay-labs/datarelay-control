@@ -98,8 +98,8 @@ export function StepSample({
               className={cn(
                 'rounded-md px-3 py-2 text-sm font-semibold transition-colors',
                 active
-                  ? 'bg-white text-slate-900 shadow-sm dark:bg-gdc-section dark:text-slate-50'
-                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-gdc-mutedStrong dark:hover:bg-gdc-rowHover dark:hover:text-slate-100',
+                  ? 'bg-violet-50 text-violet-800 shadow-sm ring-1 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-200 dark:ring-violet-400/30'
+                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-gdc-muted dark:hover:bg-gdc-rowHover dark:hover:text-slate-100',
               )}
             >
               {tab.label}

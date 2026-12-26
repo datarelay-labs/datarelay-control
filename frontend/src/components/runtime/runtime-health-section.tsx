@@ -49,7 +49,7 @@ function LevelStripe({
     <div className="rounded-xl border border-slate-200/90 bg-white p-3 shadow-sm dark:border-gdc-border dark:bg-gdc-card">
       <div className="mb-1.5 flex items-center justify-between">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{label}</p>
-        <span className="font-mono text-[10px] text-slate-500">
+        <span className="font-mono text-[10px] text-slate-500 dark:text-gdc-muted">
           {scored} scored / {total} total
         </span>
       </div>
@@ -376,7 +376,7 @@ export function RuntimeHealthSection({ query, enabled = true }: { query: HealthQ
                       <td className={opTd}>
                         <span className="font-mono">#{s.stream_id}</span>
                         {s.stream_name ? (
-                          <span className="ml-1.5 text-slate-500">{s.stream_name}</span>
+                          <span className="ml-1.5 text-slate-500 dark:text-gdc-muted">{s.stream_name}</span>
                         ) : null}
                       </td>
                       <td className={opTd}>
@@ -438,7 +438,7 @@ export function RuntimeHealthSection({ query, enabled = true }: { query: HealthQ
                     <td className={opTd}>
                       <span className="font-mono">#{d.destination_id}</span>
                       {d.destination_name ? (
-                        <span className="ml-1.5 text-slate-500">{d.destination_name}</span>
+                        <span className="ml-1.5 text-slate-500 dark:text-gdc-muted">{d.destination_name}</span>
                       ) : null}
                     </td>
                     <td className={opTd}>{d.destination_type ?? '—'}</td>

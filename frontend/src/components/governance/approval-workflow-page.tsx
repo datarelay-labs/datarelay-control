@@ -207,7 +207,7 @@ function ApprovalDetailDrawer({
             <div data-testid="approval-section-review-context">
               <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[12px]">
                 <div>
-                  <dt className="text-slate-500">Approval status</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Approval status</dt>
                   <dd>
                     <span
                       className={cn(
@@ -220,15 +220,15 @@ function ApprovalDetailDrawer({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Requester</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Requester</dt>
                   <dd className="text-slate-900 dark:text-slate-100">{detail.requester ?? '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Reviewer</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Reviewer</dt>
                   <dd className="text-slate-900 dark:text-slate-100">{detail.reviewer ?? '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Submitted</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Submitted</dt>
                   <dd className="text-slate-900 dark:text-slate-100">{formatTime(detail.submitted_at)}</dd>
                 </div>
               </dl>
@@ -267,7 +267,7 @@ function ApprovalDetailDrawer({
                 ) : null}
               </div>
             ) : (
-              <p className="text-[12px] text-slate-500">No impact data available for this policy change.</p>
+              <p className="text-[12px] text-slate-500 dark:text-gdc-muted">No impact data available for this policy change.</p>
             )}
           </div>
         ) : null
@@ -283,7 +283,7 @@ function ApprovalDetailDrawer({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-slate-900 dark:text-slate-100">{eventTypeLabel(ev.event_type)}</span>
-                    <span className="text-[11px] text-slate-500">{formatTime(ev.event_time)}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-gdc-muted">{formatTime(ev.event_time)}</span>
                   </div>
                   <p className="text-slate-600 dark:text-gdc-muted">{ev.actor}</p>
                   {ev.comment ? <p className="mt-0.5 text-slate-700 dark:text-slate-300">{ev.comment}</p> : null}
@@ -291,7 +291,7 @@ function ApprovalDetailDrawer({
               ))}
             </ol>
           ) : (
-            <p className="text-[12px] text-slate-500">No approval events yet</p>
+            <p className="text-[12px] text-slate-500 dark:text-gdc-muted">No approval events yet</p>
           )
         ) : null
       }
@@ -432,7 +432,7 @@ function ApprovalDetailDrawer({
             </div>
           </div>
         ) : (
-          <p className="text-[12px] text-slate-500">No actions available for your role on this approval.</p>
+          <p className="text-[12px] text-slate-500 dark:text-gdc-muted">No actions available for your role on this approval.</p>
         )
       }
     />
@@ -792,7 +792,7 @@ export function ApprovalWorkflowPage() {
       ) : null}
 
       {loading ? (
-        <div className="flex items-center gap-2 py-8 text-sm text-slate-500">
+        <div className="flex items-center gap-2 py-8 text-sm text-slate-500 dark:text-gdc-muted">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
           Loading approval queue…
         </div>

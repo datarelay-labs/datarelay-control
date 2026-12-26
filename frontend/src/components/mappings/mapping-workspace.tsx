@@ -415,7 +415,7 @@ export function MappingWorkspace({
                     className="mt-0.5 h-7 w-full rounded-md border border-slate-200/90 bg-white px-2 font-mono text-[10px] dark:border-gdc-border dark:bg-gdc-card"
                   />
                 </label>
-                <div className="text-[10px] text-slate-500">
+                <div className="text-[10px] text-slate-500 dark:text-gdc-muted">
                   <span className="font-semibold text-slate-600 dark:text-gdc-mutedStrong">Extracted events</span>
                   <p className="mt-1 tabular-nums font-semibold text-slate-800 dark:text-slate-100">{sample?.extractedEvents.length ?? 0}</p>
                 </div>
@@ -432,7 +432,7 @@ export function MappingWorkspace({
               </div>
               <div className="relative flex max-h-[min(52vh,520px)] min-h-[200px] flex-col overflow-hidden rounded-md border border-slate-200/60 bg-slate-50/50 p-2 dark:border-gdc-border dark:bg-gdc-section">
                 {sampleLoading ? (
-                  <div className="flex min-h-[160px] items-center justify-center gap-2 text-[12px] text-slate-500">
+                  <div className="flex min-h-[160px] items-center justify-center gap-2 text-[12px] text-slate-500 dark:text-gdc-muted">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Loading sample…
                   </div>
@@ -446,7 +446,7 @@ export function MappingWorkspace({
                     onSelectPath={setSelectedUnionPath}
                   />
                 ) : Object.keys(treeValue).length === 0 ? (
-                  <p className="py-6 text-center text-[11px] text-slate-500">No sample loaded.</p>
+                  <p className="py-6 text-center text-[11px] text-slate-500 dark:text-gdc-muted">No sample loaded.</p>
                 ) : (
                   <MappingJsonTree
                     value={treeValue}

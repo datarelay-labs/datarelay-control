@@ -17,6 +17,7 @@ import {
 } from '../../config/nav-paths'
 import { resolveStreamRouteIdentifier } from '../../utils/streamWorkflow'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import {
   buildRetryTimelineEntries,
@@ -35,7 +36,7 @@ import { formatApiErrorMessage } from '../../lib/api-error-message'
 export type LogDetailTab = 'overview' | 'payload' | 'trace' | 'retry' | 'checkpoint'
 
 function formatTableTime(iso: string) {
-  return iso.slice(0, 23).replace('T', ' ')
+  return formatTimestampWithResolvedTimezone(iso, { precision: 'millisecond' })
 }
 
 function JsonSyntaxBlock({ json }: { json: Record<string, unknown> }) {

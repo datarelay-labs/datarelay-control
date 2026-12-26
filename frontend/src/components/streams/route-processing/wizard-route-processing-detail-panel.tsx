@@ -374,7 +374,7 @@ export function WizardRouteProcessingDetailPanel({
               Enabled
             </label>
             <div className="space-y-1">
-              <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Failure policy</label>
+              <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Failure policy</label>
               <div className="relative max-w-md">
                 <select
                   value={draft.failurePolicy}
@@ -389,10 +389,10 @@ export function WizardRouteProcessingDetailPanel({
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
               </div>
-              <p className="text-[10px] text-slate-500">{failurePolicyBehaviorLabel(draft.failurePolicy)}</p>
+              <p className="text-[10px] text-slate-500 dark:text-gdc-muted">{failurePolicyBehaviorLabel(draft.failurePolicy)}</p>
             </div>
             <div className="space-y-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Rate limit</p>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Rate limit</p>
               <p className="text-[11px] text-slate-600 dark:text-gdc-muted">{formatWizardRateLimitDraft(draft.rateLimitJson)}</p>
               {destination && !EVENT_RATE_PACED_DESTINATION_TYPES.has(String(destination.destination_type ?? '').toUpperCase()) ? (
                 <p
@@ -404,7 +404,7 @@ export function WizardRouteProcessingDetailPanel({
               ) : null}
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-slate-500">EPS (optional)</label>
+                  <label className="text-[10px] font-semibold text-slate-500 dark:text-gdc-muted">EPS (optional)</label>
                   <input
                     type="number"
                     min={0}
@@ -422,7 +422,7 @@ export function WizardRouteProcessingDetailPanel({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-slate-500">Burst (optional)</label>
+                  <label className="text-[10px] font-semibold text-slate-500 dark:text-gdc-muted">Burst (optional)</label>
                   <input
                     type="number"
                     min={0}

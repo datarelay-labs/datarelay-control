@@ -160,7 +160,7 @@ export function CurlImportPanel({ onApprove, className }: CurlImportPanelProps) 
   return (
     <section className={cn('rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-gdc-border dark:bg-gdc-card', className)} aria-label="Import from curl">
       <div className="flex flex-wrap items-center gap-2">
-        <Terminal className="h-4 w-4 text-slate-500" aria-hidden />
+        <Terminal className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Import from cURL</h3>
       </div>
       <p className="mt-1 text-[12px] text-slate-600 dark:text-gdc-muted">
@@ -327,7 +327,7 @@ export function PostmanImportPanel({ onApprove, className }: PostmanImportPanelP
       aria-label="Import Postman collection"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <FileJson className="h-4 w-4 text-slate-500" aria-hidden />
+        <FileJson className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Import Postman Collection</h3>
       </div>
       <p className="mt-1 text-[12px] text-slate-600 dark:text-gdc-muted">

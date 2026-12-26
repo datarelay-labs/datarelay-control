@@ -437,7 +437,7 @@ export function RuntimeTopologyPage() {
                         <div className="flex-1">
                           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Source</p>
                           <p className="text-sm font-medium text-slate-900 dark:text-slate-50">
-                            {source.source_type} <span className="font-mono text-slate-500">#{source.id}</span>
+                            {source.source_type} <span className="font-mono text-slate-500 dark:text-gdc-muted">#{source.id}</span>
                           </p>
                         </div>
                         <StatusBadge tone={enabledTone(source.enabled)}>{source.enabled ? 'Source on' : 'Source off'}</StatusBadge>

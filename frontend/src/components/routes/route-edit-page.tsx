@@ -140,7 +140,7 @@ function Field({
         ) : null}
       </span>
       {children}
-      {hint ? <span className="text-[10px] text-slate-500">{hint}</span> : null}
+      {hint ? <span className="text-[10px] text-slate-500 dark:text-gdc-muted">{hint}</span> : null}
     </label>
   )
 }
@@ -1050,7 +1050,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           ['Last Started', streamLastStartedAt ? formatTimestampWithResolvedTimezone(streamLastStartedAt) : '—'],
         ].map(([label, value]) => (
           <div key={label} className="min-w-0">
-            <p className="text-[10px] uppercase tracking-wide text-slate-500">{label}</p>
+            <p className="text-[10px] uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{label}</p>
             <p className="truncate pt-0.5 font-medium text-slate-800 dark:text-slate-100">{value}</p>
           </div>
         ))}
@@ -1176,7 +1176,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                       ))}
                     </select>
                   </Field>
-                  {streamCatalogLoading ? <p role="status" className="text-[11px] text-slate-500">Loading Streams…</p> : null}
+                  {streamCatalogLoading ? <p role="status" className="text-[11px] text-slate-500 dark:text-gdc-muted">Loading Streams…</p> : null}
                   {streamCatalogError ? <p role="alert" className="text-[11px] text-amber-700 dark:text-amber-300">{streamCatalogError}</p> : null}
                   {!streamCatalogLoading && streamCatalogEmpty ? (
                     <Link to="/streams/new" className="text-[11px] font-semibold text-violet-700 hover:underline dark:text-violet-300">
@@ -1349,13 +1349,13 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
         <div className="col-span-12 space-y-3 xl:col-span-3">
           <PanelChrome title="Route Summary">
             <ul className="space-y-1.5 p-2.5 text-[12px]">
-              <li className="flex items-center justify-between"><span className="text-slate-500">Status</span><span className="font-semibold text-emerald-700 dark:text-emerald-400">{enabled ? 'Enabled' : 'Disabled'}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Delivery Mode</span><span className="font-semibold">{deliveryMode}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Failure Policy</span><span className="font-semibold">{failurePolicy}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Retry Backoff</span><span className="font-semibold">{retryBackoff}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Rate Limit</span><span className="font-semibold">{rateLimitEnabled ? `${perSecond} events/sec (Burst ${burstSize})` : 'Disabled'}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Batch Size</span><span className="font-semibold">{batchSize} events</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Destination</span><span className="font-semibold">{destinationLabel}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Status</span><span className="font-semibold text-emerald-700 dark:text-emerald-400">{enabled ? 'Enabled' : 'Disabled'}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Delivery Mode</span><span className="font-semibold">{deliveryMode}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Failure Policy</span><span className="font-semibold">{failurePolicy}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Retry Backoff</span><span className="font-semibold">{retryBackoff}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Rate Limit</span><span className="font-semibold">{rateLimitEnabled ? `${perSecond} events/sec (Burst ${burstSize})` : 'Disabled'}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Batch Size</span><span className="font-semibold">{batchSize} events</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Destination</span><span className="font-semibold">{destinationLabel}</span></li>
             </ul>
           </PanelChrome>
 
@@ -1405,7 +1405,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                     data-testid={`route-help-${tab}`}
                   >
                     <span className="flex items-center gap-1 font-semibold text-violet-700 dark:text-violet-300"><HelpCircle className="h-3 w-3" />{label}</span>
-                    <span className="mt-0.5 block text-[10px] text-slate-500">{detail}</span>
+                    <span className="mt-0.5 block text-[10px] text-slate-500 dark:text-gdc-muted">{detail}</span>
                   </button>
                 ))}
               </div>

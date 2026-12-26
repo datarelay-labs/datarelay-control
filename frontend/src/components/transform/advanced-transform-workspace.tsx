@@ -346,7 +346,7 @@ export function AdvancedTransformWorkspace({
       </div>
 
       {visibleRules.length === 0 ? (
-        <p className="rounded-md border border-dashed border-slate-200/90 px-3 py-6 text-center text-[12px] text-slate-500 dark:border-gdc-border">
+        <p className="rounded-md border border-dashed border-slate-200/90 px-3 py-6 text-center text-[12px] text-slate-500 dark:text-gdc-muted dark:border-gdc-border">
           {filterUiMode === 'expert'
             ? 'Add a Regex extract rule. It takes a value out of a text field such as message.'
             : filterUiMode === 'advanced'
@@ -375,7 +375,7 @@ export function AdvancedTransformWorkspace({
                   type="button"
                   onClick={() => removeRule(rule.id)}
                   disabled={readOnly}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-red-500/10 hover:text-red-600 disabled:opacity-40"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 dark:text-gdc-muted hover:bg-red-500/10 hover:text-red-600 disabled:opacity-40"
                   aria-label="Remove rule"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -640,7 +640,7 @@ export function AdvancedTransformWorkspace({
             ) : null}
 
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Transformed result</p>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Transformed result</p>
               <pre className="mt-1 max-h-[200px] overflow-auto rounded-md border border-slate-200/70 bg-slate-950 p-2 font-mono text-[10px] leading-relaxed text-slate-100">
                 {previewJson || '{}'}
               </pre>

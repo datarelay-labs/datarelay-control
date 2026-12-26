@@ -34,7 +34,7 @@ export function PolicyImpactPanel({ impact, loading = false, className }: Policy
       </p>
 
       {loading ? (
-        <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500">
+        <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-gdc-muted">
           <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           Analyzing last 24 hours…
         </p>

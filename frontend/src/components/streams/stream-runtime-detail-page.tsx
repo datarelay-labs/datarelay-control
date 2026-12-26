@@ -975,7 +975,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
     const at = runtimeMetrics?.stream.last_run_at ?? null
     if (!at) return null
     const diff = Date.now() - new Date(at).getTime()
-    if (!Number.isFinite(diff) || diff < 0) return at.slice(0, 19).replace('T', ' ')
+    if (!Number.isFinite(diff) || diff < 0) return formatTimestampWithResolvedTimezone(at, { precision: 'second' })
     const sec = Math.round(diff / 1000)
     if (sec < 60) return `${sec}s ago`
     const min = Math.round(sec / 60)

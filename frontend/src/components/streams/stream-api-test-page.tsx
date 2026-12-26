@@ -143,7 +143,7 @@ function JsonTree({ value, path, depth, search, expanded, selectedPath, onToggle
 
   if (value === null || value === undefined) {
     return (
-      <div className="pl-2 font-mono text-[11px] text-slate-500">
+      <div className="pl-2 font-mono text-[11px] text-slate-500 dark:text-gdc-muted">
         <span className="text-violet-600 dark:text-violet-400">null</span>
       </div>
     )
@@ -294,7 +294,7 @@ function JsonTree({ value, path, depth, search, expanded, selectedPath, onToggle
         return (
           <div key={childPath} className="flex flex-wrap items-center gap-2 py-0.5 pl-6 font-mono text-[11px]">
             <span className="font-semibold text-slate-700 dark:text-slate-200">{key}</span>
-            <span className="text-slate-500">{String(val)}</span>
+            <span className="text-slate-500 dark:text-gdc-muted">{String(val)}</span>
             <span className="rounded bg-slate-100 px-1 text-[9px] font-bold uppercase text-slate-500 dark:bg-gdc-elevated">{typeof val}</span>
           </div>
         )
@@ -733,7 +733,7 @@ export function StreamApiTestPage() {
           {numericId != null ? (
             <p className="text-[11px] text-slate-600 dark:text-gdc-muted">
               <span className="font-semibold text-slate-800 dark:text-slate-200">{streamTitle}</span>{' '}
-              <span className="font-mono text-slate-500">stream_id={numericId}</span>
+              <span className="font-mono text-slate-500 dark:text-gdc-muted">stream_id={numericId}</span>
               {connectorLabel ? (
                 <>
                   {' '}
@@ -994,19 +994,19 @@ export function StreamApiTestPage() {
             </div>
             <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="flex justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-2 py-1.5 text-[11px] dark:border-gdc-border dark:bg-gdc-card">
-                <dt className="text-slate-500">Events in response</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Events in response</dt>
                 <dd className="font-semibold text-slate-800 dark:text-slate-100">{arrayEvents.length}</dd>
               </div>
               <div className="flex justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-2 py-1.5 text-[11px] dark:border-gdc-border dark:bg-gdc-card">
-                <dt className="text-slate-500">Currently selected path</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Currently selected path</dt>
                 <dd className="truncate font-mono font-semibold text-violet-700 dark:text-violet-300">{eventPath}</dd>
               </div>
               <div className="flex justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-2 py-1.5 text-[11px] dark:border-gdc-border dark:bg-gdc-card">
-                <dt className="text-slate-500">Event fields</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Event fields</dt>
                 <dd className="font-semibold text-slate-800 dark:text-slate-100">{leafCount}</dd>
               </div>
               <div className="flex justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-2 py-1.5 text-[11px] dark:border-gdc-border dark:bg-gdc-card">
-                <dt className="text-slate-500">Sample size</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Sample size</dt>
                 <dd className="font-semibold text-slate-800 dark:text-slate-100">1</dd>
               </div>
             </dl>
@@ -1122,21 +1122,21 @@ export function StreamApiTestPage() {
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Status Summary</h3>
             <ul className="mt-3 space-y-2 text-[12px]">
               <li className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">HTTP status</span>
+                <span className="text-slate-500 dark:text-gdc-muted">HTTP status</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-100">{statsStatus ?? '—'}</span>
               </li>
               <li className="flex justify-between gap-2">
-                <span className="text-slate-500">Response Time</span>
+                <span className="text-slate-500 dark:text-gdc-muted">Response Time</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-100">
                   {statsLatency != null ? `${statsLatency} ms` : '—'}
                 </span>
               </li>
               <li className="flex justify-between gap-2">
-                <span className="text-slate-500">Approx size</span>
+                <span className="text-slate-500 dark:text-gdc-muted">Approx size</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-100">{formatBytes(statsSize)}</span>
               </li>
               <li className="flex justify-between gap-2">
-                <span className="text-slate-500">API ok</span>
+                <span className="text-slate-500 dark:text-gdc-muted">API ok</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-100">{httpResult?.ok === true ? 'yes' : 'no'}</span>
               </li>
             </ul>

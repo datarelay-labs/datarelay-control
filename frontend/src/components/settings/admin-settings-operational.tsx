@@ -382,7 +382,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
               <div className="flex flex-wrap items-center gap-2">
                 <Link
                   to="/settings/audit-logs"
-                  className="text-[12px] font-semibold text-gdc-primary hover:underline"
+                  className="text-[12px] font-semibold text-gdc-primary dark:text-violet-300 hover:underline"
                   data-testid="admin-audit-full-page-link"
                 >
                   Open full Audit Logs
@@ -419,7 +419,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
                   <button
                     type="button"
-                    className="text-[12px] font-semibold text-gdc-primary hover:underline"
+                    className="text-[12px] font-semibold text-gdc-primary dark:text-violet-300 hover:underline"
                     onClick={() => void openAuditAll()}
                     data-testid="admin-audit-view-all"
                   >
@@ -512,7 +512,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
                               }
                               title="Read-only, allowlisted configuration diff and safety blockers; no rollback action."
                               onClick={() => void previewSafeConfig(v)}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-gdc-primary hover:underline disabled:cursor-not-allowed disabled:text-gdc-muted disabled:no-underline"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-gdc-primary dark:text-violet-300 hover:underline disabled:cursor-not-allowed disabled:text-gdc-muted disabled:no-underline"
                             >
                               <GitCompare className="h-3.5 w-3.5" aria-hidden />
                               Preview safe changes
@@ -591,7 +591,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
           </div>
           <Link
             to="/runtime"
-            className="inline-flex items-center gap-1 text-[12px] font-semibold text-gdc-primary hover:underline"
+            className="inline-flex items-center gap-1 text-[12px] font-semibold text-gdc-primary dark:text-violet-300 hover:underline"
           >
             Runtime <ChevronRight className="h-3.5 w-3.5" aria-hidden />
           </Link>
@@ -674,7 +674,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
                     </p>
                     {m.notes ? <p className="mt-1 text-xs text-slate-600 dark:text-gdc-muted">{m.notes}</p> : null}
                     {m.link_path ? (
-                      <Link to={m.link_path} className="mt-2 inline-block text-[11px] font-semibold text-gdc-primary hover:underline">
+                      <Link to={m.link_path} className="mt-2 inline-block text-[11px] font-semibold text-gdc-primary dark:text-violet-300 hover:underline">
                         Open related view
                       </Link>
                     ) : null}
@@ -732,7 +732,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
                     </p>
                     {m.notes ? <p className="mt-1 text-[11px] text-slate-500 dark:text-gdc-muted">{m.notes}</p> : null}
                     {m.link_path ? (
-                      <Link to={m.link_path} className="mt-2 inline-block text-[11px] font-semibold text-gdc-primary hover:underline">
+                      <Link to={m.link_path} className="mt-2 inline-block text-[11px] font-semibold text-gdc-primary dark:text-violet-300 hover:underline">
                         Open related view
                       </Link>
                     ) : null}
@@ -880,7 +880,7 @@ export function AdminOperationalDashboard({ reloadToken, readOnly, busy, setBusy
             </div>
             <div className="flex flex-col gap-2 border-t border-slate-100 px-4 py-3 text-[11px] text-slate-600 dark:border-gdc-border dark:text-gdc-muted md:px-6">
               <p>
-                <Shield className="mr-1 inline h-3.5 w-3.5 text-gdc-primary" aria-hidden />
+                <Shield className="mr-1 inline h-3.5 w-3.5 text-gdc-primary dark:text-violet-300" aria-hidden />
                 Channel status: webhook {alerts?.channel_status?.webhook ?? '—'} (
                 {alerts?.notification_delivery?.webhook ?? '—'}), slack {alerts?.channel_status?.slack ?? '—'} (
                 {alerts?.notification_delivery?.slack ?? '—'}), email {alerts?.channel_status?.email ?? '—'} (

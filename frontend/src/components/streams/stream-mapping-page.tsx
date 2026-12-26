@@ -306,7 +306,7 @@ export function StreamMappingPage() {
 
   if (configLoading && backendStreamId != null) {
     return (
-      <div className="flex min-h-[240px] items-center justify-center gap-2 text-[13px] text-slate-500">
+      <div className="flex min-h-[240px] items-center justify-center gap-2 text-[13px] text-slate-500 dark:text-gdc-muted">
         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
         Loading mapping workspace…
       </div>
@@ -402,7 +402,7 @@ export function StreamMappingPage() {
                   ))}
                 </tbody>
               </table>
-              <p className="mt-2 text-[10px] text-slate-500">Enrichment is separate from mapping. Edit enrichment on the stream enrichment step.</p>
+              <p className="mt-2 text-[10px] text-slate-500 dark:text-gdc-muted">Enrichment is separate from mapping. Edit enrichment on the stream enrichment step.</p>
             </div>
           </PanelChrome>
         </div>

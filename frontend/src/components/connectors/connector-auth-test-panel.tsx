@@ -185,8 +185,8 @@ export function ConnectorAuthTestPanel({
             </>
           ) : mode === 'remote_file' ? (
             <>
-              Verifies SSH reachability, authentication, SFTP availability, and that the configured directory can be listed. Enter the same <span className="font-semibold">remote_directory</span> and{' '}
-              <span className="font-semibold">file_pattern</span> you use on the stream. Passwords and keys are never returned in responses.
+              Verifies SSH reachability, authentication, SFTP availability, and that the configured directory can be listed. Enter the same <span className="font-semibold">Remote directory</span> and{' '}
+              <span className="font-semibold">File pattern</span> you use on the stream. Passwords and keys are never returned in responses.
             </>
           ) : (
             <>

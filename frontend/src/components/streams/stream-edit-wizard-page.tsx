@@ -50,7 +50,7 @@ import {
   mergeStreamSampleConfirmations,
 } from './wizard/wizard-step-gates'
 import { wizardExtractEvents } from './wizard/wizard-json-extract'
-import { buildApiTestExtractedEventsPatch, buildApiTestSuccessPatch } from '../../utils/wizardUnionSchema'
+import { apiTestWithSavedRecordPath, buildApiTestExtractedEventsPatch, buildApiTestSuccessPatch } from '../../utils/wizardUnionSchema'
 import {
   buildAnalysisForSample,
   getOperationalSample,
@@ -314,15 +314,11 @@ export function StreamEditWizardPage({
   }, [])
   // Preview/sample results stay local. Autosave and leave-flush still require workspace_mutations.
   const updateApiTest = useCallback((next: WizardState['apiTest']) => {
-    setState((prev) =>
-      prev
-        ? {
-            ...prev,
-            apiTest: next,
-            stream: mergeStreamSampleConfirmations(prev.stream, next),
-          }
-        : prev,
-    )
+    setState((prev) => {
+      if (!prev) return prev
+      const stream = mergeStreamSampleConfirmations(prev.stream, next)
+      return { ...prev, apiTest: apiTestWithSavedRecordPath({ connector: prev.connector, stream }, next), stream }
+    })
   }, [])
   const patchStream = useCallback((patch: Partial<WizardState['stream']>) => {
     if (!canMutateWorkspaceRef.current) return
@@ -1348,8 +1344,8 @@ export function StreamEditWizardPage({
         </p>
       ) : null}
       {/* Toolbar only — App Shell owns the page title */}
-      <div className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider xl:flex-row xl:items-start xl:justify-between">
-        <div className="min-w-0 space-y-2">
+      <div className="space-y-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={headerStatusTone} className="font-bold uppercase tracking-wide">
               {headerStatus}
@@ -1362,6 +1358,64 @@ export function StreamEditWizardPage({
               {saveStateLabel}
             </span>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canRuntimeControl ? (
+              <StreamRunControlSwitch
+                status={runtimeStatus}
+                busy={controlBusy}
+                disabled={!isStreamSchedulerActive(runtimeStatus) && (runOnceBusy || runtimeVerificationBlocked)}
+                disabledReason={!isStreamSchedulerActive(runtimeStatus) ? (startBlockedReason ?? undefined) : undefined}
+                tooltipExtra={runControlTooltipExtra ?? undefined}
+                onToggle={(nextActive) => void runStreamControl(nextActive ? 'start' : 'stop')}
+              />
+            ) : null}
+            {canRuntimeControl && !pushSource ? (
+              <button
+                type="button"
+                disabled={controlBusy || runOnceBusy || isStarting || runtimeVerificationBlocked}
+                onClick={() => void executeRunOnce()}
+                className="inline-flex h-9 items-center rounded-lg bg-gdc-primary px-3 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {runOnceBusy ? 'Running…' : 'Run Now'}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmEditNavigation()) return
+                if (embedded) onClose?.()
+                else navigate(streamRuntimePath(streamId))
+              }}
+              className="inline-flex h-9 items-center rounded-lg border border-slate-200/90 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-200"
+            >
+              {embedded ? 'Close Stream configuration' : 'Back to monitoring'}
+            </button>
+            {canMutateWorkspace && backendStreamId != null && !embedded ? (
+              <button
+                type="button"
+                disabled={Boolean(streamDeleteBlockReason) || !persistedStreamName.trim()}
+                aria-describedby={streamDeleteBlockReason ? 'stream-delete-runtime-hint' : undefined}
+                onClick={() => {
+                  setStreamDeleteImpact({ status: 'loading' })
+                  setStreamDeleteOpen(true)
+                  setStreamDeleteConfirm('')
+                  setStreamDeleteError(null)
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-300/90 bg-white px-3 text-sm font-semibold text-red-800 shadow-sm hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/40 dark:bg-gdc-section dark:text-red-200 dark:hover:bg-red-950/40"
+                title={streamDeleteBlockReason ?? 'Delete this stream'}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                Delete
+              </button>
+            ) : null}
+            {canMutateWorkspace && backendStreamId != null && !embedded && streamDeleteBlockReason ? (
+              <span id="stream-delete-runtime-hint" className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-delete-running-hint">
+                {streamDeleteBlockReason}
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <div className="min-w-0 space-y-2">
           <div
             data-testid="stream-configuration-lifecycle"
             className="grid gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 text-[11px] text-slate-600 dark:border-gdc-border dark:bg-gdc-card dark:text-gdc-mutedStrong sm:grid-cols-3"
@@ -1389,62 +1443,6 @@ export function StreamEditWizardPage({
               ? `Editing ${state.stream.name} · changes auto-save only to this browser; Save now writes platform configuration only while the Stream is stopped; saving does not start or restart the Stream`
               : `Viewing ${state.stream.name} · read-only`}
           </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {canRuntimeControl ? (
-            <StreamRunControlSwitch
-              status={runtimeStatus}
-              busy={controlBusy}
-              disabled={!isStreamSchedulerActive(runtimeStatus) && (runOnceBusy || runtimeVerificationBlocked)}
-              disabledReason={!isStreamSchedulerActive(runtimeStatus) ? (startBlockedReason ?? undefined) : undefined}
-              tooltipExtra={runControlTooltipExtra ?? undefined}
-              onToggle={(nextActive) => void runStreamControl(nextActive ? 'start' : 'stop')}
-            />
-          ) : null}
-          {canRuntimeControl && !pushSource ? (
-            <button
-              type="button"
-              disabled={controlBusy || runOnceBusy || isStarting || runtimeVerificationBlocked}
-              onClick={() => void executeRunOnce()}
-              className="inline-flex h-9 items-center rounded-lg bg-gdc-primary px-3 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {runOnceBusy ? 'Running…' : 'Run Now'}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              if (!confirmEditNavigation()) return
-              if (embedded) onClose?.()
-              else navigate(streamRuntimePath(streamId))
-            }}
-            className="inline-flex h-9 items-center rounded-lg border border-slate-200/90 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-200"
-          >
-            {embedded ? 'Close Stream configuration' : 'Back to monitoring'}
-          </button>
-          {canMutateWorkspace && backendStreamId != null && !embedded ? (
-            <button
-              type="button"
-              disabled={Boolean(streamDeleteBlockReason) || !persistedStreamName.trim()}
-              aria-describedby={streamDeleteBlockReason ? 'stream-delete-runtime-hint' : undefined}
-              onClick={() => {
-                setStreamDeleteImpact({ status: 'loading' })
-                setStreamDeleteOpen(true)
-                setStreamDeleteConfirm('')
-                setStreamDeleteError(null)
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-300/90 bg-white px-3 text-sm font-semibold text-red-800 shadow-sm hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/40 dark:bg-gdc-section dark:text-red-200 dark:hover:bg-red-950/40"
-              title={streamDeleteBlockReason ?? 'Delete this stream'}
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden />
-              Delete
-            </button>
-          ) : null}
-          {canMutateWorkspace && backendStreamId != null && !embedded && streamDeleteBlockReason ? (
-            <span id="stream-delete-runtime-hint" className="text-xs text-slate-600 dark:text-gdc-muted" data-testid="stream-delete-running-hint">
-              {streamDeleteBlockReason}
-            </span>
-          ) : null}
         </div>
       </div>
 

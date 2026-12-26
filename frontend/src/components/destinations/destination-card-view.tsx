@@ -78,7 +78,7 @@ function DestinationCard({
         </div>
         <div className="min-w-0">
           <p className="truncate text-[13px] font-bold text-slate-900 dark:text-slate-50">{row.name}</p>
-          <p className="text-[10px] text-slate-500">{typeLabel(row.destination_type)}</p>
+          <p className="text-[10px] text-slate-500 dark:text-gdc-muted">{typeLabel(row.destination_type)}</p>
         </div>
       </div>
 
@@ -92,22 +92,22 @@ function DestinationCard({
       <div className="mt-3 flex items-center justify-around">
         <div className="flex flex-col items-center gap-0.5">
           <SemiGauge pct={capacityPct} size={52} strokeWidth={5} showLabel thresholds={thresholds} />
-          <span className="text-[9px] text-slate-500">Capacity</span>
+          <span className="text-[9px] text-slate-500 dark:text-gdc-muted">Capacity</span>
         </div>
         <div className="flex flex-col items-center gap-0.5">
           <DonutChart successPct={rt.successRatePct} size={44} strokeWidth={5} />
-          <span className="text-[9px] text-slate-500">Success ({rt.metricsWindowLabel})</span>
+          <span className="text-[9px] text-slate-500 dark:text-gdc-muted">Success ({rt.metricsWindowLabel})</span>
         </div>
       </div>
 
       {/* Stats grid */}
       <div className="mt-3 grid grid-cols-2 gap-1.5">
         <div className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-1.5">
-          <p className="text-[9px] uppercase tracking-wider text-slate-500">EPS</p>
+          <p className="text-[9px] uppercase tracking-wider text-slate-500 dark:text-gdc-muted">EPS</p>
           <p className="tabular-nums text-[12px] font-bold text-slate-800 dark:text-slate-200">{formatEps(rt.currentEps)}</p>
         </div>
         <div className="rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-2 py-1.5">
-          <p className="text-[9px] uppercase tracking-wider text-slate-500">Streams</p>
+          <p className="text-[9px] uppercase tracking-wider text-slate-500 dark:text-gdc-muted">Streams</p>
           <p className="tabular-nums text-[12px] font-bold text-slate-800 dark:text-slate-200">{rt.connectedStreams}</p>
         </div>
       </div>
@@ -179,7 +179,7 @@ import { useState } from 'react'
 export function DestinationCardView({ rows, onSelectRow, onEditRow, onDeleteRow, onTestRow, canEdit, canTest }: DestinationCardViewProps) {
   if (rows.length === 0) {
     return (
-      <div className="py-16 text-center text-[12px] text-slate-500">
+      <div className="py-16 text-center text-[12px] text-slate-500 dark:text-gdc-muted">
         No destinations match the current filters.
       </div>
     )

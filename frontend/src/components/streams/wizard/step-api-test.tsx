@@ -1459,7 +1459,7 @@ export function StepApiTest({
                   type="button"
                   onClick={onAdvanceToRecordSelection}
                   data-testid="wizard-run-test-open-record-selection"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-600 px-3 text-[12px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-emerald-500 dark:hover:bg-emerald-400"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-[12px] font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-emerald-700 dark:hover:bg-emerald-600"
                 >
                   Open Record Selection
                 </button>

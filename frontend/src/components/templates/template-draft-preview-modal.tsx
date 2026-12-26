@@ -254,7 +254,7 @@ export function TemplateDraftPreviewModal({
                       {c.path}
                     </button>
                     <ConfidenceBadge value={Number(c.confidence)} />
-                    <span className="text-slate-500">{c.reason}</span>
+                    <span className="text-slate-500 dark:text-gdc-muted">{c.reason}</span>
                   </li>
                 ))}
               </ul>
@@ -275,7 +275,7 @@ export function TemplateDraftPreviewModal({
                   ))}
                 </ul>
               ) : (
-                <p className="mt-2 text-[10px] text-slate-500">No mapping candidates without a JSON sample event.</p>
+                <p className="mt-2 text-[10px] text-slate-500 dark:text-gdc-muted">No mapping candidates without a JSON sample event.</p>
               )}
             </section>
             <section className="rounded-lg border border-slate-200 p-3 dark:border-gdc-border">
@@ -296,7 +296,7 @@ export function TemplateDraftPreviewModal({
                     {checkpointRec.field_path} · {checkpointRec.checkpoint_type}{' '}
                     <ConfidenceBadge value={Number(checkpointRec.confidence)} />
                   </p>
-                  <p className="text-[10px] text-slate-500">{checkpointRec.reason}</p>
+                  <p className="text-[10px] text-slate-500 dark:text-gdc-muted">{checkpointRec.reason}</p>
                 </div>
               ) : null}
             </section>

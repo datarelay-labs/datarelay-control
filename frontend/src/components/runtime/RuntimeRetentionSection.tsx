@@ -80,7 +80,7 @@ export function RuntimeRetentionSection() {
         (delivery logs, validation metrics, backfill history). Dry-run only counts eligible rows.
       </div>
       <div className="mt-3 flex items-center gap-2">
-        <Database className="h-4 w-4 text-slate-500" aria-hidden />
+        <Database className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
         <h2 className="text-[12px] font-semibold text-slate-900 dark:text-slate-100">Data retention</h2>
       </div>
       <p className="mt-1 text-[10px] leading-snug text-slate-500 dark:text-gdc-muted">
@@ -172,7 +172,7 @@ export function RuntimeRetentionSection() {
           </table>
         </div>
       ) : (
-        <p className="mt-2 text-[11px] text-slate-500">No preview loaded.</p>
+        <p className="mt-2 text-[11px] text-slate-500 dark:text-gdc-muted">No preview loaded.</p>
       )}
       {lastRun ? (
         <div className="mt-3 rounded-lg border border-violet-200/90 bg-violet-50/50 p-2.5 text-[11px] dark:border-violet-900/45 dark:bg-violet-950/25">

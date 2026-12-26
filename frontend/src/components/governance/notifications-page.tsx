@@ -601,21 +601,21 @@ export function NotificationsPage() {
           selectedEvent ? (
             <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[12px]">
               <div>
-                <dt className="text-slate-500">Event</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Event</dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">
                   {selectedEvent.event_type.replace(/_/g, ' ')}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Severity</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Severity</dt>
                 <dd>{selectedEvent.severity}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Status</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Status</dt>
                 <dd>{selectedEvent.status}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Time</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Time</dt>
                 <dd>{formatTime(selectedEvent.created_at)}</dd>
               </div>
             </dl>

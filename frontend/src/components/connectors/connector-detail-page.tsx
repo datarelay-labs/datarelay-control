@@ -7,6 +7,7 @@ import {
 } from '../../api/gdcBackup'
 import { deleteConnector, fetchConnectorById, updateConnector, type ConnectorWritePayload } from '../../api/gdcConnectors'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { CaptionedField } from './captioned-field'
 import { cn } from '../../lib/utils'
 import { ConnectorAuthTestPanel, type AuthTestHttpMethod } from './connector-auth-test-panel'
 import { connectorWritePayloadToInlineFlatSource } from './connector-write-to-inline-flat'
@@ -465,35 +466,41 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
       <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
         <h3 className={cn('mb-2 text-sm font-semibold', gdcUi.textTitle)}>Basic Information</h3>
         <div className="grid w-full min-w-0 gap-2 md:grid-cols-2">
-          <input
-            aria-label="Connector Name *"
-            placeholder="Connector Name *"
-            value={form.name ?? ''}
-            onChange={(e) => set('name', e.target.value)}
-            className={cn('h-9 w-full min-w-0', gdcUi.input)}
-          />
-          {!isS3 && !isDb && !isRemote && !isWebhook ? (
+          <CaptionedField caption="Connector Name *">
             <input
-              aria-label="Host / Base URL *"
-              placeholder="Host / Base URL *"
-              value={form.base_url ?? ''}
-              onChange={(e) =>
-                setForm((prev) =>
-                  prev ? { ...prev, base_url: e.target.value, host: e.target.value } : prev,
-                )
-              }
+              aria-label="Connector Name *"
+              placeholder="Connector Name *"
+              value={form.name ?? ''}
+              onChange={(e) => set('name', e.target.value)}
               className={cn('h-9 w-full min-w-0', gdcUi.input)}
             />
+          </CaptionedField>
+          {!isS3 && !isDb && !isRemote && !isWebhook ? (
+            <CaptionedField caption="Host / Base URL *">
+              <input
+                aria-label="Host / Base URL *"
+                placeholder="Host / Base URL *"
+                value={form.base_url ?? ''}
+                onChange={(e) =>
+                  setForm((prev) =>
+                    prev ? { ...prev, base_url: e.target.value, host: e.target.value } : prev,
+                  )
+                }
+                className={cn('h-9 w-full min-w-0', gdcUi.input)}
+              />
+            </CaptionedField>
           ) : (
             <div className="hidden md:block" aria-hidden />
           )}
-          <input
-            aria-label="Description"
-            placeholder="Description"
-            value={form.description ?? ''}
-            onChange={(e) => set('description', e.target.value)}
-            className={cn('h-9 w-full min-w-0 md:col-span-2', gdcUi.input)}
-          />
+          <CaptionedField caption="Description" className="md:col-span-2">
+            <input
+              aria-label="Description"
+              placeholder="Description"
+              value={form.description ?? ''}
+              onChange={(e) => set('description', e.target.value)}
+              className={cn('h-9 w-full min-w-0', gdcUi.input)}
+            />
+          </CaptionedField>
         </div>
       </section>
       {isS3 ? (
@@ -521,17 +528,19 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
           <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
             <h3 className={cn('mb-2 text-sm font-semibold', gdcUi.textTitle)}>Connection Options</h3>
             <div className="grid w-full min-w-0 gap-2 md:grid-cols-2">
-              <label className={cn('flex min-w-0 items-center gap-2 text-sm', gdcUi.textTitle)}>
+              <label className={cn('flex min-h-9 min-w-0 items-center gap-2 self-end text-sm', gdcUi.textTitle)}>
                 <input type="checkbox" checked={Boolean(form.verify_ssl)} onChange={(e) => set('verify_ssl', e.target.checked)} />
                 Verify SSL
               </label>
-              <input
-                aria-label="HTTP Proxy"
-                placeholder="HTTP Proxy"
-                value={form.http_proxy ?? ''}
-                onChange={(e) => set('http_proxy', e.target.value)}
-                className={cn('h-9 w-full min-w-0', gdcUi.input)}
-              />
+              <CaptionedField caption="HTTP Proxy">
+                <input
+                  aria-label="HTTP Proxy"
+                  placeholder="HTTP Proxy"
+                  value={form.http_proxy ?? ''}
+                  onChange={(e) => set('http_proxy', e.target.value)}
+                  className={cn('h-9 w-full min-w-0', gdcUi.input)}
+                />
+              </CaptionedField>
             </div>
           </section>
           <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
@@ -597,7 +606,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         <button type="button" disabled={busy} onClick={() => void onSave()} className="h-9 rounded bg-violet-600 px-3 text-sm font-semibold text-white">
           {busy ? 'Saving...' : 'Save'}
         </button>
-        <button type="button" disabled={busy} onClick={() => { setError(null); setDeleteOpen(true) }} className="h-9 rounded border border-red-300 px-3 text-sm text-red-700">
+        <button type="button" disabled={busy} onClick={() => { setError(null); setDeleteOpen(true) }} className="h-9 rounded border border-red-300 px-3 text-sm text-red-700 dark:border-red-500/40 dark:text-red-200">
           Delete
         </button>
       </div>

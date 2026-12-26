@@ -660,8 +660,9 @@ export function AppShellLayout() {
   const rootClassName = useMemo(
     () =>
       [
-        isDark ? 'dark bg-gdc-page' : 'bg-slate-100',
-        'relative min-h-screen text-slate-950 transition-colors dark:text-slate-100',
+        // `dark:` variants need an ancestor with `.dark`, so the element that carries the class sets its own text colour.
+        isDark ? 'dark bg-gdc-page text-slate-100' : 'bg-slate-100 text-slate-950',
+        'relative min-h-screen transition-colors',
       ].join(' '),
     [isDark],
   )

@@ -152,7 +152,7 @@ export function StreamConfigurationRevisions({
           type="button"
           onClick={() => void loadVersions()}
           disabled={busy}
-          className="font-semibold text-gdc-primary hover:underline disabled:opacity-60"
+          className="font-semibold text-gdc-primary dark:text-violet-300 hover:underline disabled:opacity-60"
         >
           Refresh history
         </button>
@@ -183,7 +183,7 @@ export function StreamConfigurationRevisions({
                   type="button"
                   disabled={busy}
                   onClick={() => void review(version)}
-                  className="font-semibold text-gdc-primary hover:underline disabled:opacity-60"
+                  className="font-semibold text-gdc-primary dark:text-violet-300 hover:underline disabled:opacity-60"
                 >
                   Review v{version.version}
                 </button>

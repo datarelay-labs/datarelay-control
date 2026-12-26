@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronDown, Database, Layers, Loader2, ShieldCheck, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { themePortalTarget } from '../../../lib/theme-portal-target'
 import { cn } from '../../../lib/utils'
 import {
   previewTemplateDraftInference,
@@ -407,13 +408,13 @@ export function MetadataMappingMenu({ state, onChangeMapping }: MetadataMappingM
                               <span className="truncate font-mono text-[10px]">{item.sourceJsonPath} → {item.outputField}</span>
                               <span className="shrink-0 text-[9px] font-semibold text-violet-700 dark:text-violet-300">{bucket}</span>
                             </span>
-                            <span className="block text-[9px] text-slate-500">{Math.round(item.confidence * 100)}% · {item.reason || 'Deterministic schema/sample match'}</span>
+                            <span className="block text-[9px] text-slate-500 dark:text-gdc-muted">{Math.round(item.confidence * 100)}% · {item.reason || 'Deterministic schema/sample match'}</span>
                           </span>
                         </label>
                       )
                     })}
                   </div>
-                  <p className="mt-1 text-[9px] text-slate-500">High-confidence suggestions are preselected. Review medium-confidence suggestions; leave No Match unchecked to skip. Nothing is applied until you confirm.</p>
+                  <p className="mt-1 text-[9px] text-slate-500 dark:text-gdc-muted">High-confidence suggestions are preselected. Review medium-confidence suggestions; leave No Match unchecked to skip. Nothing is applied until you confirm.</p>
                   {analysis.conflicts.length > 0 ? (
                     <p className="mt-1 text-[10px] leading-snug text-amber-700 dark:text-amber-300">
                       Manual output fields win over selected Stellar suggestions; no unselected field is applied automatically.
@@ -436,7 +437,7 @@ export function MetadataMappingMenu({ state, onChangeMapping }: MetadataMappingM
                 </p>
               ) : null}
             </div>,
-            document.body,
+            themePortalTarget(),
           )
         : null}
     </>

@@ -55,9 +55,9 @@ function entityLabel(row: AuditLogItemDto) {
 }
 
 function resultBadgeClass(result: string) {
-  if (result === 'success') return 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
-  if (result === 'failure') return 'border-red-500/35 bg-red-500/15 text-red-200'
-  return 'border-gdc-border bg-gdc-panel text-gdc-muted'
+  if (result === 'success') return 'border-emerald-500/35 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+  if (result === 'failure') return 'border-red-500/35 bg-red-500/15 text-red-800 dark:text-red-200'
+  return 'border-slate-200 bg-slate-50 text-slate-700 dark:border-gdc-border dark:bg-gdc-panel dark:text-gdc-muted'
 }
 
 type AppliedFilters = {
@@ -130,7 +130,7 @@ export function AuditLogsPage() {
         </div>
         <button
           type="button"
-          className={gdcUi.secondaryBtn}
+          className={cn(gdcUi.secondaryBtn, 'inline-flex items-center gap-1.5')}
           disabled={busy}
           onClick={() => void load(offset, applied)}
           data-testid="audit-logs-refresh"
@@ -142,7 +142,7 @@ export function AuditLogsPage() {
 
       <div className={cn(gdcUi.cardShell, 'p-4')}>
         <div className="mb-4 flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-xs text-gdc-muted">
+          <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-gdc-muted">
             Action
             <input
               className={gdcUi.input}
@@ -152,7 +152,7 @@ export function AuditLogsPage() {
               data-testid="audit-filter-action"
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs text-gdc-muted">
+          <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-gdc-muted">
             Entity type
             <input
               className={gdcUi.input}
@@ -162,7 +162,7 @@ export function AuditLogsPage() {
               data-testid="audit-filter-entity"
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs text-gdc-muted">
+          <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-gdc-muted">
             Result
             <select
               className={gdcUi.input}
@@ -187,7 +187,7 @@ export function AuditLogsPage() {
         </div>
 
         {error ? (
-          <p className="text-sm text-red-300" data-testid="audit-logs-error">
+          <p className="text-sm text-red-700 dark:text-red-300" data-testid="audit-logs-error">
             {error}
           </p>
         ) : null}
@@ -195,7 +195,7 @@ export function AuditLogsPage() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-left text-sm" data-testid="audit-logs-table">
             <thead>
-              <tr className="border-b border-gdc-border text-xs uppercase tracking-wide text-gdc-muted">
+              <tr className="border-b border-slate-200 dark:border-gdc-border text-xs uppercase tracking-wide text-slate-600 dark:text-gdc-muted">
                 <th className="px-3 py-2 font-medium">Time</th>
                 <th className="px-3 py-2 font-medium">Actor</th>
                 <th className="px-3 py-2 font-medium">Action</th>
@@ -207,17 +207,17 @@ export function AuditLogsPage() {
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-3 py-8 text-center text-gdc-muted">
+                  <td colSpan={6} className="px-3 py-8 text-center text-slate-600 dark:text-gdc-muted">
                     {busy ? 'Loading…' : 'No audit entries match the current filters.'}
                   </td>
                 </tr>
               ) : (
                 rows.map((row) => (
-                  <tr key={row.id} className="border-b border-gdc-border/60 hover:bg-gdc-elevated/40">
-                    <td className="whitespace-nowrap px-3 py-2 text-gdc-muted">{formatTimestamp(row.created_at)}</td>
+                  <tr key={row.id} className="border-b border-slate-200 dark:border-gdc-border/60 hover:bg-slate-50 dark:hover:bg-gdc-elevated/40">
+                    <td className="whitespace-nowrap px-3 py-2 text-slate-600 dark:text-gdc-muted">{formatTimestamp(row.created_at)}</td>
                     <td className="px-3 py-2">{row.actor_username || '—'}</td>
                     <td className="px-3 py-2 font-mono text-xs">{row.action}</td>
-                    <td className="px-3 py-2 text-gdc-muted">{entityLabel(row)}</td>
+                    <td className="px-3 py-2 text-slate-600 dark:text-gdc-muted">{entityLabel(row)}</td>
                     <td className="px-3 py-2">
                       <span
                         className={cn(
@@ -231,7 +231,7 @@ export function AuditLogsPage() {
                     <td className="max-w-md truncate px-3 py-2" title={row.summary || ''}>
                       {row.summary || '—'}
                       {changedFieldLabels(row).length > 0 && (
-                        <div className="mt-1 whitespace-normal text-xs text-gdc-muted">
+                        <div className="mt-1 whitespace-normal text-xs text-slate-600 dark:text-gdc-muted">
                           Changed: {changedFieldLabels(row).join(', ')}
                         </div>
                       )}
@@ -242,7 +242,7 @@ export function AuditLogsPage() {
             </tbody>
           </table>
         </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-gdc-muted">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-gdc-muted">
           <p className="flex items-center gap-2">
             <ClipboardList className="h-3.5 w-3.5" />
             Showing {pageStart}-{pageEnd} of {total} entries

@@ -144,7 +144,7 @@ export function TemplateDraftsPanel() {
                 )}
               >
                 <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">{row.display_name}</p>
-                <p className="mt-0.5 font-mono text-[10px] text-slate-500">{row.id}</p>
+                <p className="mt-0.5 font-mono text-[10px] text-slate-500 dark:text-gdc-muted">{row.id}</p>
                 <p className="mt-1 text-[11px] text-slate-600 dark:text-gdc-muted">
                   {[row.vendor, row.product, row.import_source].filter(Boolean).join(' · ')}
                 </p>
@@ -163,7 +163,7 @@ export function TemplateDraftsPanel() {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{detail.display_name}</h3>
-                  <p className="font-mono text-[10px] text-slate-500">{detail.id}</p>
+                  <p className="font-mono text-[10px] text-slate-500 dark:text-gdc-muted">{detail.id}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -194,19 +194,19 @@ export function TemplateDraftsPanel() {
               </div>
               <dl className="grid gap-2 text-[11px] sm:grid-cols-2">
                 <div>
-                  <dt className="text-slate-500">Import source</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Import source</dt>
                   <dd>{detail.import_source}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Auth type</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Auth type</dt>
                   <dd>{detail.auth_type ?? '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Event array path</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Event array path</dt>
                   <dd className="font-mono">{detail.inference?.event_array_path ?? '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Use case</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Use case</dt>
                   <dd>{detail.use_case ?? '—'}</dd>
                 </div>
               </dl>

@@ -1524,7 +1524,7 @@ export function LogsExplorerPage() {
         </div>
         <div className="flex flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <div className="flex min-w-[140px] flex-1 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 shadow-sm dark:border-gdc-inputBorder dark:bg-gdc-input">
+            <div className="flex min-w-[10.5rem] items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 shadow-sm dark:border-gdc-inputBorder dark:bg-gdc-input">
               <Clock className="h-4 w-4 shrink-0 text-slate-400 dark:text-gdc-muted" aria-hidden />
               <SelectField id="logs-time-range" label="Time range" value={timeRange} options={TIME_RANGE_OPTIONS} onChange={changeTimeRange} />
             </div>
@@ -1553,7 +1553,7 @@ export function LogsExplorerPage() {
                 setSearchParams(next, { replace: true })
               }}
             />
-            <div className="relative min-w-0 flex-[2]">
+            <div className="relative min-w-[16rem] flex-[2]">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-gdc-muted"
                 aria-hidden

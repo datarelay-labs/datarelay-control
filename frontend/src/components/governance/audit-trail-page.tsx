@@ -757,7 +757,7 @@ export function AuditTrailPage() {
               <tbody>
                 {loading && events.length === 0 ? (
                   <tr className={opTr}>
-                    <td colSpan={6} className={cn(opTd, 'py-8 text-center text-slate-500')}>
+                    <td colSpan={6} className={cn(opTd, 'py-8 text-center text-slate-500 dark:text-gdc-muted')}>
                       <span className="inline-flex items-center gap-2" data-testid="audit-loading">
                         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                         Loading audit events…
@@ -788,7 +788,7 @@ export function AuditTrailPage() {
                         aria-pressed={selected}
                         data-testid={`audit-row-${row.correlation_id}-${row.event_type}`}
                       >
-                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500')}>
+                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500 dark:text-gdc-muted')}>
                           {formatTime(row.event_time)}
                         </td>
                         <td className={opTd}>

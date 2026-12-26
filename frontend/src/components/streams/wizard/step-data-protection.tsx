@@ -551,7 +551,7 @@ export function StepDataProtection({
         ) : (
           <div className="mt-4 space-y-3">
             <div
-              className="hidden gap-3 rounded-lg border border-dashed border-slate-200/90 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:border-gdc-border md:grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+              className="hidden gap-3 rounded-lg border border-dashed border-slate-200/90 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted dark:border-gdc-border md:grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
               aria-hidden
             >
               <span>Detected Fields</span>

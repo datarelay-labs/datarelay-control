@@ -105,7 +105,7 @@ export function ConnectorRowActions({ row, onAuthCheckStart, onAuthCheckEnd, onA
           {toast}
         </span>
       ) : null}
-      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" aria-hidden /> : null}
+      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500 dark:text-gdc-muted" aria-hidden /> : null}
       <Link
         to={connectorDetailPath(String(row.id))}
         aria-label={`${canEdit ? 'Edit' : 'View'} connector ${row.name}`}

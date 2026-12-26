@@ -1028,7 +1028,7 @@ export function QuarantineCenterPage() {
               <tbody>
                 {loading && events.length === 0 ? (
                   <tr className={opTr}>
-                    <td colSpan={readOnly ? 7 : 8} className={cn(opTd, 'py-8 text-center text-slate-500')}>
+                    <td colSpan={readOnly ? 7 : 8} className={cn(opTd, 'py-8 text-center text-slate-500 dark:text-gdc-muted')}>
                       <span className="inline-flex items-center gap-2" data-testid="quarantine-loading">
                         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                         Loading quarantine events…
@@ -1109,7 +1109,7 @@ export function QuarantineCenterPage() {
                             {statusLabel(row.status)}
                           </span>
                         </td>
-                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500')}>
+                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500 dark:text-gdc-muted')}>
                           {formatTime(row.quarantined_at)}
                         </td>
                       </tr>

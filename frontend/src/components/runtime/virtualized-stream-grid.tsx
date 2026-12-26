@@ -132,7 +132,7 @@ export function VirtualizedStreamGrid({
                     <span>
                       {row.collapsed ? '▸' : '▾'} {row.label}
                     </span>
-                    <span className="tabular-nums text-slate-500">{row.count}</span>
+                    <span className="tabular-nums text-slate-500 dark:text-gdc-muted">{row.count}</span>
                   </button>
                 )
               }

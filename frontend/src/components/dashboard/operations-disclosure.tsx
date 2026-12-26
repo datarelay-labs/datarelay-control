@@ -20,7 +20,7 @@ function DisclosureSection({ title, testId, defaultOpen = false, children }: Dis
         aria-expanded={open}
       >
         <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">{title}</span>
-        <ChevronDown className={cn('h-4 w-4 text-slate-500 transition', open && 'rotate-180')} aria-hidden />
+        <ChevronDown className={cn('h-4 w-4 text-slate-500 dark:text-gdc-muted transition', open && 'rotate-180')} aria-hidden />
       </button>
       {open ? <div className="space-y-4 border-t border-slate-200/70 px-4 py-4 dark:border-gdc-border">{children}</div> : null}
     </section>

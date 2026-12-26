@@ -124,7 +124,7 @@ export function ValidationOverviewPage() {
           aria-label="Dev validation source lab"
         >
           <div className="border-b border-slate-100 px-3 py-2 dark:border-gdc-border">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
               Dev validation — S3 / database / remote file smoke
             </h2>
             <p className="text-[10px] text-slate-500 dark:text-gdc-mutedStrong">
@@ -159,7 +159,7 @@ export function ValidationOverviewPage() {
                   <tr key={s.template_key} className={cn(opTr, !r && 'opacity-60')}>
                     <td className={opTd}>
                       <span className="font-medium text-slate-900 dark:text-slate-100">{s.label}</span>
-                      <div className="font-mono text-[10px] text-slate-500">{s.template_key}</div>
+                      <div className="font-mono text-[10px] text-slate-500 dark:text-gdc-muted">{s.template_key}</div>
                     </td>
                     <td className={opTd}>{r ? <ValidationHealthPill status={r.last_status} /> : <span className="text-slate-400">—</span>}</td>
                     <td className={opTd}>
@@ -320,40 +320,40 @@ export function ValidationOverviewPage() {
 
         <aside className="w-full shrink-0 space-y-3 xl:sticky xl:top-4 xl:w-[340px]" aria-label="Health check summary">
           <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-gdc-border dark:bg-gdc-card">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Active posture</h3>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Active posture</h3>
             {op ? (
               <dl className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px]">
                 <div>
-                  <dt className="text-slate-500">Failing</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Failing</dt>
                   <dd className="text-lg font-bold text-rose-600">{op.failing_validations_count}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Degraded</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Degraded</dt>
                   <dd className="text-lg font-bold text-amber-700">{op.degraded_validations_count}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Open critical</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Open critical</dt>
                   <dd className="text-lg font-bold text-rose-700">{op.open_alerts_critical}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Checkpoint drift</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Checkpoint drift</dt>
                   <dd className="text-lg font-bold text-slate-900 dark:text-slate-100">{op.open_checkpoint_drift_alerts}</dd>
                 </div>
               </dl>
             ) : (
-              <p className="mt-1 text-[11px] text-slate-500">No operational summary.</p>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-gdc-muted">No operational summary.</p>
             )}
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-gdc-border dark:bg-gdc-card dark:shadow-gdc-control">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Active failures</h3>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Active failures</h3>
             {op && op.latest_open_alerts.length > 0 ? (
               <ul className="mt-2 max-h-52 space-y-2 overflow-y-auto">
                 {op.latest_open_alerts.slice(0, 12).map((a) => (
                   <li key={a.id} className="rounded border border-slate-100 p-2 dark:border-gdc-border">
                     <div className="flex items-center gap-2">
                       <ValidationSeverityBadge severity={a.severity} />
-                      <span className="font-mono text-[10px] text-slate-500">val #{a.validation_id}</span>
+                      <span className="font-mono text-[10px] text-slate-500 dark:text-gdc-muted">val #{a.validation_id}</span>
                     </div>
                     <p className="mt-1 text-[11px] font-medium text-slate-900 dark:text-slate-50">{a.title}</p>
                     <Link
@@ -366,28 +366,28 @@ export function ValidationOverviewPage() {
                 ))}
               </ul>
             ) : (
-              <p className="mt-2 text-[11px] text-slate-500">No open alerts.</p>
+              <p className="mt-2 text-[11px] text-slate-500 dark:text-gdc-muted">No open alerts.</p>
             )}
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-gdc-border dark:bg-gdc-card dark:shadow-gdc-control">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Recovery timeline</h3>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Recovery timeline</h3>
             {op && op.latest_recoveries.length > 0 ? (
               <ul className="mt-2 space-y-1.5 text-[11px] text-slate-800 dark:text-slate-200">
                 {op.latest_recoveries.map((r) => (
                   <li key={r.id} className="border-l-2 border-emerald-500/60 pl-2">
                     <span className="font-medium">{r.title}</span>
-                    <span className="block font-mono text-[10px] text-slate-500">{formatTimestampWithResolvedTimezone(r.created_at)}</span>
+                    <span className="block font-mono text-[10px] text-slate-500 dark:text-gdc-muted">{formatTimestampWithResolvedTimezone(r.created_at)}</span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="mt-2 text-[11px] text-slate-500">No recent recoveries.</p>
+              <p className="mt-2 text-[11px] text-slate-500 dark:text-gdc-muted">No recent recoveries.</p>
             )}
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-gdc-border dark:bg-gdc-card dark:shadow-gdc-control">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">24h outcome trend</h3>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">24h outcome trend</h3>
             {op ? <ValidationOutcomeTrendChart buckets={op.outcome_trend_24h} /> : null}
           </div>
         </aside>

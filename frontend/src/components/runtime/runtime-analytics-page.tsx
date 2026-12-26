@@ -310,7 +310,7 @@ export function RuntimeAnalyticsPage() {
       ) : null}
 
       {loading && !failures ? (
-        <div className="flex items-center gap-2 text-[12px] text-slate-500">
+        <div className="flex items-center gap-2 text-[12px] text-slate-500 dark:text-gdc-muted">
           <RefreshCw className="h-4 w-4 animate-spin" aria-hidden />
           Loading analytics…
         </div>
@@ -371,11 +371,11 @@ export function RuntimeAnalyticsPage() {
                   <h2 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">Failure histogram</h2>
                   <p className="mt-0.5 text-[10px] text-slate-500 dark:text-gdc-muted">{failureTrendSemantics}</p>
                 </div>
-                <span className="text-[10px] text-slate-500">{failures.time.window}</span>
+                <span className="text-[10px] text-slate-500 dark:text-gdc-muted">{failures.time.window}</span>
               </div>
               <div className="h-[200px] p-2">
                 {trendData.length === 0 ? (
-                  <div className="flex h-full flex-col items-center justify-center text-center text-[12px] text-slate-500">
+                  <div className="flex h-full flex-col items-center justify-center text-center text-[12px] text-slate-500 dark:text-gdc-muted">
                     {emptyOperational ? 'No delivery outcomes in this window.' : 'No failure samples in this window.'}
                   </div>
                 ) : (
@@ -402,7 +402,7 @@ export function RuntimeAnalyticsPage() {
               </div>
               <ul className="max-h-[200px] divide-y divide-slate-100 overflow-auto dark:divide-slate-800">
                 {(failures.top_error_codes ?? []).length === 0 ? (
-                  <li className="px-3 py-6 text-center text-[12px] text-slate-500">No error_code values</li>
+                  <li className="px-3 py-6 text-center text-[12px] text-slate-500 dark:text-gdc-muted">No error_code values</li>
                 ) : (
                   failures.top_error_codes.map((c) => (
                     <li key={`${c.error_code ?? 'null'}-${c.count}`} className="flex items-center justify-between px-3 py-2 text-[12px]">
@@ -436,11 +436,11 @@ export function RuntimeAnalyticsPage() {
               </div>
               <dl className="grid grid-cols-2 gap-2 p-3 text-[12px]">
                 <div>
-                  <dt className="text-[10px] font-semibold uppercase text-slate-500">Logged retry units (sum)</dt>
+                  <dt className="text-[10px] font-semibold uppercase text-slate-500 dark:text-gdc-muted">Logged retry units (sum)</dt>
                   <dd className="font-mono text-slate-900 dark:text-slate-50">{retries.retry_column_sum}</dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] font-semibold uppercase text-slate-500">Window label</dt>
+                  <dt className="text-[10px] font-semibold uppercase text-slate-500 dark:text-gdc-muted">Window label</dt>
                   <dd className="font-mono text-slate-900 dark:text-slate-50">{retries.time.window}</dd>
                 </div>
               </dl>
@@ -450,10 +450,10 @@ export function RuntimeAnalyticsPage() {
           <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm dark:border-gdc-border dark:bg-gdc-card">
             <div className="flex items-center justify-between border-b border-slate-200/80 px-3 py-2 dark:border-gdc-border">
               <h2 className="flex items-center gap-2 text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                <RouteIcon className="h-4 w-4 text-slate-500" aria-hidden />
+                <RouteIcon className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
                 Unstable routes
               </h2>
-              <span className="text-[10px] text-slate-500">failure_rate ≥ 15% · n ≥ 5</span>
+              <span className="text-[10px] text-slate-500 dark:text-gdc-muted">failure_rate ≥ 15% · n ≥ 5</span>
             </div>
             <div className="overflow-x-auto">
               <table className={opTable}>
@@ -506,7 +506,7 @@ export function RuntimeAnalyticsPage() {
           <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm dark:border-gdc-border dark:bg-gdc-card">
             <div className="flex items-center justify-between border-b border-slate-200/80 px-3 py-2 dark:border-gdc-border">
               <h2 className="flex items-center gap-2 text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                <Activity className="h-4 w-4 text-slate-500" aria-hidden />
+                <Activity className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
                 Retry-heavy streams
               </h2>
             </div>

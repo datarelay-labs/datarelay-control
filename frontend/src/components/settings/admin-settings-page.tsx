@@ -287,6 +287,19 @@ export function AdminSettingsPage() {
       if (res.reconnect_url) {
         // This address does not answer any more; reloading from it would only show an error (BFS F-1416).
         setReconnectUrl(res.reconnect_url)
+        // The state cannot be read back from here; what was just accepted is no unsaved change.
+        setHttps((current) =>
+          current
+            ? {
+                ...current,
+                enabled: httpsDraft.enabled,
+                redirect_http_to_https: httpsDraft.redirect_http_to_https,
+                certificate_valid_days: httpsDraft.certificate_valid_days,
+                certificate_ip_addresses: ips,
+                certificate_dns_names: dns,
+              }
+            : current,
+        )
         return
       }
       await refreshAll()
@@ -834,7 +847,7 @@ export function AdminSettingsPage() {
                 </div>
               </div>
             ) : (
-              <p className="text-sm text-slate-500" role="status" data-testid="admin-https-unavailable">
+              <p className="text-sm text-slate-500 dark:text-gdc-muted" role="status" data-testid="admin-https-unavailable">
                 {loadError && effectiveRole !== 'ADMINISTRATOR'
                   ? 'HTTPS settings are available to Administrators only.'
                   : loadError ? 'HTTPS settings could not be read.' : 'Loading HTTPS settings…'}
@@ -1607,13 +1620,13 @@ export function AdminSettingsPage() {
               <dl className="mt-4 space-y-2 text-[13px]">
                 {Object.entries(systemInfo).map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-2 border-b border-slate-100 py-1 dark:border-gdc-border">
-                    <dt className="text-slate-500">{k}</dt>
+                    <dt className="text-slate-500 dark:text-gdc-muted">{k}</dt>
                     <dd className="max-w-[60%] break-all text-right font-medium text-slate-900 dark:text-slate-100">{String(v)}</dd>
                   </div>
                 ))}
               </dl>
             ) : (
-              <p className="mt-3 text-[13px] text-slate-500">Loading…</p>
+              <p className="mt-3 text-[13px] text-slate-500 dark:text-gdc-muted">Loading…</p>
             )}
             <div className="mt-4 flex justify-end">
               <button type="button" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-200 dark:hover:bg-gdc-rowHover" onClick={() => setSystemOpen(false)}>

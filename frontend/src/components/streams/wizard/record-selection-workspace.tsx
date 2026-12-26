@@ -527,7 +527,7 @@ export function RecordSelectionWorkspace({
           </p>
         ) : null}
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[min(100%,24rem)] flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Record Selection</h3>
             </div>
@@ -872,7 +872,7 @@ export function RecordSelectionWorkspace({
                   showCopyPath={false}
                 />
               ) : (
-                <p className="text-[11px] text-slate-500">Tree view requires a JSON object or array.</p>
+                <p className="text-[11px] text-slate-500 dark:text-gdc-muted">Tree view requires a JSON object or array.</p>
               )}
             </div>
           )}

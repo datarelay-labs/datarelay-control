@@ -9,6 +9,7 @@ import {
 } from '../../utils/httpImportDraft'
 import { CurlImportPanel, PostmanImportPanel } from './http-import-panel'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { CaptionedField } from './captioned-field'
 import { cn } from '../../lib/utils'
 import { DEFAULT_GENERIC_HTTP_COMMON_HEADERS } from '../../constants/genericHttpConnectorDefaults'
 import { ConnectorAuthTestPanel, type AuthTestHttpMethod } from './connector-auth-test-panel'
@@ -459,29 +460,35 @@ export function NewConnectorWizardPage({
       <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
         <h3 className={cn('mb-2 text-sm font-semibold', gdcUi.textTitle)}>Basic Information</h3>
         <div className="grid w-full min-w-0 gap-2 md:grid-cols-2">
-          <input
-            aria-label="Connector Name *"
-            placeholder="Connector Name *"
-            value={form.name ?? ''}
-            onChange={(e) => set('name', e.target.value)}
-            className={cn('h-9 w-full', gdcUi.input)}
-          />
+          <CaptionedField caption="Connector Name *">
+            <input
+              aria-label="Connector Name *"
+              placeholder="Connector Name *"
+              value={form.name ?? ''}
+              onChange={(e) => set('name', e.target.value)}
+              className={cn('h-9 w-full', gdcUi.input)}
+            />
+          </CaptionedField>
           {!isS3 && !isDb && !isRemote && !isWebhook ? (
-            <input
-              aria-label="Host / Base URL *"
-              placeholder="Host / Base URL *"
-              value={form.base_url ?? ''}
-              onChange={(e) => set('base_url', e.target.value)}
-              className={cn('h-9 w-full', gdcUi.input)}
-            />
+            <CaptionedField caption="Host / Base URL *">
+              <input
+                aria-label="Host / Base URL *"
+                placeholder="Host / Base URL *"
+                value={form.base_url ?? ''}
+                onChange={(e) => set('base_url', e.target.value)}
+                className={cn('h-9 w-full', gdcUi.input)}
+              />
+            </CaptionedField>
           ) : isDb ? (
-            <input
-              aria-label="Database host *"
-              placeholder="Database host *"
-              value={form.host ?? ''}
-              onChange={(e) => set('host', e.target.value)}
-              className={cn('h-9 w-full', gdcUi.input)}
-            />
+            <CaptionedField caption="Database host *">
+              <input
+                aria-label="Database host *"
+                placeholder="Database host *"
+                value={form.host ?? ''}
+                onChange={(e) => set('host', e.target.value)}
+                className={cn('h-9 w-full', gdcUi.input)}
+              />
+            </CaptionedField>
           ) : isRemote ? (
             <div className="text-[11px] leading-relaxed text-slate-500 dark:text-gdc-muted md:col-span-1">
               SSH host and credentials are configured in the <span className="font-semibold">Remote connection</span> section below.
@@ -495,13 +502,15 @@ export function NewConnectorWizardPage({
               S3 connectors use <span className="font-semibold">Endpoint URL</span> in the section below instead of HTTP base URL.
             </div>
           )}
-          <input
-            aria-label="Description"
-            placeholder="Description"
-            value={form.description ?? ''}
-            onChange={(e) => set('description', e.target.value)}
-            className={cn('h-9 w-full md:col-span-2', gdcUi.input)}
-          />
+          <CaptionedField caption="Description" className="md:col-span-2">
+            <input
+              aria-label="Description"
+              placeholder="Description"
+              value={form.description ?? ''}
+              onChange={(e) => set('description', e.target.value)}
+              className={cn('h-9 w-full', gdcUi.input)}
+            />
+          </CaptionedField>
         </div>
       </section>
 
@@ -524,17 +533,19 @@ export function NewConnectorWizardPage({
           <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
             <h3 className={cn('mb-2 text-sm font-semibold', gdcUi.textTitle)}>Connection Options</h3>
             <div className="grid w-full min-w-0 gap-2 md:grid-cols-2">
-              <label className={cn('flex items-center gap-2 text-sm', gdcUi.textTitle)}>
+              <label className={cn('flex min-h-9 items-center gap-2 self-end text-sm', gdcUi.textTitle)}>
                 <input type="checkbox" checked={Boolean(form.verify_ssl)} onChange={(e) => set('verify_ssl', e.target.checked)} />
                 Verify SSL
               </label>
-              <input
-                aria-label="HTTP Proxy"
-                placeholder="HTTP Proxy"
-                value={form.http_proxy ?? ''}
-                onChange={(e) => set('http_proxy', e.target.value)}
-                className={cn('h-9 w-full', gdcUi.input)}
-              />
+              <CaptionedField caption="HTTP Proxy">
+                <input
+                  aria-label="HTTP Proxy"
+                  placeholder="HTTP Proxy"
+                  value={form.http_proxy ?? ''}
+                  onChange={(e) => set('http_proxy', e.target.value)}
+                  className={cn('h-9 w-full', gdcUi.input)}
+                />
+              </CaptionedField>
             </div>
           </section>
 

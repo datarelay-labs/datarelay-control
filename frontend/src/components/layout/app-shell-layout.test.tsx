@@ -89,7 +89,9 @@ describe('AppShellLayout responsive accessibility', () => {
     expect(documentRoot).toHaveAttribute('data-dr-theme', 'dark')
     expect(portalProbe.closest('[data-dr-theme]')).toBe(documentRoot)
     expect(shell).toHaveAttribute('data-dr-theme', 'dark')
-    expect(shell).toHaveClass('dark')
+    // Text without its own colour inherits this one; `dark:` variants do not apply to the element carrying `.dark`.
+    expect(shell).toHaveClass('dark', 'text-slate-100')
+    expect(shell).not.toHaveClass('text-slate-950')
 
     await user.click(screen.getByRole('button', { name: 'Toggle color theme' }))
 
@@ -97,6 +99,7 @@ describe('AppShellLayout responsive accessibility', () => {
     expect(portalProbe.closest('[data-dr-theme]')).toBe(documentRoot)
     expect(shell).toHaveAttribute('data-dr-theme', 'light')
     expect(shell).not.toHaveClass('dark')
+    expect(shell).toHaveClass('text-slate-950')
     portalProbe.remove()
   })
 

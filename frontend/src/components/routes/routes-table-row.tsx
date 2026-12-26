@@ -133,7 +133,7 @@ function RoutesTableRowInner({
           <p className="truncate text-[12px] font-semibold text-slate-900 dark:text-slate-100">
             {(row.destination?.name ?? '').trim() || '—'}
           </p>
-          <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
+          <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
             {row.destination?.destination_type?.replace(/_/g, ' ') ?? '—'}
           </p>
         </div>

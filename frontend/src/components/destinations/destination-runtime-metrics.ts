@@ -1,3 +1,4 @@
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import type { DestinationListItem } from '../../api/gdcDestinations'
 import type { StreamsMetricsWindow } from '../../constants/streamConsoleFilters'
 import { streamsTimeRangeLabel } from '../../constants/streamConsoleFilters'
@@ -317,7 +318,7 @@ export function mapLogToDeliveryActivity(log: RuntimeLogSearchItem, routeNameByI
 
   return {
     id: String(log.id),
-    time: log.created_at?.slice(0, 19).replace('T', ' ') ?? '—',
+    time: formatTimestampWithResolvedTimezone(log.created_at, { precision: 'second' }),
     routeId,
     streamId,
     routeName: routeLabel,
@@ -340,7 +341,7 @@ export function mapLogToRecentFailure(log: RuntimeLogSearchItem, routeNameById: 
   const streamId = log.stream_id != null && Number.isSafeInteger(log.stream_id) && log.stream_id > 0 ? log.stream_id : null
   return {
     id: String(log.id),
-    at: log.created_at?.slice(0, 19).replace('T', ' ') ?? '—',
+    at: formatTimestampWithResolvedTimezone(log.created_at, { precision: 'second' }),
     code: normalized,
     routeId,
     streamId,

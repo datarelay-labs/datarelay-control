@@ -244,7 +244,7 @@ export function WizardMappingOutputAside({
       )}
       data-testid="route-processing-output-workspace"
     >
-      <PanelChrome title="3. Final event" className="max-h-[min(42vh,440px)]">
+      <PanelChrome title="3. Final event" className="max-h-[max(20rem,min(42vh,440px))] shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 px-2.5 py-2 dark:border-gdc-border">
           <div className="flex items-center gap-2">
             <span
@@ -355,13 +355,13 @@ export function WizardMappingOutputAside({
           ) : (
             <div className="grid gap-2 md:grid-cols-2">
               <div>
-                <p className="mb-1 text-[10px] font-semibold text-slate-500">Raw sample (first event)</p>
+                <p className="mb-1 text-[10px] font-semibold text-slate-500 dark:text-gdc-muted">Raw sample (first event)</p>
                 <pre className="max-h-[32vh] overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-2 text-[9px] leading-snug text-slate-100 dark:border-gdc-border dark:bg-gdc-section dark:text-gdc-foreground">
                   {rawSampleJson || '—'}
                 </pre>
               </div>
               <div>
-                <p className="mb-1 text-[10px] font-semibold text-slate-500">Runtime Final Event</p>
+                <p className="mb-1 text-[10px] font-semibold text-slate-500 dark:text-gdc-muted">Runtime Final Event</p>
                 <pre className="max-h-[32vh] overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-2 text-[9px] leading-snug text-slate-100 dark:border-gdc-border dark:bg-gdc-section dark:text-gdc-foreground">
                   {runtimeLoading ? 'Computing…' : runtimeFinalJson || '—'}
                 </pre>
@@ -417,11 +417,11 @@ export function WizardMappingOutputAside({
         <h4 className="text-[12px] font-semibold text-slate-800 dark:text-slate-100">Output summary</h4>
         <ul className="mt-2 space-y-1.5 text-[11px] text-slate-700 dark:text-slate-200">
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Mapped fields</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Mapped fields</span>
             <span className="font-semibold">{stats.mappedCount}</span>
           </li>
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Unmapped source fields</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Unmapped source fields</span>
             <span
               className={cn(
                 'font-semibold',
@@ -434,15 +434,15 @@ export function WizardMappingOutputAside({
             </span>
           </li>
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Per-field transforms</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Per-field transforms</span>
             <span className="font-semibold">{stats.transformRuleCount}</span>
           </li>
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Static / guided fields</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Static / guided fields</span>
             <span className="font-semibold">{stats.enrichedCount}</span>
           </li>
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Defaults used</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Defaults used</span>
             <span
               className={cn(
                 'font-semibold',
@@ -453,7 +453,7 @@ export function WizardMappingOutputAside({
             </span>
           </li>
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Blocked by KEEP_EXISTING</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Blocked by KEEP_EXISTING</span>
             <span
               className={cn(
                 'font-semibold',
@@ -464,7 +464,7 @@ export function WizardMappingOutputAside({
             </span>
           </li>
           <li className="flex justify-between gap-2">
-            <span className="text-slate-500">Transform errors</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Transform errors</span>
             <span
               className={cn(
                 'font-semibold',
@@ -475,7 +475,7 @@ export function WizardMappingOutputAside({
             </span>
           </li>
           <li className="flex justify-between gap-2 border-t border-slate-100 pt-1.5 dark:border-gdc-border">
-            <span className="text-slate-500">Total output fields</span>
+            <span className="text-slate-500 dark:text-gdc-muted">Total output fields</span>
             <span className="font-semibold text-violet-700 dark:text-violet-300">{stats.totalOutput}</span>
           </li>
         </ul>

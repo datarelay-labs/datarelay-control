@@ -141,14 +141,14 @@ function KpiCard({ children, className = '' }: { children: React.ReactNode; clas
 }
 
 function KpiLabel({ children }: { children: React.ReactNode }) {
-  return <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-slate-500">{children}</p>
+  return <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-slate-500 dark:text-gdc-muted">{children}</p>
 }
 
 function KpiStat({ value, sub, color = 'text-slate-100' }: { value: string; sub?: string; color?: string }) {
   return (
     <div>
       <span className={`text-2xl font-bold tabular-nums ${color}`}>{value}</span>
-      {sub ? <span className="ml-1.5 text-[11px] text-slate-500">{sub}</span> : null}
+      {sub ? <span className="ml-1.5 text-[11px] text-slate-500 dark:text-gdc-muted">{sub}</span> : null}
     </div>
   )
 }
@@ -182,7 +182,7 @@ export function DestinationsKpiStrip({ kpi, loading }: DestinationsKpiStripProps
                 </div>
               </>
             ) : (
-              <div className="text-[11px] text-slate-500">No capacity limits configured</div>
+              <div className="text-[11px] text-slate-500 dark:text-gdc-muted">No capacity limits configured</div>
             )}
           </div>
         </div>
@@ -210,9 +210,9 @@ export function DestinationsKpiStrip({ kpi, loading }: DestinationsKpiStripProps
                 </div>
               </>
             ) : (
-              <span className="text-[12px] text-slate-500">No delivery data</span>
+              <span className="text-[12px] text-slate-500 dark:text-gdc-muted">No delivery data</span>
             )}
-            <div className="text-[10px] text-slate-500">
+            <div className="text-[10px] text-slate-500 dark:text-gdc-muted">
               Events: <span className="tabular-nums text-slate-400">{formatOperationalCount(kpi.totalDeliveredEvents)}</span>
             </div>
           </div>

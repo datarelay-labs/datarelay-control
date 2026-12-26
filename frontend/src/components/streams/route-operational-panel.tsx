@@ -6,6 +6,7 @@ import { destinationDetailPath, logsExplorerPath, routeEditPath, runtimeAnalytic
 import { formatThroughputEps } from '../../lib/observability-format'
 import { useSessionCapabilities } from '../../lib/rbac'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { StatusBadge } from '../shell/status-badge'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
@@ -48,8 +49,7 @@ function MiniSparkline({ values, className }: { values: readonly number[]; class
 }
 
 function fmtTs(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  return iso.slice(0, 19).replace('T', ' ')
+  return formatTimestampWithResolvedTimezone(iso, { precision: 'second' })
 }
 
 function metricsWindowLabel(seconds: number | null | undefined): string {
@@ -267,9 +267,9 @@ export function RouteOperationalPanel({
               const destIcon =
                 String(r.destination_type).toUpperCase().includes('WEBHOOK') ||
                 String(r.destination_type).toLowerCase().includes('webhook') ? (
-                  <Webhook className="h-3.5 w-3.5 text-slate-500" aria-hidden />
+                  <Webhook className="h-3.5 w-3.5 text-slate-500 dark:text-gdc-muted" aria-hidden />
                 ) : (
-                  <Server className="h-3.5 w-3.5 text-slate-500" aria-hidden />
+                  <Server className="h-3.5 w-3.5 text-slate-500 dark:text-gdc-muted" aria-hidden />
                 )
               const hoverDetail = [
                 r.disable_reason ? `Disable reason: ${r.disable_reason}` : null,
@@ -351,7 +351,7 @@ export function RouteOperationalPanel({
                       {r.last_error_message ? (
                         <p className="line-clamp-2 text-[10px] font-medium leading-snug text-red-700 dark:text-red-300">{r.last_error_message}</p>
                       ) : (
-                        <span className="text-[10px] text-slate-500">—</span>
+                        <span className="text-[10px] text-slate-500 dark:text-gdc-muted">—</span>
                       )}
                       <p className="text-[9px] tabular-nums text-slate-500 dark:text-gdc-muted">
                         ok {fmtTs(r.last_success_at)} · fail {fmtTs(r.last_failure_at)}

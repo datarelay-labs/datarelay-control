@@ -356,7 +356,7 @@ export function OverallHealthBeaconCard({
       onClick={isClickable ? onFocusAlerts : undefined}
       role={isClickable ? 'button' : undefined}
     >
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Overall Health</p>
+      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-gdc-muted">Overall Health</p>
       <div className="mt-1.5 flex items-center gap-2">
         {isHealthy ? (
           <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden />
@@ -371,7 +371,7 @@ export function OverallHealthBeaconCard({
       </div>
       <p className="mt-1.5 text-[11px] leading-snug text-slate-400">{beacon.description}</p>
       {incidentLabel ? (
-        <p className="mt-1 text-[10px] text-slate-500">Last incident: {incidentLabel}</p>
+        <p className="mt-1 text-[10px] text-slate-500 dark:text-gdc-muted">Last incident: {incidentLabel}</p>
       ) : (
         <p className="mt-1 text-[10px] text-slate-600">No recent incidents</p>
       )}
@@ -430,14 +430,14 @@ export function SystemHealthSummaryStrip({ items }: { items: SystemHealthSummary
               <Icon
                 className={cn(
                   'h-4 w-4 shrink-0',
-                  isCritical ? 'text-red-400' : isWarning ? 'text-amber-400' : 'text-slate-500',
+                  isCritical ? 'text-red-400' : isWarning ? 'text-amber-400' : 'text-slate-500 dark:text-gdc-muted',
                 )}
                 aria-hidden
               />
               <p
                 className={cn(
                   'text-[9px] font-semibold uppercase leading-tight tracking-wide',
-                  isCritical ? 'text-red-300' : isWarning ? 'text-amber-300' : 'text-slate-500',
+                  isCritical ? 'text-red-300' : isWarning ? 'text-amber-300' : 'text-slate-500 dark:text-gdc-muted',
                 )}
               >
                 {item.label}
@@ -445,7 +445,7 @@ export function SystemHealthSummaryStrip({ items }: { items: SystemHealthSummary
               <p
                 className={cn(
                   'text-[1.1rem] font-bold tabular-nums leading-none',
-                  isCritical ? 'text-red-300' : isWarning ? 'text-amber-300' : hasIssue ? 'text-slate-300' : 'text-slate-500',
+                  isCritical ? 'text-red-300' : isWarning ? 'text-amber-300' : hasIssue ? 'text-slate-300' : 'text-slate-500 dark:text-gdc-muted',
                 )}
               >
                 {item.count}
@@ -510,7 +510,7 @@ function SuccessRateBullet({ value, target }: { value: number; target: number })
       </div>
       <div className="mt-1 flex justify-between text-[10px] text-slate-600">
         <span>0%</span>
-        <span className="text-slate-500">Target: {target}%</span>
+        <span className="text-slate-500 dark:text-gdc-muted">Target: {target}%</span>
         <span>100%</span>
       </div>
     </div>
@@ -576,7 +576,7 @@ export function DashboardKpiStrip({ items, onFocusAlerts }: { items: DashboardKp
             </div>
             <p className="mt-2 text-[1.75rem] font-bold tabular-nums leading-none tracking-tight text-slate-50">
               {primary}
-              {unit ? <span className="ml-1 text-[12px] font-normal text-slate-500">{unit}</span> : null}
+              {unit ? <span className="ml-1 text-[12px] font-normal text-slate-500 dark:text-gdc-muted">{unit}</span> : null}
             </p>
             {kpi.basisLabel ? (
               <p className="mt-1 text-[10px] font-medium text-slate-500 dark:text-gdc-muted">{kpi.basisLabel}</p>
@@ -589,12 +589,12 @@ export function DashboardKpiStrip({ items, onFocusAlerts }: { items: DashboardKp
               <SuccessRateBullet value={kpi.bulletValue} target={kpi.bulletTarget ?? 99} />
             ) : isAlertKpi && kpi.alertMeta ? (
               <div className="mt-1.5 space-y-0.5">
-                <p className={cn('text-[11px] font-medium', kpi.tone === 'red' ? 'text-red-400' : kpi.tone === 'amber' ? 'text-amber-400' : 'text-slate-500')}>
+                <p className={cn('text-[11px] font-medium', kpi.tone === 'red' ? 'text-red-400' : kpi.tone === 'amber' ? 'text-amber-400' : 'text-slate-500 dark:text-gdc-muted')}>
                   {kpi.alertMeta.critical > 0 ? `${kpi.alertMeta.critical} Critical` : ''}{kpi.alertMeta.critical > 0 && kpi.alertMeta.warning > 0 ? ', ' : ''}{kpi.alertMeta.warning > 0 ? `${kpi.alertMeta.warning} Warning` : ''}
                   {kpi.alertMeta.critical === 0 && kpi.alertMeta.warning === 0 ? 'No active alerts' : ''}
                 </p>
                 {kpi.alertMeta.oldestAgeLabel !== '—' && (kpi.alertMeta.critical > 0 || kpi.alertMeta.warning > 0) ? (
-                  <p className="text-[10px] text-slate-500">Oldest: {kpi.alertMeta.oldestAgeLabel}</p>
+                  <p className="text-[10px] text-slate-500 dark:text-gdc-muted">Oldest: {kpi.alertMeta.oldestAgeLabel}</p>
                 ) : null}
               </div>
             ) : isDeliveryGap && kpi.deliveryGap ? (
@@ -616,14 +616,14 @@ export function DashboardKpiStrip({ items, onFocusAlerts }: { items: DashboardKp
                   <span className={cn('inline-flex items-center gap-0.5 text-[11px] font-medium',
                     subPositive && 'text-emerald-400',
                     subNegative && 'text-red-400',
-                    !subPositive && !subNegative && 'text-slate-500',
+                    !subPositive && !subNegative && 'text-slate-500 dark:text-gdc-muted',
                   )}>
                     {subPositive ? <TrendingUp className="h-3 w-3" aria-hidden /> : null}
                     {subNegative ? <TrendingDown className="h-3 w-3" aria-hidden /> : null}
                     {badge}
                   </span>
                 ) : null}
-                {footnote ? <span className="text-[11px] text-slate-500">{footnote}</span> : null}
+                {footnote ? <span className="text-[11px] text-slate-500 dark:text-gdc-muted">{footnote}</span> : null}
               </div>
             )}
 
@@ -979,7 +979,7 @@ export function DataFlowOverview({
                 <p className="truncate text-[11px] font-semibold leading-tight text-sky-300/90">{src.label}</p>
                 <p className="text-[11px] tabular-nums leading-tight text-slate-400">
                   <span className="font-bold text-sky-200">{src.count}</span>
-                  <span className="ml-1 text-[10px] text-slate-500">{pct}%</span>
+                  <span className="ml-1 text-[10px] text-slate-500 dark:text-gdc-muted">{pct}%</span>
                 </p>
               </div>
             </div>
@@ -1014,7 +1014,7 @@ export function DataFlowOverview({
                 <p className="truncate text-[11px] font-semibold leading-tight text-violet-300/90">{dst.label}</p>
                 <p className="text-[11px] tabular-nums leading-tight text-slate-400">
                   <span className="font-bold text-violet-200">{dst.count}</span>
-                  <span className="ml-1 text-[10px] text-slate-500">{pct}%</span>
+                  <span className="ml-1 text-[10px] text-slate-500 dark:text-gdc-muted">{pct}%</span>
                 </p>
               </div>
               <span className="shrink-0 rounded-md bg-violet-500/15 p-1">
@@ -1030,17 +1030,17 @@ export function DataFlowOverview({
         <span className="inline-flex items-center gap-1.5 text-[11px]">
           <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden />
           <span className="tabular-nums font-bold text-emerald-400">{streamsStatus.running}</span>
-          <span className="text-slate-500">Running</span>
+          <span className="text-slate-500 dark:text-gdc-muted">Running</span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[11px]">
           <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden />
           <span className="tabular-nums font-bold text-amber-800 dark:text-amber-400">{streamsStatus.warning}</span>
-          <span className="text-slate-500">Warning</span>
+          <span className="text-slate-500 dark:text-gdc-muted">Warning</span>
         </span>
         <span className="inline-flex items-center gap-1.5 text-[11px]">
           <span className="h-2 w-2 rounded-full bg-slate-500" aria-hidden />
           <span className="tabular-nums font-bold text-slate-400">{streamsStatus.stopped}</span>
-          <span className="text-slate-500">Stopped</span>
+          <span className="text-slate-500 dark:text-gdc-muted">Stopped</span>
         </span>
       </div>
     </section>
@@ -1218,7 +1218,7 @@ export function TopSourcesByIngestRatePanel({ sources, className }: { sources: T
               <li key={source.name}>
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="truncate font-medium text-slate-200">{source.name}</span>
-                  <span className={cn('shrink-0 tabular-nums', noThroughput ? 'text-[10px] italic text-slate-500' : 'font-semibold text-sky-400')}>
+                  <span className={cn('shrink-0 tabular-nums', noThroughput ? 'text-[10px] italic text-slate-500 dark:text-gdc-muted' : 'font-semibold text-sky-400')}>
                     {rateLabel}
                   </span>
                 </div>
@@ -1308,7 +1308,7 @@ export function RecentAlertsPanel({
                         <p className="mt-1 truncate text-[11px] text-slate-400">{item.connector_name}</p>
                       ) : null}
                       {/* Timestamp + event count */}
-                      <p className="mt-0.5 text-[10px] text-slate-500">
+                      <p className="mt-0.5 text-[10px] text-slate-500 dark:text-gdc-muted">
                         {fmtAlertTime(item.latest_occurrence)}
                         <span className="mx-1 text-slate-700">·</span>
                         <span className="tabular-nums">{item.count}</span> {item.count === 1 ? 'event' : 'events'}
@@ -1471,7 +1471,7 @@ export function StreamHealthMatrix({
         </div>
         <div className="mt-4 flex flex-col items-center justify-center gap-1.5 py-6 text-center">
           <p className="text-[12px] font-semibold text-slate-600 dark:text-slate-400">No delivery path data</p>
-          <p className="text-[10px] text-slate-500">Configure streams and destinations to see the matrix.</p>
+          <p className="text-[10px] text-slate-500 dark:text-gdc-muted">Configure streams and destinations to see the matrix.</p>
         </div>
       </section>
     )
@@ -1501,7 +1501,7 @@ export function StreamHealthMatrix({
         <table className="w-full min-w-[320px] text-[11px]">
           <thead>
             <tr>
-              <th className="pb-2 pr-3 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              <th className="pb-2 pr-3 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
                 Source / Destination
               </th>
               {matrix.columns.map((col) => (
@@ -1528,7 +1528,7 @@ export function StreamHealthMatrix({
                     className="flex min-h-6 items-center gap-1.5 hover:text-violet-700 dark:hover:text-violet-300"
                   >
                     <span className="truncate font-medium text-slate-800 dark:text-slate-200">{row.label}</span>
-                    <span className="shrink-0 text-[10px] text-slate-500">{row.streamCount}</span>
+                    <span className="shrink-0 text-[10px] text-slate-500 dark:text-gdc-muted">{row.streamCount}</span>
                   </Link>
                 </td>
                 {row.cells.map((cell, ci) => {
@@ -1627,7 +1627,7 @@ export function OperationalProblemsList({
         <div className="mt-4 flex flex-col items-center justify-center gap-1.5 py-4 text-center">
           <CheckCircle2 className="h-5 w-5 text-emerald-500" aria-hidden />
           <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">No operational issues</p>
-          <p className="text-sm text-slate-500">All systems running normally.</p>
+          <p className="text-sm text-slate-500 dark:text-gdc-muted">All systems running normally.</p>
         </div>
       </section>
     )
@@ -1670,7 +1670,7 @@ export function OperationalProblemsList({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[12px] font-semibold text-slate-100">{problem.title}</p>
                     {timeAgo ? (
-                      <p className="mt-0.5 text-[10px] text-slate-500">
+                      <p className="mt-0.5 text-[10px] text-slate-500 dark:text-gdc-muted">
                         Last seen: {timeAgo}
                       </p>
                     ) : null}
@@ -1961,7 +1961,7 @@ export function OperationalIssuesPanel({
                 <span
                   className={cn(
                     'text-lg font-semibold tabular-nums',
-                    hot ? `${style.count} dark:brightness-110` : 'text-slate-500',
+                    hot ? `${style.count} dark:brightness-110` : 'text-slate-500 dark:text-gdc-muted',
                   )}
                 >
                   {formatMetricCount(row.count)}
