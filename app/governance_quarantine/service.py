@@ -65,6 +65,9 @@ from app.replay.models import (
     REPLAY_STATUS_PENDING,
     StreamReplayEvent,
 )
+from app.routes.models import Route
+from app.destinations.models import Destination
+from app.security.secrets import is_sensitive_field_name
 from app.sensitive_detection.models import StreamSensitiveFinding
 from app.sensitive_detection.detection import held_field_paths, is_api_visible
 
@@ -109,6 +112,38 @@ def _extract_stored_events(row: StreamQuarantineEvent) -> list[dict[str, Any]]:
     if not isinstance(events, list):
         return []
     return [item for item in events if isinstance(item, dict)]
+
+
+_PREVIEW_FIELDS = 6
+_PREVIEW_VALUE_CHARS = 80
+
+
+def _event_preview(events: list[dict[str, Any]], *, sensitive_paths: set[str]) -> dict[str, str]:
+    """First top-level plain values of the held event; sensitive fields are left out."""
+
+    out: dict[str, str] = {}
+    for key, value in (events[0] if events else {}).items():
+        if isinstance(value, dict | list) or value is None or key == "classification_level":
+            continue
+        if f"$.{key}" in sensitive_paths or is_sensitive_field_name(str(key)):
+            continue
+        out[str(key)] = str(value)[:_PREVIEW_VALUE_CHARS]
+        if len(out) >= _PREVIEW_FIELDS:
+            break
+    return out
+
+
+def _held_route(db: Session, meta: dict[str, Any]) -> tuple[int | None, str | None, str | None]:
+    raw = meta.get("route_id")
+    route_id = raw if type(raw) is int else None
+    route = db.get(Route, route_id) if route_id is not None else None
+    raw_destination = route.destination_id if route is not None else meta.get("destination_id")
+    destination = db.get(Destination, raw_destination) if type(raw_destination) is int else None
+    return (
+        route_id,
+        (str(route.name) if route is not None and route.name else None),
+        (str(destination.name) if destination is not None else None),
+    )
 
 
 def _classification_from_events(events: list[dict[str, Any]]) -> str | None:
@@ -305,8 +340,12 @@ def _row_to_entry(
         until=until,
         replayed_streams=replayed_streams,
     )
+    route_id, route_name, destination_name = _held_route(db, meta)
     return GovernanceQuarantineEntry(
         id=int(row.id),
+        route_id=route_id,
+        route_name=route_name,
+        destination_name=destination_name,
         policy_id=ctx.policy_id,
         policy_name=ctx.policy_name,
         stream_id=int(row.stream_id),
@@ -510,8 +549,11 @@ def get_governance_quarantine_detail(
         result=result,
     )
 
+    sensitive_paths = {f.field_path for f in sensitive_findings} | {a.field_path for a in protection_actions}
+    sensitive_paths |= {f.field_path for f in metadata.held_fields}
     return GovernanceQuarantineDetailResponse(
         entry=entry,
+        event_preview=_event_preview(events, sensitive_paths=sensitive_paths),
         policy_summary=policy_summary,
         violation_reason=entry.reason,
         classification=classification,

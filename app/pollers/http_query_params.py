@@ -51,10 +51,20 @@ def value_looks_like_checkpoint_placeholder(val: Any) -> bool:
     return "{{" in s and "checkpoint" in s
 
 
-def drop_placeholder_pagination_params(stream_config: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-    """When pagination is None/unset, omit query params used only for checkpoint-driven paging."""
+def drop_placeholder_pagination_params(
+    stream_config: dict[str, Any],
+    params: dict[str, Any],
+    *,
+    checkpoint_available: bool = False,
+) -> dict[str, Any]:
+    """Omit checkpoint-driven paging params while there is no checkpoint to put in them.
 
-    if not pagination_disabled(stream_config):
+    A first request without pagination must not send ``cursor=`` / ``since=`` with an empty value.
+    Once a checkpoint exists the parameter is part of the operator's incremental request: dropping
+    it made every poll re-read the latest page and lose the events in between (FUE F-FUE1-01).
+    """
+
+    if checkpoint_available or not pagination_disabled(stream_config):
         return params
     out = dict(params)
     for key in list(out.keys()):

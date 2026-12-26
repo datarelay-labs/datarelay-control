@@ -99,7 +99,9 @@ describe('QuarantineCenterPage', () => {
     vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
       window: '24h',
       total: 1,
-      quarantine_events: [{ ...sampleEntry, poll_occurrences: 3 }],
+      quarantine_events: [
+        { ...sampleEntry, poll_occurrences: 3, route_id: 7, route_name: null, destination_name: 'SOC webhook' },
+      ],
     })
 
     renderPage()
@@ -114,9 +116,10 @@ describe('QuarantineCenterPage', () => {
     expect(screen.getByTestId('quarantine-row-42')).toHaveTextContent('Malop API')
     expect(screen.getByTestId('quarantine-row-42')).toHaveTextContent('Quarantined')
     expect(screen.getByTestId('quarantine-occurrences-42')).toHaveTextContent('3 polls')
+    expect(screen.getByTestId('quarantine-route-42')).toHaveTextContent('Route #7 → SOC webhook')
     expect(screen.getByTestId('quarantine-row-42')).toHaveAttribute(
       'aria-label',
-      'Investigate Customer PII Policy quarantine on Malop API',
+      'Investigate quarantine #42: Customer PII Policy on Malop API, Route #7 → SOC webhook',
     )
   })
 
@@ -347,6 +350,40 @@ describe('QuarantineCenterPage', () => {
     await user.click(screen.getByRole('button', { name: /^Release Selected/ }))
     await user.click(await screen.findByTestId('quarantine-center-release-dialog-confirm'))
     expect((await screen.findAllByText('2 of 2 records were not released. Already released.')).length).toBeGreaterThan(0)
+  })
+
+  it('acts only on held rows and shows the new state after a partial failure (F-FUE1-15, F-FUE1-16)', async () => {
+    const rows = [sampleEntry, { ...sampleEntry, id: 43 }, { ...sampleEntry, id: 44, status: 'RELEASED' as const }]
+    const list = vi.spyOn(gdcGovernanceQuarantine, 'fetchGovernanceQuarantineEvents').mockResolvedValue({
+      window: '24h',
+      total: 3,
+      quarantine_events: rows,
+    })
+    const discard = vi.spyOn(gdcGovernanceQuarantine, 'discardGovernanceQuarantineEvents').mockResolvedValue({
+      total: 2,
+      succeeded: 1,
+      failed: 1,
+      results: [
+        { id: 42, outcome: 'discarded', message: null },
+        { id: 43, outcome: 'skipped', message: 'Already released.' },
+      ],
+    } as never)
+
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByTestId('quarantine-row-42')
+    await user.click(screen.getByTestId('quarantine-select-all'))
+    await user.click(screen.getByRole('button', { name: 'Discard Selected (2)' }))
+    await user.type(await screen.findByLabelText('Confirmation name'), 'DISCARD')
+    list.mockResolvedValue({
+      window: '24h',
+      total: 3,
+      quarantine_events: [{ ...sampleEntry, status: 'DISCARDED' as const }, rows[1], rows[2]],
+    })
+    await user.click(screen.getByRole('button', { name: 'Discard selected' }))
+    expect(discard).toHaveBeenCalledWith([42, 43])
+    await waitFor(() => expect(screen.getByTestId('quarantine-row-42')).toHaveTextContent('Discarded'))
+    expect(screen.getAllByText(/1 of 2 records were not discarded/).length).toBeGreaterThan(0)
   })
 
   it('closes the investigation drawer with Escape', async () => {

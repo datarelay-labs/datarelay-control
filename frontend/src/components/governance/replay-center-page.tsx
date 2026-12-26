@@ -512,6 +512,8 @@ export function ReplayCenterPage() {
         const result = await bulkDiscardGovernanceReplay(ids)
         if (result.failed > 0) {
           setActionError(result.results.find((r) => r.outcome !== 'discarded')?.message ?? 'Some discards failed.')
+          // The other jobs were discarded; show their new state.
+          await load()
           return
         }
       }
@@ -551,6 +553,7 @@ export function ReplayCenterPage() {
             return
           }
           setActionError(msg)
+          await load()
           setError(msg)
           return
         }
@@ -573,6 +576,7 @@ export function ReplayCenterPage() {
           }
           const msg = result.results.find((r) => r.outcome !== 'replayed')?.message ?? 'Some replays failed.'
           setActionError(msg)
+          await load()
           setError(msg)
           return
         }

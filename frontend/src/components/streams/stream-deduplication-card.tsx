@@ -18,6 +18,8 @@ type Props = {
   /** Deduplication changes the running pipeline, so it follows the Edit page's stop-first rule. */
   running: boolean
   readOnly?: boolean
+  /** Events are posted to the Stream (webhook): every request is an execution of its own. */
+  pushIngest?: boolean
   /**
    * Called after a confirmed save. The save changes the stream row, whose `updated_at` is the
    * revision token of the Edit page's draft, so the page adopts the new token (BFS F-201).
@@ -29,7 +31,7 @@ type Props = {
  * Discoverable Deduplication control on the stream Edit page (manifest `wizard.feature.dedup`, F-132).
  * Before this, the only surface was a field inside the legacy API Test page that nothing linked to.
  */
-export function StreamDeduplicationCard({ streamId, running, readOnly = false, onSaved }: Props) {
+export function StreamDeduplicationCard({ streamId, running, readOnly = false, pushIngest = false, onSaved }: Props) {
   const [loaded, setLoaded] = useState(false)
   const [config, setConfig] = useState<StreamDeduplicationConfig | null>(null)
   const [draftKey, setDraftKey] = useState('')
@@ -153,7 +155,9 @@ export function StreamDeduplicationCard({ streamId, running, readOnly = false, o
       </div>
       <p className="mt-2 text-[11px] text-slate-600 dark:text-gdc-muted" data-testid="stream-dedup-scope-description">
         {scope === 'current_run'
-          ? 'Only duplicates within a single execution are skipped. The next poll starts a new key set.'
+          ? pushIngest
+            ? 'Only duplicates within one webhook request are skipped. To skip an event the sender posts again, choose Recent hours.'
+            : 'Only duplicates within a single execution are skipped. The next poll starts a new key set.'
           : scope === 'checkpoint_window'
             ? 'Uses successful-delivery registry entries since the latest recorded checkpoint; without a checkpoint, uses available retained history.'
             : 'Uses successful-delivery registry entries within the selected number of hours.'}

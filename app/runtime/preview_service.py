@@ -904,6 +904,16 @@ def _overlay_connector_auth_test_non_http_draft(family: str, saved: dict[str, An
     Missing, null, blank and masked draft values are the same state.
     """
 
+    if family == "REMOTE_FILE_POLLING":
+        # Same as Save: a removed key or password must not be used by the test (FUE F-FUE1-13).
+        draft = dict(draft)
+        removed: set[str] = set()
+        if draft.pop("remote_private_key_clear", False):
+            removed |= {"private_key", "private_key_passphrase"}
+        if draft.pop("remote_password_clear", False):
+            removed.add("password")
+        saved = {k: v for k, v in saved.items() if k not in removed}
+
     aliases = _AUTH_TEST_DRAFT_KEY_ALIASES.get(family, {})
     canonical: dict[str, Any] = {}
     for key, value in draft.items():

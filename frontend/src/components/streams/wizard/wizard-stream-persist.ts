@@ -109,7 +109,7 @@ export async function preflightWizardReviewedRevision(
     errors.push(`stream ${streamId}: reviewed revision token is missing; reviewed configuration was not applied.`)
   } else if (normalizedRevision(stream.updated_at) !== reviewedStreamToken) {
     errors.push(
-      `stream ${streamId}: STREAM_STALE_WRITE — reviewed revision ${reviewedStreamToken} no longer matches the current server revision. Refresh before applying.`,
+      `Someone else saved this Stream after you opened it, so nothing was saved. Your changes are still in this browser: choose Discard local changes to load the saved version, then make your change again. (stream ${streamId}: STREAM_STALE_WRITE)`,
     )
   }
 
@@ -145,7 +145,7 @@ export async function preflightWizardReviewedRevision(
     }
     if (normalizedRevision(current.updated_at) !== reviewedToken) {
       errors.push(
-        `route ${routeId}: ROUTE_STALE_WRITE — reviewed revision ${reviewedToken} no longer matches the current server revision. Refresh before applying.`,
+        `Route ${routeId} was also changed after you opened this page. (route ${routeId}: ROUTE_STALE_WRITE)`,
       )
     }
   }

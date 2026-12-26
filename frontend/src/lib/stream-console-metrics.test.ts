@@ -100,7 +100,7 @@ describe('stream-console-metrics group operations', () => {
     expect(summary).toContain('4 Streams')
     expect(summary).toContain('1 Critical')
     expect(summary).toContain('2 Warning')
-    expect(summary).toMatch(/2\.3M Events/)
+    expect(summary).toMatch(/2\.3M deliveries/)
   })
 
   it('does not inherit success rate when throughput weight is zero', () => {

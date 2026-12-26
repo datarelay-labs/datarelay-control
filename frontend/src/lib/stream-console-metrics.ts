@@ -385,11 +385,12 @@ export function computeGroupOperationalStats(rows: readonly StreamConsoleRow[]):
   }
 }
 
+/** The runtime counters add one per Route, so this is a number of deliveries, not of source events. */
 export function formatCompactEventCount(totalEvents: number): string {
   if (totalEvents <= 0) return ''
-  if (totalEvents >= 1_000_000) return `${(totalEvents / 1_000_000).toFixed(1)}M Events`
-  if (totalEvents >= 1_000) return `${(totalEvents / 1_000).toFixed(1)}K Events`
-  return `${totalEvents.toLocaleString()} Events`
+  if (totalEvents >= 1_000_000) return `${(totalEvents / 1_000_000).toFixed(1)}M deliveries`
+  if (totalEvents >= 1_000) return `${(totalEvents / 1_000).toFixed(1)}K deliveries`
+  return `${totalEvents.toLocaleString()} ${totalEvents === 1 ? 'delivery' : 'deliveries'}`
 }
 
 export function formatGroupHeaderSummary(stats: GroupOperationalStats): string {

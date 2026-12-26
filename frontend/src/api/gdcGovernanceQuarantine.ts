@@ -23,6 +23,10 @@ export type GovernanceQuarantineEntry = {
   violation_id: string | null
   event_count?: number | null
   poll_occurrences?: number | null
+  /** The delivery path that is held; one event is held once per Route. */
+  route_id?: number | null
+  route_name?: string | null
+  destination_name?: string | null
 }
 
 export type GovernanceQuarantineListResponse = {
@@ -109,6 +113,8 @@ export type GovernanceQuarantineDetailResponse = {
   replay_unavailable_reason?: string | null
   related_violation: GovernanceQuarantineViolationRef | null
   related_quarantine: GovernanceQuarantineMetadata
+  /** Short non-sensitive values of the first held event. */
+  event_preview?: Record<string, string>
   quarantine_metadata: GovernanceQuarantineMetadata
   root_cause_strip: GovernanceQuarantineRootCauseStrip
 }

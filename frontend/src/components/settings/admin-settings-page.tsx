@@ -387,7 +387,7 @@ export function AdminSettingsPage() {
     setBusy(true)
     try {
       if (userModal === 'create') {
-        const err = validateNewPassword(userForm.password)
+        const err = userForm.username.trim() ? validateNewPassword(userForm.password) : 'Enter a username.'
         if (err) {
           setUserError(err)
           return

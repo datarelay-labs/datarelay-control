@@ -147,6 +147,10 @@ export type ConnectorWritePayload = {
   remote_file_protocol?: 'sftp' | 'sftp_compatible_scp' | 'scp' | string | null
   remote_private_key?: string | null
   remote_private_key_passphrase?: string | null
+  /** Remove the saved private key and passphrase; a blank key alone keeps them. */
+  remote_private_key_clear?: boolean
+  /** Remove the saved password; a blank password alone keeps it. */
+  remote_password_clear?: boolean
   known_hosts_text?: string | null
   receiver_key?: string | null
   webhook_auth_mode?: 'no_auth' | 'shared_secret_header' | 'bearer_token' | string | null

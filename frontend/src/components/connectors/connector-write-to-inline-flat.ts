@@ -48,6 +48,8 @@ export function connectorWritePayloadToInlineFlatSource(form: ConnectorWritePayl
       })(),
       remote_private_key: String(form.remote_private_key ?? ''),
       remote_private_key_passphrase: String(form.remote_private_key_passphrase ?? ''),
+      ...(form.remote_private_key_clear ? { remote_private_key_clear: true } : {}),
+      ...(form.remote_password_clear ? { remote_password_clear: true } : {}),
       known_hosts_policy: String(form.known_hosts_policy ?? 'strict'),
       known_hosts_text: String(form.known_hosts_text ?? ''),
       connection_timeout_seconds:

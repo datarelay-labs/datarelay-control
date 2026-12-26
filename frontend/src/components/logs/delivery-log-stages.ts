@@ -5,7 +5,7 @@
  */
 
 import type { LogExplorerRow } from './logs-types'
-import { pipelineStageLabel } from './logs-types'
+import { pipelineStageCategory, pipelineStageLabel } from './logs-types'
 
 /** Pipeline lifecycle categories for manual Logs Explorer filtering (not URL tokens). */
 export const PIPELINE_STAGE_FILTER_OPTIONS = [
@@ -14,6 +14,7 @@ export const PIPELINE_STAGE_FILTER_OPTIONS = [
   'SOURCE',
   'PARSING',
   'MAPPING',
+  'GOVERNANCE',
   'DELIVERY',
   'RETRY',
   'CHECKPOINT',
@@ -249,5 +250,5 @@ export function rowMatchesStageFilter(
   if (isBackendDeliveryLogStageToken(stageFilter) && backendStage === stageFilter.toLowerCase()) {
     return true
   }
-  return pipelineStageLabel(row) === stageFilter
+  return (pipelineStageCategory(backendStage) ?? pipelineStageLabel(row)) === stageFilter
 }

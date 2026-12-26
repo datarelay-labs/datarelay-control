@@ -71,6 +71,46 @@ export function getEventPreview(row: LogExplorerRow): Record<string, unknown> {
   }
 }
 
+/**
+ * Category of a delivery_logs stage for the Pipeline stage filter. Rows show the raw stage name,
+ * so the filter must not compare its category with that label (FUE F-FUE1-11).
+ */
+export function pipelineStageCategory(stage: unknown): string | null {
+  const st = String(stage ?? '').trim().toLowerCase()
+  if (!st) return null
+  if (st.includes('retry')) return 'RETRY'
+  if (st.startsWith('checkpoint')) return 'CHECKPOINT'
+  if (st === 'run_started' || st === 'run_complete' || st === 'run_failed' || st === 'run_skipped') return 'POLLING'
+  if (st.startsWith('source_')) return 'SOURCE'
+  if (st.startsWith('parse')) return 'PARSING'
+  if (st.startsWith('mapping') || st.startsWith('enrichment') || st.startsWith('transform')) return 'MAPPING'
+  if (
+    st.startsWith('policy_') ||
+    st.startsWith('classification') ||
+    st.startsWith('protection') ||
+    st.startsWith('quarantine_') ||
+    st.startsWith('schema_drift') ||
+    st.startsWith('sensitive_')
+  ) {
+    return 'GOVERNANCE'
+  }
+  if (
+    st.startsWith('route') ||
+    st.startsWith('destination') ||
+    st.startsWith('delivery') ||
+    st.startsWith('dynamic_routing') ||
+    st.startsWith('failover') ||
+    st.startsWith('replay_') ||
+    st.startsWith('dedup') ||
+    st === 'format' ||
+    st === 'syslog_send' ||
+    st === 'webhook_send'
+  ) {
+    return 'DELIVERY'
+  }
+  return null
+}
+
 export function pipelineStageLabel(row: LogExplorerRow): string {
   if (row.pipelineStage) return row.pipelineStage
   const st = String(row.contextJson.stage ?? '').toLowerCase() as BackendLogStage

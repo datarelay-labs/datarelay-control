@@ -221,5 +221,11 @@ def probe_s3_source(source_config: dict[str, Any], *, preview_key_limit: int = 8
 
     out["s3_object_count_preview"] = count
     out["s3_sample_keys"] = keys
-    out["s3_message"] = f"Listed up to {max_keys} keys under prefix {prefix!r}; preview shows first {len(keys)} keys."
+    where = f"under prefix {prefix!r}" if prefix else "in the bucket"
+    if count == 0:
+        out["s3_message"] = f"The sign-in works, but no object was found {where}."
+    elif count >= max_keys:
+        out["s3_message"] = f"Found at least {count} objects {where} (the test looks at {max_keys} at most)."
+    else:
+        out["s3_message"] = f"Found {count} {'object' if count == 1 else 'objects'} {where}."
     return out

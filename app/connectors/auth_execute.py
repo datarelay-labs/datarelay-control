@@ -12,6 +12,7 @@ from urllib.parse import urlencode, urlparse
 import httpx
 
 from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
+from app.runtime.errors import without_errno
 from app.connectors.schemas import (
     ConnectorAuthLabEffectiveRequest,
     ConnectorAuthLabResponse,
@@ -612,7 +613,7 @@ def _fail(
         status_code=status_code,
         response_sample=sample,
         error_code=error_code,
-        message=message,
+        message=without_errno(message),
         token_obtained=tok,
         session_cookie_obtained=sess,
     )

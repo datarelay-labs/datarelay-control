@@ -808,6 +808,11 @@ def _build_remote_file_config_json(
     if not username:
         raise _bad_request("remote_username is required for REMOTE_FILE_POLLING")
 
+    if incoming.get("remote_private_key_clear"):
+        prev = {k: v for k, v in prev.items() if k not in ("private_key", "private_key_passphrase")}
+    if incoming.get("remote_password_clear"):
+        prev = {k: v for k, v in prev.items() if k != "password"}
+
     # Stored keys are password/private_key/private_key_passphrase; the API names are remote_*.
     prev_api = {
         **prev,

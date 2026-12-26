@@ -34,7 +34,7 @@ import { reconcileWizardAfterPartialPersist } from './wizard/wizard-partial-save
 import { proveStreamRunOnce } from './wizard/prove-stream-run-once'
 import { deliveryProofLines, nextDeliveryProofPrior, type ExactRunDeliveryProof, type PriorDeliveryProof } from './wizard/deploy-delivery-proof'
 import { StreamDeduplicationCard } from './stream-deduplication-card'
-import { confirmDeliveryPanelServerFields, editRuntimeBlockReason, editRuntimeVerificationBlocked, mergeDeliveryPanelRouteDrafts, persistedWizardConfigSnapshot, replacePersistedConcernSnapshot } from './wizard/wizard-edit-runtime-gate'
+import { confirmDeliveryPanelServerFields, editRuntimeBlockReason, editRuntimeVerificationBlocked, mergeDeliveryPanelRouteDrafts, persistedWizardConfigSnapshot, replacePersistedConcernSnapshot, withoutRemovedRouteRows } from './wizard/wizard-edit-runtime-gate'
 import { applyCreatedRouteIdentity, applyPersistedRevisions, persistWizardStreamEdits } from './wizard/wizard-stream-persist'
 import {
   WIZARD_STEPS,
@@ -572,7 +572,7 @@ export function StreamEditWizardPage({
           'destinations',
         )
       }
-      return {
+      return withoutRemovedRouteRows({
         ...prev,
         destinations: {
           ...prev.destinations,
@@ -585,7 +585,7 @@ export function StreamEditWizardPage({
               routeIds: refreshed.routeIds,
             }
           : prev.outcome,
-      }
+      })
     })
   }, [backendStreamId])
 
@@ -1592,6 +1592,7 @@ export function StreamEditWizardPage({
                 streamId={Number(streamId)}
                 running={runtimeStatus === 'RUNNING'}
                 readOnly={!canMutateWorkspace}
+                pushIngest={pushSource}
                 onSaved={async () => {
                   // The save bumped the stream revision; keep this draft saveable (BFS F-201).
                   // Read past the catalog cache, or a second save within its TTL adopts a stale

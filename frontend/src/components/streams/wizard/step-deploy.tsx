@@ -117,6 +117,11 @@ function formatStreamDisplayId(id: number, createdIso?: string | null): string {
   return `STR-${y}-${String(id).padStart(6, '0')}`
 }
 
+/** Database, S3, file and webhook sources sign in with their own fields, not with an HTTP auth type. */
+function usesConnectorCredentials(sourceType: string | null | undefined): boolean {
+  return Boolean(sourceType) && !String(sourceType).toUpperCase().startsWith('HTTP')
+}
+
 function authTypeLabel(authType: AuthType): string {
   switch (authType) {
     case 'NO_AUTH':
@@ -633,7 +638,14 @@ function DeployConfigurationSummary({
           <div className="grid gap-4 lg:grid-cols-2">
             <ConfigBlock title="Connection" edit={<EditLink stepKey="connector" onNavigateToLegacySubstep={onNavigateToLegacySubstep} />}>
               <ConfigRow label={WIZARD_LABEL.sourceConnection} value={state.connector.connectorName.trim() || '—'} />
-              <ConfigRow label="Auth" value={authTypeLabel(state.connector.authType)} />
+              <ConfigRow
+                label="Auth"
+                value={
+                  state.connector.authType === 'NO_AUTH' && usesConnectorCredentials(state.connector.sourceType)
+                    ? 'Saved in the connector'
+                    : authTypeLabel(state.connector.authType)
+                }
+              />
               <ConfigRow
                 label="Last tested"
                 value={state.apiTest.status === 'success' ? formatTimestamp(state.apiTest.finishedAt) : '—'}

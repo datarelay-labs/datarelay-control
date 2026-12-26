@@ -202,6 +202,24 @@ def classify_stream_health(
     return "IDLE"
 
 
+# A policy decision is not a delivery failure: nothing was sent, and nothing at the receiver
+# needs repair (FUE F-FUE1-10). The stage name is what the Route's last outcome carries.
+_POLICY_DISPOSITION_PROBLEMS: dict[str, tuple[str, str]] = {
+    "policy_quarantine": (
+        "events held in Quarantine",
+        "A policy held the latest events before delivery. Release or discard them in Governance > Quarantine.",
+    ),
+    "policy_review_required": (
+        "events waiting for review",
+        "A policy asks for a review before delivery. Decide in Governance.",
+    ),
+    "policy_blocked": (
+        "events blocked by policy",
+        "A policy stopped the latest events before delivery. Check the Route's policy if this is not intended.",
+    ),
+}
+
+
 def classify_route_health(
     *,
     enabled: bool,
@@ -1025,7 +1043,20 @@ def _build_problems(
             )
 
     for route in route_snapshots:
-        if route.health_status == "ERROR":
+        held = _POLICY_DISPOSITION_PROBLEMS.get(str(route.last_error_message or "").strip().lower())
+        if route.health_status == "ERROR" and held is not None:
+            problems.append(
+                OperationalProblem(
+                    severity="warning",
+                    scope="route",
+                    stream_id=route.stream_id,
+                    route_id=route.route_id,
+                    title=f"Route {route.route_id} {held[0]}",
+                    message=held[1],
+                    last_seen_at=route.last_error_at,
+                )
+            )
+        elif route.health_status == "ERROR":
             problems.append(
                 OperationalProblem(
                     severity="critical",

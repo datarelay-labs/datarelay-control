@@ -44,6 +44,24 @@ type ConfiguredSecrets = Partial<
   >
 >
 
+/**
+ * A saved SFTP key or password shows as a mask. Emptying that field means "remove it", which the API
+ * needs to be told: a blank value alone keeps the saved secret (FUE F-FUE1-13).
+ */
+function withRemovedSecrets(
+  form: ConnectorWritePayload,
+  configured: Partial<Record<string, boolean>>,
+): ConnectorWritePayload {
+  if (!String(form.source_type ?? '').toUpperCase().startsWith('REMOTE_FILE')) return form
+  return {
+    ...form,
+    ...(configured.remote_private_key && !String(form.remote_private_key ?? '').trim()
+      ? { remote_private_key_clear: true }
+      : {}),
+    ...(configured.remote_password && !String(form.remote_password ?? '').trim() ? { remote_password_clear: true } : {}),
+  }
+}
+
 export function ConnectorDetailPage() {
   const { connectorId = '' } = useParams<{ connectorId: string }>()
   if (parseEntityIdParam(connectorId) == null) {
@@ -226,13 +244,13 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
       }
       return {
         connector_id: Number(connectorId),
-        inline_flat_source: connectorWritePayloadToInlineFlatSource(form),
+        inline_flat_source: connectorWritePayloadToInlineFlatSource(withRemovedSecrets(form, configuredSecrets)),
         method: ctx.method,
         test_path: ctx.testPath,
         json_body: ctx.jsonBody,
       }
     },
-    [connectorId, form],
+    [configuredSecrets, connectorId, form],
   )
 
   function set<K extends keyof ConnectorWritePayload>(key: K, value: ConnectorWritePayload[K]) {
@@ -328,8 +346,8 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
           setError('Username is required.')
           return
         }
-        const havePw = configuredSecrets.remote_password || (pw && pw !== mask)
-        const havePk = configuredSecrets.remote_private_key || (pk && pk !== mask)
+        const havePw = pw && (pw !== mask || configuredSecrets.remote_password)
+        const havePk = pk && (pk !== mask || configuredSecrets.remote_private_key)
         if (!havePw && !havePk) {
           setError('Password or private key is required.')
           return
@@ -358,7 +376,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
           }
         }
       }
-      await updateConnector(Number(connectorId), form)
+      await updateConnector(Number(connectorId), withRemovedSecrets(form, configuredSecrets))
       setSuccess('Saved.')
       const refreshed = await fetchConnectorById(Number(connectorId))
       if (refreshed) {

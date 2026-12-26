@@ -95,6 +95,24 @@ describe('StepDataProtection', () => {
     expect(screen.getByText('$.user.email')).toBeInTheDocument()
   })
 
+  it('keeps the other suggestions after a rule is added for one (F-FUE1-03)', () => {
+    const state = buildInitialState()
+    state.apiTest.analysis = {
+      sampleEvent: { user: { email: 'a@b.c' }, card_number: '4111111111111111' },
+      flatPreviewFields: ['$.user.email', '$.card_number'],
+      detectedArrays: [],
+      detectedCheckpointCandidates: [],
+      previewError: null,
+    }
+    state.dataProtection.intents = [
+      { key: 'row-1', detectedField: '$.user.email', protectionAction: 'mask_partial', deliveryBehavior: 'continue' },
+    ]
+    render(<StepDataProtection state={state} onChange={vi.fn()} />)
+    const suggestions = screen.getByTestId('data-protection-suggestions')
+    expect(suggestions).toHaveTextContent('$.card_number')
+    expect(suggestions).not.toHaveTextContent('$.user.email')
+  })
+
   it('renders schema drift policy section with defaults', () => {
     const state = buildInitialState()
     render(<StepDataProtection state={state} onChange={vi.fn()} />)

@@ -478,6 +478,16 @@ def merge_shared_header_layers(*parts: dict[str, Any] | None) -> dict[str, str]:
     return out
 
 
+def _has_checkpoint_position(context: dict[str, Any] | None) -> bool:
+    """True when a ``{{checkpoint.*}}`` placeholder has a stored position to resolve to."""
+
+    return any(
+        value not in (None, "", {}, [])
+        for key, value in (context or {}).items()
+        if key != "last_success_event"
+    )
+
+
 @dataclass(frozen=True)
 class SharedHttpRequestPlan:
     """Normalized outbound HTTP resource identity before connector auth is applied."""
@@ -537,7 +547,11 @@ def build_shared_http_request(
     common_src = dict(_lookup(source_config, ["headers", "common_headers"], {}) or {})
     stream_hdr = dict(_lookup(stream_config, ["headers"], {}) or {})
     params_raw = dict(_lookup(stream_config, ["params", "query_params"], {}) or {})
-    params_raw = drop_placeholder_pagination_params(stream_config, dict(params_raw))
+    params_raw = drop_placeholder_pagination_params(
+        stream_config,
+        dict(params_raw),
+        checkpoint_available=_has_checkpoint_position(runtime_checkpoint_ctx if mode == "runtime" else api_test_ctx),
+    )
 
     if mode == "runtime":
         connector_headers = (

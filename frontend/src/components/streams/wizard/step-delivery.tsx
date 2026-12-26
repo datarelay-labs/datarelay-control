@@ -47,7 +47,7 @@ import {
   type WizardRouteDraft,
   type WizardState,
 } from './wizard-state'
-import { formatApiErrorMessage } from '../../../lib/api-error-message'
+import { formatApiErrorMessage, parseApiError } from '../../../lib/api-error-message'
 
 function normalizeWebhookPayloadMode(raw: unknown): 'SINGLE_EVENT_OBJECT' | 'BATCH_JSON_ARRAY' {
   if (raw === 'BATCH_JSON_ARRAY') return 'BATCH_JSON_ARRAY'
@@ -661,8 +661,14 @@ export function StepDelivery({
         // The create response is authoritative for this saved destination.
         // Keep the created row and draft attached when catalog refresh is temporarily unavailable.
       }
-    } catch {
-      setInlineCreateError('Destination save failed. Check required fields and API access, then retry.')
+    } catch (error) {
+      // The server says what is wrong (for example a name that is already used); show that.
+      const refused = parseApiError(error)
+      setInlineCreateError(
+        refused.status != null && [400, 409, 422].includes(refused.status)
+          ? refused.message
+          : 'Destination save failed. Check required fields and API access, then retry.',
+      )
     } finally {
       inlineCreateBusyRef.current = false
       setInlineCreateBusy(false)

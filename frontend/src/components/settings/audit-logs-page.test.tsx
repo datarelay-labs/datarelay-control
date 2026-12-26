@@ -80,7 +80,7 @@ describe('AuditLogsPage', () => {
     render(<AuditLogsPage />)
     const table = await screen.findByTestId('audit-logs-table')
     expect(table).toBeInTheDocument()
-    expect(screen.getByText('USER_LOGIN')).toBeInTheDocument()
+    expect(await screen.findByText('USER_LOGIN')).toBeInTheDocument()
     expect(screen.getByText('op-1')).toBeInTheDocument()
     expect(table.querySelector('tbody')?.textContent).toContain('success')
   })

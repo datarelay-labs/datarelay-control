@@ -194,6 +194,15 @@ def _resolve_policy_context(
                     policy_version=int(policy.version),
                     rule_summary=str(preview.get("summary") or ""),
                 )
+        # The rule that held the event is recorded with it. A Governance policy that is only
+        # assigned to the same Stream did not take the decision (FUE F-FUE1-09).
+        return _PolicyContext(
+            policy_id=None,
+            policy_name=str(runtime_policy_names[0]),
+            policy_status=None,
+            policy_version=None,
+            rule_summary=None,
+        )
     for policy in candidates:
         if policy.status == POLICY_STATUS_ACTIVE:
             preview = build_policy_preview(policy.policy_json)
@@ -204,25 +213,6 @@ def _resolve_policy_context(
                 policy_version=int(policy.version),
                 rule_summary=str(preview.get("summary") or ""),
             )
-    if candidates:
-        policy = candidates[0]
-        preview = build_policy_preview(policy.policy_json)
-        return _PolicyContext(
-            policy_id=int(policy.id),
-            policy_name=str(policy.name),
-            policy_status=str(policy.status),
-            policy_version=int(policy.version),
-            rule_summary=str(preview.get("summary") or ""),
-        )
-    if runtime_policy_names:
-        name = runtime_policy_names[0]
-        return _PolicyContext(
-            policy_id=None,
-            policy_name=str(name),
-            policy_status=None,
-            policy_version=None,
-            rule_summary=None,
-        )
     return _PolicyContext(
         policy_id=None,
         policy_name="Response policy",

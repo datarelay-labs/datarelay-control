@@ -26,6 +26,10 @@ class GovernanceQuarantineEntry(BaseModel):
     violation_id: str | None = None
     event_count: int | None = None
     poll_occurrences: int | None = None
+    # Which delivery path is held: one Stream event is held once per Route (FUE F-FUE1-08).
+    route_id: int | None = None
+    route_name: str | None = None
+    destination_name: str | None = None
 
 
 class GovernanceQuarantineListResponse(BaseModel):
@@ -101,6 +105,8 @@ class GovernanceQuarantineRootCauseStrip(BaseModel):
 
 class GovernanceQuarantineDetailResponse(BaseModel):
     entry: GovernanceQuarantineEntry
+    # Short non-sensitive values of the first held event, to recognise it before Release/Discard.
+    event_preview: dict[str, str] = Field(default_factory=dict)
     policy_summary: GovernanceQuarantinePolicySummary
     violation_reason: str
     classification: str | None = None

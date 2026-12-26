@@ -403,7 +403,10 @@ export function StepDataProtection({
 }: StepDataProtectionProps) {
   const radioGroupId = useId()
   const candidates = useMemo(() => collectWizardDetectedFieldCandidates(state), [state])
-  const likelySensitive = useMemo(() => suggestLikelySensitiveFieldsFromState(state), [state])
+  const likelySensitive = useMemo(() => {
+    const ruled = new Set(state.dataProtection.intents.map((i) => normalizeWizardDetectedField(i.detectedField)))
+    return suggestLikelySensitiveFieldsFromState(state).filter((path) => !ruled.has(normalizeWizardDetectedField(path)))
+  }, [state])
   const preview = useMemo(() => buildDataProtectionPersistPreview(state.dataProtection), [state.dataProtection])
 
   const updateIntent = (key: string, patch: Partial<WizardDataProtectionIntent>) => {
@@ -540,7 +543,7 @@ export function StepDataProtection({
           </section>
         ) : null}
 
-        {likelySensitive.length > 0 && state.dataProtection.intents.length === 0 ? (
+        {likelySensitive.length > 0 ? (
           <section
             className="mt-4 rounded-lg border border-violet-200/70 bg-violet-500/[0.05] p-3 dark:border-violet-500/30 dark:bg-violet-500/10"
             data-testid="data-protection-suggestions"

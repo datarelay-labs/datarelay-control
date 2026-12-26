@@ -63,12 +63,15 @@ export function RouteClassificationOverridesSection({
     })
   }
 
+  // A row without a Route is never shown again and is only reported as "skipped" at Deploy.
+  const availableDraft = routeDrafts.find(
+    (draft) => !isDuplicateRouteClassificationOverride(overrides, draft.key),
+  )
+
   const addOverride = () => {
-    const availableDraft = routeDrafts.find(
-      (draft) => !isDuplicateRouteClassificationOverride(overrides, draft.key),
-    )
+    if (!availableDraft) return
     const next = defaultClassificationOverride()
-    if (availableDraft) next.routeDraftKey = availableDraft.key
+    next.routeDraftKey = availableDraft.key
     onChange({ routeClassificationOverrides: [...overrides, next] })
   }
 
@@ -89,7 +92,7 @@ export function RouteClassificationOverridesSection({
         <button
           type="button"
           onClick={addOverride}
-          disabled={routeDrafts.length === 0}
+          disabled={availableDraft == null}
           className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200/90 bg-white px-2 text-[10px] font-semibold text-violet-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gdc-border dark:bg-gdc-card dark:text-violet-300"
           data-testid="route-classification-override-add"
         >

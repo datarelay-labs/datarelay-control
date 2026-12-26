@@ -76,7 +76,7 @@ def test_s3_connectivity_probe_limits_object_listing_to_preview_size(monkeypatch
     assert result["s3_bucket_exists"] is True
     assert result["s3_object_count_preview"] == 8
     assert len(result["s3_sample_keys"]) == 8
-    assert "Listed up to 8 keys" in str(result["s3_message"])
+    assert result["s3_message"] == "Found at least 8 objects in the bucket (the test looks at 8 at most)."
 
 
 def _probe_with_client(monkeypatch: pytest.MonkeyPatch, client: object, **overrides: object) -> dict[str, object]:

@@ -902,6 +902,25 @@ describe('StepDelivery', () => {
     expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ routeDrafts: expect.any(Array) }))
   })
 
+  it('says why the server refused the inline destination (F-FUE1-02)', async () => {
+    createDestination.mockRejectedValueOnce(
+      new Error("409: [DESTINATION_NAME_CONFLICT] A destination named 'SOC' already exists. Choose a different name."),
+    )
+    render(
+      <MemoryRouter>
+        <StepDelivery state={buildInitialState()} onChange={vi.fn()} />
+      </MemoryRouter>,
+    )
+    await screen.findByText('Stellar Syslog')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Create destination here' }))
+    const form = screen.getByTestId('wizard-inline-destination-form')
+    await user.type(within(form).getByLabelText('Destination name'), 'SOC')
+    await user.type(within(form).getByLabelText('Webhook URL'), 'https://retry.example.test/events')
+    await user.click(within(form).getByRole('button', { name: 'Create and add delivery path' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent("A destination named 'SOC' already exists.")
+  })
+
   it('cancels inline Destination creation without changing configured Route drafts', async () => {
     const onChange = vi.fn()
     render(

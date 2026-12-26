@@ -133,6 +133,14 @@ class ConnectorBase(BaseModel):
     )
     remote_private_key: str | None = Field(default=None, description="PEM private key material (write-only).")
     remote_private_key_passphrase: str | None = Field(default=None, description="Passphrase for encrypted private keys (write-only).")
+    remote_private_key_clear: bool = Field(
+        default=False,
+        description="Remove the saved private key and its passphrase (a blank remote_private_key keeps them).",
+    )
+    remote_password_clear: bool = Field(
+        default=False,
+        description="Remove the saved password (a blank remote_password keeps it).",
+    )
     known_hosts_policy: str | None = Field(
         default="strict",
         description="strict | accept_new_for_dev_only | insecure_skip_verify (legacy STRICT_FILE / INSECURE_* accepted).",

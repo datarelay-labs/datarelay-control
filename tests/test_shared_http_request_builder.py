@@ -57,15 +57,17 @@ def test_pagination_none_does_not_add_cursor_limit_placeholders() -> None:
         },
     }
     src = {"base_url": "https://stellar.example"}
-    plan = build_shared_http_request(
+    first = build_shared_http_request(source_config=src, stream_config=stm, mode="runtime", checkpoint_value=None)
+    assert first.params == {"fixed": "ok"}
+
+    # With a stored position the operator's own request is sent as written (FUE F-FUE1-01).
+    later = build_shared_http_request(
         source_config=src,
         stream_config=stm,
         mode="runtime",
         checkpoint_value={"limit": "99", "cursor": "tok"},
     )
-    assert "limit" not in plan.params
-    assert "cursor" not in plan.params
-    assert plan.params.get("fixed") == "ok"
+    assert later.params == {"limit": "99", "cursor": "tok", "fixed": "ok"}
 
 
 def test_runtime_and_api_test_plan_match_without_checkpoint_templates() -> None:

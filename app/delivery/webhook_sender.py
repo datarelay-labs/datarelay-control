@@ -44,6 +44,12 @@ def _json_post_kwargs(headers: dict[str, Any], body: Any) -> dict[str, Any]:
     return {"headers": post_headers, "content": content}
 
 
+def _http_status_text(exc: httpx.HTTPStatusError) -> str:
+    """HTTPX appends a link to its own help page; the operator needs only the answer itself."""
+
+    return str(exc).split("\nFor more information", 1)[0]
+
+
 class WebhookSender:
     """Post event batches to webhook destinations with retry/backoff."""
 
@@ -137,13 +143,13 @@ class WebhookSender:
                         if not is_retryable_http_status(status):
                             # F-168: a 401/403/404/... answer cannot be fixed by sending it again.
                             raise DestinationSendError(
-                                f"Webhook send failed (HTTP {status}, not retried): {exc}",
+                                f"Webhook send failed (HTTP {status}, not retried): {_http_status_text(exc)}",
                                 http_status=status,
                             ) from exc
                         if attempt >= attempts:
                             invalidate_httpx_client(pool_key)
                             raise DestinationSendError(
-                                f"Webhook send failed after retries: {exc}",
+                                f"Webhook send failed after retries: {_http_status_text(exc)}",
                                 http_status=status,
                             ) from exc
                         time.sleep(max(backoff * (2 ** (attempt - 1)), 0))

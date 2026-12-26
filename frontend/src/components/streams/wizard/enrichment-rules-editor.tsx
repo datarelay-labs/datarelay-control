@@ -861,6 +861,11 @@ function renderRuleBody(
                 <option value="uppercase">Uppercase</option>
                 <option value="trim">Trim whitespace</option>
               </select>
+              {rule.normalizeFormat === 'iso8601' ? (
+                <span className="block text-[11px] text-slate-600 dark:text-gdc-muted">
+                  A time without a zone is read in the server&apos;s time zone. The result is in UTC.
+                </span>
+              ) : null}
             </label>
           </div>
           <TargetFieldPreview rule={rule} output={calcPreview.calcOutput} />

@@ -1,5 +1,5 @@
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   discardGovernanceQuarantineEvents,
@@ -216,8 +216,23 @@ function InvestigationDrawer({
               </p>
             </div>
             <p className="text-xs text-slate-500 dark:text-gdc-muted">
-              {entry.stream_name} · {formatTime(entry.quarantined_at)}
+              {entry.stream_name} · {quarantineRouteLabel(entry)} · {formatTime(entry.quarantined_at)}
             </p>
+            {Object.keys(detail.event_preview ?? {}).length > 0 ? (
+              <div data-testid="quarantine-event-preview">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
+                  {(entry.event_count ?? 1) > 1 ? 'First held event' : 'Held event'}
+                </p>
+                <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+                  {Object.entries(detail.event_preview ?? {}).map(([key, value]) => (
+                    <Fragment key={key}>
+                      <dt className="font-mono text-slate-500 dark:text-gdc-muted">{key}</dt>
+                      <dd className="break-words text-slate-800 dark:text-slate-200">{value}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+              </div>
+            ) : null}
           </div>
         ) : null
       }
@@ -420,6 +435,17 @@ function InvestigationDrawer({
   )
 }
 
+/** Names the held delivery path, so rows of one Stream with several Routes can be told apart. */
+function quarantineRouteLabel(row: {
+  route_id?: number | null
+  route_name?: string | null
+  destination_name?: string | null
+}): string {
+  if (row.route_id == null) return 'All Routes'
+  const route = row.route_name?.trim() || `Route #${row.route_id}`
+  return row.destination_name ? `${route} → ${row.destination_name}` : route
+}
+
 export function QuarantineCenterPage() {
   const canAct = canReleaseQuarantine() || canDiscardQuarantine() || canExecuteReplay()
   const readOnly = !canAct
@@ -451,6 +477,10 @@ export function QuarantineCenterPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmTypeValue, setConfirmTypeValue] = useState('')
   const openedFromUrlRef = useRef<number | null>(null)
+  // "Select all" also ticks rows that were already released or discarded; only held ones can be acted on.
+  const heldSelectedIds = events
+    .filter((row) => row.status === 'QUARANTINED' && selectedIds.has(row.id))
+    .map((row) => row.id)
 
   const filtersActive =
     policyId !== '' || streamId !== '' || status !== '' || severity !== '' || classification !== ''
@@ -557,8 +587,15 @@ export function QuarantineCenterPage() {
   }
 
   const runBulk = (action: 'release' | 'discard') => {
-    if (readOnly || selectedIds.size === 0) return
-    requestAction(action, Array.from(selectedIds))
+    if (readOnly || heldSelectedIds.length === 0) return
+    requestAction(action, heldSelectedIds)
+  }
+
+  /** Some of the rows may have changed although the request failed for others: show their new state. */
+  const showPartialFailure = async (msg: string) => {
+    setActionError(msg)
+    await load()
+    setError(msg)
   }
 
   const executePendingAction = async () => {
@@ -575,8 +612,7 @@ export function QuarantineCenterPage() {
             ids.length > 1
               ? bulkFailureMessage(result, 'released')
               : (result.results.find((r) => r.outcome !== 'released')?.message ?? 'Release failed.')
-          setActionError(msg)
-          setError(msg)
+          await showPartialFailure(msg)
           return
         }
       } else if (kind === 'discard') {
@@ -586,16 +622,14 @@ export function QuarantineCenterPage() {
             ids.length > 1
               ? bulkFailureMessage(result, 'discarded')
               : (result.results.find((r) => r.outcome !== 'discarded')?.message ?? 'Discard failed.')
-          setActionError(msg)
-          setError(msg)
+          await showPartialFailure(msg)
           return
         }
       } else {
         const result = await replayGovernanceQuarantineEvents(ids)
         if (result.failed > 0) {
           const msg = result.results.find((r) => r.outcome !== 'replayed')?.message ?? 'Replay failed.'
-          setActionError(msg)
-          setError(msg)
+          await showPartialFailure(msg)
           return
         }
       }
@@ -925,7 +959,7 @@ export function QuarantineCenterPage() {
           ) : null}
         </div>
 
-        {!readOnly && selectedIds.size > 0 ? (
+        {!readOnly && heldSelectedIds.length > 0 ? (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-200/80 pt-3 dark:border-gdc-divider" data-testid="quarantine-bulk-actions">
             <button
               type="button"
@@ -934,7 +968,7 @@ export function QuarantineCenterPage() {
               className={actionButtonClass('primary')}
               data-testid="quarantine-bulk-release"
             >
-              Release Selected ({selectedIds.size})
+              Release Selected ({heldSelectedIds.length})
             </button>
             <button
               type="button"
@@ -943,7 +977,7 @@ export function QuarantineCenterPage() {
               className={actionButtonClass('danger')}
               data-testid="quarantine-bulk-discard"
             >
-              Discard Selected ({selectedIds.size})
+              Discard Selected ({heldSelectedIds.length})
             </button>
           </div>
         ) : null}
@@ -1015,6 +1049,9 @@ export function QuarantineCenterPage() {
                     Stream
                   </th>
                   <th className={opTh} scope="col">
+                    Route
+                  </th>
+                  <th className={opTh} scope="col">
                     Classification
                   </th>
                   <th className={opTh} scope="col">
@@ -1031,7 +1068,7 @@ export function QuarantineCenterPage() {
               <tbody>
                 {loading && events.length === 0 ? (
                   <tr className={opTr}>
-                    <td colSpan={readOnly ? 7 : 8} className={cn(opTd, 'py-8 text-center text-slate-500 dark:text-gdc-muted')}>
+                    <td colSpan={readOnly ? 8 : 9} className={cn(opTd, 'py-8 text-center text-slate-500 dark:text-gdc-muted')}>
                       <span className="inline-flex items-center gap-2" data-testid="quarantine-loading">
                         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                         Loading quarantine events…
@@ -1058,7 +1095,7 @@ export function QuarantineCenterPage() {
                         }}
                         tabIndex={0}
                         role="button"
-                        aria-label={`Investigate ${row.policy_name} quarantine on ${row.stream_name}`}
+                        aria-label={`Investigate quarantine #${row.id}: ${row.policy_name} on ${row.stream_name}, ${quarantineRouteLabel(row)}`}
                         aria-pressed={selected}
                         data-testid={`quarantine-row-${row.id}`}
                       >
@@ -1089,6 +1126,9 @@ export function QuarantineCenterPage() {
                           </span>
                         </td>
                         <td className={opTd}>{row.stream_name}</td>
+                        <td className={opTd} data-testid={`quarantine-route-${row.id}`}>
+                          {quarantineRouteLabel(row)}
+                        </td>
                         <td className={opTd}>{row.classification ?? '—'}</td>
                         <td className={cn(opTd, 'max-w-xs truncate')} title={row.reason}>
                           {humanizeQuarantineReason(row.reason)}
