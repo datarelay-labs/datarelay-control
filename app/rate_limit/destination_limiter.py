@@ -5,7 +5,10 @@ from __future__ import annotations
 import math
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.rate_limit.shared_pacing import SharedRoutePacing
 
 
 class DestinationRateLimiter:
@@ -16,10 +19,12 @@ class DestinationRateLimiter:
     Route / Destination (see StreamRunner fan-out).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, shared_pacing: SharedRoutePacing | None = None) -> None:
         self._windows: dict[int, dict[str, Any]] = {}
-        # In-process UDP datagram pacing. Reservations are per Route; a future
-        # reservation is retained across batches and concurrent senders.
+        # Event pacing. Reservations are per Route; a future reservation is retained
+        # across batches and concurrent senders. With shared_pacing it also holds for
+        # the other processes of this host; the local state is then only the fallback.
+        self._shared_pacing = shared_pacing
         self._pacing_lock = threading.Lock()
         self._pacing: dict[int, tuple[float, float, float, int]] = {}
 
@@ -40,8 +45,8 @@ class DestinationRateLimiter:
             not math.isfinite(now)
         ):
             raise ValueError("invalid UDP event rate or burst")
-        with self._pacing_lock:
-            previous = self._pacing.get(route_id)
+
+        def step(previous: tuple[float, float, float, int] | None) -> tuple[float, float, float, int]:
             if previous is None or (previous[2], previous[3]) != (rate, burst):
                 clock = now
                 tokens = float(burst)
@@ -53,8 +58,16 @@ class DestinationRateLimiter:
             else:
                 clock += (1 - tokens) / rate
                 tokens = 0.0
-            self._pacing[route_id] = (clock, tokens, rate, burst)
-            return max(0.0, clock - now)
+            return clock, tokens, rate, burst
+
+        if self._shared_pacing is not None:
+            shared = self._shared_pacing.update(route_id, step)
+            if shared is not None:
+                return max(0.0, shared[0] - now)
+        with self._pacing_lock:
+            local = step(self._pacing.get(route_id))
+            self._pacing[route_id] = local
+            return max(0.0, local[0] - now)
 
     def allow(self, route_id: int, rate_limit_json: dict[str, Any] | None = None) -> bool:
         """Return True if delivery may proceed for this route."""

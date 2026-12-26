@@ -601,4 +601,9 @@ describe('ReplayCenterPage', () => {
     expect(screen.queryByTestId('replay-action-execute')).not.toBeInTheDocument()
     expect(screen.queryByTestId('replay-action-discard')).not.toBeInTheDocument()
   })
+
+  it('says so when the replay id in the address is not a number (BFS run 22)', async () => {
+    renderPage(['/governance/replay?id=abc'])
+    expect(await screen.findByText(/The replay id in this address is not valid/)).toBeInTheDocument()
+  })
 })

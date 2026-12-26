@@ -197,7 +197,7 @@ def test_certificate_specific_fallback_only(tmp_path):
     assert "fallback" in result.message
     assert host.events.count("install") == 2
     assert "ssl_certificate" not in host.conf.read_text()
-    assert "return 308" not in host.conf.read_text()
+    assert "return 307" not in host.conf.read_text()
 
 
 def test_non_certificate_failure_restores_without_fallback(tmp_path):

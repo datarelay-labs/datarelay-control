@@ -249,6 +249,7 @@ export function OverallHealthHero({
         </div>
 
         <div className="flex flex-wrap gap-2 sm:gap-3" data-testid="dashboard-overall-health">
+          <p className="w-full text-xs font-medium text-slate-500 dark:text-slate-400">Streams by status</p>
           {(
             [
               ['Healthy', health.healthy, 'healthy', 'dashboard-health-healthy'],

@@ -50,7 +50,7 @@ def test_native_render(tls, redirect, ipv6):
     assert ("listen [::]:28080;" in body) == ipv6
     assert ("listen 28443 ssl;" in body) == tls
     assert ("ssl_session_cache shared:datarelay_control_ssl:10m;" in body) == tls
-    assert ("return 308 https://$host:28443$request_uri;" in body) == (tls and redirect)
+    assert ("return 307 https://$host:28443$request_uri;" in body) == (tls and redirect)
     assert "proxy_pass http://127.0.0.1:28000;" in body
     for path in ("/api/", "/health", "/assets/", "/"):
         assert f"location {path} {{" in body
@@ -185,7 +185,7 @@ def test_native_tls_proxy_preserves_authority(tmp_path):
         try:
             client.request("GET", "/mcp", headers={"Host": f"localhost:{http_port}"})
             response = client.getresponse()
-            assert response.status == 308
+            assert response.status == 307
             assert response.getheader("Location") == f"https://localhost:{https_port}/mcp"
         finally:
             client.close()

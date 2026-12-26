@@ -342,6 +342,9 @@ export function ReplayCenterPage() {
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const invalidIdNotice = urlId == null && (searchParams.get('id') ?? '') !== ''
+    ? 'The replay id in this address is not valid. The list below shows all events.'
+    : null
   const [events, setEvents] = useState<GovernanceReplayEntry[]>([])
   const [queueCount, setQueueCount] = useState(0)
   const [failedCount, setFailedCount] = useState(0)
@@ -641,13 +644,13 @@ export function ReplayCenterPage() {
         </div>
       ) : null}
 
-      {error ? (
+      {error ?? invalidIdNotice ? (
         <div
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
           role="alert"
           data-testid="replay-error"
         >
-          {error}
+          {error ?? invalidIdNotice}
         </div>
       ) : null}
 

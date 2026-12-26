@@ -447,7 +447,7 @@ server {
 server {
     listen <http_port>;  listen [::]:<http_port>;
     server_name <server_name>;
-    return 308 https://$host:<https_port>$request_uri;   # when redirect is enabled
+    return 307 https://$host:<https_port>$request_uri;   # when redirect is enabled
 }
 ```
 

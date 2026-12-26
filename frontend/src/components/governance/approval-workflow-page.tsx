@@ -551,6 +551,7 @@ export function ApprovalWorkflowPage() {
       setActionLoading(true)
       setActionError(null)
       setActionMessage(null)
+      setDraftSavedMessage(null)
       try {
         const out = await fn(selectedPolicyId, '')
         const done = (out as { message?: string } | null)?.message

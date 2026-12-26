@@ -122,6 +122,19 @@ export function AdminRetentionSettings({
 
   const saveRetention = async () => {
     if (!retDraft || readOnly) return
+    const badDays = (
+      [
+        ['Logs', retDraft.logs.retention_days],
+        ['Runtime metrics', retDraft.runtime_metrics.retention_days],
+        ['Preview cache', retDraft.preview_cache.retention_days],
+        ['Backup temp', retDraft.backup_temp.retention_days],
+      ] as const
+    ).filter(([, days]) => !Number.isInteger(days) || days < 1 || days > 3650)
+    if (badDays.length > 0) {
+      setPageMsg(null)
+      setPageErr(`${badDays.map(([label]) => label).join(', ')}: days must be a whole number from 1 to 3650.`)
+      return
+    }
     setBusy(true)
     setPageErr(null)
     setPageMsg(null)

@@ -133,7 +133,9 @@ def render_native_nginx_site_conf(
 
     if tls_enabled and redirect_http_to_https:
         target = _https_redirect_target(https_port=https_port)
-        http_body = f"    return 308 {target}$request_uri;\n"
+        # Temporary on purpose: a browser keeps a permanent redirect, so after HTTPS is switched
+        # off it would never reach the HTTP listener again (BFS F-2202).
+        http_body = f"    return 307 {target}$request_uri;\n"
     else:
         http_body = location
     blocks.append("server {\n" + listeners(http_port) + http_body + "}\n")

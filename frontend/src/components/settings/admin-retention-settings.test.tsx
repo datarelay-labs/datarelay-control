@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -154,6 +154,22 @@ describe('AdminRetentionSettings lifecycle workspace', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(putAdminRetentionPolicy).toHaveBeenCalled())
     expect(setPageMsg).toHaveBeenCalledWith('Retention policy saved.')
+  })
+
+  it('names the category whose days are out of range instead of sending them (BFS run 22)', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+    await screen.findByTestId('admin-retention-panel')
+    await user.click(screen.getByTestId('admin-retention-edit-policy'))
+    const dialog = screen.getByTestId('admin-retention-policy-dialog')
+    const days = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="number"]')).find(
+      (input) => input.value === String(retentionFixture.logs.retention_days),
+    )!
+    fireEvent.change(days, { target: { value: '0' } })
+    vi.mocked(putAdminRetentionPolicy).mockClear()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(setPageErr).toHaveBeenCalledWith('Logs: days must be a whole number from 1 to 3650.')
+    expect(putAdminRetentionPolicy).not.toHaveBeenCalled()
   })
 
   it('surfaces load errors with alert semantics', async () => {

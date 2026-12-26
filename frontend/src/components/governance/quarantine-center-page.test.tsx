@@ -405,4 +405,9 @@ describe('QuarantineCenterPage', () => {
     expect(screen.queryByTestId('quarantine-action-release')).not.toBeInTheDocument()
     expect(screen.queryByTestId('quarantine-bulk-release')).not.toBeInTheDocument()
   })
+
+  it('says so when the quarantine id in the address is not a number (BFS run 22)', async () => {
+    renderPage('/governance/quarantine?id=abc')
+    expect(await screen.findByText(/The quarantine id in this address is not valid/)).toBeInTheDocument()
+  })
 })

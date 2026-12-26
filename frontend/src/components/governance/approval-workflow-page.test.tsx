@@ -148,6 +148,40 @@ describe('ApprovalWorkflowPage', () => {
     }
   })
 
+  it('drops the saved-draft notice once the policy is submitted (BFS run 22)', async () => {
+    vi.stubEnv('VITE_OSS_RELEASE_MODE', 'true')
+    const user = userEvent.setup()
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovals').mockResolvedValue({
+      window: '24h', total: 1,
+      approvals: [{ ...sampleQueueEntry, policy_status: 'DRAFT', approval_status: 'DRAFT' }],
+    })
+    vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovalDetail').mockResolvedValue(draftDetail)
+    vi.spyOn(gdcGovernanceApprovals, 'submitGovernanceApproval').mockRejectedValue(new Error('stop here'))
+    vi.mocked(gdcGovernancePolicies.createGovernancePolicy).mockResolvedValue({
+      policy: {
+        id: 15, name: 'PII Alert', description: null, category: 'DATA_PROTECTION',
+        status: 'DRAFT', version: 1, assigned_stream_count: 0, assigned_stream_ids: [],
+        policy_json: { conditions: [{ field: 'classification', operator: 'equals', value: 'RESTRICTED' }],
+          actions: [{ type: 'quarantine' }] },
+        created_at: '2026-11-22T00:00:00Z', updated_at: '2026-11-22T00:00:00Z',
+      },
+    })
+    try {
+      renderPage()
+      const row = await screen.findByTestId('approval-row-7')
+      await user.click(screen.getByTestId('approval-create-draft'))
+      expect(await screen.findByTestId('policy-editor-drawer')).toBeInTheDocument()
+      await user.type(screen.getByTestId('policy-editor-name'), 'PII Alert')
+      await user.click(screen.getByTestId('policy-editor-save'))
+      expect(await screen.findByTestId('approval-draft-saved')).toBeInTheDocument()
+      await user.click(row)
+      await user.click(await screen.findByTestId('approval-action-submit'))
+      await waitFor(() => expect(screen.queryByTestId('approval-draft-saved')).not.toBeInTheDocument())
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('F-1317 lets the author change a draft that was sent back', async () => {
     const user = userEvent.setup()
     vi.spyOn(gdcGovernanceApprovals, 'fetchGovernanceApprovals').mockResolvedValue({
