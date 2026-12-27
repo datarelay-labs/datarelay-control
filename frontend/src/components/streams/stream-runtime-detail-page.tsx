@@ -102,6 +102,7 @@ import {
   buildStreamDiagnosis,
   deriveAutoDisabledRoutes,
   deriveFailingRoutes,
+  deriveRecoveredRoutes,
   derivePausedByFailurePolicy,
   deriveSourceObserved,
   isCheckpointBehindDelivery,
@@ -188,6 +189,8 @@ function backfillOutcomeLabel(summary: Record<string, unknown>): string {
       return 'Partly delivered'
     case 'failed':
       return 'Not delivered'
+    case 'window_not_read':
+      return 'Delivered, but the window was not read to its end'
     case 'skipped_lock':
       return 'Not run: the stream was busy'
     default:
@@ -968,6 +971,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
   )
 
   const failingRoutes = useMemo(() => deriveFailingRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
+  const recoveredRoutes = useMemo(() => deriveRecoveredRoutes(observedRuntimeRoutes), [observedRuntimeRoutes])
   const pausedByFailurePolicy = useMemo(
     () => derivePausedByFailurePolicy(runtimeMetrics?.stream.status ?? streamEntity?.status, observedRuntimeRoutes),
     [runtimeMetrics?.stream.status, streamEntity?.status, observedRuntimeRoutes],
@@ -1021,6 +1025,16 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       latest: formatTimestampWithResolvedTimezone(rejected.last_at, { precision: 'second' }),
     }
   }, [runtimeMetrics?.stream.rejected_posts])
+
+  const skippedSourceFiles = useMemo(() => {
+    const skipped = runtimeMetrics?.stream.skipped_source_files
+    if (!skipped || !(skipped.count > 0)) return null
+    return {
+      count: skipped.count,
+      latest: formatTimestampWithResolvedTimezone(skipped.last_at, { precision: 'second' }),
+      message: skipped.message,
+    }
+  }, [runtimeMetrics?.stream.skipped_source_files])
 
   const lastRunLabel = useMemo(() => {
     const at = runtimeMetrics?.stream.last_run_at ?? null
@@ -1213,6 +1227,8 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
             ? { id: streamEntity.connector_id, name: connectorDisplayName ?? null }
             : null,
         rejectedPosts,
+        skippedSourceFiles,
+        recoveredRoutes,
         failedDeliveriesLastHour: failedLastHour,
         blockedLastHour,
       }),
@@ -1241,6 +1257,8 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       streamEntity?.connector_id,
       connectorDisplayName,
       rejectedPosts,
+      skippedSourceFiles,
+      recoveredRoutes,
       failedLastHour,
       blockedLastHour,
     ],
@@ -1632,7 +1650,12 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
           />
         </div>
         <div className="flex flex-col gap-4 lg:col-span-4">
-          <StreamWhyPanel ctx={issueCtx} issues={operationalIssues} whyChain={issueWhyChain} />
+          <StreamWhyPanel
+            ctx={issueCtx}
+            issues={operationalIssues}
+            whyChain={issueWhyChain}
+            causes={diagnosis.causes}
+          />
           <StreamInformationPanel
             streamName={streamDisplayName}
             streamGroup={connectorProductGroup ?? connectorDisplayName}
@@ -2210,6 +2233,14 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
                         {String(bfResult.delivery_summary_json.failed ?? '—')}
                       </span>
                     </li>
+                    {typeof bfResult.delivery_summary_json.read_until === 'string' ? (
+                      <li className="flex justify-between gap-2 tabular-nums" data-testid="stream-backfill-read-until">
+                        <span className="text-slate-600 dark:text-gdc-muted">Last event time read</span>
+                        <span>
+                          {formatTimestampWithResolvedTimezone(bfResult.delivery_summary_json.read_until, { precision: 'second' })}
+                        </span>
+                      </li>
+                    ) : null}
                     {backfillHeldByPolicy(bfResult.delivery_summary_json) ? (
                       <li className="flex justify-between gap-2 tabular-nums" data-testid="stream-backfill-held">
                         <span className="text-slate-600 dark:text-gdc-muted">Held by policy</span>

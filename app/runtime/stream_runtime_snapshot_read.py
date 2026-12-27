@@ -14,7 +14,11 @@ from typing import Any, Literal, cast
 from sqlalchemy.orm import Session, joinedload
 
 from app.checkpoints.models import Checkpoint
-from app.logs.aggregates import dense_route_trend_series, dense_stream_delivery_buckets
+from app.logs.aggregates import (
+    dense_route_trend_series,
+    dense_stream_delivery_buckets,
+    latest_route_outcome_times,
+)
 from app.logs.models import DeliveryLog
 from app.routes.models import Route
 from app.runtime.health_repository import clamp_health_aggregate_window
@@ -649,6 +653,14 @@ def _build_metrics_from_buckets(
         window_seconds=window_seconds,
     )
     mb_trend = min(_TREND_BUCKETS, max_buckets_for_window(clamped_td, trend_bucket_sec))
+    # The counts follow each run at once, the Route snapshots later: without the newest outcomes a Route that
+    # just failed would still show an earlier success as its latest delivery (F-2819).
+    newest = latest_route_outcome_times(
+        db,
+        stream_id=int(stream.id),
+        route_ids=[rid for rid, stats in route_bucket_stats.items() if int(stats.failure_count) > 0],
+        since=max(since, until - timedelta(hours=1)),
+    )
 
     route_health_rows: list[StreamMetricsRouteHealthRow] = []
     route_runtime_rows: list[RouteRuntimeMetricsRow] = []
@@ -666,6 +678,9 @@ def _build_metrics_from_buckets(
         success_rate = None if events_total <= 0 else round(100.0 * delivered_ev / events_total, 1)
         lsucc = route_snap.last_success_at if route_snap is not None else None
         lfail = route_snap.last_error_at if route_snap is not None else None
+        if rid in newest:
+            lsucc = max((at for at in (lsucc, newest[rid][0]) if at is not None), default=None)
+            lfail = max((at for at in (lfail, newest[rid][1]) if at is not None), default=None)
         r_avg_lat = round(float(rs.avg_latency_ms), 1) if rs and rs.avg_latency_ms is not None else 0.0
         r_max_lat = float(rs.max_latency_ms or 0.0) if rs else 0.0
         retry_count = int(rs.retry_count) if rs else 0

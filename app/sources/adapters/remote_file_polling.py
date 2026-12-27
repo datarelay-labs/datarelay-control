@@ -18,6 +18,7 @@ from app.runtime.errors import SourceFetchError
 from app.sources.adapters.base import SourceAdapter
 from app.sources.adapters.s3_object_polling import parse_s3_object_records
 from app.sources.remote_file_ssh import iter_remote_file_candidates, open_ssh_client
+from app.sources.fetch_notes import note_more_from, note_skipped, skipped_lines_reason
 
 logger = logging.getLogger(__name__)
 
@@ -234,10 +235,12 @@ def _ndjson_line_events_with_offsets(
     # One Rust data-plane call decodes every JSON line.
     parsed = json_loads_many([piece for _, piece, _ in lines])
     out: list[tuple[dict[str, Any], int]] = []
+    skipped_lines: list[int] = []
     for (line_no, _, end), (ok, obj) in zip(lines, parsed):
         if not ok:
             exc = obj
             if lenient_ndjson:
+                skipped_lines.append(line_no)
                 logger.info(
                     "%s",
                     {
@@ -251,6 +254,7 @@ def _ndjson_line_events_with_offsets(
             raise SourceFetchError(f"remote file {object_key!r}: invalid JSON on line {line_no}") from exc
         if not isinstance(obj, dict):
             if lenient_ndjson:
+                skipped_lines.append(line_no)
                 logger.info(
                     "%s",
                     {"stage": "remote_file_ndjson_line_skipped_non_object", "object_key": object_key, "line_no": line_no},
@@ -258,6 +262,8 @@ def _ndjson_line_events_with_offsets(
                 continue
             raise SourceFetchError(f"remote file {object_key!r}: line {line_no} must be a JSON object")
         out.append((dict(obj), end))
+    if skipped_lines:
+        note_skipped(object_key, skipped_lines_reason(skipped_lines, empty=not out))
     if decode_error is not None:
         raise decode_error
     return out
@@ -441,6 +447,7 @@ class RemoteFilePollingAdapter(SourceAdapter):
         sftp: paramiko.SFTPClient | None = None
         events: list[dict[str, Any]] = []
         files_fetched = 0
+        last_read: datetime | None = None
 
         try:
             try:
@@ -467,8 +474,12 @@ class RemoteFilePollingAdapter(SourceAdapter):
                 elif _should_skip_entire_file(mtime, path, size, checkpoint, w_lm, w_key):
                     continue
                 if files_fetched >= max_files:
+                    if replay_start is not None and last_read is not None:
+                        note_more_from(last_read)
                     break
+                last_read = mdt if replay_start is not None and replay_end is not None else None
                 if size > max_bytes:
+                    note_skipped(path, f"larger than the size limit ({size} of {max_bytes} bytes); nothing was read from it")
                     logger.info(
                         "%s",
                         {
@@ -494,6 +505,7 @@ class RemoteFilePollingAdapter(SourceAdapter):
                     )
                     continue
                 except OSError as exc:
+                    note_skipped(path, "the file could not be downloaded; it is tried again while no newer file was read")
                     logger.info(
                         "%s",
                         {"stage": "remote_file_fetch_failed", "path": path, "error_type": type(exc).__name__},

@@ -237,6 +237,14 @@ class StreamRejectedPosts(BaseModel):
     last_at: datetime
 
 
+class StreamSkippedSourceFiles(BaseModel):
+    """Files or objects of the last hour that a run could not read completely."""
+
+    count: int
+    last_at: datetime
+    message: str
+
+
 class StreamMetricsStreamBlock(BaseModel):
     """Stream identity + runtime timestamps for metrics panel."""
 
@@ -248,6 +256,7 @@ class StreamMetricsStreamBlock(BaseModel):
     last_error_at: datetime | None = None
     last_checkpoint: StreamMetricsCheckpoint | None = None
     rejected_posts: StreamRejectedPosts | None = None
+    skipped_source_files: StreamSkippedSourceFiles | None = None
 
 
 class StreamRuntimeKpis(BaseModel):

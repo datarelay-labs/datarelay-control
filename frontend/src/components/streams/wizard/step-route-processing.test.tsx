@@ -414,6 +414,34 @@ describe('StepRouteProcessing', () => {
     expect(screen.getByTestId('route-processing-burst-r1')).toBeInTheDocument()
   })
 
+  it('turns the limit on when EPS is entered and the Route editor had it off (F-2830)', async () => {
+    const onChange = vi.fn()
+    const state = readyState()
+    state.destinations.routeDrafts = state.destinations.routeDrafts.map((draft) => ({
+      ...draft,
+      rateLimitJson: { enabled: false, max_retry: 3 },
+    }))
+    render(
+      <MemoryRouter>
+        <StepRouteProcessing
+          state={state}
+          onChangeMapping={() => {}}
+          onChangeMappingMode={() => {}}
+          onChangeFullEventJsonata={() => {}}
+          onChangeFullEventRegexConfigJson={() => {}}
+          onChangeEnrichment={() => {}}
+          onChangeDataProtection={() => {}}
+          onChangeDestinations={onChange}
+        />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByTestId('route-detail-tab-delivery'))
+    expect(await screen.findByTestId('route-processing-failure-policy-r1')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('route-processing-eps-r1'), { target: { value: '2' } })
+    expect(JSON.stringify(onChange.mock.calls.at(-1))).toContain('"rateLimitJson":{"enabled":true,"max_retry":3,"per_second":2}')
+  })
+
   it('shows protection override status when route has field overrides', () => {
     const state = readyState()
     state.dataProtection.routeOverrides = [

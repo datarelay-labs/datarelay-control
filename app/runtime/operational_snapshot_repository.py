@@ -15,6 +15,7 @@ from app.destinations.models import Destination
 from app.logs.models import DeliveryLog
 from app.routes.models import Route
 from app.streams.models import Stream
+from app.runtime.schemas import StreamSkippedSourceFiles
 
 SUCCESS_STAGES = frozenset({"route_send_success", "route_retry_success"})
 POLICY_DISPOSITION_STAGES = frozenset(
@@ -531,6 +532,37 @@ def fetch_rejected_webhook_posts(db: Session, *, stream_ids: list[int] | None = 
     return {
         int(r[0]): RejectedPostsRow(stream_id=int(r[0]), count=int(r[1]), first_at=r[2], last_at=r[3]) for r in rows
     }
+
+
+def fetch_skipped_source_files(db: Session, *, stream_id: int) -> StreamSkippedSourceFiles | None:
+    """Files the Stream could not read completely in the last hour, each counted once (F-2820).
+
+    A file at the end of the listing is read again at every poll until a newer one arrives.
+    """
+
+    rows = (
+        db.query(DeliveryLog.message, DeliveryLog.created_at, DeliveryLog.payload_sample)
+        .filter(
+            DeliveryLog.stream_id == int(stream_id),
+            DeliveryLog.stage == "source_item_skipped",
+            DeliveryLog.created_at >= datetime.now(timezone.utc) - REJECTED_POSTS_WINDOW,
+        )
+        .order_by(DeliveryLog.id.desc())
+        .limit(200)
+        .all()
+    )
+    if not rows:
+        return None
+    named: dict[str, str] = {}
+    for row in rows:
+        items = (row.payload_sample or {}).get("skipped_items")
+        for item in items if isinstance(items, list) else []:
+            named.setdefault(str(item.get("item")), str(item.get("reason")))
+    if not named:
+        return StreamSkippedSourceFiles(count=len(rows), last_at=rows[0].created_at, message=str(rows[0].message))
+    shown = "; ".join(f"{name}: {reason}" for name, reason in list(named.items())[:3])
+    more = f"; and {len(named) - 3} more" if len(named) > 3 else ""
+    return StreamSkippedSourceFiles(count=len(named), last_at=rows[0].created_at, message=f"{shown}{more}")
 
 
 def fetch_window_traffic(db: Session, *, window_seconds: int = 300) -> tuple[int, int] | None:

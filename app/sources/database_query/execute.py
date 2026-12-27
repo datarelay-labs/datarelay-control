@@ -14,6 +14,7 @@ from app.sources.database_query.query_validator import coerce_query_params, vali
 from app.sources.database_query.row_codec import json_safe_row
 from app.sources.database_query.tls import connect_postgres, safe_connection_error
 from app.sources.database_query.sql_builder import build_wrapped_select
+from app.sources.fetch_notes import note_row_limit
 
 logger = logging.getLogger(__name__)
 
@@ -220,7 +221,8 @@ def fetch_database_rows(
         checkpoint_mode=ck_mode,
         checkpoint_column=str(ck_col).strip() if ck_col is not None else None,
         checkpoint_order_column=str(ck_ord).strip() if ck_ord is not None else None,
-        max_rows=max_rows,
+        # A backfill asks for one row more to know whether the window was read to its end.
+        max_rows=max_rows + 1 if replay_column else max_rows,
         checkpoint_value=checkpoint if isinstance(checkpoint, dict) else None,
         replay_low=replay_low,
         replay_high=replay_high,
@@ -243,7 +245,7 @@ def fetch_database_rows(
         },
     )
 
-    return _fetch_postgres(
+    rows = _fetch_postgres(
         host=host,
         port=port,
         database=database,
@@ -256,6 +258,10 @@ def fetch_database_rows(
         sql_text=sql_text,
         bind=bind,
     )
+    if replay_column and len(rows) > max_rows:
+        note_row_limit(max_rows)
+        rows = rows[:max_rows]
+    return rows
 
 
 def _fetch_postgres(

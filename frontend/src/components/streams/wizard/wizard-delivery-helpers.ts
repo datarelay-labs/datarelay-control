@@ -46,6 +46,9 @@ export function formatWizardRateLimitDraft(rateLimitJson: Record<string, unknown
   if (!rateLimitJson || typeof rateLimitJson !== 'object') return 'Not set (destination default)'
   const ps = rateLimitJson.per_second
   const burst = rateLimitJson.burst_size
+  if (rateLimitJson.enabled === false && typeof ps === 'number') {
+    return `Off. ${ps} EPS is saved but not applied. Enter the EPS value again to turn it on.`
+  }
   if (typeof ps === 'number' && typeof burst === 'number') return `${ps} EPS, Burst: ${burst}`
   if (typeof ps === 'number') return `${ps} EPS`
   return 'Not set (destination default)'

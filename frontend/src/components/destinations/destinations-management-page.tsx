@@ -627,8 +627,7 @@ function CapacityRecommendationCard({
       <div className="space-y-2 text-[12px]">
         {/* Traffic metrics */}
         {([
-          { label: 'Current Traffic', value: currentEps != null ? `${fmtEps(currentEps)} EPS` : '—' },
-          { label: '5 Min Avg', value: currentEps != null ? `${fmtEps(currentEps)} EPS` : '—' },
+          { label: 'Current Traffic (last minute)', value: currentEps != null ? `${fmtEps(currentEps)} EPS` : '—' },
           { label: 'Peak (24h)', value: peakEps != null ? `${fmtEps(peakEps)} EPS` : '—' },
         ] as const).map(({ label, value }) => (
           <div key={label} className="flex items-center justify-between gap-2">
@@ -1610,7 +1609,7 @@ export function DestinationsManagementPage() {
                     <tr className="border-b border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section">
                       <th className={TH}>Destination</th>
                       <th className={cn(TH, 'text-center')}>Capacity Usage</th>
-                      <th className={TH}>EPS (Current)</th>
+                      <th className={TH} title="Delivered events per second in the last minute">EPS (Current)</th>
                       <th className={cn(TH, 'text-center')}>Success Rate ({timeRange})</th>
                       <th className={TH}>Queue Depth</th>
                       <th className={TH}>Current status</th>

@@ -243,18 +243,24 @@ def build_stream_runtime_metrics(
         )
     else:
         metrics = _build_stream_runtime_metrics(db, stream_id, window=window, snapshot_id=snapshot_id)
-    return _with_push_ingest_facts(db, metrics)
+    return _with_ingest_facts(db, metrics)
 
 
-def _with_push_ingest_facts(db: Session, metrics: StreamRuntimeMetricsResponse) -> StreamRuntimeMetricsResponse:
-    """A push Stream has no scheduled run: its last run is its last post, and refused posts have no run at all."""
+def _with_ingest_facts(db: Session, metrics: StreamRuntimeMetricsResponse) -> StreamRuntimeMetricsResponse:
+    """Facts only the log rows hold: files a run could not read, posts that were refused.
 
-    from app.runtime.operational_snapshot_repository import fetch_rejected_webhook_posts
+    A push Stream has no scheduled run: its last run is its last post, and refused posts have no run at all.
+    """
+
+    from app.runtime.operational_snapshot_repository import fetch_rejected_webhook_posts, fetch_skipped_source_files
 
     block = metrics.stream
     stream_type = db.query(Stream.stream_type).filter(Stream.id == block.id).scalar()
     if not is_push_only_stream_type(stream_type):
-        return metrics
+        skipped = fetch_skipped_source_files(db, stream_id=block.id)
+        if skipped is None:
+            return metrics
+        return metrics.model_copy(update={"stream": block.model_copy(update={"skipped_source_files": skipped})})
     rejected = fetch_rejected_webhook_posts(db, stream_ids=[block.id]).get(block.id)
     outcomes = [at for at in (block.last_success_at, block.last_error_at) if at is not None]
     update = {

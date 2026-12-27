@@ -4,6 +4,7 @@ import {
   buildStreamDiagnosis,
   deriveAutoDisabledRoutes,
   deriveFailingRoutes,
+  deriveRecoveredRoutes,
   derivePausedByFailurePolicy,
   deriveSourceObserved,
   isCheckpointBehindDelivery,
@@ -394,11 +395,28 @@ describe('failure policy and blocked evidence (BFS F-1801, F-1804, F-1806, F-180
     })
   })
 
+  it('names a source file that could not be read completely (F-2820)', () => {
+    const source = causeOf(
+      { ...base, skippedSourceFiles: { count: 1, latest: '12:00:00', message: 'p/bad.json: not valid JSON objects in line 1; nothing was read from it' } },
+      'source',
+    )
+    expect(source?.tone).toBe('attention')
+    expect(source?.detail).toContain('p/bad.json')
+  })
+
   it('does not claim that no destination failed when a delivery failed in the last hour', () => {
     const destination = causeOf({ ...base, failedDeliveriesLastHour: 1 }, 'destination')
     expect(destination?.tone).toBe('attention')
     expect(destination?.detail).toBe(
-      '1 delivery failed in the last hour (success 98.5%). Later deliveries succeeded. 1 event waits in Replay.',
+      '1 delivery failed in the last hour (success 98.5%). 1 event waits in Replay.',
+    )
+    // F-2819: a success on another Route is no recovery, so the recovered Route is named.
+    const recoveredRoutes = deriveRecoveredRoutes([
+      { ...row, route_id: 9, destination_name: 'tcp', enabled: true, failed_last_hour: 1, last_failure_at: '2026-12-27T02:00:00Z', last_success_at: '2026-12-27T02:01:00Z' },
+      { ...row, route_id: 8, destination_name: 'udp', enabled: true, failed_last_hour: 1, last_failure_at: '2026-12-27T02:02:00Z', last_success_at: '2026-12-27T02:01:00Z' },
+    ])
+    expect(causeOf({ ...base, failedDeliveriesLastHour: 1, recoveredRoutes }, 'destination')?.detail).toBe(
+      '1 delivery failed in the last hour (success 98.5%). Later deliveries succeeded on Route #9 \u2192 tcp. 1 event waits in Replay.',
     )
     expect(causeOf({ ...base, failedDeliveriesLastHour: 0 }, 'destination')?.tone).toBe('clear')
   })

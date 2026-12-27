@@ -80,6 +80,10 @@ export type BuildStreamDiagnosisInput = {
   connector?: { id: number; name: string | null } | null
   /** Webhook posts refused in the last hour because of a wrong or missing secret (BFS F-2749). */
   rejectedPosts?: { count: number; since: string; latest: string } | null
+  /** Source files of the last hour that could not be read completely (F-2820). */
+  skippedSourceFiles?: { count: number; latest: string; message: string } | null
+  /** Routes whose newest delivery succeeded after a failure of the last hour (F-2819). */
+  recoveredRoutes?: readonly FailingRoute[]
   /** Policy decisions in the last hour that dropped events with "Block delivery" (BFS F-1804). */
   blockedLastHour?: number | null
 }
@@ -146,6 +150,26 @@ export function deriveFailingRoutes(
   return out
 }
 
+/** Routes that failed in the last hour and delivered again since. */
+export function deriveRecoveredRoutes(rows: Parameters<typeof deriveFailingRoutes>[0]): FailingRoute[] {
+  return rows
+    .filter(
+      (row) =>
+        row.enabled &&
+        row.failed_last_hour > 0 &&
+        row.last_failure_at != null &&
+        row.last_success_at != null &&
+        isAtOrAfter(row.last_success_at, row.last_failure_at),
+    )
+    .map((row) => ({
+      routeId: row.route_id,
+      destinationId: row.destination_id,
+      destinationName: row.destination_name,
+      message: null,
+      allFailing: false,
+    }))
+}
+
 type FailurePolicyRow = {
   route_id: number
   destination_id?: number | null
@@ -196,6 +220,14 @@ export function deriveAutoDisabledRoutes(rows: readonly FailurePolicyRow[]): Fai
 
 function nameRoute(route: FailingRoute): string {
   return `Route #${route.routeId} \u2192 ${route.destinationName || 'unknown destination'}${route.message ? `: ${route.message}` : ''}`
+}
+
+/** Later deliveries only count as a recovery on the very Route that had failed. */
+function describeRecovery(routes: readonly FailingRoute[] | undefined): string {
+  if (!routes?.length) return ''
+  const named = routes.slice(0, 2).map((route) => `Route #${route.routeId} \u2192 ${route.destinationName || 'unknown destination'}`)
+  const more = routes.length > 2 ? ` and ${routes.length - 2} more` : ''
+  return ` Later deliveries succeeded on ${named.join('; ')}${more}.`
 }
 
 function describeFailingRoutes(routes: readonly FailingRoute[]): string {
@@ -311,6 +343,15 @@ function buildSourceCause(input: BuildStreamDiagnosisInput): DiagnosisCause {
   }
   if (input.displayStatus === 'DEGRADED' && !destinationIssue) {
     return cause('source', 'attention', 'Runtime status is degraded and no destination failure explains it.')
+  }
+  if (input.skippedSourceFiles) {
+    const { count, latest, message } = input.skippedSourceFiles
+    return cause(
+      'source',
+      'attention',
+      `${count} source ${count === 1 ? 'file' : 'files'} could not be read completely in the last hour, latest at ${latest}. ${message}. Repair ${count === 1 ? 'the file' : 'the files'} and upload ${count === 1 ? 'it' : 'them'} again.`,
+      'Files not read',
+    )
   }
   if (input.displayStatus === 'RUNNING' || input.displayStatus === 'IDLE') {
     // IDLE is "no health verdict", not evidence. Clear needs an observed run, fetch or events.
@@ -436,7 +477,7 @@ function buildDestinationCause(input: BuildStreamDiagnosisInput): DiagnosisCause
     return cause(
       'destination',
       'attention',
-      `${failedDeliveries} ${failedDeliveries === 1 ? 'delivery' : 'deliveries'} failed in the last hour (success ${input.deliveryPct.toFixed(1)}%). Later deliveries succeeded.${waiting > 0 ? ` ${waiting} event${waiting === 1 ? ' waits' : 's wait'} in Replay.` : ''}`,
+      `${failedDeliveries} ${failedDeliveries === 1 ? 'delivery' : 'deliveries'} failed in the last hour (success ${input.deliveryPct.toFixed(1)}%).${describeRecovery(input.recoveredRoutes)}${waiting > 0 ? ` ${waiting} event${waiting === 1 ? ' waits' : 's wait'} in Replay.` : ''}`,
     )
   }
   if (input.deliveryPctKnown) {

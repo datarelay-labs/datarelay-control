@@ -1286,6 +1286,14 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                   <option>Disable Route</option>
                 </select>
               </Field>
+              {failurePolicy === 'Retry' ? (
+                <p className="text-[11px] text-slate-600 dark:text-gdc-muted sm:col-span-full" data-testid="route-retry-order-note">
+                  Routes of a Stream deliver one after another. While this Route retries, the Routes behind it wait; Max Delivery
+                  Time limits that wait. If the retries fail, the events are kept in Replay, and a Stream that polls its source reads
+                  the same events again until this Route delivers. Use Log and Continue when a failing Destination must not hold back
+                  the others.
+                </p>
+              ) : null}
               <Field label="Max Retry" hint="Retries after the first attempt (0 = no retry, maximum 100)">
                 <input type="number" value={maxRetry} onChange={(e) => setMaxRetry(Number(e.target.value))} className={inputCls} />
               </Field>

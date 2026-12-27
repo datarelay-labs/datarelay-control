@@ -80,20 +80,20 @@ function healthLevelToUiHealth(level: HealthLevel): DestinationUiHealth {
 export function destinationDeliveryMetricsFromHealthRow(
   healthRow: DestinationHealthRow | null,
   timeRange: StreamsMetricsWindow,
-): Pick<DestinationListRuntimeMetrics, 'successRatePct' | 'currentEps' | 'hasDeliveryActivity'> {
+): Pick<DestinationListRuntimeMetrics, 'successRatePct' | 'hasDeliveryActivity'> & { averageEps: number | null } {
   if (!healthRow) {
-    return { successRatePct: null, currentEps: null, hasDeliveryActivity: false }
+    return { successRatePct: null, averageEps: null, hasDeliveryActivity: false }
   }
   const success = safeNonNeg(healthRow.metrics.success_count)
   const failure = safeNonNeg(healthRow.metrics.failure_count)
   const total = success + failure
   if (total <= 0) {
-    return { successRatePct: null, currentEps: null, hasDeliveryActivity: false }
+    return { successRatePct: null, averageEps: null, hasDeliveryActivity: false }
   }
   const windowSec = destinationMetricsWindowSeconds(timeRange)
   return {
     successRatePct: Math.round((100 * success) / total * 100) / 100,
-    currentEps: total / windowSec,
+    averageEps: total / windowSec,
     hasDeliveryActivity: true,
   }
 }
@@ -280,7 +280,10 @@ export function listRuntimeMetricsForDestination(
     connectedStreams,
     connectedRoutes,
     successRatePct: snapshotDelivery.successRatePct,
-    currentEps: snapshotDelivery.currentEps,
+    // The rate of the last minute, as on the Destination page; the time range only selects the success rate (F-2836).
+    currentEps: snapshotDelivery.hasDeliveryActivity
+      ? (snapshotEps ?? resolveDestinationDeliveryMetrics(row.id, kpi, snapshot).currentEps)
+      : null,
     capacityUsagePct,
     capacityWarning: capacityUsagePct != null && capacityUsagePct >= thresholds.warningPct,
     hasDeliveryActivity: snapshotDelivery.hasDeliveryActivity,

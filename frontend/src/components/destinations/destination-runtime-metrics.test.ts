@@ -183,7 +183,8 @@ describe('destination-runtime-metrics', () => {
     const metrics = listRuntimeMetricsForDestination(row, lookup, snapshot, healthRow(), '1h')
     expect(metrics.connectedStreams).toBe(2)
     expect(metrics.connectedRoutes).toBe(2)
-    expect(metrics.currentEps).toBeCloseTo(100 / 3600, 4)
+    // The last minute, not the 100 deliveries spread over the hour (F-2836).
+    expect(metrics.currentEps).toBeCloseTo(4.2, 4)
     expect(metrics.successRatePct).toBe(90)
     expect(metrics.hasDeliveryActivity).toBe(true)
     expect(metrics.capacityUsagePct).toBeCloseTo(84, 4)
@@ -270,7 +271,7 @@ describe('destination-runtime-metrics', () => {
     const metrics = destinationDeliveryMetricsFromHealthRow(healthRow(), '1h')
     expect(metrics.successRatePct).toBe(90)
     expect(metrics.hasDeliveryActivity).toBe(true)
-    expect(metrics.currentEps).toBeCloseTo(100 / 3600, 4)
+    expect(metrics.averageEps).toBeCloseTo(100 / 3600, 4)
   })
 
   it('returns idle health without snapshot row instead of fake healthy', () => {

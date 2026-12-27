@@ -29,6 +29,7 @@ from app.delivery.syslog_sender import SyslogSender
 from app.delivery.webhook_sender import WebhookSender
 from app.destinations.adapters.registry import DestinationAdapterRegistry
 from app.sources.adapters.registry import SourceAdapterRegistry
+from app.sources.fetch_notes import FetchNotes, collect_fetch_notes, source_items_skipped_message
 from app.formatters.message_prefix import MessagePrefixResolveContext, build_message_prefix_context
 from app.enrichers.enrichment_engine import apply_enrichments_batch
 from app.mappers.mapper import apply_mappings_with_results
@@ -69,7 +70,9 @@ from app.runners.route_retry_policy import (
 )
 from app.runners.run_timing import PhaseTimer, RunTimingTrace
 from app.runners.stream_dedup import (
+    GDC_DEDUP_KEY_META,
     apply_stream_dedup,
+    dedup_key_identity,
     finalize_dedup_registry_summary,
     parse_dedup_config,
     record_dedup_registry_for_route_success,
@@ -136,6 +139,7 @@ class StreamRunOptions:
     replay_end: datetime | None = None
     apply_dedup: bool = True
     backfill_job_id: int | None = None
+    replay_seen: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +206,7 @@ class StreamRunner(BaseRunner):
         self._pending_checkpoint: dict[str, Any] | None = None
         self._dedup_summary: Any = None
         self._events_outside_window = 0
+        self._window_page: dict[str, Any] | None = None
         self._reset_route_delivery_state()
 
     def _reset_route_delivery_state(self) -> None:
@@ -213,6 +218,8 @@ class StreamRunner(BaseRunner):
         self._route_delivery_fingerprints: dict[str, list[str]] = {}
         self._route_delivery_dirty = False
         self._route_delivery_batch_fps: tuple[int, list[str]] | None = None
+        # Source fingerprint -> dedup identity of this batch (cross-run Deduplication only).
+        self._route_delivery_dedup_ids: dict[str, str] = {}
         # ``dyn:<id>`` keys matched by dynamic routing this run (None = not evaluated) and
         # ``dyn:<id>`` keys recorded this run in touch order (oldest first).
         self._route_delivery_dyn_matched: set[str] | None = None
@@ -268,6 +275,7 @@ class StreamRunner(BaseRunner):
         self._numeric_cursor_batch = None
         self._dedup_summary = None
         self._events_outside_window = 0
+        self._window_page = None
         self._reset_route_delivery_state()
         should_commit = False
         persist_to_db = True
@@ -332,6 +340,7 @@ class StreamRunner(BaseRunner):
                 replay_end=stream.replay_end,
                 apply_dedup=bool(getattr(stream, "apply_dedup", True)),
                 backfill_job_id=stream.backfill_job_id,
+                replay_seen=getattr(stream, "replay_seen", frozenset()),
             )
         else:
             run_opts = StreamRunOptions()
@@ -475,6 +484,8 @@ class StreamRunner(BaseRunner):
                 summary["enriched_event_count"] = tx_stats.get("enriched_count")
                 if self._events_outside_window:
                     summary["events_outside_window"] = self._events_outside_window
+                if self._window_page is not None:
+                    summary["window_page"] = self._window_page
 
                 if not events:
                     self._emit_obs(
@@ -930,6 +941,7 @@ class StreamRunner(BaseRunner):
             # Fingerprint source events before any Route stage can touch the shared batch.
             source_fingerprints = event_fingerprints(shared_batch.extracted_events)
             self._route_delivery_batch_fps = (id(shared_batch.extracted_events), source_fingerprints)
+            self._route_delivery_dedup_ids = self._dedup_identities(shared_batch.extracted_events, source_fingerprints)
             # Reuse the existing pre-transform fingerprints. Bind the exact batch
             # to the source and held window, rather than only its protected copy.
             source_window = self._current_source_window()
@@ -1148,7 +1160,7 @@ class StreamRunner(BaseRunner):
 
         # Held checkpoint window: send only events this Route has not received yet.
         delivered = set(self._route_delivery_fingerprints.get(str(route_id), ()))
-        pending = [idx for idx, fp in enumerate(fingerprints) if fp not in delivered]
+        pending = self._undelivered_indexes(fingerprints, delivered)
         skipped = len(fingerprints) - len(pending)
         if skipped:
             self._emit_obs(
@@ -1212,11 +1224,28 @@ class StreamRunner(BaseRunner):
             return None
         return cached[1]
 
+    def _dedup_identities(self, events: list[dict[str, Any]], fingerprints: list[str]) -> dict[str, str]:
+        """With cross-run Deduplication the dedup key names an event, also when its other fields changed."""
+
+        if self._dedup_summary is None or self._dedup_summary.dedup_scope == "current_run":
+            return {}
+        return {
+            fp: dedup_key_identity(str(event[GDC_DEDUP_KEY_META]))
+            for fp, event in zip(fingerprints, events)
+            if isinstance(event, dict) and event.get(GDC_DEDUP_KEY_META)
+        }
+
+    def _undelivered_indexes(self, fingerprints: list[str], delivered: set[str]) -> list[int]:
+        ids = self._route_delivery_dedup_ids
+        return [
+            idx for idx, fp in enumerate(fingerprints) if fp not in delivered and ids.get(fp, fp) not in delivered
+        ]
+
     def _record_route_delivered(self, route_id: int | str, fingerprints: list[str]) -> None:
         key = str(route_id)
         self._route_delivery_fingerprints[key] = merge_fingerprints(
             self._route_delivery_fingerprints.get(key, []),
-            fingerprints,
+            [self._route_delivery_dedup_ids.get(fp, fp) for fp in fingerprints],
         )
         if is_dynamic_route_state_key(key):
             self._route_delivery_dyn_touched.pop(key, None)
@@ -2953,7 +2982,7 @@ class StreamRunner(BaseRunner):
             pending_fps: list[str] = []
             if fingerprints is not None:
                 delivered = set(self._route_delivery_fingerprints.get(state_key, ()))
-                pending = [idx for idx, fp in enumerate(fingerprints) if fp not in delivered]
+                pending = self._undelivered_indexes(fingerprints, delivered)
                 if not pending:
                     self._log(
                         {
@@ -3110,8 +3139,12 @@ class StreamRunner(BaseRunner):
             raise NumericCursorRejected()
         t_fetch = time.monotonic()
         profile = getattr(self, "_scheduled_network", None)
+        notes = FetchNotes()
         if profile is None:
-            raw_response = self.source_registry.get(source_type).fetch(source_config, stream_config, fetch_checkpoint)
+            with collect_fetch_notes() as notes:
+                raw_response = self.source_registry.get(source_type).fetch(
+                    source_config, stream_config, fetch_checkpoint
+                )
         else:
             from app.runtime.scheduled_network import require_current_profile
             current = require_current_profile(profile.stream_id, profile.fingerprint)
@@ -3138,6 +3171,17 @@ class StreamRunner(BaseRunner):
                 "source_type": source_type,
             }
         )
+        if notes.skipped_count:
+            self._log(
+                {
+                    "stage": "source_item_skipped",
+                    "stream_id": stream_id,
+                    "message": source_items_skipped_message(notes),
+                    "source_type": source_type,
+                    "skipped_item_count": notes.skipped_count,
+                    "skipped_items": notes.skipped,
+                }
+            )
         t_parse = time.monotonic()
         event_array_path = _get(
             runtime_stream, "event_array_path", _get(stream_config, "event_array_path")
@@ -3196,7 +3240,7 @@ class StreamRunner(BaseRunner):
             if values:
                 self._numeric_cursor_batch = (len(values),values[-1])
         if run_opts.replay_start is not None and run_opts.replay_end is not None:
-            from app.backfill.http_window import replayed_events
+            from app.backfill.http_window import event_times, replayed_events
 
             in_window = replayed_events(
                 events,
@@ -3206,7 +3250,18 @@ class StreamRunner(BaseRunner):
                 end=run_opts.replay_end,
             )
             self._events_outside_window = len(events) - len(in_window)
-            events = in_window
+            identities = event_fingerprints(in_window)
+            unseen = [event for event, fp in zip(in_window, identities) if fp not in run_opts.replay_seen]
+            self._window_page = {
+                "http": source_type == "HTTP_API_POLLING",
+                "read_times": event_times(events, stream_config) if source_type == "HTTP_API_POLLING" else [],
+                "in_window": len(in_window),
+                "new": len(unseen),
+                "identities": identities,
+                "more_from": notes.more_from,
+                "row_limit": notes.row_limit_reached,
+            }
+            events = unseen
         raw_extracted = events
 
         def _dedup(db: Session | None) -> tuple[list[dict[str, Any]], Any]:
@@ -3219,6 +3274,7 @@ class StreamRunner(BaseRunner):
                 dry_run=bool(run_opts.dry_run),
                 apply_dedup=bool(run_opts.apply_dedup),
                 log_fn=self._log,
+                held_window=self._route_delivery_fingerprints if self._route_delivery_enabled else None,
             )
 
         dedup_cfg = parse_dedup_config(stream_config)
@@ -3706,6 +3762,7 @@ class StreamRunner(BaseRunner):
             "route_retry_success",
             "route_retry_failed",
             "source_rate_limited",
+            "source_item_skipped",
             "destination_rate_limited",
             "route_skip",
             "route_unknown_failure_policy",
@@ -3733,6 +3790,10 @@ class StreamRunner(BaseRunner):
             level = "WARN"
             status = "RATE_LIMITED"
             error_code = "SOURCE_RATE_LIMITED"
+        elif stage == "source_item_skipped":
+            level = "WARN"
+            status = "SKIPPED"
+            error_code = "SOURCE_ITEM_SKIPPED"
         elif stage == "destination_rate_limited":
             level = "WARN"
             status = "RATE_LIMITED"

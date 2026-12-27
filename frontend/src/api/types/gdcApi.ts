@@ -560,6 +560,8 @@ export type StreamMetricsStreamBlock = {
   last_checkpoint: StreamMetricsCheckpoint | null
   /** Webhook posts of the last hour refused with HTTP 401; null when there are none. */
   rejected_posts?: { count: number; first_at: string; last_at: string } | null
+  /** Source files or objects of the last hour that could not be read completely. */
+  skipped_source_files?: { count: number; last_at: string; message: string } | null
 }
 
 export type StreamRuntimeKpis = {

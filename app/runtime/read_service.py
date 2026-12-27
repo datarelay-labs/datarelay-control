@@ -22,6 +22,7 @@ from app.logs.aggregates import (
     dense_platform_outcome_buckets,
 )
 from app.logs.repository import (
+    log_row_destination_is,
     aggregate_failure_trend_buckets,
     list_checkpoint_update_logs_for_stream,
     list_delivery_logs_by_run_id,
@@ -2136,7 +2137,7 @@ def get_runtime_logs_totals(
     if route_id is not None:
         q = q.filter(DeliveryLog.route_id == route_id)
     if destination_id is not None:
-        q = q.filter(DeliveryLog.destination_id == destination_id)
+        q = q.filter(log_row_destination_is(destination_id))
     if run_id is not None:
         q = q.filter(DeliveryLog.run_id == run_id)
     if stage is not None:

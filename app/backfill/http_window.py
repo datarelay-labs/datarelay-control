@@ -31,6 +31,7 @@ NO_TIME_FILTER_MESSAGE = (
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_.]+)\s*\}\}")
 _START_PLACEHOLDERS = frozenset({"start_ts", "start_ms", "checkpoint.gdc_backfill_start_iso"})
+_END_PLACEHOLDERS = frozenset({"now", "now_ms", "end_ts", "end_ms", "gdc_backfill_end_iso"})
 _TIME_KEYS = frozenset({"last_timestamp", "last_timestamp_ms"})
 _POSITION_KEYS = frozenset({"cursor", "value", "last_seen", "next_cursor", "last_event_id", "last_id", "event_id"})
 
@@ -107,6 +108,27 @@ def events_in_window(
         if (keep_undated if at is None else low <= at <= high):
             kept.append(event)
     return kept
+
+
+def event_times(events: list[dict[str, Any]], stream_config: dict[str, Any]) -> list[int]:
+    """Readable event times (epoch ms) in the order the API returned the events."""
+
+    times: list[int] = []
+    for event in events:
+        if isinstance(event, dict):
+            at = checkpoint_timestamp_ms(
+                _resolve_checkpoint_value_from_event(last_event=event, stream_config=stream_config)
+            )
+            if at is not None:
+                times.append(at)
+    return times
+
+
+def request_can_continue(stream_config: dict[str, Any]) -> tuple[bool, bool]:
+    """Whether the request can ask for a later start and for an earlier end of the window."""
+
+    used = {name.removeprefix("checkpoint.") for name in _request_placeholders(stream_config)}
+    return _request_starts_at_a_time(stream_config), bool(used & _END_PLACEHOLDERS)
 
 
 def replayed_events(

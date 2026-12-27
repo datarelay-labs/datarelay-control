@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import text
 
 from app.checkpoints.repository import get_checkpoint_by_stream_id
+from app.checkpoints.route_delivery_state import MAX_FINGERPRINTS_PER_ROUTE, event_fingerprints
 from app.logs.models import DeliveryLog
 from app.runtime.dataplane import copy_json_value, extract_dedup_keys
 
@@ -348,6 +350,38 @@ class StreamDedupQueue:
             entry.event = copied
 
 
+def dedup_key_identity(dedup_key: str) -> str:
+    """Short digest naming a deduplicated event in the per-Route delivery state (never the raw key)."""
+
+    return hashlib.sha256(f"dedup_key:{dedup_key}".encode()).hexdigest()[:32]
+
+
+def _held_window_keys(
+    events: list[dict[str, Any]],
+    config: StreamDedupConfig,
+    held_window: dict[str, list[str]],
+) -> set[str]:
+    """Dedup keys recorded by one Route inside the checkpoint window that is still held.
+
+    Such an event is no duplicate for the Stream: another Route still owes it. Every Route
+    skips what it already delivered by its own delivery state (F-2835).
+    """
+
+    known = {item for items in held_window.values() for item in items}
+    if not known:
+        return set()
+    # A full list may have dropped older entries: re-sending is safe, losing an owed event is not.
+    truncated = any(len(items) >= MAX_FINGERPRINTS_PER_ROUTE for items in held_window.values())
+    keys: set[str] = set()
+    pairs = extract_dedup_keys_for_batch(events, config)
+    for (dedup_key, _source), fingerprint in zip(pairs, event_fingerprints(events)):
+        if dedup_key is None:
+            continue
+        if truncated or dedup_key_identity(dedup_key) in known or fingerprint.split("#", 1)[0] in known:
+            keys.add(dedup_key)
+    return keys
+
+
 def apply_stream_dedup(
     events: list[dict[str, Any]],
     *,
@@ -359,6 +393,7 @@ def apply_stream_dedup(
     dry_run: bool = False,
     apply_dedup: bool = True,
     log_fn: Callable[[dict[str, Any]], None] | None = None,
+    held_window: dict[str, list[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], DedupSummary | None]:
     """Apply dedup at queue-insert time. Returns filtered events and optional summary."""
 
@@ -373,8 +408,11 @@ def apply_stream_dedup(
         checkpoint=checkpoint,
         checkpoint_updated_at=checkpoint_updated_at,
     )
+    batch = [e for e in events if isinstance(e, dict)]
+    if seed_keys and held_window:
+        seed_keys -= _held_window_keys(batch, config, held_window)
     queue = StreamDedupQueue(config=config, seed_keys=seed_keys, log_fn=log_fn)
-    filtered = queue.ingest([e for e in events if isinstance(e, dict)])
+    filtered = queue.ingest(batch)
     return filtered, queue.summary
 
 

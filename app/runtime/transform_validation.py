@@ -7,17 +7,28 @@ the data plane, so a rule that is accepted here also compiles at runtime.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.enrichers.rule_validation import validate_enrichment_json
 from app.enrichments.models import Enrichment
-from app.mappers.full_event_mapping import extract_field_transform_rules, get_mapping_mode, is_full_event_mapping
+from app.mappers.full_event_mapping import (
+    extract_basic_jsonpath_mappings,
+    extract_field_transform_rules,
+    get_mapping_mode,
+    is_full_event_mapping,
+)
 from app.mappings.models import Mapping
 from app.route_transform.models import RouteEnrichment, RouteMapping
 from app.routes.models import Route
-from app.runtime.dataplane import validate_jsonata, validate_regex
+from app.runtime.dataplane import find_values, validate_jsonata, validate_regex
+from app.runtime.errors import MappingError, ParserError
+
+# [*], .*, .. and [1:3] match several values; quoted names may contain the same characters.
+_MANY_VALUES = re.compile(r"\*|\.\.|\[[^\]]*:[^\]]*\]")
+_QUOTED_NAME = re.compile(r"'[^']*'|\"[^\"]*\"")
 
 TRANSFORM_CONFIG_INVALID = "TRANSFORM_CONFIG_INVALID"
 
@@ -75,11 +86,35 @@ def _full_event_regex_problems(field_mappings: dict[str, Any]) -> list[str]:
     return problems
 
 
-def field_mapping_problems(field_mappings: dict[str, Any] | None) -> list[str]:
+def _basic_path_problems(field_mappings: dict[str, Any], *, saving: bool) -> list[str]:
+    """Field rows whose JSONPath cannot be read, and on save those that select more than one value (F-2826, F-2832).
+
+    A field row delivers the first match only. A Stream saved earlier with such a path still starts.
+    """
+
+    problems: list[str] = []
+    for field, path in extract_basic_jsonpath_mappings(field_mappings).items():
+        try:
+            find_values({}, path)
+        except (MappingError, ParserError):
+            problems.append(f'Field "{field}": Invalid JSONPath {path}')
+            continue
+        if saving and _MANY_VALUES.search(_QUOTED_NAME.sub("", path)):
+            problems.append(
+                f'Field "{field}": {path} selects several values, and a field row delivers only one. '
+                "Select one item, for example with [0], or use a JSONata rule to deliver all values as a list"
+            )
+    return problems
+
+
+def field_mapping_problems(field_mappings: dict[str, Any] | None, *, saving: bool = False) -> list[str]:
     if not isinstance(field_mappings, dict):
         return []
     if not is_full_event_mapping(field_mappings):
-        return enrichment_problems({"advanced_fields": extract_field_transform_rules(field_mappings, "transform_rules")})
+        return [
+            *_basic_path_problems(field_mappings, saving=saving),
+            *enrichment_problems({"advanced_fields": extract_field_transform_rules(field_mappings, "transform_rules")}),
+        ]
     if get_mapping_mode(field_mappings) == "full_event_regex":
         return _full_event_regex_problems(field_mappings)
     expression = str(field_mappings.get("jsonata_expression") or "").strip()
@@ -96,7 +131,7 @@ def assert_transform_can_run(
 ) -> None:
     """Raise :class:`TransformConfigError` when a rule of the given config can never run."""
 
-    problems = [*field_mapping_problems(field_mappings), *enrichment_problems(enrichment)]
+    problems = [*field_mapping_problems(field_mappings, saving=True), *enrichment_problems(enrichment)]
     if problems:
         raise TransformConfigError(problems)
 

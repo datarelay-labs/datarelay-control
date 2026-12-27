@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.backfill.repository import get_backfill_job, save_job, stage_progress_event
 from app.backfill.runtime import BackfillRuntimeCoordinator
+from app.backfill.window_reader import read_window
 from app.database import utcnow
 from app.runners.stream_loader import load_stream_context
 from app.runners.stream_runner import StreamRunner
@@ -152,7 +153,11 @@ class BackfillWorker:
 
         runner = StreamRunner()
         try:
-            summary = runner.run(ctx, db=self._db)
+            window = read_window(
+                lambda page_ctx: runner.run(page_ctx, db=self._db),
+                ctx,
+                cancelled=lambda: self._coord.is_cancel_requested(int(job_id)),
+            )
         except Exception as exc:  # pragma: no cover - surfaced to job row
             self._fail_job(job_id, stream_id, str(exc))
             return
@@ -170,6 +175,7 @@ class BackfillWorker:
         if job2.status != "RUNNING":
             return
 
+        summary = window.summary
         outcome = str(summary.get("outcome") or "")
         ex = int(summary.get("extracted_event_count") or 0)
         sent = int(summary.get("delivered_batch_event_count") or 0)
@@ -211,6 +217,17 @@ class BackfillWorker:
         else:
             result_status = outcome
             message = None
+        if window.unread_reason:
+            # The rest of the window is missing at the Destinations, so this is no completed backfill (F-2816).
+            until = f" It was read up to {window.read_until:%Y-%m-%d %H:%M:%S} UTC." if window.read_until else ""
+            unread = (
+                f"The window was not read to its end. {window.unread_reason}{until} "
+                "Run a backfill for the remaining time, or use shorter windows."
+            )
+            message = f"{message} {unread}" if message else unread
+            if not incomplete:
+                incomplete = True
+                result_status = "window_not_read"
 
         merged = copy.deepcopy(job2.progress_json or {})
         merged.update(
@@ -236,6 +253,8 @@ class BackfillWorker:
             "unavailable_routes": unavailable_routes,
             "dynamic_failures": dynamic_failures,
             "confirmed_route_events": confirmed,
+            "pages": window.pages,
+            "read_until": window.read_until.isoformat() if window.read_until else None,
         }
         if incomplete:
             job2.status = "FAILED"

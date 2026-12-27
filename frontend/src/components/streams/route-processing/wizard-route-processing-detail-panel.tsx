@@ -438,6 +438,13 @@ export function WizardRouteProcessingDetailPanel({
                 <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
               </div>
               <p className="text-[10px] text-slate-500 dark:text-gdc-muted">{failurePolicyBehaviorLabel(draft.failurePolicy)}</p>
+              {draft.failurePolicy === 'RETRY_AND_BACKOFF' ? (
+                <p className="max-w-xl text-[11px] text-slate-600 dark:text-gdc-muted" data-testid={`route-processing-retry-note-${draft.key}`}>
+                  Routes of a Stream deliver one after another. While this Route retries, the Routes behind it wait. If the retries
+                  fail, the events are kept in Replay, and a Stream that polls its source reads the same events again until this Route
+                  delivers.
+                </p>
+              ) : null}
             </div>
             <div className="space-y-2">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Rate limit</p>
@@ -464,6 +471,8 @@ export function WizardRouteProcessingDetailPanel({
                       const next = { ...draft.rateLimitJson }
                       if (v === '') delete next.per_second
                       else next.per_second = Number(v)
+                      // The Route editor keeps a switch beside the values: a limit entered here is on (F-2830).
+                      if ('enabled' in next) next.enabled = v !== ''
                       patchRoute({ rateLimitJson: next })
                     }}
                     data-testid={`route-processing-eps-${draft.key}`}
@@ -482,6 +491,7 @@ export function WizardRouteProcessingDetailPanel({
                       const next = { ...draft.rateLimitJson }
                       if (v === '') delete next.burst_size
                       else next.burst_size = Number(v)
+                      if (v !== '' && next.enabled === false && typeof next.per_second === 'number') next.enabled = true
                       patchRoute({ rateLimitJson: next })
                     }}
                     data-testid={`route-processing-burst-${draft.key}`}

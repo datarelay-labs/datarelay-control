@@ -57,6 +57,10 @@ Backfill execution may **reuse** destination send and route failure policy **sem
 
 The job result states how many events Deduplication had already processed and how many were outside the window.
 
+A backfill reads its window page by page from the last time read until nothing new comes back (BFS F-2816). Events at a
+page boundary are delivered once. If the source cannot be read further (more events with one time than one answer holds,
+more database rows than the limit per run, delivery failed), the job is `FAILED` and names the last time read.
+
 ## Failure behavior
 
 - **Route failure policy reuse**: for each route, apply the same **LOG_AND_CONTINUE**, **PAUSE**, **DISABLE_ROUTE**, **RETRY_AND_BACKOFF** meanings as runtime (`specs/004-delivery-routing/spec.md`). Implementation may delegate to shared delivery helper code without altering StreamRunner’s scheduler-driven path.
