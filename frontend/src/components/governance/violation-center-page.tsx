@@ -280,7 +280,7 @@ function ViolationDetailDrawer({
               </Link>
             ) : null}
             <Link
-              to={logsExplorerPath({ stream_id: v.stream_id, stage: 'quarantine_event_created' })}
+              to={logsExplorerPath({ stream_id: v.stream_id, stage: 'quarantine_event_created', time_range: '24h' })}
               className={actionLinkClass()}
               data-testid="violation-view-logs"
             >
@@ -321,9 +321,10 @@ function BlockedDeliveryNote({ window }: { window: ViolationWindow }) {
     >
       Block delivery dropped events {count === 1 ? 'once' : `${count}${count >= BLOCKED_LIMIT ? '+' : ''} times`} in the last{' '}
       {window}. These events are not in the list below and cannot be released or replayed.{' '}
-      <Link to={logsExplorerPath({ stage: 'policy_blocked' })} className="font-semibold underline underline-offset-2">
+      <Link to={logsExplorerPath({ stage: 'policy_blocked', time_range: '24h' })} className="font-semibold underline underline-offset-2">
         View them in Logs
       </Link>
+      {window === '24h' ? null : ' (the last 24 hours)'}
     </p>
   )
 }

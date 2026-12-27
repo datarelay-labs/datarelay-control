@@ -205,6 +205,7 @@ describe('ViolationCenterPage', () => {
     expect(screen.getByTestId('violation-open-quarantine')).toBeInTheDocument()
     expect(screen.getByTestId('violation-open-replay')).toBeInTheDocument()
     expect(screen.getByTestId('violation-view-logs')).toHaveTextContent(/View delivery records/i)
+    expect(screen.getByTestId('violation-view-logs').getAttribute('href')).toContain('time_range=24h')
   })
 
   it('opens investigation from ?id deep link without requiring a table row click', async () => {

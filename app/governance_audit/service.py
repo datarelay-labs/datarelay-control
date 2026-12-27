@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -871,7 +873,11 @@ def _collect_audit_events(
     return events
 
 
-def list_governance_audit_events(
+def list_governance_audit_events(db: Session, **filters: Any) -> list[GovernanceAuditEntry]:
+    return page_governance_audit_events(db, **filters)[0]
+
+
+def page_governance_audit_events(
     db: Session,
     *,
     window: str = AUDIT_WINDOW_24H,
@@ -881,7 +887,9 @@ def list_governance_audit_events(
     status: str | None = None,
     limit: int = _DEFAULT_LIMIT,
     per_source_limit: int | None = None,
-) -> list[GovernanceAuditEntry]:
+) -> tuple[list[GovernanceAuditEntry], int, bool]:
+    """Newest entries, the number of matching events read, and whether more may exist than were read."""
+
     since, until = _window_bounds(window)
     lim = max(1, min(int(limit), _MAX_LIMIT))
     if per_source_limit is not None:
@@ -900,9 +908,7 @@ def list_governance_audit_events(
             status=status,
         ):
             filtered.append(event)
-        if len(filtered) >= lim:
-            break
-    return [_internal_to_entry(event) for event in filtered]
+    return [_internal_to_entry(event) for event in filtered[:lim]], len(filtered), len(events) >= per_source
 
 
 def list_governance_dashboard_recent_activity(

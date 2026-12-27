@@ -155,6 +155,8 @@ export function logsExplorerPath(filters?: {
   partial_success?: boolean
   stage?: string
   status?: string
+  /** Without it Logs opens on the last hour. Logs goes back 24 hours at most. */
+  time_range?: '6h' | '24h'
 }): string {
   const q = new URLSearchParams()
   // Never create an active diagnosis filter for a missing or unresolvable ID.
@@ -173,6 +175,7 @@ export function logsExplorerPath(filters?: {
   if (filters?.partial_success === false) q.set('partial_success', 'false')
   if (filters?.stage != null && filters.stage.trim() !== '') q.set('stage', filters.stage.trim())
   if (filters?.status != null && filters.status.trim() !== '') q.set('status', filters.status.trim())
+  if (filters?.time_range != null) q.set('time_range', filters.time_range)
   const qs = q.toString()
   return qs ? `/logs?${qs}` : '/logs'
 }

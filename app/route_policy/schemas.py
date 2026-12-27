@@ -57,3 +57,5 @@ class RoutePolicyEffectiveResponse(BaseModel):
     rule_count: int
     processing_status: RoutePolicyProcessingStatus
     latest_rule_updated_at: datetime | None = None
+    # Override Policy of Route Processing, when this Route has one.
+    override_delivery_behavior: str | None = None

@@ -54,6 +54,9 @@ class GovernanceAuditEntry(BaseModel):
 class GovernanceAuditListResponse(BaseModel):
     window: AuditWindow
     total: int
+    # Matching events in the window, of which ``events`` holds the newest ``total``.
+    matched: int = 0
+    matched_is_minimum: bool = False
     events: list[GovernanceAuditEntry] = Field(default_factory=list)
 
 

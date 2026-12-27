@@ -218,6 +218,42 @@ describe('AdminSettingsPage Access & security modernization', () => {
     })
   })
 
+  it('asks before HTTPS is switched off and then names the new address (F-2844)', async () => {
+    vi.mocked(getAdminHttpsSettings).mockResolvedValue({
+      ...httpsFixture,
+      enabled: true,
+      https_active: true,
+      https_listener_active: true,
+      certificate_ip_addresses: ['127.0.0.1'],
+      browser_http_url: 'http://127.0.0.1:28080',
+      browser_https_url: 'https://127.0.0.1:28443' as unknown as null,
+    })
+    vi.mocked(putAdminHttpsSettings).mockClear()
+    vi.mocked(putAdminHttpsSettings).mockResolvedValue({
+      ok: true,
+      restart_required: false,
+      certificate_not_after: null,
+      message: 'HTTPS settings saved and nginx was reconfigured.',
+      proxy_reload_applied: true,
+      proxy_https_effective: false,
+      proxy_fallback_to_http: false,
+      reconnect_url: 'http://127.0.0.1:28080',
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await waitFor(() => expect(screen.getByLabelText('Enable HTTPS')).toBeChecked())
+    await user.click(screen.getByLabelText('Enable HTTPS'))
+    await user.click(screen.getByTestId('admin-https-save'))
+    const dialog = await screen.findByTestId('https-weaken-dialog')
+    expect(dialog).toHaveTextContent('https://127.0.0.1:28443 stops at once')
+    expect(dialog).toHaveTextContent('The new address is http://127.0.0.1:28080')
+    expect(putAdminHttpsSettings).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Switch HTTPS off' }))
+    expect(await screen.findByTestId('https-reconnect-inline')).toHaveTextContent('http://127.0.0.1:28080')
+    expect(putAdminHttpsSettings).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('admin-https-status-badge')).toHaveTextContent('HTTP only')
+  })
+
   it('keeps password validation and submit hierarchy', async () => {
     const user = userEvent.setup()
     renderPage()

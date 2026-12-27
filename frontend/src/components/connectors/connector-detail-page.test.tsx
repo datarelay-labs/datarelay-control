@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom'
+import { DataRouterEnabledContext } from '../../router/data-router-enabled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConnectorDetailPage } from './connector-detail-page'
 import * as gdcBackup from '../../api/gdcBackup'
@@ -580,5 +581,90 @@ describe('ConnectorDetailPage connectivity test reflects the visible draft for n
     await user.click(screen.getByRole('button', { name: 'Save', exact: true }))
     await waitFor(() => expect(updateConnectorMock).toHaveBeenCalledTimes(1))
     expect(updateConnectorMock.mock.calls[0][1].token_body).toBe('{"vendor_key": "typed-new"}')
+  })
+})
+
+describe('ConnectorDetailPage saved options and unsaved changes', () => {
+  const row = {
+    id: 7, name: 'Session', description: '', status: 'STOPPED', connector_type: 'generic_http',
+    source_type: 'HTTP_API_POLLING', source_id: 11, stream_count: 0, host: 'https://a.test', base_url: 'https://a.test',
+    verify_ssl: true, http_proxy: null, common_headers: {}, auth_type: 'session_login',
+    auth: {
+      auth_type: 'session_login', login_path: '/login', login_username: 'u', login_password_configured: true,
+      preflight_enabled: true, preflight_path: '/pre', preflight_headers: { 'X-Pre': 'p1' },
+      login_query_params: { state: '{{csrf_token}}' },
+      csrf_extract: { enabled: true, source: 'body', name: 'csrf_token', extraction_mode: 'regex', pattern: 'x' },
+    },
+  }
+
+  it('shows the stored Session login options, tests with them and clears them (F-2807)', async () => {
+    fetchConnectorByIdMock.mockResolvedValue(row)
+    updateConnectorMock.mockResolvedValue({})
+    runConnectorAuthTestMock.mockResolvedValue({ ok: true, auth_type: 'SESSION_LOGIN' })
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={['/connectors/7']}>
+        <Routes><Route path="/connectors/:connectorId" element={<ConnectorDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByLabelText('Enable preflight request')).toBeChecked()
+    expect(screen.getByLabelText('Enable token extraction rule')).toBeChecked()
+    const query = screen.getByLabelText('Login query params JSON')
+    expect((query as HTMLTextAreaElement).value).toContain('{{csrf_token}}')
+
+    await user.click(screen.getByRole('button', { name: /Test Authentication/i }))
+    await waitFor(() => expect(runConnectorAuthTestMock).toHaveBeenCalled())
+    expect(runConnectorAuthTestMock.mock.calls.at(-1)?.[0].inline_flat_source).toMatchObject({
+      preflight_enabled: true, preflight_path: '/pre', preflight_headers: { 'X-Pre': 'p1' },
+      login_query_params: { state: '{{csrf_token}}' },
+    })
+
+    fireEvent.change(query, { target: { value: '{}' } })
+    await user.click(screen.getByLabelText('Enable preflight request'))
+    await user.click(screen.getByLabelText('Enable token extraction rule'))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(updateConnectorMock).toHaveBeenCalled())
+    expect(updateConnectorMock.mock.calls.at(-1)?.[1]).toMatchObject({
+      preflight_enabled: false, login_query_params: {}, csrf_extract: null,
+    })
+    updateConnectorMock.mockReset()
+    runConnectorAuthTestMock.mockReset()
+  })
+
+  it('asks before leaving or reloading loses a change, and not after Save (F-2846)', async () => {
+    fetchConnectorByIdMock.mockResolvedValue(row)
+    updateConnectorMock.mockResolvedValue({})
+    const user = userEvent.setup()
+    const router = createMemoryRouter(
+      [
+        { path: '/streams', element: <p>Streams list</p> },
+        {
+          path: '/connectors/:connectorId',
+          element: <DataRouterEnabledContext.Provider value><ConnectorDetailPage /></DataRouterEnabledContext.Provider>,
+        },
+      ],
+      { initialEntries: ['/streams', '/connectors/7'], initialIndex: 1 },
+    )
+    const reloadAsks = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    render(<RouterProvider router={router} />)
+    await user.type(await screen.findByLabelText('Description'), 'x')
+    expect(reloadAsks()).toBe(true)
+    await act(async () => { await router.navigate('/streams') })
+    expect(await screen.findByTestId('connector-discard-dialog')).toHaveTextContent('Discard the changes to this Connector?')
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(screen.getByLabelText('Description')).toHaveValue('x')
+    await act(async () => { await router.navigate(-1) })
+    expect(await screen.findByTestId('connector-discard-dialog')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    expect(reloadAsks()).toBe(false)
+    await act(async () => { await router.navigate(-1) })
+    expect(await screen.findByText('Streams list')).toBeInTheDocument()
+    updateConnectorMock.mockReset()
   })
 })

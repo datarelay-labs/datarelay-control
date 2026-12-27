@@ -120,8 +120,9 @@ function ReplayDetailDrawer({
   // recoveries start at the quarantine-stage records.
   const logsHref = entry
     ? detail?.source.quarantine
-      ? logsExplorerPath({ stream_id: entry.stream_id, stage: 'quarantine_event_created' })
+      ? logsExplorerPath({ stream_id: entry.stream_id, stage: 'quarantine_event_created', time_range: '24h' })
       : logsExplorerPath({
+          time_range: '24h',
           stream_id: entry.stream_id,
           ...(entry.route_id ? { route_id: entry.route_id } : { destination_id: entry.destination_id ?? undefined }),
         })

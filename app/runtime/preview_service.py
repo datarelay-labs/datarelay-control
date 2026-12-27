@@ -71,8 +71,9 @@ from app.connectors.auth.http_common import build_request_url
 from app.connectors.session_login_http import SessionLoginHttpDebug
 from app.connectors.auth.normalize import normalize_connector_auth
 from app.connectors.auth.registry import apply_auth_to_http_request
-from app.runtime.errors import ProtectionApplicationError, PreviewSideEffectRequiredError, EnrichmentError, MappingError, ParserError, PreviewRequestError, SourceFetchError, SourceFetchError
+from app.runtime.errors import without_errno, ProtectionApplicationError, PreviewSideEffectRequiredError, EnrichmentError, MappingError, ParserError, PreviewRequestError, SourceFetchError, SourceFetchError
 from app.security.secrets import (
+    preserve_masked_secrets,
     MASKED_SECRET_SENTINEL,
     is_secret_query_param_name,
     is_sensitive_field_name,
@@ -87,6 +88,7 @@ from app.connectors.auth_execute import (
     build_vendor_token_exchange_auth_headers,
     build_vendor_token_exchange_body_kwargs,
     merge_vendor_access_into_target,
+    normalize_auth_type,
     normalize_vendor_token_auth_mode,
     resolve_vendor_token_exchange_url,
     resource_json_kw,
@@ -407,6 +409,28 @@ def _perform_session_login(client: httpx.Client, auth: dict[str, Any], base_url:
             },
         )
     return lr, dbg
+
+
+def _login_transport_failure(exc: Exception) -> dict[str, Any]:
+    """Readable result for a login (or preflight) request that got no answer at all (F-2808)."""
+
+    try:
+        host = urlparse(str(exc.request.url)).netloc.rpartition("@")[2]  # type: ignore[attr-defined]
+    except (AttributeError, RuntimeError):
+        host = ""
+    where = f"The login host {host}" if host else "The login host"
+    lowered = str(exc).lower()
+    if isinstance(exc, httpx.TimeoutException):
+        return {"ok": False, "error_type": "timeout", "message": f"{where} did not answer in time."}
+    if "ssl" in lowered or "certificate" in lowered:
+        return {"ok": False, "error_type": "ssl_error", "message": f"{where} failed the TLS check: {without_errno(str(exc))}"}
+    if isinstance(exc, (httpx.InvalidURL, httpx.UnsupportedProtocol)):
+        return {"ok": False, "error_type": "session_login_failed", "message": "The login address is not a valid http or https URL."}
+    return {
+        "ok": False,
+        "error_type": "network_error",
+        "message": f"{where} could not be reached. Check the login address: {without_errno(str(exc)) or type(exc).__name__}",
+    }
 
 
 def perform_http_session_login(client: httpx.Client, source_config: dict[str, Any]) -> None:
@@ -749,6 +773,33 @@ _AUTH_TEST_HTTP_CREDENTIAL_FIELDS = frozenset(
 )
 
 
+# Set on the merged test config when a saved secret was held back because the address differs from the saved one.
+_AUTH_TEST_WITHHELD_KEY = "_address_changed_reentry_needed"
+_AUTH_TEST_WITHHELD_MESSAGE = (
+    "The address was changed, so the saved secret was not sent. Enter the secret again to test a new address."
+)
+# Resolved like secrets, but shown on the form: an operator who empties one of them did not forget a secret.
+_AUTH_TEST_VISIBLE_RESOLVED_KEYS = (_AUTH_TEST_HTTP_CREDENTIAL_FIELDS - {"access_token", "token_body"}) | {
+    "access_key",
+    "known_hosts_text",
+}
+
+
+def _auth_test_withholds_saved_secret(saved: dict[str, Any], draft: dict[str, Any], secret_keys: Any) -> bool:
+    return any(
+        not _auth_test_is_blank_or_masked(saved.get(key)) and _auth_test_is_blank_or_masked(draft.get(key))
+        for key in secret_keys
+        if key not in _AUTH_TEST_VISIBLE_RESOLVED_KEYS
+    )
+
+
+def _with_withheld_secret_reason(detail: Any) -> Any:
+    if not isinstance(detail, dict):
+        return detail
+    reason = str(detail.get("message") or "").strip()
+    return {**detail, "message": f"{_AUTH_TEST_WITHHELD_MESSAGE} ({reason})" if reason else _AUTH_TEST_WITHHELD_MESSAGE}
+
+
 def _auth_test_is_blank_or_masked(value: Any) -> bool:
     """Missing, null, blank and the masked placeholder are one state: "not supplied"."""
 
@@ -790,7 +841,8 @@ def _auth_test_resolve_secret_fields(
             continue
         supplied = draft.get(key)
         if not _auth_test_is_blank_or_masked(supplied):
-            out[key] = supplied
+            # A shown header map (login, preflight) carries its secret values masked.
+            out[key] = preserve_masked_secrets(supplied, saved.get(key)) if keep_saved else supplied
             continue
         previous = saved.get(key)
         if keep_saved and not _auth_test_is_blank_or_masked(previous):
@@ -845,6 +897,9 @@ def _overlay_connector_auth_test_draft(saved: dict[str, Any], draft: dict[str, A
             out[key] = _auth_test_merge_headers(
                 saved.get(key), draft.get(key), draft_supplied=key in draft, keep_saved=keep_saved
             )
+    same_auth = normalize_auth_type(str(saved.get("auth_type") or "")) == normalize_auth_type(str(out.get("auth_type") or ""))
+    if not keep_saved and same_auth and _auth_test_withholds_saved_secret(saved, draft, secret_keys):
+        out[_AUTH_TEST_WITHHELD_KEY] = True
     return out
 
 
@@ -932,6 +987,8 @@ def _overlay_connector_auth_test_non_http_draft(family: str, saved: dict[str, An
             continue
         out[key] = value
     _auth_test_resolve_secret_fields(out, saved, canonical, sorted(secret_keys), keep_saved=same_destination)
+    if not same_destination and _auth_test_withholds_saved_secret(saved, canonical, secret_keys):
+        out[_AUTH_TEST_WITHHELD_KEY] = True
     return out
 
 
@@ -1353,12 +1410,17 @@ def run_connector_auth_test(payload: ConnectorAuthTestRequest, db: Session | Non
         source_config = _load_bound_http_source_config(db, payload.connector_id, expected_source_reference)
     else:
         source_config = _source_config_for_connector_auth_test(payload, db)
+    withheld = bool(source_config.pop(_AUTH_TEST_WITHHELD_KEY, False))
     echo_mask = _SecretEchoMask().absorb_source_config(source_config)
     try:
         result = _run_connector_auth_test(payload, source_config, echo_mask)
     except PreviewRequestError as exc:
-        raise PreviewRequestError(exc.status_code, echo_mask.sanitize(exc.detail)) from exc
-    return ConnectorAuthTestResponse.model_validate(echo_mask.sanitize(result.model_dump()))
+        detail = _with_withheld_secret_reason(exc.detail) if withheld else exc.detail
+        raise PreviewRequestError(exc.status_code, echo_mask.sanitize(detail)) from exc
+    values = result.model_dump()
+    if withheld and not result.ok:
+        values = _with_withheld_secret_reason(values)
+    return ConnectorAuthTestResponse.model_validate(echo_mask.sanitize(values))
 
 
 def _run_connector_auth_test(
@@ -1498,7 +1560,10 @@ def _run_connector_auth_test(
         try:
             httpx_timeout = outbound_httpx_timeout(timeout_seconds)
             with httpx.Client(verify=verify_ssl, proxy=proxy_url, timeout=httpx_timeout) as client:
-                login_resp, login_dbg = _perform_session_login(client, auth, base_url)
+                try:
+                    login_resp, login_dbg = _perform_session_login(client, auth, base_url)
+                except (httpx.RequestError, httpx.InvalidURL) as exc:
+                    raise PreviewRequestError(400, _login_transport_failure(exc)) from exc
                 cookie_names = [str(k) for k in client.cookies.keys()]
                 session_cookie_obtained = len(cookie_names) > 0
                 hdrs = merged_headers()

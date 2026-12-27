@@ -204,22 +204,24 @@ export async function resolveWizardProtectionIntents(
   const resolved: ResolvedProtectionIntent[] = []
 
   const sampleLoaded = collectWizardSamplePaths(state).length > 0
+  const samplePaths = new Set([enriched.paths, ...fallbackPathSets].flat().map(normalizeProtectionJsonPath))
   for (const intent of fieldIntents) {
-    let result = resolveProtectionFieldPathWithFallbacks(
-      intent.detectedField,
-      enriched.paths,
-      fallbackPathSets,
-      aliasMap,
-    )
-    if (
-      result.ok === false &&
-      sampleLoaded &&
-      !result.error.startsWith('Ambiguous') &&
-      savedProtectionPathIsStillValid(intent.detectedField, state, saved)
-    ) {
-      const kept = normalizeProtectionJsonPath(intent.detectedField)
+    const kept = normalizeProtectionJsonPath(intent.detectedField)
+    const alias = aliasMap.get(kept)
+    // Checked before the lookup by last name segment: a saved rule on an optional field must neither be
+    // refused as ambiguous nor move to another field that ends in the same name (BFS F-2829).
+    const missingInSample = sampleLoaded && !samplePaths.has(kept) && !(alias != null && samplePaths.has(alias))
+    let result: ReturnType<typeof resolveProtectionFieldPathWithFallbacks>
+    if (missingInSample && savedProtectionPathIsStillValid(intent.detectedField, state, saved)) {
       warnings.push(`${kept} is not in the loaded sample. Its saved protection rule was kept.`)
       result = { ok: true, resolvedPath: kept }
+    } else {
+      result = resolveProtectionFieldPathWithFallbacks(
+        intent.detectedField,
+        enriched.paths,
+        fallbackPathSets,
+        aliasMap,
+      )
     }
     if (result.ok) {
       resolved.push({

@@ -356,6 +356,7 @@ export function AuditTrailPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [events, setEvents] = useState<GovernanceAuditEntry[]>([])
+  const [matched, setMatched] = useState<{ count: number; atLeast: boolean }>({ count: 0, atLeast: false })
   const [policies, setPolicies] = useState<GovernancePolicyEntry[]>([])
   const [streams, setStreams] = useState<StreamRead[]>([])
   const [window, setWindow] = useState<AuditWindow>('24h')
@@ -382,6 +383,7 @@ export function AuditTrailPage() {
         status: status === '' ? undefined : status,
       })
       setEvents(data?.events ?? [])
+      setMatched({ count: data?.matched ?? 0, atLeast: data?.matched_is_minimum === true })
       if (data == null) setError(governanceAccessDeniedMessage('the Governance audit trail', 'governance_audit_read') ?? 'Governance audit APIs unavailable.')
     } catch (e) {
       setError(formatApiErrorMessage(e))
@@ -543,6 +545,13 @@ export function AuditTrailPage() {
             <p className="mt-1 text-xs text-slate-500 dark:text-gdc-muted">
               Counts reflect the loaded audit list for the selected filters and time range.
             </p>
+            {matched.count > scanSummary.shown ? (
+              <p role="status" data-testid="audit-list-cut" className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                Only the newest {formatCount(scanSummary.shown)} of {matched.atLeast ? 'at least ' : ''}
+                {formatCount(matched.count)} events are listed and counted here. Choose a shorter time range or a filter to
+                see the others.
+              </p>
+            ) : null}
           </div>
           <dl className="flex flex-wrap gap-2" data-testid="audit-scan-counts">
             <div className="min-w-[4.5rem] rounded-lg border border-slate-200/70 bg-slate-50/80 px-3 py-2 dark:border-gdc-border dark:bg-gdc-section">

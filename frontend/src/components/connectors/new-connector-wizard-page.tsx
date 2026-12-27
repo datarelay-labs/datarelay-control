@@ -27,6 +27,7 @@ import { formatApiErrorMessage } from '../../lib/api-error-message'
 import { newStreamPath } from '../../config/nav-paths'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { DuplicateNameHint } from '../ui/duplicate-name-hint'
+import { useBeforeUnloadWarning } from '../../hooks/use-before-unload-warning'
 import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
 
 function initialConnectorForm(): ConnectorWritePayload {
@@ -99,6 +100,7 @@ export function NewConnectorWizardPage({
   // On the page of its own, unsaved input asks before it is lost; inside the Stream wizard the wizard asks (F-2775).
   const [formBaseline] = useState(() => JSON.stringify(form))
   const hasUnsavedInput = !onCreated && canMutateConnectors && JSON.stringify(form) !== formBaseline
+  useBeforeUnloadWarning(hasUnsavedInput)
   const allowedNextPathRef = useRef<string | null>(null)
   const [blockedNavigation, setBlockedNavigation] = useState<WizardBlockedNavigation | null>(null)
   const isS3 = (form.source_type ?? 'HTTP_API_POLLING') === 'S3_OBJECT_POLLING'

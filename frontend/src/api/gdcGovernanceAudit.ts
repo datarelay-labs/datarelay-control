@@ -49,6 +49,9 @@ export type GovernanceAuditEntry = {
 export type GovernanceAuditListResponse = {
   window: AuditWindow
   total: number
+  /** Matching events in the window; `events` holds the newest of them. */
+  matched?: number
+  matched_is_minimum?: boolean
   events: GovernanceAuditEntry[]
 }
 

@@ -836,6 +836,13 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
                       className={httpField}
                     />
                   </CaptionedField>
+                  {(form.access_token_header_name ?? 'Authorization').trim().toLowerCase() !== 'authorization' &&
+                  (form.access_token_header_prefix ?? 'Bearer').trim().toLowerCase() === 'bearer' ? (
+                    <p className="text-[11px] text-slate-500 dark:text-gdc-muted md:col-span-2">
+                      Bearer is sent in the Authorization header only. This header gets the token alone; type another
+                      prefix to send one.
+                    </p>
+                  ) : null}
                 </>
               ) : null}
               {(form.access_token_injection ?? 'bearer_authorization') === 'query_param' ? (

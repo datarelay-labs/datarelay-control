@@ -385,11 +385,12 @@ def merge_vendor_access_into_target(
         return headers, params
     if inj == "custom_header":
         name = str(auth_cfg.get("access_token_header_name") or "Authorization").strip()
-        if name.lower() == "authorization":
-            pref = str(auth_cfg.get("access_token_header_prefix") or "Bearer").strip()
-            headers[name] = f"{pref} {access_token}".strip() if pref else access_token
-        else:
-            headers[name] = access_token
+        pref = str(auth_cfg.get("access_token_header_prefix") or "Bearer").strip()
+        # "Bearer" is the stored default of every connector: a header other than Authorization gets the bare
+        # token unless the operator typed a prefix of its own (F-2811).
+        if name.lower() != "authorization" and pref.lower() == "bearer":
+            pref = ""
+        headers[name] = f"{pref} {access_token}" if pref else access_token
         return headers, params
     if inj in {"query_param", "query"}:
         qn = str(auth_cfg.get("access_token_query_name") or "access_token").strip() or "access_token"

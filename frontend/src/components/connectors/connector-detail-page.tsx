@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   buildConnectorExportPath,
@@ -23,6 +23,9 @@ import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
 import { EntityNotFound, parseEntityIdParam } from '../layout/require-entity-route'
 import { FormErrorBanner } from '../ui/form-error-banner'
+import { useBeforeUnloadWarning } from '../../hooks/use-before-unload-warning'
+import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
+import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 
 type ConfiguredSecrets = Partial<
   Record<
@@ -82,6 +85,12 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [form, setForm] = useState<ConnectorWritePayload | null>(null)
+  // The form as loaded or last saved: leaving with anything else asks first (F-2846).
+  const [savedForm, setSavedForm] = useState<string | null>(null)
+  const hasUnsavedInput = canMutateConnectors && form != null && savedForm != null && JSON.stringify(form) !== savedForm
+  const allowedNextPathRef = useRef<string | null>(null)
+  const [blockedNavigation, setBlockedNavigation] = useState<WizardBlockedNavigation | null>(null)
+  useBeforeUnloadWarning(hasUnsavedInput)
   const [configuredSecrets, setConfiguredSecrets] = useState<ConfiguredSecrets>({})
   const [backupBusy, setBackupBusy] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -99,7 +108,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         setLoading(false)
         return
       }
-      setForm({
+      const loaded: ConnectorWritePayload = {
         name: row.name,
         description: row.description ?? '',
         base_url: row.base_url ?? row.host ?? '',
@@ -134,6 +143,17 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
           row.auth.session_cookie_name != null ? String(row.auth.session_cookie_name) : '',
         login_username: String(row.auth.login_username ?? ''),
         login_password: '',
+        preflight_enabled: Boolean(row.auth.preflight_enabled),
+        preflight_method: String(row.auth.preflight_method ?? 'GET').toUpperCase(),
+        preflight_path: String(row.auth.preflight_path ?? ''),
+        preflight_url: String(row.auth.preflight_url ?? ''),
+        preflight_headers: (row.auth.preflight_headers as Record<string, string> | null | undefined) ?? {},
+        preflight_body_raw: String(row.auth.preflight_body_raw ?? ''),
+        preflight_follow_redirects: Boolean(row.auth.preflight_follow_redirects),
+        login_query_params: (row.auth.login_query_params as Record<string, string> | null | undefined) ?? {},
+        session_login_extractions:
+          (row.auth.session_login_extractions as Array<Record<string, unknown>> | null | undefined) ?? [],
+        csrf_extract: (row.auth.csrf_extract as Record<string, unknown> | null | undefined) ?? null,
         refresh_token: String(row.auth.refresh_token ?? ''),
         token_url: String(row.auth.token_url ?? ''),
         token_path: String(row.auth.token_path ?? ''),
@@ -195,7 +215,9 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         payload_preview: row.payload_preview ?? '',
         auth_test_path: row.auth_test_path ?? '',
         auth_health_check_interval: row.auth_health_check_interval ?? 'disabled',
-      })
+      }
+      setForm(loaded)
+      setSavedForm(JSON.stringify(loaded))
       setConfiguredSecrets({
         basic_password: Boolean(row.auth.basic_password_configured),
         bearer_token: Boolean(row.auth.bearer_token_configured),
@@ -379,15 +401,18 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         }
       }
       await updateConnector(Number(connectorId), withRemovedSecrets(form, configuredSecrets))
+      setSavedForm(JSON.stringify(form))
       setSuccess('Saved.')
       const refreshed = await fetchConnectorById(Number(connectorId))
       if (refreshed) {
         setConnectorSummary({ name: refreshed.name, stream_count: refreshed.stream_count })
         if (isWebhook) {
-          setForm((prev) => prev ? {
-            ...prev, webhook_shared_secret: '', webhook_bearer_token: '',
+          const saved = {
+            ...form, webhook_shared_secret: '', webhook_bearer_token: '',
             webhook_auth_mode: refreshed.webhook_auth_mode ?? 'no_auth',
-          } : prev)
+          }
+          setForm(saved)
+          setSavedForm(JSON.stringify(saved))
         }
         setConfiguredSecrets({
           basic_password: Boolean(refreshed.auth.basic_password_configured),
@@ -421,6 +446,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
     try {
       await deleteConnector(Number(connectorId))
       setDeleteOpen(false)
+      allowedNextPathRef.current = '/connectors'
       navigate('/connectors', { state: { operationNotice: 'Connector deleted.' } })
     } catch (e) {
       setError(formatApiErrorMessage(e))
@@ -462,6 +488,31 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
 
   return (
     <div className="flex w-full min-w-0 max-w-full flex-col items-stretch gap-4">
+      <WizardRouteLeaveGuard
+        active={hasUnsavedInput}
+        allowedNextPathRef={allowedNextPathRef}
+        onBlocked={setBlockedNavigation}
+      />
+      <DangerousActionDialog
+        open={blockedNavigation != null}
+        onOpenChange={(open) => {
+          if (open) return
+          blockedNavigation?.reset()
+          setBlockedNavigation(null)
+        }}
+        title="Discard the changes to this Connector?"
+        targetName={form.name?.trim() || undefined}
+        impactBullets={['Your changes are not saved yet and will be lost.']}
+        risk="medium"
+        primaryLabel="Discard and leave"
+        cancelLabel="Keep editing"
+        dataTestId="connector-discard-dialog"
+        onConfirm={() => {
+          const pending = blockedNavigation
+          setBlockedNavigation(null)
+          pending?.proceed()
+        }}
+      />
       <h2 className={cn('text-lg font-semibold', gdcUi.textTitle)}>
         {!canMutateConnectors ? 'View connector' : isS3
           ? 'Edit S3 Connector'

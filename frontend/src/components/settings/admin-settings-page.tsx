@@ -143,6 +143,7 @@ export function AdminSettingsPage() {
   const [showPw, setShowPw] = useState(false)
 
   const [deleteTarget, setDeleteTarget] = useState<PlatformUserDto | null>(null)
+  const [httpsConfirmOpen, setHttpsConfirmOpen] = useState(false)
   const [deleteTyped, setDeleteTyped] = useState('')
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [selfDisableConfirmed, setSelfDisableConfirmed] = useState(false)
@@ -253,8 +254,15 @@ export function AdminSettingsPage() {
     return { total, active, admins, operators, governance, viewers }
   }, [users])
 
+  // Both weaken how everyone reaches the product, so they ask first like the listener ports do (F-2844).
+  const turnsHttpsOff = https != null && httpsDraft != null && https.enabled && !httpsDraft.enabled
+  const turnsRedirectOff =
+    https != null && httpsDraft != null && !turnsHttpsOff &&
+    https.redirect_http_to_https && !httpsDraft.redirect_http_to_https
+
   const onSaveHttps = async () => {
     if (!httpsDraft) return
+    setHttpsConfirmOpen(false)
     setReconnectUrl(null)
     setPageErr(null)
     setPageMsg(null)
@@ -297,6 +305,10 @@ export function AdminSettingsPage() {
                 certificate_valid_days: httpsDraft.certificate_valid_days,
                 certificate_ip_addresses: ips,
                 certificate_dns_names: dns,
+                https_active: res.proxy_https_effective === true,
+                https_listener_active: res.proxy_https_effective === true,
+                redirect_http_to_https_effective:
+                  res.proxy_https_effective === true && httpsDraft.redirect_http_to_https,
               }
             : current,
         )
@@ -853,6 +865,12 @@ export function AdminSettingsPage() {
                   : loadError ? 'HTTPS settings could not be read.' : 'Loading HTTPS settings…'}
               </p>
             )}
+            {reconnectUrl ? (
+              <p role="status" data-testid="https-reconnect-inline" className="rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+                The address you are using has stopped. Continue at{' '}
+                <a href={reconnectUrl} className="font-semibold underline">{reconnectUrl}</a> and sign in again.
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-500 dark:text-gdc-muted">
                 {httpsDirty ? 'Unsaved HTTPS configuration changes.' : 'No unsaved HTTPS changes.'}
@@ -861,7 +879,7 @@ export function AdminSettingsPage() {
                 type="button"
                 data-testid="admin-https-save"
                 disabled={readOnly || !httpsDirty || busy || !httpsDraft}
-                onClick={() => void onSaveHttps()}
+                onClick={() => (turnsHttpsOff || turnsRedirectOff ? setHttpsConfirmOpen(true) : void onSaveHttps())}
                 className={cn(
                   'rounded-lg px-4 py-2 text-sm font-semibold transition-colors',
                   focusRing,
@@ -1428,6 +1446,28 @@ export function AdminSettingsPage() {
         </div>
       </section>
 
+      <DangerousActionDialog
+        open={httpsConfirmOpen}
+        onOpenChange={setHttpsConfirmOpen}
+        title={turnsHttpsOff ? 'Switch HTTPS off?' : 'Stop redirecting to HTTPS?'}
+        impactBullets={
+          turnsHttpsOff
+            ? [
+                `${https?.browser_https_url ?? 'The https address'} stops at once. Everyone who uses it is cut off.`,
+                `The new address is ${https?.browser_http_url ?? 'the http address'}. Passwords and data then travel unencrypted.`,
+                'To go back, sign in at the new address, tick Enable HTTPS and save. Untick the regenerate option to keep the certificate.',
+              ]
+            : [
+                `${https?.browser_http_url ?? 'The http address'} then serves the product itself. Passwords and data sent there travel unencrypted.`,
+                'The https address keeps working. Tick the redirect and save to go back.',
+              ]
+        }
+        risk="high"
+        primaryLabel={turnsHttpsOff ? 'Switch HTTPS off' : 'Stop redirecting'}
+        dataTestId="https-weaken-dialog"
+        busy={busy}
+        onConfirm={() => void onSaveHttps()}
+      />
       <DangerousActionDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => { if (!open && !busy) setDeleteTarget(null) }}

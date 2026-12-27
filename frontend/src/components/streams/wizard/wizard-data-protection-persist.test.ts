@@ -338,6 +338,24 @@ describe('wizard-data-protection-persist', () => {
       expect((await resolveWizardProtectionIntents(edited, saved)).errors).toHaveLength(1)
     })
 
+    it('neither refuses nor moves a saved rule when other fields end in the same name (F-2829)', async () => {
+      const intent = { key: 'n', detectedField: '$.news.email', protectionAction: 'hash' as const, deliveryBehavior: 'continue' as const }
+      for (const sample of [{ email: 'a@b.c', user: { email: 'a@b.c' }, ts: 1 }, { email: 'a@b.c', ts: 1 }]) {
+        const saved = buildInitialState()
+        saved.apiTest.extractedEvents = [sample]
+        saved.dataProtection.intents = [intent]
+        const edited = buildInitialState()
+        edited.apiTest.extractedEvents = [sample]
+        edited.dataProtection.intents = [
+          intent,
+          { key: 't', detectedField: '$.ts', protectionAction: 'hash', deliveryBehavior: 'continue' },
+        ]
+        const result = await resolveWizardProtectionIntents(edited, saved)
+        expect(result.errors).toEqual([])
+        expect(result.resolved.map((item) => item.resolvedPath)).toEqual(['$.news.email', '$.ts'])
+      }
+    })
+
     it('explains that no sample is loaded instead of claiming the path does not exist', async () => {
       const state = buildInitialState()
       state.dataProtection.intents = [

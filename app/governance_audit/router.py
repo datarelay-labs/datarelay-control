@@ -12,7 +12,7 @@ from app.governance_audit.schemas import GovernanceAuditDetailResponse, Governan
 from app.governance_audit.service import (
     GovernanceAuditNotFoundError,
     get_governance_audit_detail,
-    list_governance_audit_events,
+    page_governance_audit_events,
 )
 
 router = APIRouter()
@@ -41,7 +41,7 @@ async def get_governance_audit_events(
     evt = str(event_type).upper() if event_type is not None else None
     st = str(status).upper() if status is not None else None
 
-    events = list_governance_audit_events(
+    events, matched, more_possible = page_governance_audit_events(
         db,
         window=win,
         policy_id=policy_id,
@@ -50,7 +50,9 @@ async def get_governance_audit_events(
         status=st,
         limit=limit,
     )
-    return GovernanceAuditListResponse(window=win, total=len(events), events=events)
+    return GovernanceAuditListResponse(
+        window=win, total=len(events), matched=matched, matched_is_minimum=more_possible, events=events
+    )
 
 
 @router.get("/audit/{correlation_id}", response_model=GovernanceAuditDetailResponse)

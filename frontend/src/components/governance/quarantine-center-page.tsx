@@ -381,7 +381,7 @@ function InvestigationDrawer({
                 events
               </p>
               <Link
-                to={logsExplorerPath({ stream_id: entry.stream_id, stage: 'quarantine_event_created' })}
+                to={logsExplorerPath({ stream_id: entry.stream_id, stage: 'quarantine_event_created', time_range: '24h' })}
                 className="mt-2 inline-flex text-xs font-semibold text-violet-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/40 dark:text-violet-300"
                 data-testid="quarantine-view-logs"
               >

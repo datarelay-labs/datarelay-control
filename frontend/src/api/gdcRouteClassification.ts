@@ -34,6 +34,7 @@ export type RouteClassificationEffective = {
   rule_count: number
   processing_status: 'Inherited' | 'Overridden' | 'Mixed'
   latest_rule_updated_at?: string | null
+  override_level?: string | null
   message: string
 }
 

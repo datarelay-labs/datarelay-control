@@ -188,6 +188,7 @@ describe('QuarantineCenterPage', () => {
       `${NAV_PATH.governanceReplay}?id=7`,
     )
     expect(screen.getByTestId('quarantine-view-logs')).toHaveTextContent(/View delivery records/i)
+    expect(screen.getByTestId('quarantine-view-logs').getAttribute('href')).toContain('time_range=24h')
     expect(screen.getByTestId('quarantine-action-release')).toBeInTheDocument()
   })
 
