@@ -137,6 +137,9 @@ Suggested default (operator may override on create):
 
 - `field_path` uses the **same namespace and walker** as M5 sensitive detection and schema observation (enriched event, `$` root, `.` segments, `[]` for array traversal).
 - One enabled rule per `(stream_id, field_path)`; if M5 has multiple classes for the same path, operator creates one rule per class is **not** allowed by unique constraint — operator must pick one class/mode per path (document in UI copy).
+- A trailing `[]` selects the list items themselves (`$.tags[]`; the schema spelling `$.tags[][]` means the same).
+- **A decision follows its field.** Shared rules, Route rules and overrides, Auto Protect, Audit only and false positives apply at every delivered path that carries the field: renamed or copied by a mapping row, by a Route's own Transform, or by full-event JSONata/Regex, advanced and enrichment rules (`app/protection/follow.py`). Mapping rows are followed by configuration, expressions by value. A value that an expression changes (for example a substring or a checksum) is a new value and is protected only when it is detected as sensitive itself. A path with its own decision keeps it.
+- `tests/test_protection_matrix.py` proves this for the combinations of mapping, position, source, action, delivery behavior, origin and path.
 
 ### Configuration (settings)
 

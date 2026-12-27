@@ -3305,7 +3305,7 @@ def run_final_event_draft_preview(
         from app.dynamic_routing.dynamic_routing_service import evaluate_dynamic_routes_for_preview
         from app.protection.policy_engine import evaluate_batch as evaluate_policy_batch
         from app.protection.policy_service import evaluate_policies_for_preview
-        from app.protection.service import commit_identity_vault_after_preview, protect_events_for_delivery
+        from app.protection.service import commit_identity_vault_after_preview, protect_preview_events
         from app.quarantine.policy_integration import should_quarantine_batch
         from app.sensitive_detection.context import build_sensitive_detection_context
 
@@ -3319,10 +3319,14 @@ def run_final_event_draft_preview(
             enriched_events=final_events,
             detection_context=detection_context,
         )
-        final_events, _ = protect_events_for_delivery(
+        source_events = extract_events(payload.payload, payload.event_array_path, payload.event_root_path)
+        final_events = protect_preview_events(
             db,
             stream_id=int(payload.stream_id),
-            enriched_events=final_events,
+            source_events=source_events[: payload.max_events],
+            output_events=final_events,
+            field_mappings=payload.field_mappings,
+            enrichment=payload.enrichment,
         )
         commit_identity_vault_after_preview(db, int(payload.stream_id))
         policy_result = evaluate_policy_batch(
@@ -3416,6 +3420,11 @@ def run_e2e_draft_preview(
         from app.runners.stream_loader import load_stream_context
         from app.runners.route_context_builder import build_route_runtime_contexts, build_shared_batch_context
         from app.runners.route_stage import process_route_pipeline
+        from app.schema_drift_policy.shared_phase import (
+            evaluate_shared_drift_policy,
+            project_shared_transform,
+            route_drift_policy_evaluator,
+        )
         from app.sensitive_detection.context import build_sensitive_detection_context
 
         try:
@@ -3438,15 +3447,34 @@ def run_e2e_draft_preview(
         route_ctx = next((ctx for ctx in route_contexts if int(ctx.route_id) == int(payload.route_id)), None)
         if route_ctx is None:
             raise PreviewRequestError(404, {"code": "ROUTE_NOT_FOUND", "message": f"Route {payload.route_id} is not available for Stream {payload.stream_id}"})
+        # Same shared phase as a run, so Auto Protect and the field policies show up here too.
+        detection_context = build_sensitive_detection_context(
+            stream_id=int(payload.stream_id), events=route_input_events
+        )
+        shared_events = project_shared_transform(runtime_stream, route_input_events)
+        shared_drift = evaluate_shared_drift_policy(
+            db,
+            stream_id=int(payload.stream_id),
+            runtime_stream=runtime_stream,
+            extracted_events=route_input_events,
+            shared_events=shared_events,
+            detection_context=detection_context,
+        )
         shared = build_shared_batch_context(
             stream_id=int(payload.stream_id),
             batch_id="route-preview",
             runtime_stream=runtime_stream,
             extracted_events=route_input_events,
-            sensitive_detection_result=build_sensitive_detection_context(
+            sensitive_detection_result=detection_context,
+            schema_drift_policy_result=shared_drift,
+            route_drift_policy_evaluator=route_drift_policy_evaluator(
+                lambda read: read(db),
                 stream_id=int(payload.stream_id),
-                events=route_input_events,
+                runtime_stream=runtime_stream,
+                detection_context=detection_context,
+                shared_result=shared_drift,
             ),
+            shared_transform_events=shared_events,
             shared_runtime_data={
                 "stream_protection_rules": list(runtime_stream.get("stream_protection_rules") or []),
                 "stream_classification_rules": list(runtime_stream.get("stream_classification_rules") or []),

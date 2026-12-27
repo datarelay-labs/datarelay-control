@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from app.sensitive_detection.detection import detect_hits_for_batch, sensitive_detection_enabled
+from app.sensitive_detection.detection import detect_hits_for_batch, detection_limits, sensitive_detection_enabled
 
 
 def _finding_classes(findings: list[dict[str, Any]]) -> set[str]:
@@ -18,6 +18,20 @@ def _finding_classes(findings: list[dict[str, Any]]) -> set[str]:
         if raw is not None:
             classes.add(str(raw))
     return classes
+
+
+def detect_hits_for_all_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Detection for protection. The event limit bounds one scan, not what is looked at:
+    a sensitive field that only a later event carries must not leave in clear."""
+
+    step = detection_limits()[2]
+    if len(events) <= step:
+        return detect_hits_for_batch(events)
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for start in range(0, len(events), step):
+        for hit in detect_hits_for_batch(events[start : start + step]):
+            merged.setdefault((str(hit.get("field_path")), str(hit.get("sensitivity_class"))), hit)
+    return list(merged.values())
 
 
 @dataclass
@@ -54,7 +68,7 @@ def build_sensitive_detection_context(
     if findings is None:
         if not sensitive_detection_enabled():
             return None
-        findings = detect_hits_for_batch(events)
+        findings = detect_hits_for_all_events(events)
     finding_classes = _finding_classes(findings)
     findings_by_event = {index: list(findings) for index in range(len(events))}
     return SensitiveDetectionContext(

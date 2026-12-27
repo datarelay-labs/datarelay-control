@@ -56,6 +56,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(schema::collect_field_paths, m)?)?;
     m.add_function(wrap_pyfunction!(schema::field_occurrences, m)?)?;
     m.add_function(wrap_pyfunction!(protect_api::protect_events, m)?)?;
+    m.add_function(wrap_pyfunction!(protect_api::trace_fields, m)?)?;
     m.add_function(wrap_pyfunction!(
         protect_api::collect_tokenization_targets,
         m

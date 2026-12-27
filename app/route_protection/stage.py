@@ -18,7 +18,11 @@ from app.protection.metrics import build_protection_complete_payload, load_cumul
 from app.protection.models import PROTECTION_MODE_TOKENIZATION
 from app.route_protection.cache_key import protection_execution_cache_key
 from app.route_protection.config import RouteProtectionConfig
-from app.route_protection.resolver import merge_ephemeral_for_route, resolve_route_protection_config
+from app.route_protection.resolver import (
+    follow_protection_config,
+    merge_ephemeral_for_route,
+    resolve_route_protection_config,
+)
 from app.runners.route_context import RouteRuntimeContext, SharedBatchContext
 from app.runners.route_transform_config import transform_config_cache_key
 from app.runners.stream_runner_db import stage_persistence_session
@@ -124,6 +128,9 @@ def route_protection_stage(
         route_overrides=route_overrides,
         ephemeral_auto_protect_rules=ephemeral_rules,
     )
+    follower = route_ctx.processing_state.field_follower
+    if follower is not None and not protection_config.empty:
+        protection_config = follow_protection_config(protection_config, follower)
     route_ctx.effective_config.protection = protection_config
 
     merged_ephemeral = merge_ephemeral_for_route(ephemeral_rules, protection_config)

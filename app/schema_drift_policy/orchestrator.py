@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.protection.ephemeral import EphemeralProtectionRule
 from app.protection.models import PROTECTION_MODE_DROP_FIELD, PROTECTION_MODE_FULL_MASK, PROTECTION_MODE_PARTIAL_MASK, POLICY_ACTION_QUARANTINE
+from app.protection.follow import FieldFollower, canonical_field_path, covered_by, field_key
 from app.protection.operator_workflow import load_enabled_rules
 from app.protection.policy_engine import PolicyBatchResult, PolicyEvaluationItem
 from app.sensitive_detection.models import (
@@ -22,6 +23,7 @@ from app.sensitive_detection.models import (
     StreamSensitiveFinding,
 )
 from app.schema_drift_policy.path_resolve import (
+    PathResolveResult,
     build_protection_path_alias_map,
     collect_enriched_field_paths,
     path_exists_in_batch,
@@ -30,7 +32,8 @@ from app.schema_drift_policy.path_resolve import (
 from app.schema_drift_policy.schemas import SchemaDriftPolicyConfig, load_schema_drift_policy
 from app.schema_observation.drift_detection import list_unresolved_field_drifts
 from app.schema_observation.models import DRIFT_CATEGORY_FIELD_ADDED, DRIFT_STATUS_ACKNOWLEDGED
-from app.sensitive_detection.context import SensitiveDetectionContext
+from app.sensitive_detection.context import SensitiveDetectionContext, detect_hits_for_all_events
+from app.sensitive_detection.detection import sensitive_detection_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -189,51 +192,75 @@ def _audit_only_paths(
     return out
 
 
-def _unconfirmed_unknown_sensitive_fields(
-    db: Session,
-    *,
-    stream_id: int,
-    field_mappings: dict[str, Any] | None,
+def _delivered_sensitive_fields(
     detection_context: SensitiveDetectionContext | None,
-    runtime_paths: Any,
-    alias_map: dict[str, str],
+    *,
+    follower: FieldFollower,
     enriched_events: list[dict[str, Any]],
-    already: list[str],
-    shared_field_mappings: dict[str, Any] | None = None,
-) -> list[UnknownFieldMatch]:
-    """Sensitive fields that are new to this Stream but not yet a confirmed drift finding.
+    transformed: bool,
+) -> dict[str, tuple[str, str]]:
+    """Delivered path -> (source path, class) of every sensitive field in the outgoing event.
 
-    Drift findings need several observation runs, so the first events that carry a new
-    sensitive field would be delivered in clear whatever "Unknown Sensitive Field" says
-    (BFS F-105 for Auto Protect, F-1312 for Remove field, Quarantine and Require review).
-    Unknown normal fields keep the confirmed-drift gate. A detected sensitive path that the Stream does not map is
-    handled from the first batch. A Stream without field mappings (full-event pass
-    through) has no reviewed field list, so it still relies on confirmed drift findings.
-
-    ``shared_field_mappings`` is set for a Route that overrides the shared Transform:
-    fields mapped by either Transform are reviewed, and a shared full-event or
-    rules-only Transform counts as reviewed even though it names no source path.
+    A field that was detected in the source event stays sensitive under another name, in a copy
+    and in a list (BFS F-2818, F-2827). The Transform can also create a sensitive field, so its
+    output is looked at too.
     """
 
-    known = _known_schema_paths(field_mappings=field_mappings)
-    known |= _known_schema_paths(field_mappings=shared_field_mappings)
-    if not known and not shared_field_mappings:
-        return []
+    detected = _sensitive_paths_from_context(detection_context)
+    out: dict[str, tuple[str, str]] = {}
+
+    def _add(delivered: str, source: str, sensitivity_class: str) -> None:
+        # A value built from several fields gets the strongest treatment.
+        if delivered not in out or (sensitivity_class == SENSITIVITY_CLASS_SECRET != out[delivered][1]):
+            out[delivered] = (source, sensitivity_class)
+
+    followed = follower.follow_source(detected)
+    for source, sensitivity_class in detected.items():
+        for delivered in followed[source]:
+            _add(delivered, source, sensitivity_class)
+    if transformed and detection_context is not None and sensitive_detection_enabled():
+        for hit in detect_hits_for_all_events(enriched_events):
+            path = canonical_field_path(hit.get("field_path"))
+            _add(path, path, str(hit.get("sensitivity_class") or ""))
+    return {
+        path: item for path, item in out.items() if path_exists_in_batch(enriched_events, path)
+    }
+
+
+def _early_sensitive_fields(
+    delivered: dict[str, tuple[str, str]],
+    *,
+    sensitive_policy: str,
+    field_mappings: dict[str, Any] | None,
+    shared_field_mappings: dict[str, Any] | None,
+    already: set[str],
+    not_sensitive: set[str],
+) -> list[UnknownFieldMatch]:
+    """Sensitive fields without a confirmed drift finding.
+
+    Drift findings need several observation runs, so the first events that carry a sensitive field
+    would be delivered in clear whatever "Unknown Sensitive Field" says (BFS F-105, F-1312), and a
+    restored Stream, which learns its fields again, would never get such a finding (F-2850).
+
+    Auto Protect covers every sensitive field of the delivered event, mapped or not. The other
+    policies stop or change the delivery, so they leave out the fields that the operator mapped.
+    """
+
+    known: set[str] = set()
+    if sensitive_policy != "auto_protect":
+        known = _known_schema_paths(field_mappings=field_mappings)
+        known |= _known_schema_paths(field_mappings=shared_field_mappings)
+        known = {field_key(path) for path in known}
     out: list[UnknownFieldMatch] = []
-    seen = set(already)
-    for extracted_path, sensitivity_class in _sensitive_paths_from_context(detection_context).items():
-        if extracted_path in seen or extracted_path in known:
+    for enriched_path, (source_path, sensitivity_class) in delivered.items():
+        keys = {field_key(source_path), field_key(enriched_path)}
+        if field_key(enriched_path) in already or keys & not_sensitive:
             continue
-        resolved = resolve_protection_field_path(extracted_path, runtime_paths, alias_map)
-        if not resolved.ok:
+        if any(covered_by(key, known) for key in keys):
             continue
-        enriched_path = resolved.resolved_path
-        if enriched_path in known or not path_exists_in_batch(enriched_events, enriched_path):
-            continue
-        seen.add(extracted_path)
         out.append(
             UnknownFieldMatch(
-                extracted_path=extracted_path,
+                extracted_path=source_path,
                 enriched_path=enriched_path,
                 drift_finding_id=0,
                 is_sensitive=True,
@@ -254,8 +281,13 @@ def apply_schema_drift_policy_to_batch(
     detection_context: SensitiveDetectionContext | None,
     log_fn: LogFn | None = None,
     shared_field_mappings: dict[str, Any] | None = None,
+    follower: FieldFollower | None = None,
 ) -> SchemaDriftPolicyResult:
-    """Evaluate schema drift policy for one enriched batch (post-sensitive detection)."""
+    """Evaluate schema drift policy for one enriched batch (post-sensitive detection).
+
+    ``follower`` knows where the Transform put the source fields; without it the events that
+    detection scanned count as the source.
+    """
 
     config = load_schema_drift_policy(stream_config_json)
     result = SchemaDriftPolicyResult(enabled=schema_drift_policy_enabled(), config=config)
@@ -271,6 +303,13 @@ def apply_schema_drift_policy_to_batch(
     if not open_drifts and not early_sensitive:
         return result
 
+    if follower is None:
+        follower = FieldFollower(
+            source_events=list(getattr(detection_context, "events", None) or []),
+            output_events=enriched_events,
+            field_mappings=field_mappings,
+            enrichment=enrichment_json,
+        )
     runtime_paths = collect_enriched_field_paths(enriched_events)
     alias_map = build_protection_path_alias_map(
         field_mappings=field_mappings,
@@ -282,12 +321,23 @@ def apply_schema_drift_policy_to_batch(
         aliased = alias_map.get(source_path)
         if aliased and aliased not in sensitive_by_path:
             sensitive_by_path[aliased] = sensitivity_class
+    delivered_sensitive = _delivered_sensitive_fields(
+        detection_context,
+        follower=follower,
+        enriched_events=enriched_events,
+        transformed=bool(field_mappings or enrichment_json),
+    )
+    for path, (_source, sensitivity_class) in delivered_sensitive.items():
+        sensitive_by_path.setdefault(path, sensitivity_class)
 
     unknown_fields: list[UnknownFieldMatch] = []
     unresolved_paths: list[str] = []
     # A false-positive decision answers "is it sensitive": the field then follows the policy
     # for normal fields (BFS F-1402).
     not_sensitive = _false_positive_paths(db, stream_id) if sensitive_by_path else set()
+    for paths in list(follower.follow_configured(not_sensitive).values()):
+        not_sensitive |= set(paths)
+    not_sensitive = {field_key(path) for path in not_sensitive}
     mapped_paths = _known_schema_paths(field_mappings=field_mappings)
     mapped_paths |= _known_schema_paths(field_mappings=shared_field_mappings)
 
@@ -296,6 +346,10 @@ def apply_schema_drift_policy_to_batch(
         if not extracted_path:
             continue
         resolved = resolve_protection_field_path(extracted_path, runtime_paths, alias_map)
+        if not resolved.ok:
+            followed = follower.follow_source([extracted_path])[extracted_path]
+            if followed:
+                resolved = PathResolveResult(ok=True, resolved_path=followed[0])
         if not resolved.ok:
             unresolved_paths.append(extracted_path)
             if log_fn is not None:
@@ -317,7 +371,9 @@ def apply_schema_drift_policy_to_batch(
             continue
 
         sensitivity_class = sensitive_by_path.get(enriched_path)
-        is_sensitive = enriched_path in sensitive_by_path and not ({extracted_path, enriched_path} & not_sensitive)
+        is_sensitive = enriched_path in sensitive_by_path and not (
+            {field_key(extracted_path), field_key(enriched_path)} & not_sensitive
+        )
         if not is_sensitive:
             # A normal field is decided once the operator maps it, whatever the policy says, or
             # acknowledges it while it waits for review (BFS F-2734, F-2735). A sensitive field
@@ -342,16 +398,13 @@ def apply_schema_drift_policy_to_batch(
 
     if early_sensitive:
         unknown_fields.extend(
-            _unconfirmed_unknown_sensitive_fields(
-                db,
-                stream_id=stream_id,
+            _early_sensitive_fields(
+                delivered_sensitive,
+                sensitive_policy=config.unknown_sensitive_field_policy,
                 field_mappings=field_mappings,
-                detection_context=detection_context,
-                runtime_paths=runtime_paths,
-                alias_map=alias_map,
-                enriched_events=enriched_events,
-                already=[*(item.extracted_path for item in unknown_fields), *not_sensitive],
                 shared_field_mappings=shared_field_mappings,
+                already={field_key(item.enriched_path) for item in unknown_fields},
+                not_sensitive=not_sensitive,
             )
         )
 
@@ -360,7 +413,10 @@ def apply_schema_drift_policy_to_batch(
     if unknown_fields:
         decided = {str(rule.field_path) for rule in load_enabled_rules(db, stream_id)}
         decided |= _audit_only_paths(stream_config_json, runtime_paths, alias_map)
-        unknown_fields = [item for item in unknown_fields if item.enriched_path not in decided]
+        decided = {field_key(path) for paths in follower.follow_configured(decided).values() for path in paths} | {
+            field_key(path) for path in decided
+        }
+        unknown_fields = [item for item in unknown_fields if not covered_by(item.enriched_path, decided)]
 
     if not unknown_fields:
         result.unresolved_paths = unresolved_paths
@@ -568,6 +624,7 @@ def apply_schema_drift_policy_to_route_output(
     detection_context: SensitiveDetectionContext | None,
     shared_result: SchemaDriftPolicyResult | None,
     log_fn: LogFn | None = None,
+    follower: FieldFollower | None = None,
 ) -> SchemaDriftPolicyResult | None:
     """Evaluate the Stream's policy on the output of a Route that overrides the Transform.
 
@@ -585,6 +642,7 @@ def apply_schema_drift_policy_to_route_output(
         detection_context=detection_context,
         log_fn=_route_scoped_log_fn(log_fn, route_id),
         shared_field_mappings=shared_field_mappings,
+        follower=follower,
     )
     return _merge_route_result(shared_result, route_result)
 

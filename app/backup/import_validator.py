@@ -530,7 +530,17 @@ def validate_import_bundle(
     route_mapped_stream_ids = {
         sid for sid, rs in routes_by_stream.items() if rs and all(isinstance(r.get("route_mapping"), dict) for r in rs)
     }
-    mapping_exempt = push_stream_ids | route_mapped_stream_ids
+    # A Stream that passes the whole event through maps no field and has no mapping row (F-2815). What
+    # the wizard saves in the Stream itself tells it from a bundle that lost its mappings.
+    pass_through_stream_ids = {
+        int(st["id"])
+        for st in streams
+        if isinstance(st, dict)
+        and st.get("id") is not None
+        and isinstance(st.get("config_json"), dict)
+        and {"event_array_path", "event_root_path", "governance"} & set(st["config_json"])
+    }
+    mapping_exempt = push_stream_ids | route_mapped_stream_ids | pass_through_stream_ids
     streams_needing_mapping = {sid for sid in streams_with_routes if sid not in mapping_exempt}
     if routes and streams and streams_needing_mapping and not mappings:
         conflicts.append(

@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.mappers.mapping_rules import normalize_field_mappings
-from app.runtime.dataplane import extract_one
+from app.protection.follow import canonical_field_path
+from app.runtime.dataplane import extract_one, find_values
 from app.runtime.response_analysis import flatten_field_paths
 
 _ARRAY_INDEX_RE = re.compile(r"\[\d+\]")
@@ -44,6 +45,8 @@ def path_exists_on_event(event: dict[str, Any], field_path: str) -> bool:
         return False
     absent = object()
     try:
+        if "[]" in normalized:  # the schema spells list items ``[]``
+            return bool(find_values(event, canonical_field_path(normalized).replace("[]", "[*]")))
         value = extract_one(event, normalized, default=absent)
     except Exception:
         return False

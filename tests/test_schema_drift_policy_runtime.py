@@ -529,7 +529,8 @@ def test_auto_protect_path_resolution_failure_continues_runtime(
     runner.run(ctx, db=db_session)
 
     assert len(sender.calls) == 1
-    assert sender.calls[0]["events"][0].get("email") == "user@test.com"
+    # The mapped e-mail address is protected although another field cannot be found (F-2850).
+    assert sender.calls[0]["events"][0].get("email") == "u***@t***.com"
     assert any(
         log.get("stage") == "schema_drift_policy_path_resolution_failed"
         for log in runner.captured_logs
@@ -884,9 +885,13 @@ def test_new_unmapped_sensitive_field_is_auto_protected_before_drift_is_confirme
     assert any(log.get("stage") == "schema_drift_policy_auto_protect_applied" for log in logs)
 
 
-def test_mapped_or_pass_through_streams_do_not_auto_protect_unconfirmed_fields(
+def test_auto_protect_covers_mapped_and_pass_through_streams_from_the_first_batch(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """BFS F-2821 and F-2850: no mapping, or a mapped field, is no reason to send it in clear.
+
+    The policies that hold events still leave out the fields that the operator mapped."""
+
     monkeypatch.setattr("app.config.settings.GDC_SCHEMA_DRIFT_POLICY_ENABLED", True)
     stream_id = _seed_stream_runtime(db_session)["stream_id"]
     common = dict(
@@ -898,9 +903,17 @@ def test_mapped_or_pass_through_streams_do_not_auto_protect_unconfirmed_fields(
     mapped = apply_schema_drift_policy_to_batch(
         db_session, stream_id=stream_id, field_mappings={"event_id": "$.id", "ssn": "$.ssn"}, **common
     )
-    assert mapped.ephemeral_protection_rules == []
+    assert [rule.field_path for rule in mapped.ephemeral_protection_rules] == ["$.ssn"]
     full_event = apply_schema_drift_policy_to_batch(db_session, stream_id=stream_id, field_mappings={}, **common)
-    assert full_event.ephemeral_protection_rules == []
+    assert [rule.field_path for rule in full_event.ephemeral_protection_rules] == ["$.ssn"]
+    review = {"governance": {"schema_drift_policy": {"unknown_sensitive_field_policy": "require_review"}}}
+    reviewed = apply_schema_drift_policy_to_batch(
+        db_session,
+        stream_id=stream_id,
+        field_mappings={"event_id": "$.id", "ssn": "$.ssn"},
+        **{**common, "stream_config_json": review},
+    )
+    assert reviewed.review_fields == []
     passed = apply_schema_drift_policy_to_batch(
         db_session,
         stream_id=stream_id,

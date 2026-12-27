@@ -8,6 +8,11 @@ every Protection mode, plus field-name/pattern rules, free-text findings and AI
 policy payload conditions. The same computations run here against the current
 implementation and must produce identical results (values, types, key order,
 counts, warnings and error messages).
+
+Two results were recorded again on purpose for BFS run 28, because the reference let values
+leave in clear: a trailing wildcard (``$.tags[]``, ``$.tags[][]``) now selects the list items
+(37 cases), and detection looks at every list item, at quoted field names and at every text of
+a field instead of the first one, so it only reports more fields, never fewer.
 """
 
 from __future__ import annotations

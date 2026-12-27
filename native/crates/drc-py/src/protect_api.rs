@@ -13,6 +13,7 @@ use drc_protect::modes::{self, TokenContext, TokenMap};
 use drc_protect::path::{self, Seg};
 use drc_protect::policy::{self, AiCondition};
 use drc_protect::rules::{self, FieldNameRules, RuleHit};
+use drc_protect::trace::{Space, TraceBatch, trace_fields as trace_fields_in};
 use drc_protect::{HostScalar, HostTable, PyText, text};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -182,6 +183,43 @@ pub fn protect_events<'py>(
         .map(|w| (w.field_path, w.rule_id, w.error_message))
         .collect();
     Ok((out, outcome.masked_field_applications, warnings))
+}
+
+/// For every query, the output paths that carry its field after a Transform.
+///
+/// `queries` are `(space, path)`; `space` says which events the path names a field of:
+/// `source`, `shared` (after the shared Transform) or `output`.
+#[pyfunction]
+pub fn trace_fields(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    shared: &Bound<'_, PyAny>,
+    output: &Bound<'_, PyAny>,
+    queries: Vec<(String, String)>,
+) -> PyResult<Vec<Vec<String>>> {
+    let queries = queries
+        .into_iter()
+        .map(|(space, path)| {
+            let space = match space.as_str() {
+                "source" => Space::Source,
+                "shared" => Space::Shared,
+                "output" => Space::Output,
+                other => return Err(PyTypeError::new_err(format!("unknown space {other:?}"))),
+            };
+            Ok((space, path))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let mut boundary = Boundary::new();
+    let source = batch_values(&mut boundary, source)?;
+    let shared = batch_values(&mut boundary, shared)?;
+    let output = batch_values(&mut boundary, output)?;
+    let host = host_table(&boundary, py)?;
+    let batch = TraceBatch {
+        source: &source,
+        shared: &shared,
+        output: &output,
+    };
+    Ok(trace_fields_in(&batch, &queries, &host))
 }
 
 /// Distinct `{"field_path", "original_value"}` tokenization targets of a batch.

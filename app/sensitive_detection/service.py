@@ -143,10 +143,10 @@ def detect_sensitive_fields(
 
     if not events:
         return None
+    ctx = context or build_sensitive_detection_context(stream_id=stream_id, events=events)
+    if ctx is None:
+        return None
     try:
-        ctx = context or build_sensitive_detection_context(stream_id=stream_id, events=events)
-        if ctx is None:
-            return None
         if not sensitive_detection_enabled():
             return ctx
         counts = persist_sensitive_hits(
@@ -166,8 +166,9 @@ def detect_sensitive_fields(
         )
         return ctx
     except Exception:
+        # Protection needs the result also when the findings cannot be stored.
         logger.exception("sensitive_detection_failed stream_id=%s", stream_id)
-        return context
+        return ctx
 
 
 def get_sensitive_findings_for_stream(

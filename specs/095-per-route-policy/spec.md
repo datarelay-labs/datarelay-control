@@ -666,6 +666,8 @@ precedence (highest wins for blocking):
   quarantine > block > require_review > audit > allow
 ```
 
+A field whose own Delivery Behavior is **Block** drops the events and creates no quarantine record. A holding rule that an earlier version saved for the same field only audits (BFS F-2828).
+
 Within same tier: explicit matched `route_policy_rules` / `stream_policy_rules` **and** governance `delivery_behavior` **and** drift signals merged per §5.2 Step 4.
 
 **Audit** is additive — matched audit rules emit audit records even when delivery continues.

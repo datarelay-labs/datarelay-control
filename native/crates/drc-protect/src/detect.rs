@@ -50,8 +50,6 @@ pub struct Limits {
     pub max_events: usize,
 }
 
-const ARRAY_SAMPLE_SIZE: usize = 3;
-
 fn infer_type(value: &Value, host: &HostTable) -> FieldType {
     match value {
         Value::Null => FieldType::Null,
@@ -175,7 +173,7 @@ impl PathWalker<'_> {
             Value::Array(items) => {
                 let array_path = format!("{path}[]");
                 out.merge(&array_path, FieldType::Array);
-                for item in items.iter().take(ARRAY_SAMPLE_SIZE) {
+                for item in items.iter() {
                     if let Value::Object(map) = item {
                         for (key, child) in map.iter() {
                             self.walk(child, &append_field_path(&array_path, key), depth + 1, out);
@@ -254,23 +252,34 @@ impl SampleWalker<'_> {
         self.samples.len() >= self.limits.max_paths
     }
 
+    /// Keep the first text of a path, or the first one that is sensitive by its value:
+    /// one harmless value must not hide a later sensitive one.
+    fn add(&mut self, path: &str, cps: Vec<u32>) {
+        match self.samples.get_mut(path) {
+            None => {
+                self.samples.insert(path.to_owned(), cps);
+            }
+            Some(known)
+                if !rules::value_pattern_match(known) && rules::value_pattern_match(&cps) =>
+            {
+                *known = cps;
+            }
+            Some(_) => {}
+        }
+    }
+
     fn walk(&mut self, value: &Value, path: &str, depth: i64) {
         if self.full() || depth > self.limits.max_depth {
             return;
         }
         if let Some(cps) = string_text(value, self.host) {
-            self.samples.entry(path.to_owned()).or_insert(cps);
+            self.add(path, cps);
             return;
         }
         match value {
             Value::Object(map) => {
                 for (key, child) in map.iter() {
-                    let child_path = if path == "$" {
-                        format!("$.{key}")
-                    } else {
-                        format!("{path}.{key}")
-                    };
-                    self.walk(child, &child_path, depth + 1);
+                    self.walk(child, &append_field_path(path, key), depth + 1);
                     if self.full() {
                         return;
                     }
@@ -278,10 +287,10 @@ impl SampleWalker<'_> {
             }
             Value::Array(items) => {
                 let array_path = format!("{path}[]");
-                for item in items.iter().take(ARRAY_SAMPLE_SIZE) {
+                for item in items.iter() {
                     if let Value::Object(map) = item {
                         for (key, child) in map.iter() {
-                            self.walk(child, &format!("{array_path}.{key}"), depth + 1);
+                            self.walk(child, &append_field_path(&array_path, key), depth + 1);
                         }
                     } else {
                         self.walk(item, &format!("{array_path}[]"), depth + 1);
@@ -302,7 +311,7 @@ impl SampleWalker<'_> {
                 continue;
             };
             for (key, value) in map.iter() {
-                self.walk(value, &format!("$.{key}"), 0);
+                self.walk(value, &append_field_path("$", key), 0);
                 if self.full() {
                     break;
                 }
@@ -356,11 +365,9 @@ impl Detector {
                     });
                 }
             }
-            if inferred == FieldType::String {
+            if matches!(inferred, FieldType::String | FieldType::Mixed) {
                 let sample = samples.get(field_path.as_str()).map(Vec::as_slice);
-                if let Some(rule) =
-                    rules::evaluate_pattern_rules(field_path, inferred.as_str(), sample)
-                {
+                if let Some(rule) = rules::evaluate_pattern_rules(field_path, "string", sample) {
                     if seen.insert((field_path.clone(), rule.sensitivity_class)) {
                         hits.push(Hit {
                             field_path: field_path.clone(),
@@ -418,6 +425,22 @@ mod tests {
             ]
         );
         assert_eq!(scanned, 6);
+    }
+
+    #[test]
+    fn finds_sensitive_values_behind_harmless_ones() {
+        let events = vec![
+            json::parse(
+                r#"{"note":"ok","x-ref":"4111 1111 1111 1111","m":1,
+                    "l":["1","2","3","4111-1111-1111-1111"]}"#,
+            )
+            .unwrap(),
+            json::parse(r#"{"note":"4111 1111 1111 1111","m":"4111 1111 1111 1111","l":[]}"#)
+                .unwrap(),
+        ];
+        let (hits, _) = detector().detect(&events, LIMITS, &HostTable::default());
+        let got: Vec<&str> = hits.iter().map(|h| h.field_path.as_str()).collect();
+        assert_eq!(got, ["$.l[][]", "$.m", "$.note", "$['x-ref']"]);
     }
 
     #[test]

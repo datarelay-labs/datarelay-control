@@ -896,6 +896,7 @@ class StreamRunner(BaseRunner):
             stream_id=stream_id,
             runtime_stream=runtime_stream,
             enriched_events=drift_events,
+            extracted_events=extracted_events,
         )
         if self._run_timing is not None:
             self._run_timing.end_phase("schema_drift")
@@ -922,6 +923,7 @@ class StreamRunner(BaseRunner):
                 stream_id=stream_id,
                 runtime_stream=runtime_stream,
             ),
+            shared_transform_events=drift_events,
             checkpoint_cursor_before=checkpoint_before,
         )
         if self._route_delivery_enabled:
@@ -2628,6 +2630,10 @@ class StreamRunner(BaseRunner):
             self._sensitive_detection_context = self._db_write(_detect)
         except Exception:
             logger.exception("sensitive_detection_failed stream_id=%s", stream_id)
+            # Findings could not be stored. Protection still needs to know the sensitive fields.
+            from app.sensitive_detection.context import build_sensitive_detection_context
+
+            self._sensitive_detection_context = build_sensitive_detection_context(stream_id=stream_id, events=events)
 
     def _classify_events(self, *, stream_id: int, events: list[dict[str, Any]]) -> None:
         """Rule-based classification after sensitive detection, before protection."""
@@ -2661,36 +2667,9 @@ class StreamRunner(BaseRunner):
         schema-drift / auto-protect field paths with the post-mapping event shape.
         """
 
-        if not extracted_events:
-            return []
-        field_mappings = dict(_get(runtime_stream, "field_mappings", {}) or {})
-        enrichment = dict(_get(runtime_stream, "enrichment", {}) or {})
-        override_policy = str(_get(runtime_stream, "override_policy") or "KEEP_EXISTING")
-        if not field_mappings and not enrichment:
-            return list(extracted_events)
-        try:
-            from app.enrichers.enrichment_engine import apply_enrichments_batch
-            from app.mappers.mapper import apply_mappings_with_results
+        from app.schema_drift_policy.shared_phase import project_shared_transform
 
-            mapping_results = apply_mappings_with_results(extracted_events, field_mappings)
-            mapped_events = [
-                dict(result.mapped_event) if isinstance(result.mapped_event, dict) else {}
-                for result in mapping_results
-            ]
-            if not enrichment:
-                return mapped_events
-            batch_result = apply_enrichments_batch(
-                mapped_events,
-                enrichment,
-                override_policy=override_policy,
-            )
-            return list(batch_result.events)
-        except Exception:
-            logger.exception(
-                "stream_transform_projection_failed stream_id=%s",
-                _get(runtime_stream, "id"),
-            )
-            return list(extracted_events)
+        return project_shared_transform(runtime_stream, extracted_events)
 
     def _apply_schema_drift_policy(
         self,
@@ -2698,32 +2677,33 @@ class StreamRunner(BaseRunner):
         stream_id: int,
         runtime_stream: Any,
         enriched_events: list[dict[str, Any]],
+        extracted_events: list[dict[str, Any]],
     ) -> Any:
-        """Evaluate schema drift policy after sensitive detection, before protection."""
+        """Evaluate schema drift policy after sensitive detection, before protection.
+
+        If the policy cannot be evaluated nobody knows which fields need protection, so the batch
+        is not delivered. The checkpoint stays and the events come again.
+        """
 
         if not enriched_events:
             return None
         try:
-            from app.schema_drift_policy.orchestrator import apply_schema_drift_policy_to_batch
+            from app.schema_drift_policy.shared_phase import evaluate_shared_drift_policy
 
-            stream_config = dict(_get(runtime_stream, "stream_config", {}) or {})
-            field_mappings = dict(_get(runtime_stream, "field_mappings", {}) or {})
-            enrichment_json = dict(_get(runtime_stream, "enrichment", {}) or {})
             return self._db_write(
-                lambda db: apply_schema_drift_policy_to_batch(
+                lambda db: evaluate_shared_drift_policy(
                     db,
                     stream_id=stream_id,
-                    stream_config_json=stream_config,
-                    field_mappings=field_mappings,
-                    enrichment_json=enrichment_json,
-                    enriched_events=enriched_events,
+                    runtime_stream=runtime_stream,
+                    extracted_events=extracted_events,
+                    shared_events=enriched_events,
                     detection_context=self._sensitive_detection_context,
                     log_fn=self._log,
                 )
             )
-        except Exception:
+        except Exception as exc:
             logger.exception("schema_drift_policy_failed stream_id=%s", stream_id)
-            return None
+            raise ProtectionApplicationError(field_path="new sensitive fields", rule_id=None) from exc
 
     def _load_discarded_source_fingerprints(self, stream_id: int, source_window: str | None) -> dict[int, set[str]]:
         """One lookup per polled batch: events an operator discarded from Quarantine, per Route.
@@ -2746,30 +2726,23 @@ class StreamRunner(BaseRunner):
     def _route_drift_policy_evaluator(self, *, stream_id: int, runtime_stream: Any) -> Any:
         """Evaluate schema drift policy on the output of Routes that override the Transform."""
 
-        shared_result = self._schema_drift_policy_result
+        from app.schema_drift_policy.shared_phase import route_drift_policy_evaluator
 
-        def _evaluate(route_id: int, transform: Any, events: list[dict[str, Any]]) -> Any:
+        evaluate = route_drift_policy_evaluator(
+            self._db_read,
+            stream_id=stream_id,
+            runtime_stream=runtime_stream,
+            detection_context=self._sensitive_detection_context,
+            shared_result=self._schema_drift_policy_result,
+            log_fn=self._log,
+        )
+
+        def _evaluate(route_id: int, transform: Any, events: list[dict[str, Any]], follower: Any) -> Any:
             try:
-                from app.schema_drift_policy.orchestrator import apply_schema_drift_policy_to_route_output
-
-                return self._db_read(
-                    lambda db: apply_schema_drift_policy_to_route_output(
-                        db,
-                        stream_id=stream_id,
-                        route_id=route_id,
-                        stream_config_json=dict(_get(runtime_stream, "stream_config", {}) or {}),
-                        shared_field_mappings=dict(_get(runtime_stream, "field_mappings", {}) or {}),
-                        route_field_mappings=transform.field_mappings,
-                        route_enrichment_json=transform.enrichment,
-                        route_events=events,
-                        detection_context=self._sensitive_detection_context,
-                        shared_result=shared_result,
-                        log_fn=self._log,
-                    )
-                )
-            except Exception:
+                return evaluate(route_id, transform, events, follower)
+            except Exception as exc:
                 logger.exception("route_schema_drift_policy_failed stream_id=%s route_id=%s", stream_id, route_id)
-                return shared_result
+                raise ProtectionApplicationError(field_path="new sensitive fields", rule_id=None) from exc
 
         return _evaluate
 

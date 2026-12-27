@@ -78,9 +78,21 @@ impl<'a> Prepared<'a> {
     }
 }
 
+/// True for the second of two wildcards. The schema spells an item that is itself
+/// a value `$.tags[][]`, so the extra wildcard stands for the item.
+fn is_item_wildcard(segs: &[Seg], i: usize) -> bool {
+    i > 0 && segs[i - 1] == Seg::Wildcard
+}
+
 /// Values selected by `segments` (same traversal as masking).
-fn collect_leaf_values(node: &Value, segs: &[Seg], i: usize, out: &mut Vec<Value>) {
-    let Some(seg) = segs.get(i) else { return };
+pub(crate) fn collect_leaf_values(node: &Value, segs: &[Seg], i: usize, out: &mut Vec<Value>) {
+    let Some(seg) = segs.get(i) else {
+        // Only a trailing wildcard leads here: the list item is the target.
+        if i > 0 {
+            out.push(node.clone());
+        }
+        return;
+    };
     let is_last = i == segs.len() - 1;
     match seg {
         Seg::Index(ix) => {
@@ -101,6 +113,8 @@ fn collect_leaf_values(node: &Value, segs: &[Seg], i: usize, out: &mut Vec<Value
                 for item in items {
                     collect_leaf_values(item, segs, i + 1, out);
                 }
+            } else if is_item_wildcard(segs, i) {
+                collect_leaf_values(node, segs, i + 1, out);
             }
         }
         Seg::Key(key) => {
@@ -124,6 +138,16 @@ fn collect_leaf_values(node: &Value, segs: &[Seg], i: usize, out: &mut Vec<Value
     }
 }
 
+/// Remove below every list item, or the items themselves when only wildcards are left.
+fn drop_items(items: &mut Vec<Value>, segs: &[Seg], i: usize) -> usize {
+    if segs[i..].iter().all(|seg| *seg == Seg::Wildcard) {
+        let removed = items.len();
+        items.clear();
+        return removed;
+    }
+    items.iter_mut().map(|item| drop_at(item, segs, i)).sum()
+}
+
 /// Remove the targets of `segments`, returning how many were removed.
 fn drop_at(node: &mut Value, segs: &[Seg], i: usize) -> usize {
     let Some(seg) = segs.get(i) else { return 0 };
@@ -142,10 +166,8 @@ fn drop_at(node: &mut Value, segs: &[Seg], i: usize) -> usize {
             }
         }
         Seg::Wildcard => match node.array_mut() {
-            Some(items) => items
-                .iter_mut()
-                .map(|item| drop_at(item, segs, i + 1))
-                .sum(),
+            Some(items) => drop_items(items, segs, i + 1),
+            None if is_item_wildcard(segs, i) => drop_at(node, segs, i + 1),
             None => 0,
         },
         Seg::Key(key) => {
@@ -163,10 +185,7 @@ fn drop_at(node: &mut Value, segs: &[Seg], i: usize) -> usize {
             let child = map.get_mut(key.as_str()).expect("checked key");
             if segs[i + 1] == Seg::Wildcard {
                 return match child.array_mut() {
-                    Some(items) => items
-                        .iter_mut()
-                        .map(|item| drop_at(item, segs, i + 2))
-                        .sum(),
+                    Some(items) => drop_items(items, segs, i + 2),
                     None => 0,
                 };
             }
@@ -222,7 +241,14 @@ fn apply_at(
     ctx: &ApplyCtx<'_>,
     host: &mut HostTable,
 ) -> Result<usize, String> {
-    let Some(seg) = segs.get(i) else { return Ok(0) };
+    let Some(seg) = segs.get(i) else {
+        // Only a trailing wildcard leads here: the list item is the target.
+        return if i > 0 {
+            apply_value(node, ctx, host)
+        } else {
+            Ok(0)
+        };
+    };
     let is_last = i == segs.len() - 1;
     match seg {
         Seg::Index(ix) => {
@@ -238,6 +264,7 @@ fn apply_at(
         }
         Seg::Wildcard => match node.array_mut() {
             Some(items) => sum_items(items, segs, i + 1, ctx, host),
+            None if is_item_wildcard(segs, i) => apply_at(node, segs, i + 1, ctx, host),
             None => Ok(0),
         },
         Seg::Key(key) => {
@@ -526,10 +553,25 @@ mod tests {
             ev(r#"{"items":[{"t":"********"},{"t":"********"}],"arr":[1,2]}"#)
         );
         assert_eq!(o.masked_field_applications, 3);
-        // A trailing wildcard selects nothing (historical behavior).
+        // A trailing wildcard selects the items (BFS F-2818: they used to leave in clear).
         let (e, o) = run(r#"{"tags":["a","b"]}"#, &[rule("$.tags[]", "full_mask")]);
-        assert_eq!(e, ev(r#"{"tags":["a","b"]}"#));
-        assert_eq!(o.masked_field_applications, 0);
+        assert_eq!(e, ev(r#"{"tags":["********","********"]}"#));
+        assert_eq!(o.masked_field_applications, 2);
+    }
+
+    #[test]
+    fn list_values_are_targets_of_a_trailing_wildcard() {
+        let source = r#"{"tags":["ab",{"k":1}],"grid":[["cd"]],"one":["ef"]}"#;
+        for path in ["$.tags[]", "$.tags[][]"] {
+            let (out, outcome) = run(source, &[rule(path, "full_mask")]);
+            assert_eq!(outcome.masked_field_applications, 2, "{path}");
+            assert_eq!(out.get("one"), ev(source).get("one"));
+            assert!(!json::dumps_compact(&out).unwrap().contains("ab"));
+        }
+        let (out, _) = run(source, &[rule("$.grid[][][][]", "full_mask")]);
+        assert!(!json::dumps_compact(&out).unwrap().contains("cd"));
+        let (out, _) = run(source, &[rule("$.one[]", "drop_field")]);
+        assert_eq!(json::dumps_compact(out.get("one").unwrap()).unwrap(), "[]");
     }
 
     #[test]

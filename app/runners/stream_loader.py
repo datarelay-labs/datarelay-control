@@ -286,8 +286,9 @@ def load_stream_context(
         "source_type": str(source.source_type),
         "source_updated_at": getattr(source,"updated_at",None),
         "stream_config": coerce_stream_body_fields_to_json_objects(_extract_stream_config(stream)),
-        "event_array_path": mapping_snap.get("event_array_path") if mapping_snap else None,
-        "event_root_path": mapping_snap.get("event_root_path") if mapping_snap else None,
+        # A Stream that maps no field has no mapping row; its record path is in the Stream itself (F-2815).
+        "event_array_path": (mapping_snap or stream_config_raw).get("event_array_path"),
+        "event_root_path": (mapping_snap or stream_config_raw).get("event_root_path"),
         "source_config": _extract_source_config(source),
         "rate_limit_json": dict(stream.rate_limit_json or {}),
         "field_mappings": dict((mapping_snap or {}).get("field_mappings_json") or {}),

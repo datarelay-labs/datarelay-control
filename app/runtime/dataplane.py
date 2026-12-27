@@ -79,6 +79,7 @@ rfc5424_messages = _native.rfc5424_messages
 sanitize_delivery_event = _native.sanitize_delivery_event
 shallow_copy_events = _native.shallow_copy_events
 stamp_classification_level = _native.stamp_classification_level
+trace_fields = _native.trace_fields
 validate_jsonata = _native.validate_jsonata
 validate_regex = _native.validate_regex
 webhook_prefixed_body = _native.webhook_prefixed_body
@@ -148,6 +149,7 @@ __all__ = [
     "sanitize_delivery_event",
     "shallow_copy_events",
     "stamp_classification_level",
+    "trace_fields",
     "validate_jsonata",
     "validate_regex",
     "webhook_prefixed_body",

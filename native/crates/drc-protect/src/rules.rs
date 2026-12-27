@@ -407,6 +407,12 @@ pub fn card_pattern_match(value: &[u32]) -> bool {
     (13..=19).contains(&digits.len()) && luhn_valid(&digits)
 }
 
+/// The value itself is sensitive (PEM, payment card or email), whatever its field.
+#[must_use]
+pub fn value_pattern_match(value: &[u32]) -> bool {
+    card_pattern_match(value) || email_pattern_match(value) || pem_pattern_match(value)
+}
+
 /// At most one pattern hit per path (PEM, then payment card, then email).
 #[must_use]
 pub fn evaluate_pattern_rules(

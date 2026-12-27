@@ -61,11 +61,6 @@ export function protectionActionNeedsFieldRule(action: WizardProtectionAction): 
   return action !== 'audit'
 }
 
-function deliveryBehaviorToPolicyAction(behavior: WizardDeliveryBehavior): PolicyActionType {
-  if (behavior === 'continue') return 'audit_only'
-  return 'quarantine'
-}
-
 /**
  * Level of the classification rule that goes with a protection rule. Every action keeps it, Audit
  * only included, so the policy matches and records an audit decision (BFS F-303). A secret stays
@@ -128,8 +123,9 @@ function policyRuleName(sensitivityClass: WizardSensitivityClass): string {
 
 /**
  * One audit rule per sensitivity class, plus one holding rule for each field whose own Delivery
- * Behavior is Quarantine or Block. A holding rule names its field, so an event that only contains
- * another field of the same class is still delivered (BFS F-1802).
+ * Behavior is Quarantine. A holding rule names its field, so an event that only contains another
+ * field of the same class is still delivered (BFS F-1802). Block needs no rule here: the governance
+ * rule of the field drops the events, and a holding rule would keep them for release (F-2828).
  */
 export function buildDeliveryPolicyRules(
   intents: readonly WizardDataProtectionIntent[],
@@ -142,10 +138,10 @@ export function buildDeliveryPolicyRules(
     name: policyRuleName(sensitivityClass),
     enabled: true,
     condition_json: { sensitivity_class: sensitivityClass },
-    action_type: deliveryBehaviorToPolicyAction('continue'),
+    action_type: 'audit_only' as PolicyActionType,
   }))
   const holding = ready
-    .filter((intent) => intent.deliveryBehavior !== 'continue')
+    .filter((intent) => intent.deliveryBehavior === 'quarantine')
     .map((intent) => {
       const field = intent.detectedField.trim()
       const sensitivityClass = inferWizardSensitivityClass(field)
@@ -156,7 +152,7 @@ export function buildDeliveryPolicyRules(
           sensitivity_class: sensitivityClass,
           field_paths: [...new Set([field, resolvedPathByField.get(field) ?? field])],
         },
-        action_type: deliveryBehaviorToPolicyAction(intent.deliveryBehavior),
+        action_type: 'quarantine' as PolicyActionType,
       }
     })
   return [...audit, ...holding]
@@ -180,13 +176,7 @@ export function buildDataProtectionPersistPreview(state: WizardDataProtectionSta
 } {
   const validIntents = state.intents.filter(wizardDataProtectionIntentReady)
   const aggregated = aggregateIntents(validIntents)
-  const warnings: string[] = []
-
-  if (validIntents.some((intent) => intent.deliveryBehavior === 'block')) {
-    warnings.push('Block delivery is stored as quarantine — the strongest delivery control available before runtime.')
-  }
-
-  return { aggregated, enforcementIncomplete: false, warnings }
+  return { aggregated, enforcementIncomplete: false, warnings: [] }
 }
 
 export type ResolvedProtectionIntent = {

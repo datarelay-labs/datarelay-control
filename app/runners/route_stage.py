@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.enrichers.enrichment_engine import apply_enrichments_batch
 from app.mappers.mapper import apply_mappings_with_results
 from app.classification.engine import classification_enabled
+from app.protection.follow import FieldFollower
 from app.route_protection.stage import route_protection_stage
 from app.route_classification.stage import route_classification_stage
 from app.route_policy.stage import route_policy_stage
@@ -129,6 +130,33 @@ def _apply_route_transform(
     return enriched_events, timeline
 
 
+def _uses_shared_transform(transform_config: RouteTransformConfig | None) -> bool:
+    return transform_config is None or (
+        transform_config.mapping_source == "stream" and transform_config.enrichment_source == "stream"
+    )
+
+
+def _field_follower(
+    shared_batch: SharedBatchContext,
+    transform_config: RouteTransformConfig | None,
+    events: list[dict[str, Any]],
+) -> FieldFollower:
+    """Where the Route's Transform put each field; Routes with the same Transform share it."""
+
+    shared = _uses_shared_transform(transform_config)
+    cache_key = f"{shared}:{transform_config_cache_key(transform_config) if transform_config is not None else ''}"
+    if cache_key not in shared_batch.field_followers:
+        shared_batch.field_followers[cache_key] = FieldFollower(
+            source_events=shared_batch.extracted_events,
+            output_events=events,
+            field_mappings=transform_config.field_mappings if transform_config is not None else None,
+            enrichment=transform_config.enrichment if transform_config is not None else None,
+            shared_events=None if shared else shared_batch.shared_transform_events,
+            shared_field_mappings=None if shared else shared_batch.shared_field_mappings,
+        )
+    return shared_batch.field_followers[cache_key]
+
+
 def _evaluate_route_drift_policy(
     route_ctx: RouteRuntimeContext,
     shared_batch: SharedBatchContext,
@@ -142,13 +170,13 @@ def _evaluate_route_drift_policy(
     """
 
     evaluator = shared_batch.route_drift_policy_evaluator
-    if evaluator is None or transform_config is None or not events:
-        return None
-    if transform_config.mapping_source == "stream" and transform_config.enrichment_source == "stream":
+    if evaluator is None or _uses_shared_transform(transform_config) or not events:
         return None
     cache_key = transform_config_cache_key(transform_config)
     if cache_key not in shared_batch.route_drift_policy_cache:
-        shared_batch.route_drift_policy_cache[cache_key] = evaluator(route_ctx.route_id, transform_config, events)
+        shared_batch.route_drift_policy_cache[cache_key] = evaluator(
+            route_ctx.route_id, transform_config, events, route_ctx.processing_state.field_follower
+        )
     return shared_batch.route_drift_policy_cache[cache_key]
 
 
@@ -237,6 +265,7 @@ def process_route_pipeline(
     if preview_fn is not None:
         preview_fn("transform", current_events)
     route_ctx.processing_state.current_events = current_events
+    route_ctx.processing_state.field_follower = _field_follower(shared_batch, transform_config, current_events)
     route_ctx.processing_state.schema_drift_policy_result = _evaluate_route_drift_policy(
         route_ctx, shared_batch, transform_config, current_events
     )

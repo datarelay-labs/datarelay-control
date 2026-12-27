@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Iterable
 
+from app.protection.follow import FieldFollower, covered_by, field_key
 from app.protection.models import (
     PROTECTION_MODE_DROP_FIELD,
     PROTECTION_MODE_FULL_MASK,
@@ -110,6 +112,38 @@ def apply_route_overrides(
     return list(effective.values()), audit_only_paths, override_rules_by_path
 
 
+def follow_protection_config(config: RouteProtectionConfig, follower: FieldFollower) -> RouteProtectionConfig:
+    """Add every rule (and "Audit only" decision) at the paths where the Transform put its field.
+
+    A rule keeps its own path, so it still covers the field when the Transform is changed back.
+    A path that the operator decided on explicitly keeps that decision.
+    """
+
+    named = {field_key(rule.field_path) for rule in config.rules} | {field_key(path) for path in config.audit_only_paths}
+    followed = follower.follow_configured([*(rule.field_path for rule in config.rules), *config.audit_only_paths])
+    rules = list(config.rules)
+    overrides = dict(config.override_rules_by_path)
+    seen = set(named)
+    for rule in config.rules:
+        for path in followed[rule.field_path]:
+            if field_key(path) in seen:
+                continue
+            seen.add(field_key(path))
+            copied = replace(rule, field_path=path)
+            rules.append(copied)
+            if rule.field_path in config.override_rules_by_path:
+                overrides[path] = copied
+    audit_only = list(config.audit_only_paths)
+    for name in config.audit_only_paths:
+        for path in followed[name]:
+            if field_key(path) not in seen:
+                seen.add(field_key(path))
+                audit_only.append(path)
+    return replace(
+        config, rules=tuple(rules), audit_only_paths=tuple(audit_only), override_rules_by_path=overrides
+    )
+
+
 def merge_ephemeral_for_route(
     ephemeral_rules: list[Any] | None,
     config: RouteProtectionConfig,
@@ -118,19 +152,19 @@ def merge_ephemeral_for_route(
 
     if not ephemeral_rules:
         return []
-    persisted_paths = {rule.field_path for rule in config.rules}
-    audit_only = set(config.audit_only_paths)
-    override_by_path = dict(config.override_rules_by_path)
+    persisted_paths = {field_key(rule.field_path) for rule in config.rules}
+    audit_only = {field_key(path) for path in config.audit_only_paths}
+    override_by_path = {field_key(path): rule for path, rule in config.override_rules_by_path.items()}
     merged: list[Any] = []
 
     for ephemeral in ephemeral_rules:
         field_path = str(getattr(ephemeral, "field_path", "") or "")
         if not field_path:
             continue
-        if field_path in audit_only:
+        if covered_by(field_path, audit_only):
             continue
-        if field_path in override_by_path:
-            override = override_by_path[field_path]
+        if field_key(field_path) in override_by_path:
+            override = override_by_path[field_key(field_path)]
             from app.protection.ephemeral import EphemeralProtectionRule
 
             merged.append(
@@ -144,7 +178,7 @@ def merge_ephemeral_for_route(
                 )
             )
             continue
-        if field_path in persisted_paths:
+        if covered_by(field_path, persisted_paths):
             continue
         merged.append(ephemeral)
 

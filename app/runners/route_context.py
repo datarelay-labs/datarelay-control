@@ -61,6 +61,8 @@ class RouteProcessingState:
     policy_result: RoutePolicyResult | None = None
     # Set when the Route overrides the shared Transform (own output evaluated).
     schema_drift_policy_result: Any = None
+    # Where this Route's Transform put each field (app.protection.follow.FieldFollower).
+    field_follower: Any = None
 
 
 @dataclass(slots=True)
@@ -108,6 +110,12 @@ class SharedBatchContext:
     # Transform: (route_id, transform config, transformed events) -> policy result.
     route_drift_policy_evaluator: Any = None
     route_drift_policy_cache: dict[str, Any] = field(default_factory=dict)
+    # The batch after the shared Transform, and its mapping: a protection rule names its field
+    # there, also for a Route with its own Transform.
+    shared_transform_events: list[dict[str, Any]] | None = None
+    shared_field_mappings: dict[str, Any] = field(default_factory=dict)
+    # One per distinct Transform of the batch (app.protection.follow.FieldFollower).
+    field_followers: dict[str, Any] = field(default_factory=dict)
     # Batch-local reuse of identical mapping+enrichment results across routes.
     # Lifetime is this SharedBatchContext only (never cross-run / cross-stream).
     transform_result_cache: dict[str, list[dict[str, Any]]] = field(default_factory=dict)

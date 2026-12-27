@@ -16,6 +16,7 @@ from app.route_policy.config import (
 )
 from app.route_policy.drift_gates import derive_drift_gates
 from app.route_policy.governance_behavior import (
+    governed_field_path,
     normalize_delivery_behavior,
     resolve_effective_delivery_behavior,
     route_field_overrides,
@@ -57,6 +58,28 @@ def _apply_field_overrides(entry: RoutePolicyRuleEntry, field_overrides: dict[st
         return entry
     chosen = {field_overrides[path] for path in condition_field_paths(entry.condition_json) if path in field_overrides}
     if not chosen or "quarantine" in chosen:
+        return entry
+    return replace(entry, action_type=POLICY_ACTION_AUDIT_ONLY)
+
+
+def _blocked_fields(governance_rules: list[dict[str, Any]] | None, field_overrides: dict[str, str]) -> set[str]:
+    """Fields whose own Delivery Behavior is Block, unless the Route chose another one."""
+
+    return {
+        path
+        for rule in governance_rules or []
+        if (path := governed_field_path(rule))
+        and bool(rule.get("enabled", True))
+        and normalize_delivery_behavior(rule.get("default_delivery_behavior")) == "block"
+        and field_overrides.get(path, "block") == "block"
+    }
+
+
+def _without_blocked_hold(entry: RoutePolicyRuleEntry, blocked: set[str]) -> RoutePolicyRuleEntry:
+    """Block drops the events. Saved Streams also have a holding rule for the field, which would
+    keep them releasable on the Quarantine page (F-2828)."""
+
+    if entry.action_type != POLICY_ACTION_QUARANTINE or not (condition_field_paths(entry.condition_json) & blocked):
         return entry
     return replace(entry, action_type=POLICY_ACTION_AUDIT_ONLY)
 
@@ -107,6 +130,9 @@ def resolve_route_policy_config(
     field_overrides = route_field_overrides(route_overrides, route_id=route_id)
     if field_overrides:
         persisted = [_apply_field_overrides(entry, field_overrides) for entry in persisted]
+    blocked = _blocked_fields(governance_rules, field_overrides)
+    if blocked:
+        persisted = [_without_blocked_hold(entry, blocked) for entry in persisted]
     override_delivery_behavior = _extract_delivery_behavior(
         route_overrides,
         route_id=route_id,

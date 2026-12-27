@@ -293,6 +293,12 @@ Orchestrator는 Stream의 Mapping·Enrichment 설정으로 **alias map**을 구�
 | Operator | Governance 이슈에 “경로 해석 실패” warning (선택, post-MVP) |
 | Safe default | `require_review`에 준하는 로그만 남기고 **차단·mask 없음** |
 
+Sensitive fields do not depend on this resolution (BFS run 28): they are detected in the source event **and** in the delivered event, lists included, and followed through the Transform (`specs/065-protection-engine/spec.md`, Path semantics).
+
+- **Auto Protect** covers every sensitive field of the delivered event from the first batch: with or without a mapping, mapped or not, in a created or an imported Stream. Only a protection rule, "Audit only" or a false-positive decision takes its place.
+- **Remove field, Require Review and Quarantine** apply from the first batch to sensitive fields that the operator did not map; a Stream without field mappings has mapped none.
+- If the policy cannot be evaluated, the batch is not delivered and the checkpoint does not move.
+
 ### 6.5 Ambiguous leaf match
 
 Leaf segment가 복수 enriched path와 매칭되면 **실패** 처리 (§6.4와 동일).

@@ -147,7 +147,8 @@ describe('wizard-data-protection-persist', () => {
     expect(result.classificationRulesCreated).toBe(2)
     expect(result.protectionRulesCreated).toBe(1)
     expect(replaceWizardDataProtectionRules).toHaveBeenCalledTimes(1)
-    expect(replaceBody().policy_rules).toHaveLength(4)
+    // Two audit rules and one holding rule: Block has none (F-2828).
+    expect(replaceBody().policy_rules).toHaveLength(3)
     expect(replaceBody().classification_rules).toHaveLength(2)
     expect(replaceBody().protection_rules).toEqual(
       expect.arrayContaining([expect.objectContaining({ field_path: '$.email', protection_mode: 'partial_mask' })]),
@@ -172,7 +173,7 @@ describe('wizard-data-protection-persist', () => {
     expect(resolved.resolved[0]?.resolvedPath).toBe('$.email')
   })
 
-  it('maps block delivery to quarantine policy action', async () => {
+  it('stores no holding rule for block delivery: blocked events must not be releasable (F-2828)', async () => {
     const state = buildInitialState()
     state.dataProtection.intents = [
       {
@@ -185,10 +186,6 @@ describe('wizard-data-protection-persist', () => {
     await persistWizardDataProtectionIntents(7, state)
     expect(replaceBody().policy_rules).toEqual([
       expect.objectContaining({ action_type: 'audit_only', condition_json: { sensitivity_class: 'secret' } }),
-      expect.objectContaining({
-        action_type: 'quarantine',
-        condition_json: { sensitivity_class: 'secret', field_paths: ['$.secret'] },
-      }),
     ])
   })
 
