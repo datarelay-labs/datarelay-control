@@ -110,7 +110,7 @@ psql "$DATABASE_URL" -c '\dt'
 
 ## UI shortcut
 
-Under **Admin Settings → Maintenance Center**, use **Backup & Restore Runbook** to jump to hosted documentation. Operators without a hosted URL should open this file in the repository: `docs/admin/backup-restore.md`.
+Under **Admin Settings → Maintenance Center**, use **Backup & Restore Runbook** to jump to hosted documentation. Without a hosted URL the same place shows the backup steps for a native install.
 
 To point the UI link at your own docs server, set at **frontend build time**:
 

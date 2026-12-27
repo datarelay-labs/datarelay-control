@@ -687,7 +687,7 @@ export async function downloadAdminSupportBundle(): Promise<void> {
   try {
     const a = document.createElement('a')
     a.href = url
-    a.download = filename && filename.trim() ? filename : 'gdc-support-bundle.zip'
+    a.download = filename && filename.trim() ? filename : 'datarelay-control-support.zip'
     a.rel = 'noopener'
     document.body.appendChild(a)
     a.click()

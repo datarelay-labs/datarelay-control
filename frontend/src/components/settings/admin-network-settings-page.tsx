@@ -13,6 +13,7 @@ import {
 import { gdcUi, isAdminUiReadOnly, readAdminUiRole } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 
 type Draft = {
   http_port: string
@@ -69,6 +70,29 @@ function reconnectUrls(draft: Draft): { httpUrl: string; httpsUrl: string } {
   }
 }
 
+type Ports = { http_port: number; https_port: number }
+
+function currentBrowserPort(): string {
+  return window.location.port || (window.location.protocol === 'https:' ? '443' : '80')
+}
+
+/** Old and new addresses for the question before the listeners move (F-2767). */
+function applyImpact(before: Ports | null, saved: Ports): string[] {
+  const next = reconnectUrls({ http_port: String(saved.http_port), https_port: String(saved.https_port) })
+  const old = before
+    ? reconnectUrls({ http_port: String(before.http_port), https_port: String(before.https_port) })
+    : next
+  const line = (label: string, from: string, to: string) =>
+    from === to ? `${label} address: ${to}` : `${label} address changes from ${from} to ${to}. The old address stops answering at once.`
+  const impact = [line('HTTP', old.httpUrl, next.httpUrl), line('HTTPS', old.httpsUrl, next.httpsUrl)]
+  const browserPort = currentBrowserPort()
+  if (browserPort !== String(saved.http_port) && browserPort !== String(saved.https_port)) {
+    impact.push(`This page is open on port ${browserPort}, which is not one of these ports. You may have to sign in again at the new address.`)
+  }
+  impact.push('Everyone connected through a port that closes is cut off, and firewalls must allow the new port.')
+  return impact
+}
+
 function isApplyNetworkInterruption(e: unknown): boolean {
   if (e instanceof TypeError) return true
   const message = formatApiErrorMessage(e)
@@ -118,7 +142,7 @@ function workflowStepClass(active: boolean, complete: boolean): string {
   return 'border-slate-200/90 bg-slate-50/80 text-slate-600 dark:border-gdc-border dark:bg-gdc-section dark:text-gdc-muted'
 }
 
-export function AdminNetworkSettingsPage() {
+export function AdminNetworkSettingsPage({ onApplied }: { onApplied?: () => void } = {}) {
   const [settings, setSettings] = useState<NetworkSettingsDto | null>(null)
   const [draft, setDraft] = useState<Draft>({ http_port: '', https_port: '' })
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -131,6 +155,9 @@ export function AdminNetworkSettingsPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [applying, setApplying] = useState(false)
+  const [confirmApplyOpen, setConfirmApplyOpen] = useState(false)
+  // The ports before the first save that is not applied yet.
+  const [portsBeforeSave, setPortsBeforeSave] = useState<Ports | null>(null)
   const [backendRole, setBackendRole] = useState<import('../../auth/session').SessionRole | null>(readAdminUiRole())
 
   const readOnly = isAdminUiReadOnly() || backendRole !== 'ADMINISTRATOR'
@@ -188,6 +215,7 @@ export function AdminNetworkSettingsPage() {
         http_port: Number(draft.http_port.trim()),
         https_port: Number(draft.https_port.trim()),
       })
+      setPortsBeforeSave((current) => current ?? settings)
       setSettings(result)
       setDraft({ http_port: String(result.http_port), https_port: String(result.https_port) })
       setSaveResult(result)
@@ -205,7 +233,7 @@ export function AdminNetworkSettingsPage() {
     if (readOnly) return
 
     setApplying(true)
-    const currentPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80')
+    const currentPort = currentBrowserPort()
     try {
       const result = await postAdminNetworkSettingsApply()
       // The browser moves to a new port when the port it uses is no longer one of the listener ports.
@@ -214,6 +242,8 @@ export function AdminNetworkSettingsPage() {
       if (applyStatusOf(result) === 'applied') {
         // The saved ports are live now: drop the "Restart required / Next: click Apply" card.
         setSaveResult(null)
+        setPortsBeforeSave(null)
+        onApplied?.()
         setSettings((current) => (current ? { ...current, restart_required: false } : current))
       }
     } catch (e) {
@@ -442,7 +472,7 @@ export function AdminNetworkSettingsPage() {
                 type="button"
                 data-testid="admin-network-apply"
                 disabled={loading || saving || applying || readOnly}
-                onClick={() => void onApply()}
+                onClick={() => setConfirmApplyOpen(true)}
                 className={cn(
                   gdcUi.secondaryBtn,
                   (loading || saving || applying || readOnly) && 'cursor-not-allowed opacity-55',
@@ -593,6 +623,21 @@ export function AdminNetworkSettingsPage() {
           </div>
         </section>
       ) : null}
+
+      <DangerousActionDialog
+        open={confirmApplyOpen && settings != null}
+        onOpenChange={setConfirmApplyOpen}
+        title="Apply the saved listener ports now?"
+        impactBullets={settings ? applyImpact(portsBeforeSave, settings) : []}
+        reversibility="To go back, save the previous ports and apply again from an address that still answers."
+        risk="high"
+        primaryLabel="Apply ports"
+        dataTestId="admin-network-apply-dialog"
+        onConfirm={() => {
+          setConfirmApplyOpen(false)
+          void onApply()
+        }}
+      />
     </div>
   )
 }

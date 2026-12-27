@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { CurlImportDraft } from '../../api/gdcBackup'
-import { createConnector, type ConnectorWritePayload } from '../../api/gdcConnectors'
+import { createConnector, fetchConnectorsList, type ConnectorWritePayload } from '../../api/gdcConnectors'
 import {
   navigateToConnectorWizardWithDraft,
   navigateToStreamWizardWithDraft,
@@ -24,6 +24,10 @@ import { WebhookReceiverFields } from './webhook-receiver-fields'
 import { getSessionCapabilities, useSessionCapabilities } from '../../lib/rbac'
 import { FormErrorBanner } from '../ui/form-error-banner'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { newStreamPath } from '../../config/nav-paths'
+import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { DuplicateNameHint } from '../ui/duplicate-name-hint'
+import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
 
 function initialConnectorForm(): ConnectorWritePayload {
   return {
@@ -92,6 +96,11 @@ export function NewConnectorWizardPage({
   const [errorSeq, setErrorSeq] = useState(0)
   const [success, setSuccess] = useState<string | null>(null)
   const [form, setForm] = useState<ConnectorWritePayload>(initialConnectorForm)
+  // On the page of its own, unsaved input asks before it is lost; inside the Stream wizard the wizard asks (F-2775).
+  const [formBaseline] = useState(() => JSON.stringify(form))
+  const hasUnsavedInput = !onCreated && canMutateConnectors && JSON.stringify(form) !== formBaseline
+  const allowedNextPathRef = useRef<string | null>(null)
+  const [blockedNavigation, setBlockedNavigation] = useState<WizardBlockedNavigation | null>(null)
   const isS3 = (form.source_type ?? 'HTTP_API_POLLING') === 'S3_OBJECT_POLLING'
   const isDb = (form.source_type ?? 'HTTP_API_POLLING') === 'DATABASE_QUERY'
   const isRemote = (form.source_type ?? 'HTTP_API_POLLING') === 'REMOTE_FILE_POLLING'
@@ -372,10 +381,12 @@ export function NewConnectorWizardPage({
         return
       }
       if (streamDraft && isHttp) {
+        allowedNextPathRef.current = newStreamPath()
         navigateToStreamWizardWithDraft(navigate, created.id, streamDraft)
         return
       }
       setSuccess('Connector saved.')
+      allowedNextPathRef.current = `/connectors/${created.id}`
       navigate(`/connectors/${created.id}`)
     } catch (e) {
       setError(formatApiErrorMessage(e))
@@ -398,6 +409,33 @@ export function NewConnectorWizardPage({
 
   return (
     <div className="flex w-full min-w-0 max-w-full flex-col items-stretch gap-4">
+      {onCreated ? null : (
+        <WizardRouteLeaveGuard
+          active={hasUnsavedInput}
+          allowedNextPathRef={allowedNextPathRef}
+          onBlocked={setBlockedNavigation}
+        />
+      )}
+      <DangerousActionDialog
+        open={blockedNavigation != null}
+        onOpenChange={(open) => {
+          if (open) return
+          blockedNavigation?.reset()
+          setBlockedNavigation(null)
+        }}
+        title="Discard this new Connector?"
+        targetName={form.name?.trim() || undefined}
+        impactBullets={['The Connector is not saved yet. What you entered here will be lost.']}
+        risk="medium"
+        primaryLabel="Discard and leave"
+        cancelLabel="Keep editing"
+        dataTestId="connector-discard-dialog"
+        onConfirm={() => {
+          const pending = blockedNavigation
+          setBlockedNavigation(null)
+          pending?.proceed()
+        }}
+      />
       <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Create Connector</h2>
       <p className={cn('text-[12px]', gdcUi.textMuted)}>
         Start from scratch, or import an HTTP request from cURL or Postman to prefill a draft (stream stays disabled until you save).
@@ -469,6 +507,7 @@ export function NewConnectorWizardPage({
               className={cn('h-9 w-full', gdcUi.input)}
             />
           </CaptionedField>
+          <DuplicateNameHint kind="Connector" name={form.name ?? ''} load={() => fetchConnectorsList()} />
           {!isS3 && !isDb && !isRemote && !isWebhook ? (
             <CaptionedField caption="Host / Base URL *">
               <input

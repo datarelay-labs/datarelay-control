@@ -323,6 +323,7 @@ vi.mock('./api/gdcRuntime', async (importOriginal) => {
 })
 
 vi.mock('./api/gdcRuntimeHealth', () => ({
+  fetchStreamHealthList: vi.fn(async () => ({ rows: [] })),
   fetchDestinationHealthList: vi.fn(async () => ({ rows: [] })),
   fetchRouteHealthList: vi.fn(async () => ({ rows: [] })),
   fetchHealthOverview: vi.fn(async () => ({
@@ -884,31 +885,16 @@ describe('App shell (phase: sidebar, header, dashboard)', () => {
     )
   }, 25000)
 
-  it('renders enrichment configuration at /streams/:streamId/enrichment', async () => {
-    renderApp('/streams/1/enrichment')
-    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' }, { timeout: 15000 })).toBeInTheDocument()
-    expect(
-      await screen.findByText(/Add or calculate fields that should appear in the final event/i, {}, { timeout: 15000 }),
-    ).toBeInTheDocument()
-    expect(screen.getAllByRole('heading', { name: 'Transform rules' }).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByRole('button', { name: 'Add values' })).toBeInTheDocument()
-    expect(screen.getByText('Existing-field policy')).toBeInTheDocument()
-  }, 20000)
-
-  it('renders the source test page at /streams/:streamId/api-test for an existing stream', async () => {
-    renderApp('/streams/1/api-test')
-    const crumb = await screen.findByRole('navigation', { name: 'Breadcrumb' })
-    expect(within(crumb).getByText('Source Test & Preview')).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Source Test & Preview' })).toBeInTheDocument()
-    expect(screen.queryByTestId('entity-not-found')).not.toBeInTheDocument()
-  })
-
-  it('uses fixture slug for remote probe breadcrumb on api-test', async () => {
-    renderApp('/streams/fixture-remote-stream/api-test')
-    const crumb = await screen.findByRole('navigation', { name: 'Breadcrumb' })
-    expect(within(crumb).getByText('Remote Probe & Preview')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: 'Remote Probe & Preview' })).toBeInTheDocument()
-  })
+  it.each(['/streams/1/enrichment', '/streams/1/mapping', '/streams/1/api-test', '/mappings/1/edit'])(
+    'opens the Stream editor for the former page address %s (F-2773)',
+    async (address) => {
+      renderApp(address)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Edit Stream' }, { timeout: 15000 })).toBeInTheDocument()
+      expect(screen.queryByText('Existing-field policy')).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { level: 1, name: 'Source Test & Preview' })).not.toBeInTheDocument()
+    },
+    20000,
+  )
 
   it('shows a not-found state, not an editable workspace, for a malformed stream id (F-019, F-216)', async () => {
     renderApp('/streams/unknown-zzz-stream/api-test')

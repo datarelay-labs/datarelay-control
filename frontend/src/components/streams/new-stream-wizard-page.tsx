@@ -6,7 +6,7 @@ import { WIZARD_LABEL } from '../../lib/operator-vocabulary'
 import { Button } from '../ui/button'
 import { buttonClassName } from '../ui/button-classes'
 import { useSessionCapabilities } from '../../lib/rbac'
-import { createStream } from '../../api/gdcStreams'
+import { createStream, fetchStreamsList } from '../../api/gdcStreams'
 import { materializeConnectorTemplates } from '../../api/gdcConnectorTemplates'
 import { saveStreamMappingUiConfigStrict } from '../../api/gdcRuntimeUi'
 import { createRoute } from '../../api/gdcRoutes'
@@ -75,6 +75,7 @@ import {
 import { applyHttpImportToWizardState, type HttpImportWizardLocationState } from '../../utils/httpImportDraft'
 import { WizardExitConfirmation } from './wizard/wizard-exit-confirmation'
 import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from './wizard/wizard-route-leave-guard'
+import { DuplicateNameHint } from '../ui/duplicate-name-hint'
 import { persistWizardDataProtectionIntents } from './wizard/wizard-data-protection-persist'
 import { persistWizardRouteTransformOverrides, verifyWizardRouteTransformEffective } from './wizard/wizard-stream-persist'
 import { persistWizardStreamGovernance } from './wizard/wizard-governance-persist'
@@ -544,6 +545,12 @@ export function NewStreamWizardPage() {
   const setUnmappedFieldsPolicy = useCallback((unmappedFieldsPolicy: WizardState['unmappedFieldsPolicy']) => {
     setState((s) => ({ ...s, unmappedFieldsPolicy }))
   }, [])
+  const setEnrichmentOverridePolicy = useCallback(
+    (enrichmentOverridePolicy: NonNullable<WizardState['enrichmentOverridePolicy']>) => {
+      setState((s) => ({ ...s, enrichmentOverridePolicy }))
+    },
+    [],
+  )
   const setDestinations = useCallback((patch: Partial<WizardState['destinations']>) => {
     setState((s) => ({ ...s, destinations: { ...s.destinations, ...patch } }))
   }, [])
@@ -1229,6 +1236,10 @@ export function NewStreamWizardPage() {
         </p>
       ) : null}
 
+      {canCreateStream && !streamCreated && (currentStepKey === 'connect' || isDeployStep) ? (
+        <DuplicateNameHint kind="Stream" name={state.stream.name} load={() => fetchStreamsList()} />
+      ) : null}
+
       <div>
         {currentStepKey === 'connect' ? (
           <StepConnect
@@ -1270,6 +1281,7 @@ export function NewStreamWizardPage() {
             onChangeTransformRules={setTransformRules}
             onChangeEnrichment={setEnrichment}
             onEnableEnrichment={enableEnrichment}
+            onChangeEnrichmentOverridePolicy={setEnrichmentOverridePolicy}
             onChangeUnmappedFieldsPolicy={setUnmappedFieldsPolicy}
             onChangeDataProtection={setDataProtection}
             onChangeDestinations={setDestinations}

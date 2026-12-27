@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from sqlalchemy import desc, select, text
 from sqlalchemy.orm import Session
 
+from app.build_identity import load_build_identity
 from app.checkpoints.models import Checkpoint
 from app.config import settings
 from app.connectors.models import Connector
@@ -205,9 +206,11 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
 
     generated_at = datetime.now(timezone.utc)
     stamp = generated_at.strftime("%Y%m%dT%H%M%SZ")
-    filename = f"gdc-support-bundle-{stamp}.zip"
+    filename = f"datarelay-control-support-{stamp}.zip"
 
     files: dict[str, bytes] = {}
+    identity = load_build_identity()
+    build = {key: identity.get(key) for key in ("git_sha", "git_dirty", "built_at")}
 
     # --- app / version / config ---
     db_reachable = True
@@ -223,6 +226,7 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
             "generated_at_utc": generated_at.isoformat(),
             "api_openapi_version": _fastapi_version(),
             "app_name": settings.APP_NAME,
+            "build": build,
             "app_env": settings.APP_ENV,
             "api_prefix": settings.API_PREFIX,
             "require_auth": settings.REQUIRE_AUTH,
@@ -442,6 +446,8 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
 
     manifest = {
         "generated_at_utc": generated_at.isoformat(),
+        "product": "Data Relay Control",
+        "build": build,
         "bundle_format": "gdc-support-bundle-v1",
         "files": sorted(files.keys()),
         "limits": {

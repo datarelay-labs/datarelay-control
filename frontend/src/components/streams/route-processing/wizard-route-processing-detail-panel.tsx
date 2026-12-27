@@ -230,6 +230,7 @@ export function WizardRouteProcessingDetailPanel({
       transformRules: patch.transformRules ?? current.transformRules,
       enrichment: patch.enrichment ?? current.enrichment,
       enrichmentEnabled: patch.enrichmentEnabled ?? current.enrichmentEnabled,
+      enrichmentOverridePolicy: patch.enrichmentOverridePolicy ?? current.enrichmentOverridePolicy,
       unmappedFieldsPolicy: patch.unmappedFieldsPolicy ?? current.unmappedFieldsPolicy,
     }
     patchRoute({ overrides: { ...draft.overrides, transform: next } })
@@ -321,6 +322,7 @@ export function WizardRouteProcessingDetailPanel({
               onChangeTransformRules={(rules) => patchRouteTransform({ transformRules: rules })}
               onChangeEnrichment={(rules) => patchRouteTransform({ enrichment: rules })}
               onEnableEnrichment={() => patchRouteTransform({ enrichmentEnabled: true })}
+              onChangeEnrichmentOverridePolicy={(policy) => patchRouteTransform({ enrichmentOverridePolicy: policy })}
               onChangeUnmappedFieldsPolicy={(policy) => patchRouteTransform({ unmappedFieldsPolicy: policy })}
               onChangeDataProtection={() => {}}
               showOutputAside={showOutputAside}

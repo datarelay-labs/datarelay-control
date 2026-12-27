@@ -286,18 +286,21 @@ def _hash(value: Any, stream_id: int, salt: str) -> Any:
 def protect(event: dict[str, Any], rules: list[dict[str, Any]], stream_id: int, salt: str) -> dict[str, Any]:
     out = copy.deepcopy(event)
     for rule in rules:
-        field = rule["field_path"][2:]
-        if field not in out:
+        *parents, field = rule["field_path"][2:].split(".")
+        holder: Any = out
+        for name in parents:
+            holder = holder.get(name) if isinstance(holder, dict) else None
+        if not isinstance(holder, dict) or field not in holder:
             continue
         mode = rule["protection_mode"]
         if mode == "drop_field":
-            del out[field]
+            del holder[field]
         elif mode == "full_mask":
-            out[field] = _full_mask(out[field])
+            holder[field] = _full_mask(holder[field])
         elif mode == "partial_mask":
-            out[field] = _partial_mask(out[field])
+            holder[field] = _partial_mask(holder[field])
         elif mode == "hash":
-            out[field] = _hash(out[field], stream_id, salt)
+            holder[field] = _hash(holder[field], stream_id, salt)
     return out
 
 
@@ -346,10 +349,10 @@ def rfc5424_frame_parts(event: dict[str, Any]) -> tuple[bytes, bytes]:
 # 2. Batch classification. With GDC_CLASSIFICATION_ENABLED every Route stamps
 #    ``classification_level`` (last key). Sensitive detection runs once per batch on
 #    the stream-level events and its findings are shared by all Routes; every batch
-#    contains a ``token`` field (secret) and e-mail/phone/ssn/card fields (pii). A
-#    Route with a matching explicit rule uses the rule level (Route B: pii ->
-#    CONFIDENTIAL); every other Route uses the default mapping, whose maximum here is
-#    secret -> RESTRICTED.
+#    contains a ``token`` field (secret) and e-mail/phone/ssn/card fields (pii). An
+#    explicit rule replaces the default of the class it matches (Route B: pii and
+#    secret -> CONFIDENTIAL); every other Route uses the default mapping, whose maximum
+#    here is secret -> RESTRICTED.
 
 # 3. Message prefix ``{{stream.name}}``. The scheduler builds the runtime stream
 #    context (app/runners/stream_loader.py) without the stream name, so the
@@ -370,12 +373,14 @@ def expected_route_events(stream_id: int, salt: str) -> dict[str, list[dict[str,
         return ev
 
     fm = scenario.STREAM_MAPPING["field_mappings"]
-    base = [stream_enrichment(basic_mapping(e, fm)) for e in events]
+    base = [
+        protect(stream_enrichment(basic_mapping(e, fm)), scenario.UNMAPPED_SENSITIVE, stream_id, salt) for e in events
+    ]
     a = [classified(copy.deepcopy(x), DEFAULT_CLASSIFICATION_LEVEL) for x in base]
     b = []
     for e in events:
         ev = route_b_enrichment(route_b_mapping(e))
-        ev = protect(ev, scenario.ROUTE_B_PROTECTION, stream_id, salt)
+        ev = protect(ev, [*scenario.UNMAPPED_SENSITIVE, *scenario.ROUTE_B_PROTECTION], stream_id, salt)
         b.append(classified(ev, ROUTE_B_CLASSIFICATION_LEVEL))
     c = [classified(stream_enrichment(route_c_mapping(e)), DEFAULT_CLASSIFICATION_LEVEL) for e in events]
     d = [

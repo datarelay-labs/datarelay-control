@@ -22,6 +22,7 @@ vi.mock('../../api/gdcDestinations', () => ({
 }))
 
 vi.mock('../../api/operationalSnapshot', () => ({
+  clearOperationalSnapshotCache: vi.fn(),
   getOperationalSnapshot: vi.fn(async () => ({
     global: { health_status: 'HEALTHY' },
     streams: [],
@@ -33,6 +34,7 @@ vi.mock('../../api/operationalSnapshot', () => ({
 }))
 
 vi.mock('../../api/gdcRuntimeHealth', () => ({
+  clearDestinationHealthCache: vi.fn(),
   fetchDestinationHealthList: vi.fn(async () => ({ rows: [] })),
 }))
 
@@ -93,6 +95,7 @@ describe('DestinationsManagementPage - webhook headers survive an edit (F-137)',
     const body = updateDestination.mock.calls[0][1] as { config_json: Record<string, unknown> }
     expect(body.config_json.headers).toEqual({ Authorization: '********', 'X-BFS-Dest': '********' })
     expect(body.config_json.url).toBe('https://hook.example/ingest')
+    expect(await screen.findByTestId('destination-saved-notice')).toHaveTextContent('Destination "Protected Hook" saved.')
   })
 
   it('deletes a header only after an explicit Remove', async () => {

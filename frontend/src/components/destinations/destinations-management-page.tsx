@@ -807,6 +807,12 @@ export function DestinationsManagementPage() {
 
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
+  const [savedNotice, setSavedNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!savedNotice) return undefined
+    const timer = window.setTimeout(() => setSavedNotice(null), 8000)
+    return () => window.clearTimeout(timer)
+  }, [savedNotice])
   const [deletedMessage, setDeletedMessage] = useState<string | null>(null)
   const [sheetMode, setSheetMode] = useState<SheetMode>(
     returnToSavedWizardDraft && canMutateDestinations ? 'create' : 'closed',
@@ -1153,6 +1159,7 @@ export function DestinationsManagementPage() {
     }
     setSaving(true)
     setLocalError(null)
+    setSavedNotice(null)
     try {
       const payload = payloadFromForm(form)
       if (sheetMode === 'create') {
@@ -1188,6 +1195,7 @@ export function DestinationsManagementPage() {
         setExpectedUpdatedAt(updated.updated_at ?? expectedUpdatedAt)
         forceCloseSheet()
       }
+      setSavedNotice(`Destination "${form.name.trim()}" saved.`)
       await refresh()
       if (probeOk === false) {
         setLocalError('Saved. Last connection test had not succeeded — verify connectivity when possible.')
@@ -1451,6 +1459,15 @@ export function DestinationsManagementPage() {
           {error ?? localError}
         </div>
       )}
+      {savedNotice && !error && !localError ? (
+        <p
+          role="status"
+          data-testid="destination-saved-notice"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200"
+        >
+          {savedNotice}
+        </p>
+      ) : null}
       {runtimeError && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
           Runtime metrics unavailable: {runtimeError}

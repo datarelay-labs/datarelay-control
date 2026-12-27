@@ -156,6 +156,8 @@ ROUTE_B_PROTECTION = [
 ]
 ROUTE_B_CLASSIFICATION = [
     {"name": "pii-confidential", "condition_json": {"sensitivity_class": "pii"}, "classification_level": "CONFIDENTIAL"},
+    # A rule replaces the default of its own class only, so the secret class needs one too.
+    {"name": "secret-confidential", "condition_json": {"sensitivity_class": "secret"}, "classification_level": "CONFIDENTIAL"},
 ]
 
 # Route C: full-event JSONata mapping, legacy syslog TCP with a custom message prefix.
@@ -195,5 +197,13 @@ ROUTE_E_FORMATTER = {
     "app_name": "datarelay",
     "tag": "e2e",
 }
+
+# Sensitive fields that pass through although no Transform maps them. The Stream keeps the product
+# default for unknown sensitive fields (protect automatically), so they never reach the wire in clear.
+UNMAPPED_SENSITIVE = [
+    {"field_path": "$.user.ssn", "sensitivity_class": "pii", "protection_mode": "partial_mask"},
+    {"field_path": "$.user.phone", "sensitivity_class": "pii", "protection_mode": "partial_mask"},
+    {"field_path": "$.auth", "sensitivity_class": "secret", "protection_mode": "full_mask"},
+]
 
 ROUTES = ["A", "B", "C", "D", "E"]

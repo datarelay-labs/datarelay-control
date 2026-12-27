@@ -26,8 +26,8 @@ JSON escapes and control characters, internal `__` keys and sensitive values.
 
 | Route | Transform | Destination |
 |-------|-----------|-------------|
-| A | stream JSONPath mapping (+ unmapped pass-through) and enrichment | webhook, one event per POST |
-| B | route mapping with regex + JSONata field transforms, rule enrichment (calculated, conditional, lookup, JSONata, regex), protection (partial / full mask, hash, drop) and a classification rule | webhook, `BATCH_JSON_ARRAY` of 3 |
+| A | stream JSONPath mapping (+ unmapped pass-through, where sensitive fields are protected automatically) and enrichment | webhook, one event per POST |
+| B | route mapping with regex + JSONata field transforms, rule enrichment (calculated, conditional, lookup, JSONata, regex), protection (partial / full mask, hash, drop) and classification rules | webhook, `BATCH_JSON_ARRAY` of 3 |
 | C | full-event JSONata mapping | syslog TCP with a custom message prefix template |
 | D | inherited, hash + full-mask protection | syslog UDP, default prefix |
 | E | inherited | syslog TLS (strict CA verification), RFC 5424 / RFC 5425 octet counting |

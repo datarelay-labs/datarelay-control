@@ -123,6 +123,18 @@ def test_support_bundle_zip_structure_and_masking(client: TestClient, db_session
     assert meta["backend_settings_metadata"]["SECRET_KEY"] == "********"
 
 
+def test_support_bundle_names_product_and_build(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GDC_BUILD_GIT_SHA", "abc1234")
+    res = client.get("/api/v1/admin/support-bundle", headers=_bearer("ADMINISTRATOR"))
+    assert res.status_code == 200
+    assert "datarelay-control-support-" in res.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(res.content)) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+        config = json.loads(zf.read("app_version_config.json"))
+    assert manifest["product"] == "Data Relay Control"
+    assert manifest["build"]["git_sha"] == config["build"]["git_sha"] == "abc1234"
+
+
 def test_support_bundle_masks_dev_lab_ssh_passwords(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

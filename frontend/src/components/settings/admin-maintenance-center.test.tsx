@@ -74,7 +74,7 @@ describe('AdminMaintenanceCenter runbook shortcut', () => {
     vi.unstubAllEnvs()
   })
 
-  it('shows in-repo runbook path when hosted URL is not set', async () => {
+  it('shows the backup steps when hosted URL is not set (F-2768)', async () => {
     const user = userEvent.setup()
     vi.stubEnv('VITE_ADMIN_BACKUP_RESTORE_RUNBOOK_URL', '')
     render(<AdminMaintenanceCenter backendRole="ADMINISTRATOR" busy={false} setBusy={() => {}} />)
@@ -82,7 +82,9 @@ describe('AdminMaintenanceCenter runbook shortcut', () => {
     expect(screen.queryByTestId('maintenance-runbook-shortcut')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('maintenance-runbook-toggle'))
     expect(await screen.findByTestId('maintenance-runbook-shortcut')).toBeInTheDocument()
-    expect(screen.getByText('docs/admin/backup-restore.md')).toBeInTheDocument()
+    const shortcut = screen.getByTestId('maintenance-runbook-shortcut')
+    expect(shortcut).toHaveTextContent('/opt/datarelay-control/current/scripts/ops/backup-postgres.sh')
+    expect(shortcut).not.toHaveTextContent(/repository|VITE_/)
     expect(screen.queryByRole('link', { name: 'Backup & Restore Runbook' })).not.toBeInTheDocument()
   })
 

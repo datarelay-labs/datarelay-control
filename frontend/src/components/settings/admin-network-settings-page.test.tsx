@@ -224,6 +224,7 @@ describe('AdminNetworkSettingsPage', () => {
     const http = await screen.findByLabelText('HTTP Port')
     await waitFor(() => expect(http).not.toBeDisabled())
     await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
 
     expect(postAdminNetworkSettingsApply).toHaveBeenCalledWith()
     expect(await screen.findByText('Nginx listeners applied')).toBeInTheDocument()
@@ -238,6 +239,31 @@ describe('AdminNetworkSettingsPage', () => {
     expect(screen.getByTestId('admin-network-workflow')).toBeInTheDocument()
   })
 
+  it('F-2767 asks with the old and the new address before the listeners move', async () => {
+    const user = userEvent.setup()
+    const onApplied = vi.fn()
+    vi.mocked(putAdminNetworkSettings).mockResolvedValue(savedSettings({ http_port: 28081 }))
+    render(<AdminNetworkSettingsPage onApplied={onApplied} />)
+    const http = await screen.findByLabelText('HTTP Port')
+    await waitFor(() => expect(http).not.toBeDisabled())
+    await user.clear(http)
+    await user.type(http, '28081')
+    await user.click(screen.getByTestId('admin-network-save'))
+    await screen.findByTestId('admin-network-save-result')
+    await user.click(screen.getByTestId('admin-network-apply'))
+
+    const dialog = screen.getByTestId('admin-network-apply-dialog')
+    expect(dialog).toHaveTextContent('HTTP address changes from http://localhost:18080 to http://localhost:28081')
+    expect(postAdminNetworkSettingsApply).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(postAdminNetworkSettingsApply).not.toHaveBeenCalled()
+
+    await user.click(screen.getByTestId('admin-network-apply'))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
+    await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1))
+    expect(postAdminNetworkSettingsApply).toHaveBeenCalledTimes(1)
+  })
+
   it('F-1320 drops the restart-required guidance once the saved ports are live', async () => {
     const user = userEvent.setup()
     render(<AdminNetworkSettingsPage />)
@@ -249,6 +275,7 @@ describe('AdminNetworkSettingsPage', () => {
     expect(await screen.findByTestId('admin-network-save-result')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
     expect(await screen.findByText('Nginx listeners applied')).toBeInTheDocument()
     expect(screen.queryByTestId('admin-network-save-result')).not.toBeInTheDocument()
     expect(screen.getByTestId('admin-network-current-state')).toHaveTextContent('Restart requiredNo')
@@ -269,6 +296,7 @@ describe('AdminNetworkSettingsPage', () => {
     const http = await screen.findByLabelText('HTTP Port')
     await waitFor(() => expect(http).not.toBeDisabled())
     await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
 
     expect(await screen.findByText('Nginx apply pending')).toBeInTheDocument()
     expect(screen.getByTestId('admin-network-apply-result')).toHaveAttribute('data-apply-status', 'pending')
@@ -287,6 +315,7 @@ describe('AdminNetworkSettingsPage', () => {
     const http = await screen.findByLabelText('HTTP Port')
     await waitFor(() => expect(http).not.toBeDisabled())
     await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
 
     expect(await screen.findByText('Nginx apply pending')).toBeInTheDocument()
     expect(screen.queryByText('Nginx listeners applied')).not.toBeInTheDocument()
@@ -307,6 +336,7 @@ describe('AdminNetworkSettingsPage', () => {
     const http = await screen.findByLabelText('HTTP Port')
     await waitFor(() => expect(http).not.toBeDisabled())
     await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
 
     expect(await screen.findByText('Nginx apply unavailable on this host')).toBeInTheDocument()
     expect(screen.getByTestId('admin-network-apply-result')).toHaveAttribute('data-apply-status', 'unavailable')
@@ -332,6 +362,7 @@ describe('AdminNetworkSettingsPage', () => {
     const http = await screen.findByLabelText('HTTP Port')
     await waitFor(() => expect(http).not.toBeDisabled())
     await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
 
     expect(await screen.findByText('Nginx apply failed')).toBeInTheDocument()
     expect(screen.getByTestId('admin-network-apply-result')).toHaveAttribute('data-apply-status', 'failed')
@@ -383,6 +414,7 @@ describe('AdminNetworkSettingsPage', () => {
     const http = await screen.findByLabelText('HTTP Port')
     await waitFor(() => expect(http).not.toBeDisabled())
     await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
 
     expect(screen.getByRole('status')).toHaveTextContent('Applying nginx listener change...')
     rejectApply(new TypeError('Failed to fetch'))
@@ -415,6 +447,7 @@ describe('AdminNetworkSettingsPage', () => {
     await expectLoadedPorts('18443', '18080')
     await waitFor(() => expect(http).not.toBeDisabled())
     await user.click(screen.getByRole('button', { name: 'Apply nginx listener change' }))
+    await user.click(screen.getByRole('button', { name: 'Apply ports' }))
 
     expect(await screen.findByText('Nginx apply request interrupted')).toBeInTheDocument()
     expect(screen.getByText('http://localhost:18443')).toBeInTheDocument()

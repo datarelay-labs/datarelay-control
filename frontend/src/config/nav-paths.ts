@@ -65,17 +65,18 @@ export function streamsExpandedGroupPath(productLabel: string): string {
   return `${NAV_PATH.streams}?${q.toString()}`
 }
 
-/** API test & JSON preview step (stream wizard / edit flow). */
+/** Source test and sample: a step of the Stream editor. */
 export function streamApiTestPath(streamId: string): string {
-  return `/streams/${encodeURIComponent(streamId)}/api-test`
+  return streamEditWizardStepPath(streamId, 'sample')
 }
 
 export function streamEnrichmentPath(streamId: string): string {
-  return `/streams/${encodeURIComponent(streamId)}/enrichment`
+  return streamEditWizardStepPath(streamId, 'route_processing')
 }
 
+/** Mapping is edited in the Stream editor; the former separate pages redirect there (F-2773). */
 export function streamMappingPath(streamId: string): string {
-  return `/streams/${encodeURIComponent(streamId)}/mapping`
+  return streamEditWizardStepPath(streamId, 'route_processing')
 }
 
 export function streamEditPath(streamId: string): string {

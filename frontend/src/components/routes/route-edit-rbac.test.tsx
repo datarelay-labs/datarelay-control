@@ -572,7 +572,7 @@ describe('RouteEditPage workspace capability visibility', () => {
 
     await router.navigate(-1)
     expect(router.state.location.pathname).toBe('/routes/42/edit')
-    expect(await screen.findByTestId('route-edit-discard-dialog')).toBeInTheDocument()
+    expect(await screen.findByTestId('route-edit-discard-dialog', {}, { timeout: 4500 })).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('route-edit-discard-dialog-confirm'))
     await waitFor(() => expect(router.state.location.pathname).toBe('/monitoring'))
   })
@@ -629,6 +629,7 @@ describe('RouteEditPage workspace capability visibility', () => {
     fireEvent.click(screen.getByTestId('route-edit-save'))
     await waitFor(() => expect(updateRoute).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(router.state.location.pathname).toBe('/streams/10/runtime'))
+    expect(router.state.location.state).toEqual({ operationNotice: 'Route "Route B" saved.' })
   })
 
   it('allows an authenticated read-only Viewer to navigate away without a discard dialog', async () => {

@@ -398,6 +398,10 @@ def verify(ids: dict[str, Any], capture: Path, checks: Checks) -> dict[str, Any]
     checks.add("route B: no raw card/token/email/ssn on wire", not any(v in blob["B"] for v in raw_cards + raw_tokens + raw_emails) and "900-" not in blob["B"])
     checks.add("route D: no raw token/email on wire", not any(v in blob["D"] for v in raw_tokens + raw_emails))
     checks.add("routes A/E: unprotected values intact", all(v in blob["A"] and v in blob["E"] for v in raw_tokens + raw_emails + raw_cards))
+    checks.add(
+        "routes A/D/E: unmapped sensitive fields protected automatically",
+        not any(e["user"][name] in blob[k] for e in dataset.ALL_EVENTS for name in ("ssn", "phone") for k in "ADE"),
+    )
     levels = {k: sorted(set(re.findall(r'"classification_level":"([A-Z]+)"', blob[k]))) for k in scenario.ROUTES}
     want_levels = {k: [expected.ROUTE_B_CLASSIFICATION_LEVEL if k == "B" else expected.DEFAULT_CLASSIFICATION_LEVEL] for k in scenario.ROUTES}
     checks.add(

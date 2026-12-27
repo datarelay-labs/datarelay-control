@@ -1,17 +1,51 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NewConnectorWizardPage } from './new-connector-wizard-page'
 import { createConnector } from '../../api/gdcConnectors'
+import { DataRouterEnabledContext } from '../../router/data-router-enabled'
 import { clearTestSession, persistTestSession } from '../../lib/governance-rbac'
 import { persistSession, readSession } from '../../auth/session'
 
 vi.mock('../../api/gdcConnectors', () => ({
   createConnector: vi.fn(async () => ({ id: 1 })),
+  fetchConnectorsList: vi.fn(async () => [{ id: 3, name: 'Existing' }]),
 }))
 
 describe('NewConnectorWizardPage', () => {
+  it('says that the name is taken before saving, without blocking it (F-2706)', async () => {
+    const user = userEvent.setup()
+    render(<MemoryRouter><NewConnectorWizardPage /></MemoryRouter>)
+    await user.type(screen.getByLabelText('Connector Name *'), 'existing')
+    expect(await screen.findByTestId('duplicate-name-hint')).toHaveTextContent('already exists (#3)')
+    expect(screen.getByRole('button', { name: 'Save Connector' })).toBeEnabled()
+    await user.type(screen.getByLabelText('Connector Name *'), ' two')
+    expect(screen.queryByTestId('duplicate-name-hint')).not.toBeInTheDocument()
+  })
+
+  it('asks before Back loses unsaved input, and not after saving (F-2775)', async () => {
+    const user = userEvent.setup()
+    const page = <DataRouterEnabledContext.Provider value><NewConnectorWizardPage /></DataRouterEnabledContext.Provider>
+    const router = createMemoryRouter(
+      [
+        { path: '/connectors', element: <p>Connector list</p> },
+        { path: '/connectors/new', element: page },
+        { path: '/connectors/1', element: <p>Saved connector</p> },
+      ],
+      { initialEntries: ['/connectors', '/connectors/new'], initialIndex: 1 },
+    )
+    render(<RouterProvider router={router} />)
+    await user.type(screen.getByLabelText('Connector Name *'), 'Draft')
+    await user.type(screen.getByLabelText('Host / Base URL *'), 'https://example.test')
+    await act(async () => { await router.navigate(-1) })
+    expect(await screen.findByTestId('connector-discard-dialog')).toHaveTextContent('Discard this new Connector?')
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(screen.getByLabelText('Connector Name *')).toHaveValue('Draft')
+    await user.click(screen.getByRole('button', { name: 'Save Connector' }))
+    expect(await screen.findByText('Saved connector')).toBeInTheDocument()
+  })
+
   it('toggles auth fields by auth type', async () => {
     const user = userEvent.setup()
     render(

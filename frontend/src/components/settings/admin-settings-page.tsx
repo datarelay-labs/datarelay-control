@@ -803,7 +803,7 @@ export function AdminSettingsPage() {
                   <input
                     id="san-dns"
                     className={cn('mt-1.5 w-full', gdcUi.input)}
-                    placeholder="e.g. gdc.example.com, gdc.local"
+                    placeholder="e.g. control.example.com, control.local"
                     value={httpsDraft.certificate_dns_names}
                     disabled={readOnly}
                     onChange={(e) => setHttpsDraft((d) => (d ? { ...d, certificate_dns_names: e.target.value } : d))}
@@ -1250,7 +1250,10 @@ export function AdminSettingsPage() {
         setPageErr={setPageErr}
       />
 
-      <AdminNetworkSettingsPage />
+      <AdminNetworkSettingsPage
+        // The HTTPS section above shows the listener addresses too.
+        onApplied={() => void getAdminHttpsSettings().then(setHttps).catch(() => undefined)}
+      />
       </section>
 
       <section

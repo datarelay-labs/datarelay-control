@@ -37,6 +37,7 @@ export type StepRouteProcessingProps = {
   onChangeEnrichment: (rules: WizardEnrichmentRule[]) => void
   onEnableEnrichment?: () => void
   onChangeUnmappedFieldsPolicy?: (policy: WizardState['unmappedFieldsPolicy']) => void
+  onChangeEnrichmentOverridePolicy?: (policy: NonNullable<WizardState['enrichmentOverridePolicy']>) => void
   onChangeDataProtection: (patch: Partial<WizardDataProtectionState>) => void
   onChangeDestinations: (patch: Partial<WizardDestinationsState>) => void
   dataProtectionDrawerOpen?: boolean
@@ -74,6 +75,7 @@ export function StepRouteProcessing({
   onChangeEnrichment,
   onEnableEnrichment,
   onChangeUnmappedFieldsPolicy,
+  onChangeEnrichmentOverridePolicy,
   onChangeDataProtection,
   onChangeDestinations,
   dataProtectionDrawerOpen,
@@ -219,6 +221,7 @@ export function StepRouteProcessing({
               onChangeTransformRules={onChangeTransformRules}
               onChangeEnrichment={onChangeEnrichment}
               onEnableEnrichment={onEnableEnrichment}
+              onChangeEnrichmentOverridePolicy={onChangeEnrichmentOverridePolicy}
               onChangeUnmappedFieldsPolicy={onChangeUnmappedFieldsPolicy}
               onChangeDataProtection={onChangeDataProtection}
               dataProtectionDrawerOpen={drawerOpen}

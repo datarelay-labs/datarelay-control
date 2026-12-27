@@ -30,6 +30,7 @@ export type StepMappingCombinedProps = {
   onChangeEnrichment: (rules: WizardEnrichmentRule[]) => void
   onEnableEnrichment?: () => void
   onChangeUnmappedFieldsPolicy?: (policy: WizardState['unmappedFieldsPolicy']) => void
+  onChangeEnrichmentOverridePolicy?: (policy: NonNullable<WizardState['enrichmentOverridePolicy']>) => void
   onChangeDataProtection: (patch: Partial<WizardDataProtectionState>) => void
   dataProtectionDrawerOpen?: boolean
   onDataProtectionDrawerOpenChange?: (open: boolean) => void
@@ -55,6 +56,7 @@ export function StepMappingCombined({
   onChangeEnrichment,
   onEnableEnrichment,
   onChangeUnmappedFieldsPolicy,
+  onChangeEnrichmentOverridePolicy,
   onChangeDataProtection,
   dataProtectionDrawerOpen,
   onDataProtectionDrawerOpenChange,
@@ -527,6 +529,25 @@ export function StepMappingCombined({
             hideAddMenu
             data-testid="wizard-transform-enrichment-editor"
           />
+          {onChangeEnrichmentOverridePolicy && state.enrichment.length > 0 ? (
+            <label className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-gdc-muted">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">When a rule writes a field that already exists</span>
+              <select
+                value={state.enrichmentOverridePolicy ?? 'KEEP_EXISTING'}
+                onChange={(event) =>
+                  onChangeEnrichmentOverridePolicy(
+                    event.target.value as NonNullable<WizardState['enrichmentOverridePolicy']>,
+                  )
+                }
+                className="h-8 rounded-md border border-slate-200/90 bg-white px-2 text-[11px] font-semibold text-slate-800 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-100"
+                data-testid="wizard-transform-existing-field-policy"
+              >
+                <option value="KEEP_EXISTING">Keep the existing value</option>
+                <option value="OVERRIDE">Replace it</option>
+                <option value="ERROR_ON_CONFLICT">Stop with an error</option>
+              </select>
+            </label>
+          ) : null}
           {state.enrichmentEnabled === false ? (
             <div
               className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200/80 bg-amber-500/[0.06] px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-500/30 dark:text-amber-100"

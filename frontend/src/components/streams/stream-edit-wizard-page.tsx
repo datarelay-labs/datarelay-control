@@ -502,6 +502,13 @@ export function StreamEditWizardPage({
     if (!canMutateWorkspaceRef.current) return
     setState((prev) => (prev ? { ...prev, unmappedFieldsPolicy } : prev))
   }, [])
+  const setEnrichmentOverridePolicy = useCallback(
+    (enrichmentOverridePolicy: NonNullable<WizardState['enrichmentOverridePolicy']>) => {
+      if (!canMutateWorkspaceRef.current) return
+      setState((prev) => (prev ? { ...prev, enrichmentOverridePolicy } : prev))
+    },
+    [],
+  )
   const setDataProtection = useCallback((patch: Partial<WizardState['dataProtection']>) => {
     if (!canMutateWorkspaceRef.current) return
     setState((prev) => (
@@ -1626,6 +1633,7 @@ export function StreamEditWizardPage({
             onChangeTransformRules={setTransformRules}
             onChangeEnrichment={setEnrichment}
             onEnableEnrichment={enableEnrichment}
+            onChangeEnrichmentOverridePolicy={setEnrichmentOverridePolicy}
             onChangeUnmappedFieldsPolicy={setUnmappedFieldsPolicy}
             onChangeDataProtection={setDataProtection}
             onChangeDestinations={setDestinations}

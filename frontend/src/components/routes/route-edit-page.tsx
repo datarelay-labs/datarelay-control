@@ -321,10 +321,10 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     setBatchSize(form.batchSize)
   }, [])
 
-  const navigateAfterConfirmedAction = useCallback((path: string) => {
+  const navigateAfterConfirmedAction = useCallback((path: string, operationNotice?: string) => {
     // The explicit save/discard must navigate despite the still-dirty render snapshot.
     allowedNextPathRef.current = path
-    navigate(path)
+    navigate(path, operationNotice ? { state: { operationNotice } } : undefined)
     // Do not retain an exemption if the destination navigation was cancelled.
     window.setTimeout(() => {
       if (allowedNextPathRef.current === path) allowedNextPathRef.current = null
@@ -777,8 +777,12 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
         return
       }
       const runtimeStreamId = typeof saved.stream_id === 'number' ? saved.stream_id : backendStreamId
-      if (typeof runtimeStreamId === 'number') navigateAfterConfirmedAction(streamRuntimePath(String(runtimeStreamId)))
-      else navigateAfterConfirmedAction('/routes')
+      if (typeof runtimeStreamId === 'number') {
+        navigateAfterConfirmedAction(
+          streamRuntimePath(String(runtimeStreamId)),
+          `Route "${nextBaseline.routeName.trim() || `#${saved.id}`}" ${isCreateMode ? 'created' : 'saved'}.`,
+        )
+      } else navigateAfterConfirmedAction('/routes')
     } catch (err) {
       if (isRouteStaleWriteError(err)) {
         setStaleConflict(true)
