@@ -280,8 +280,10 @@ function InvestigationDrawer({
                   ))}
                 </ul>
                 <p className="mt-1.5 text-xs text-slate-600 dark:text-gdc-muted" data-testid="quarantine-held-fields-how">
-                  Releasing sends these events only. To decide for later events, open Stream monitoring &gt; Violations and
-                  apply protection or mark the field as a false positive, or add the field to the mapping in Edit Stream.
+                  Releasing sends these events only. To decide for later events: add a normal field to the mapping in Edit
+                  Stream or, when it was held for review, acknowledge it in Stream monitoring &gt; Schema. For a field that
+                  looks sensitive, open Stream monitoring &gt; Violations and apply protection or mark it as a false
+                  positive.
                 </p>
               </div>
             ) : null}

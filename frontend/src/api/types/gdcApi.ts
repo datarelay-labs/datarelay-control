@@ -247,6 +247,9 @@ export type ValidationOperationalSummaryResponse = {
   degraded?: boolean
 }
 
+/** One Stream with open schema changes. */
+export type SchemaDriftStreamItem = { stream_id: number; stream_name: string; open_count: number }
+
 export type DashboardSummaryResponse = {
   snapshot_id?: string | null
   generated_at?: string | null
@@ -266,6 +269,8 @@ export type DashboardSummaryResponse = {
   validation_operational?: ValidationOperationalSummaryResponse | null
   /** Global OPEN StreamSchemaFieldDrift findings; null when unavailable. */
   open_schema_field_drift_count?: number | null
+  /** The Streams with open schema changes, most first (older servers omit it). */
+  open_schema_field_drift_streams?: SchemaDriftStreamItem[]
 }
 
 /** GET /runtime/dashboard/outcome-timeseries */

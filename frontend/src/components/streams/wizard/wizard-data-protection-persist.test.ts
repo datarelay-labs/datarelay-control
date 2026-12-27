@@ -232,6 +232,18 @@ describe('wizard-data-protection-persist', () => {
     ])
   })
 
+  it('does not lower the level of a secret when it is protected (BFS F-2738)', async () => {
+    const state = buildInitialState()
+    state.apiTest.extractedEvents = [{ password: 'x' }]
+    state.dataProtection.intents = [
+      { key: 'a', detectedField: '$.password', protectionAction: 'mask_full', deliveryBehavior: 'continue' },
+    ]
+    await persistWizardDataProtectionIntents(7, state)
+    expect(replaceBody().classification_rules).toEqual([
+      expect.objectContaining({ classification_level: 'RESTRICTED', condition_json: { sensitivity_class: 'secret' } }),
+    ])
+  })
+
   it('skips persist when no intents configured', async () => {
     const result = await persistWizardDataProtectionIntents(1, buildInitialState())
     expect(result.saved).toBe(true)

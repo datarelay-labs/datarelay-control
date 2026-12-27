@@ -25,7 +25,13 @@ const SHARED_TAB_DEFS: ReadonlyArray<{ key: SharedProcessingTab; label: string }
 function buildSharedCards(
   state: Pick<
     WizardState,
-    'mapping' | 'transformRules' | 'mappingMode' | 'fullEventJsonataExpression' | 'fullEventRegexConfigJson' | 'dataProtection'
+    | 'mapping'
+    | 'transformRules'
+    | 'mappingMode'
+    | 'fullEventJsonataExpression'
+    | 'fullEventRegexConfigJson'
+    | 'enrichment'
+    | 'dataProtection'
   >,
 ): SharedCard[] {
   const transformOk = globalTransformConfigured(state)
@@ -68,6 +74,7 @@ export function WizardSharedProcessingSection({
     | 'mappingMode'
     | 'fullEventJsonataExpression'
     | 'fullEventRegexConfigJson'
+    | 'enrichment'
     | 'dataProtection'
   >
   activeTab: SharedProcessingTab
@@ -79,6 +86,9 @@ export function WizardSharedProcessingSection({
   onSelectRoute?: (key: string) => void
 }) {
   const cards = buildSharedCards(state)
+  const heldFields = state.dataProtection.intents
+    .filter((intent) => intent.detectedField.trim() && intent.deliveryBehavior !== 'continue')
+    .map((intent) => intent.detectedField.trim())
 
   return (
     <section className="space-y-3" data-testid="shared-processing-section">
@@ -151,6 +161,32 @@ export function WizardSharedProcessingSection({
               </button>
             )
           })}
+        </div>
+
+        <div
+          className="mt-3 space-y-1 text-[11px] text-slate-600 dark:text-gdc-muted"
+          data-testid="shared-classification-policy-note"
+        >
+          <p>
+            <span className="font-semibold text-slate-800 dark:text-slate-100">Shared Classification:</span> set from
+            the sensitive fields in the event. Secrets make it Restricted, personal data Confidential, anything else
+            Internal; the highest level applies.
+          </p>
+          <p>
+            <span className="font-semibold text-slate-800 dark:text-slate-100">Shared Policy:</span>{' '}
+            {heldFields.length > 0
+              ? `events are delivered, except where a Data Protection rule says otherwise (${heldFields.join(', ')}).`
+              : 'events are delivered.'}{' '}
+            Change it with Delivery Behavior on a rule in{' '}
+            <button
+              type="button"
+              onClick={() => onTabChange('data_protection')}
+              className="font-semibold text-violet-700 hover:underline dark:text-violet-300"
+            >
+              Data Protection
+            </button>
+            .
+          </p>
         </div>
 
         <div

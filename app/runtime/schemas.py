@@ -459,6 +459,14 @@ class RecentUnhealthyStreamItem(BaseModel):
     last_problem_at: datetime
 
 
+class SchemaDriftStreamItem(BaseModel):
+    """One Stream with open schema changes."""
+
+    stream_id: int
+    stream_name: str
+    open_count: int
+
+
 class DashboardSummaryResponse(BaseModel):
     """GET /runtime/dashboard/summary response body."""
 
@@ -480,6 +488,8 @@ class DashboardSummaryResponse(BaseModel):
     validation_operational: ValidationOperationalSummaryResponse | None = None
     # Global OPEN StreamSchemaFieldDrift findings; null when the aggregate is unavailable.
     open_schema_field_drift_count: int | None = None
+    # The Streams those findings are on (most first, bounded).
+    open_schema_field_drift_streams: list[SchemaDriftStreamItem] = Field(default_factory=list)
     read_status: Literal["ok", "degraded", "partial", "stale"] = "ok"
     warnings: list[str] = Field(default_factory=list)
 

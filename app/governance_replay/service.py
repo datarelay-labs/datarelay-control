@@ -39,7 +39,7 @@ from app.governance_replay.schemas import (
 from app.governance_violations.service import (
     _derive_violation_status,
     _humanize_quarantine_reason,
-    _load_replayed_stream_ids,
+    _load_replayed_quarantine_ids,
     _load_stream_names,
     _load_stream_policy_map,
     _resolve_policy_context,
@@ -267,6 +267,13 @@ def _stream_ids_for_policy(db: Session, policy_id: int) -> list[int]:
     return [int(sid) for sid in rows]
 
 
+def _held_policy_names(quarantine: StreamQuarantineEvent | None) -> list[str]:
+    """Names stored with the hold; a failed delivery was not caused by a policy."""
+
+    meta = quarantine.metadata_json if quarantine is not None else None
+    return [str(name) for name in (meta.get("policy_names") or []) if name] if isinstance(meta, dict) else []
+
+
 def _row_to_entry(
     db: Session,
     row: StreamReplayEvent,
@@ -279,7 +286,8 @@ def _row_to_entry(
         db,
         stream_id=int(row.stream_id),
         stream_policies=stream_policies,
-        runtime_policy_names=[],
+        runtime_policy_names=_held_policy_names(quarantine),
+        held_at=quarantine.created_at if quarantine is not None else None,
     )
     return GovernanceReplayEntry(
         id=int(row.id),
@@ -392,11 +400,9 @@ def get_governance_replay_detail(
     if row is None:
         raise GovernanceReplayNotFoundError(replay_id)
 
-    since, until = _window_bounds(window)
     stream_ids = {int(row.stream_id)}
     stream_names = _load_stream_names(db, stream_ids)
     stream_policies = _load_stream_policy_map(db, stream_ids)
-    replayed_streams = _load_replayed_stream_ids(db, stream_ids=stream_ids, since=since, until=until)
 
     quarantine_map = _load_quarantine_for_replays(db, [row])
     quarantine = quarantine_map.get(int(row.id))
@@ -412,7 +418,8 @@ def get_governance_replay_detail(
         db,
         stream_id=int(row.stream_id),
         stream_policies=stream_policies,
-        runtime_policy_names=[],
+        runtime_policy_names=_held_policy_names(quarantine),
+        held_at=quarantine.created_at if quarantine is not None else None,
     )
     policy_summary = GovernanceReplayPolicySummary(
         policy_id=ctx.policy_id,
@@ -425,12 +432,11 @@ def get_governance_replay_detail(
     quarantine_ref: GovernanceReplayQuarantineRef | None = None
     if quarantine is not None:
         violation_status = _derive_violation_status(
-            db,
             quarantine_status=str(quarantine.status),
-            stream_id=int(quarantine.stream_id),
-            event_time=quarantine.created_at,
-            until=until,
-            replayed_streams=replayed_streams,
+            quarantine_event_id=int(quarantine.id),
+            replayed_quarantine_ids=_load_replayed_quarantine_ids(
+                db, stream_ids=stream_ids, quarantine_event_ids={int(quarantine.id)}
+            ),
         )
         reason = _humanize_quarantine_reason(
             str(quarantine.quarantine_reason),
@@ -484,6 +490,14 @@ def get_governance_replay_detail(
                 step="replay_failed",
                 label="Replay failed",
                 event_time=row.updated_at or row.last_replay_at,
+            )
+        )
+    elif str(row.status) == REPLAY_STATUS_DISCARDED:
+        timeline.append(
+            GovernanceReplayTimelineStep(
+                step="replay_discarded",
+                label="Replay discarded",
+                event_time=row.updated_at,
             )
         )
 
@@ -645,7 +659,9 @@ def bulk_execute_governance_replay(
     )
 
 
-def discard_governance_replay(db: Session, replay_id: int) -> GovernanceReplayExecuteResponse:
+def discard_governance_replay(
+    db: Session, replay_id: int, *, request: Request | None = None
+) -> GovernanceReplayExecuteResponse:
     """Discard (cancel) an open replay job without delivering anything (E-116).
 
     Reuses the replay engine's discard transition (pending|failed -> discarded, terminal);
@@ -655,7 +671,7 @@ def discard_governance_replay(db: Session, replay_id: int) -> GovernanceReplayEx
     from app.replay import service as replay_service
 
     try:
-        result = replay_service.discard_replay_event(db, int(replay_id))
+        result = replay_service.discard_replay_event(db, int(replay_id), request=request)
     except replay_service.ReplayEventNotFoundError as exc:
         db.rollback()
         raise GovernanceReplayNotFoundError(replay_id) from exc
@@ -686,12 +702,14 @@ def discard_governance_replay(db: Session, replay_id: int) -> GovernanceReplayEx
     )
 
 
-def bulk_discard_governance_replay(db: Session, ids: list[int]) -> GovernanceReplayBulkResponse:
+def bulk_discard_governance_replay(
+    db: Session, ids: list[int], *, request: Request | None = None
+) -> GovernanceReplayBulkResponse:
     results: list[GovernanceReplayBulkItemResult] = []
     succeeded = 0
     for replay_id in ids:
         try:
-            single = discard_governance_replay(db, int(replay_id))
+            single = discard_governance_replay(db, int(replay_id), request=request)
         except GovernanceReplayNotFoundError:
             results.append(
                 GovernanceReplayBulkItemResult(

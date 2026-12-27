@@ -137,6 +137,8 @@ export function EnrichmentRulesEditor({
   )
 
   const counts = useMemo(() => countRulesByType(rules), [rules])
+  // Lookup rules cannot be added where the add menu lives elsewhere: list the type only for saved ones.
+  const filterRuleTypes = visibleRuleTypes.filter((t) => t.type !== 'lookup' || !hideAddMenu || counts.lookup > 0)
 
   const filteredRules = useMemo(() => {
     const base = rules.filter((r) => !excluded.has(r.type))
@@ -204,7 +206,6 @@ export function EnrichmentRulesEditor({
         id: newEnrichmentRuleId(),
         label: preset.label,
         fieldName: preset.field,
-        staticValue: preset.value,
         type: 'static',
       }
       onChange([...rules, rule])
@@ -232,8 +233,8 @@ export function EnrichmentRulesEditor({
   const resolvedEmptyHint =
     emptyStateHint ??
     (hideAddMenu
-      ? 'Use + Add field above or Quick Add Presets to get started.'
-      : `Use ${addMenuLabel} or Quick Add Presets to get started.`)
+      ? 'Use Add transform or pick one of the Common fields to get started.'
+      : `Use ${addMenuLabel} or pick one of the Common fields to get started.`)
 
   const duplicateRule = useCallback(
     (rule: WizardEnrichmentRule) => {
@@ -324,7 +325,7 @@ export function EnrichmentRulesEditor({
 
       <div className="mt-3 flex flex-wrap gap-1.5">
         <FilterChip active={filter === 'all'} onClick={() => setFilter('all')} label={`All (${counts.all})`} />
-        {visibleRuleTypes.map((meta) => {
+        {filterRuleTypes.map((meta) => {
           const Icon = TYPE_ICON[meta.type]
           return (
             <FilterChip
@@ -702,6 +703,11 @@ function renderRuleBody(
               placeholder="Fixed value or {{now_utc}}"
             />
           </label>
+          {rule.enabled && rule.staticValue.trim() === '' ? (
+            <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300" data-testid="static-value-empty">
+              No value yet: the field would be delivered empty.
+            </p>
+          ) : null}
           <TargetFieldPreview rule={rule} output={calcPreview.calcOutput} />
         </div>
       )

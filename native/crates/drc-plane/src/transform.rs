@@ -425,7 +425,7 @@ pub fn apply_field_transform_rules(
     engines: &Engines,
     host: &dyn Host,
 ) -> RResult<(Value, Vec<FieldTransformResult>)> {
-    let mut output = match initial_output {
+    let output = match initial_output {
         Some(v @ Value::Object(_)) => v.clone(),
         _ => Value::object(new_map()),
     };
@@ -435,6 +435,39 @@ pub fn apply_field_transform_rules(
             ctx.insert(k.clone(), v.clone());
         }
     }
+    run_field_transform_rules(context, output, rules, engines, host)
+}
+
+/// The transform rules that follow a basic mapping: each rule sees the source
+/// event plus the mapped output fields. What pass-through leaves of a partly
+/// mapped source object does not replace that object, so an expression reads
+/// the same input whatever happens to unmapped fields (BFS F-2731).
+fn apply_rules_after_mapping(
+    event: &Value,
+    basic: &BasicMapping,
+    mapped: Value,
+    rules: &[Value],
+    engines: &Engines,
+    host: &dyn Host,
+) -> RResult<(Value, Vec<FieldTransformResult>)> {
+    let mut context = event.clone();
+    if let (Some(ctx), Some(out)) = (context.object_mut(), mapped.as_object()) {
+        for key in basic.output_fields() {
+            if let Some(value) = out.get(key) {
+                ctx.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    run_field_transform_rules(context, mapped, rules, engines, host)
+}
+
+fn run_field_transform_rules(
+    mut context: Value,
+    mut output: Value,
+    rules: &[Value],
+    engines: &Engines,
+    host: &dyn Host,
+) -> RResult<(Value, Vec<FieldTransformResult>)> {
     let mut results = Vec::with_capacity(rules.len());
     for rule in rules {
         let result = evaluate_field_transform_rule(&context, rule, engines, host)?;
@@ -709,7 +742,7 @@ pub fn map_event_with_transforms(
     if rules.is_empty() {
         return Ok((mapped, Vec::new()));
     }
-    apply_field_transform_rules(event, rules, Some(&mapped), engines, host)
+    apply_rules_after_mapping(event, basic, mapped, rules, engines, host)
 }
 
 /// Batch mapping with per-event structured errors (basic + transform rules).
@@ -747,7 +780,7 @@ pub fn map_batch_with_results(
             continue;
         }
         let (mapped, results) =
-            apply_field_transform_rules(event, rules, Some(&mapped), engines, host)?;
+            apply_rules_after_mapping(event, basic, mapped, rules, engines, host)?;
         out.push(MapOutcome {
             mapped,
             event_error: None,
@@ -967,6 +1000,36 @@ mod tests {
         .unwrap();
         assert_eq!(out, v(r#"{"kept": 1, "user": "bob", "initial": "b"}"#));
         assert!(results.iter().all(|r| r.success));
+    }
+
+    #[test]
+    fn expression_input_does_not_depend_on_the_unmapped_policy() {
+        // BFS F-2731: `actor.name` is mapped, so pass-through leaves `actor` without it.
+        let fields = [("actor_name".to_owned(), "$.actor.name".to_owned())];
+        let rules = [v(
+            r#"{"mode": "jsonata", "field": "actor_at", "expression": "actor.name & \"@\" & country & \"/\" & actor_name"}"#,
+        )];
+        let event = v(r#"{"actor": {"name": "Bob", "id": 7}, "country": "KR"}"#);
+        for pass_through in [false, true] {
+            let basic = BasicMapping::compile(&fields, pass_through).unwrap();
+            let engines = Engines::new();
+            let (out, _) =
+                map_event_with_transforms(&event, &basic, &rules, &engines, &PlainHost).unwrap();
+            assert_eq!(
+                out.as_object().unwrap().get("actor_at"),
+                Some(&v(r#""Bob@KR/Bob""#)),
+                "pass_through={pass_through}"
+            );
+            let batch = map_batch_with_results(
+                std::slice::from_ref(&event),
+                &basic,
+                &rules,
+                &engines,
+                &PlainHost,
+            )
+            .unwrap();
+            assert_eq!(batch[0].mapped, out);
+        }
     }
 
     #[test]

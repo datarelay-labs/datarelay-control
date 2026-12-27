@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Ref
 import { lazy, Suspense, useLayoutEffect, useMemo, useState } from 'react'
 import { loadDashboardRefreshMs, persistDashboardRefreshMs } from '../../localPreferences'
 import { Link } from 'react-router-dom'
-import { NAV_PATH, newStreamPath } from '../../config/nav-paths'
+import { NAV_PATH, newStreamPath, schemaChangesPath } from '../../config/nav-paths'
 import { dashboardPriorityInvestigations } from './dashboard-priority-investigations'
 import { cn } from '../../lib/utils'
 import { useSessionCapabilities } from '../../lib/rbac'
@@ -159,10 +159,10 @@ export function DashboardOverview() {
         { count: operationalIssues.lowVolumeStreams, label: 'Low-volume streams', to: NAV_PATH.streams + '?filter=low-volume' },
         { count: runtimeHealthAttention.routes, label: 'Routes needing health review', to: NAV_PATH.routes },
         { count: runtimeHealthAttention.destinations, label: 'Destinations needing health review', to: NAV_PATH.destinations },
-        { count: operationalIssues.schemaDriftCount, label: 'Schema changes to review', to: NAV_PATH.governance },
+        { count: operationalIssues.schemaDriftCount, label: 'Schema changes to review', to: schemaChangesPath(bundle?.dashboard?.open_schema_field_drift_streams) },
         { count: operationalIssues.destinationCapacityWarnings, label: 'Destination capacity warnings', to: NAV_PATH.destinations + '?filter=warning' },
       ].filter((item) => item.count != null && item.count > 0),
-    [operationalIssues, overallHealth.warning, overallHealth.critical, runtimeHealthAttention],
+    [bundle?.dashboard, operationalIssues, overallHealth.warning, overallHealth.critical, runtimeHealthAttention],
   )
   // Deferred alerts/dashboard reads may fail while the authoritative runtime
   // snapshot remains valid. Do not imply that every incident source was checked.

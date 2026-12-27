@@ -308,7 +308,7 @@ def checkpoint_unchanged(db: Session, stream_id: int, before: dict[str, Any]) ->
     return after == before
 
 
-def discard_replay_event(db: Session, event_id: int) -> dict[str, Any]:
+def discard_replay_event(db: Session, event_id: int, *, request: Any = None) -> dict[str, Any]:
     row = _lock_replay_event_row(db, event_id)
     if row is None:
         raise ReplayEventNotFoundError(event_id)
@@ -333,6 +333,7 @@ def discard_replay_event(db: Session, event_id: int) -> dict[str, Any]:
         retry_count=int(row.retry_count),
         route_id=row.route_id,
         message="replay event discarded",
+        extra={"actor_username": audit_actor_from_request(request).actor_username} if request is not None else None,
     )
     db.flush()
     return replay_event_to_dict(row)

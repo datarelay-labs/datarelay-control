@@ -51,6 +51,7 @@ import {
   buildFullRequestUrl,
   effectiveRequestHeaders,
   wizardEffectiveMappedFieldCount,
+  wizardTransformReady,
   type AuthType,
   type WizardLegacySubstepKey,
   type WizardState,
@@ -1200,7 +1201,14 @@ export function StepDeploy({
                 label={`Enabled ${WIZARD_LABEL.deliveryPaths.toLowerCase()}`}
                 value={String(state.destinations.routeDrafts.filter((r) => r.enabled).length)}
               />
-              <SummaryLine label="Output fields" value={String(wizardEffectiveMappedFieldCount(state))} />
+              <SummaryLine
+                label="Output fields"
+                value={
+                  wizardEffectiveMappedFieldCount(state) === 0 && wizardTransformReady(state)
+                    ? 'All source fields'
+                    : String(wizardEffectiveMappedFieldCount(state))
+                }
+              />
             </ul>
           </section>
 

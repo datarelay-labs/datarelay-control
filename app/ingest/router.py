@@ -14,6 +14,7 @@ from app.ingest.body_limits import read_request_body_capped
 from app.runners.ai_proxy_receiver import AiProxyReceiver, AiProxyReceiverError
 from app.runners.webhook_receiver import WebhookReceiver, WebhookReceiverError
 from app.runners.webhook_turns import MAX_WAITING_POSTS
+from app.runtime.errors import EnrichmentError, MappingError
 
 router = APIRouter()
 
@@ -71,6 +72,18 @@ async def ingest_webhook(
             status_code=exc.status_code,
             detail={"error_code": exc.error_code, "message": str(exc)},
             headers={"Retry-After": str(retry_after)} if retry_after else None,
+        ) from exc
+    except (MappingError, EnrichmentError) as exc:
+        # Nothing holds the payload; the reason is in the Stream's events, not in the producer's answer.
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error_code": "WEBHOOK_TRANSFORM_FAILED",
+                "message": (
+                    "The payload was not accepted because the Transform of this Stream failed. "
+                    "Send it again after the Transform is fixed."
+                ),
+            },
         ) from exc
     delivery = (summary or {}).get("delivery") if isinstance(summary, dict) else None
     delivery_status = str((delivery or {}).get("status") or "complete")

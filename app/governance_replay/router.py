@@ -87,7 +87,7 @@ async def bulk_discard_governance_replay_events(
 ) -> GovernanceReplayBulkResponse:
     if not payload.ids:
         raise HTTPException(status_code=400, detail="ids must not be empty")
-    response = bulk_discard_governance_replay(db, payload.ids)
+    response = bulk_discard_governance_replay(db, payload.ids, request=request)
     for item in response.results:
         if item.outcome == "discarded":
             journal.record_audit_event(
@@ -145,7 +145,7 @@ async def discard_governance_replay_event(
     _auth=Depends(require_replay_action()),
 ) -> GovernanceReplayExecuteResponse:
     try:
-        result = discard_governance_replay(db, replay_id)
+        result = discard_governance_replay(db, replay_id, request=request)
     except GovernanceReplayNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if result.outcome == "discarded":

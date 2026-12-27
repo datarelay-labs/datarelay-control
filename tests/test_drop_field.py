@@ -146,6 +146,7 @@ def test_drop_field_vs_quarantine_block(
     assert len(delivered_events) == 1
     delivered = delivered_events[0]
     assert "nickname" not in delivered
+    assert "nickname" not in (delivered.get("user") or {})
     assert delivered.get("message") == "hello"
 
     governance["schema_drift_policy"] = {
@@ -193,7 +194,7 @@ def test_schema_drift_unknown_normal_drop_ephemeral_rules(db_session: Session, m
                 }
             }
         },
-        field_mappings={"event_id": "$.id", "nickname": "$.user.nickname"},
+        field_mappings={"event_id": "$.id"},
         enrichment_json={},
         enriched_events=[{"event_id": "1", "nickname": "ali", "message": "hi"}],
         detection_context=None,

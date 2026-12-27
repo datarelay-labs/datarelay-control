@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultRuleForType } from './enrichment-rules-model'
 import {
   buildInitialState,
   DEFAULT_ROUTE_PROCESSING_INHERIT,
@@ -1195,7 +1196,7 @@ describe('wizard-stream-persist route sync + transform', () => {
     )
   })
 
-  it('does not confirm a mapping clear or create duplicate data-protection rules for an unchanged intent', async () => {
+  it('does not confirm a mapping clear that delivers nothing or create duplicate data-protection rules for an unchanged intent', async () => {
     const confirmed = editState((s) => {
       s.mapping = [{ id: 'm1', outputField: 'message', sourceJsonPath: '$.message' }]
       s.dataProtection.intents = [
@@ -1211,11 +1212,12 @@ describe('wizard-stream-persist route sync + transform', () => {
     })
     const cleared = editState((s) => {
       s.mapping = []
+      s.unmappedFieldsPolicy = 'drop_unmapped'
       s.dataProtection = confirmed.dataProtection
     })
     const clearResult = await persistWizardStreamEdits(100, cleared, { confirmedState: confirmed })
     expect(clearResult.ok).toBe(false)
-    expect(clearResult.errors.join(' ')).toMatch(/not supported/)
+    expect(clearResult.errors.join(' ')).toMatch(/nothing would be delivered/)
     expect(saveStreamMappingUiConfigStrict).not.toHaveBeenCalled()
 
     const renamed = editState((s) => {
@@ -1227,6 +1229,46 @@ describe('wizard-stream-persist route sync + transform', () => {
     const sameIntent = await persistWizardStreamEdits(100, renamed, { confirmedState: confirmed })
     expect(sameIntent.ok).toBe(true)
     expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
+  })
+
+  it('names the rule that the server refuses in plain words (BFS F-2727)', async () => {
+    const confirmed = editState((s) => {
+      s.mapping = [{ id: 'm1', outputField: 'message', sourceJsonPath: '$.message' }]
+    })
+    vi.mocked(saveStreamMappingUiConfigStrict).mockRejectedValueOnce(
+      new Error('422: [TRANSFORM_CONFIG_INVALID] Transform rule "x": Unsupported expression'),
+    )
+    const result = await persistWizardStreamEdits(100, confirmed, { confirmedState: confirmed })
+    expect(result.ok).toBe(false)
+    expect(result.errors).toEqual(['Transform not saved: Transform rule "x": Unsupported expression'])
+  })
+
+  it('saves an empty Transform: the last rule and the last mapped field can be removed (BFS F-2741)', async () => {
+    const confirmed = editState((s) => {
+      s.mapping = [{ id: 'm1', outputField: 'message', sourceJsonPath: '$.message' }]
+      s.enrichment = [{ ...defaultRuleForType('static', 0), fieldName: 'product', staticValue: 'x' }]
+    })
+    const withoutRules = editState((s) => {
+      s.mapping = confirmed.mapping
+      s.enrichment = []
+    })
+    const rulesResult = await persistWizardStreamEdits(100, withoutRules, { confirmedState: confirmed })
+    expect(rulesResult.errors).toEqual([])
+    expect(vi.mocked(saveStreamMappingUiConfigStrict).mock.calls.at(-1)?.[1]).toMatchObject({
+      mapping: { field_mappings: { message: '$.message' } },
+      enrichment: { enabled: true, enrichment: {} },
+    })
+
+    const withoutMapping = editState((s) => {
+      s.mapping = []
+      s.enrichment = confirmed.enrichment
+    })
+    const mappingResult = await persistWizardStreamEdits(100, withoutMapping, { confirmedState: confirmed })
+    expect(mappingResult.errors).toEqual([])
+    expect(vi.mocked(saveStreamMappingUiConfigStrict).mock.calls.at(-1)?.[1]).toMatchObject({
+      mapping: { field_mappings: { unmapped_fields_policy: 'pass_through' } },
+      enrichment: null,
+    })
   })
 
   it('replaces wizard-owned Data Protection rules on change and keeps the saved document when that is refused (BFS F-003)', async () => {

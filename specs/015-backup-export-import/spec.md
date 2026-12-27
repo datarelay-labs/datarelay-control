@@ -16,6 +16,8 @@ JSON workspace export/import is **configuration portability/migration only**. Da
 - Imported and cloned rules receive new database identities and never carry source finding references or historical timestamps. Both flattened and nested governance Route overrides are remapped only to the transferred Stream's own Routes; stale foreign references are omitted.
 - External export uses the existing secret masking and integrity checks. Preview and apply reject malformed, unsupported or still-masked Stream rule definitions rather than silently changing their meaning. A masked rule must be resolved and previewed again before transfer; direct Stream clone copies persisted rule configuration without external serialization.
 - Checkpoint values in exports are **metadata only**; StreamRunner still owns runtime checkpoint updates after successful delivery.
+- Exports carry no event data: field samples of the union schema are empty and the last delivered event of a checkpoint is left out. The resume position stays, so an additive import continues where the exported Stream stopped. Older files that still hold those parts import as before.
+- Connector, stream and destination names that already exist need an explicit choice (skip or rename) on import.
 - Secrets in `auth_json` and sensitive destination fields are **masked** in export JSON; operators re-enter credentials after import when needed.
 - Merge/replace import is out of scope for Phase 1.
 

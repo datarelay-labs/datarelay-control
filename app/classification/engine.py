@@ -66,18 +66,29 @@ def resolve_classification_level(
     finding_classes: set[str],
     rules: list[ClassificationRuleLike],
 ) -> tuple[str, int]:
-    """Explicit rules override default sensitivity mapping when any rule matches."""
+    """Highest level over all detected classes.
+
+    An explicit rule replaces the default of the class it matches. The other classes in the
+    same events keep their default, so a rule for one field cannot lower the level that
+    another field asks for (BFS F-2738).
+    """
 
     enabled = [r for r in rules if bool(getattr(r, "enabled", True))]
     matched_levels: list[str] = []
+    ruled_classes: set[str] = set()
     for rule in enabled:
         if not rule_condition_matches(rule.condition_json, finding_classes=finding_classes):
             continue
         level = normalize_level(str(rule.classification_level))
         if level is not None:
             matched_levels.append(level)
+            ruled_classes.add(str(rule.condition_json["sensitivity_class"]))
     if matched_levels:
-        return max_level(matched_levels), len(matched_levels)
+        levels = list(matched_levels)
+        other_classes = finding_classes - ruled_classes
+        if other_classes:
+            levels.append(default_level_from_findings(other_classes))
+        return max_level(levels), len(matched_levels)
     return default_level_from_findings(finding_classes), 0
 
 

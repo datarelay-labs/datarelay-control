@@ -21,6 +21,7 @@ from app.runtime.schemas import (
     RouteMappingUIConfigResponse,
     RouteTransformEffectiveResponse,
 )
+from app.runtime.transform_validation import assert_transform_can_run
 
 
 def _load_route(db: Session, route_id: int) -> Route:
@@ -152,6 +153,7 @@ def stage_route_mapping_ui_config(
     event_array_path = stream_mapping.event_array_path if stream_mapping is not None else payload.mapping.event_array_path
     event_root_path = stream_mapping.event_root_path if stream_mapping is not None else payload.mapping.event_root_path
     _assert_mapping_paths_relative_to_extracted_event(fields, event_array_path, event_root_path)
+    assert_transform_can_run(field_mappings=fields)
 
     if route_mapping is None:
         route_mapping = RouteMapping(
@@ -207,6 +209,7 @@ def stage_route_enrichment_ui_config(
         raise ValueError("enrichment is required when inherit is false")
 
     fields = dict(payload.enrichment.enrichment)
+    assert_transform_can_run(enrichment=fields)
     if route_enrichment is None:
         route_enrichment = RouteEnrichment(
             route_id=route_id,

@@ -17,6 +17,7 @@ import { unionSchemaFromStreamConfig } from '../../../utils/unionSchema'
 import {
   parseTransformRulesFromFieldMappings,
   UNMAPPED_FIELDS_POLICY_KEY,
+  isFieldMappingMetaKey,
 } from '../../../utils/advancedTransformConfig'
 import type { MappingMode } from '../../../types/advancedTransform'
 import { DEFAULT_MESSAGE_PREFIX_TEMPLATE, defaultMessagePrefixEnabled } from '../../../utils/messagePrefixDefaults'
@@ -169,9 +170,7 @@ function mappingRowsFromFieldMappings(fieldMappings: Record<string, unknown>): W
   const rows: WizardMappingRow[] = []
   let index = 0
   for (const [outputField, sourcePath] of Object.entries(fieldMappings)) {
-    if (outputField === 'transform_rules' || outputField === 'mapping_mode' || outputField === UNMAPPED_FIELDS_POLICY_KEY) {
-      continue
-    }
+    if (isFieldMappingMetaKey(outputField)) continue
     if (typeof sourcePath !== 'string' || !sourcePath.trim()) continue
     rows.push({
       id: `map-${index++}`,

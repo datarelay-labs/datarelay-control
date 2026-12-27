@@ -17,6 +17,7 @@ import {
   logsExplorerPath,
   routeEditPath,
   streamRuntimePath,
+  schemaChangesPath,
 } from '../../config/nav-paths'
 import { extractCapacityConfig } from '../destinations/destination-mini-charts'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
@@ -201,7 +202,7 @@ export function OperationalAlertsPage() {
       >
         <SummaryCard label="No data streams" value={noDataCount} href="/streams?filter=no-data" />
         <SummaryCard label="Degraded streams" value={degradedStreamCount} href={NAV_PATH.streams} />
-        <SummaryCard label="Schema drift" value={schemaDriftCount} href={NAV_PATH.governance} unknownLabel="—" />
+        <SummaryCard label="Schema drift" value={schemaDriftCount} href={schemaChangesPath(bundle.dashboard?.open_schema_field_drift_streams)} unknownLabel="—" />
         <SummaryCard label="Capacity warnings" value={capacity.length} href="/destinations?filter=warning" />
       </section>
       {empty ? (

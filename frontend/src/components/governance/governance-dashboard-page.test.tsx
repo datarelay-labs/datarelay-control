@@ -108,6 +108,22 @@ describe('GovernanceDashboardPage', () => {
     expect(screen.getByTestId('gov-issue-schema-drift')).toHaveTextContent('17')
   })
 
+  it('links open schema changes to the Schema tab of their Stream (BFS F-2770)', async () => {
+    vi.spyOn(runtimeApi, 'fetchRuntimeDashboardSummary').mockResolvedValue({
+      open_schema_field_drift_count: 21,
+      open_schema_field_drift_streams: [
+        { stream_id: 3, stream_name: 'bfs27-st-wh', open_count: 20 },
+        { stream_id: 6, stream_name: 'bfs27-st-wh', open_count: 1 },
+      ],
+    } as Awaited<ReturnType<typeof runtimeApi.fetchRuntimeDashboardSummary>>)
+    render(<MemoryRouter><GovernanceDashboardPage /></MemoryRouter>)
+    const link = await screen.findByTestId('gov-action-schema-drift-3')
+    expect(link).toHaveTextContent('Check 20 schema changes on bfs27-st-wh (Stream #3)')
+    expect(link).toHaveAttribute('href', '/streams/3/runtime?tab=schema')
+    expect(screen.getByTestId('gov-action-schema-drift-6')).toHaveAttribute('href', '/streams/6/runtime?tab=schema')
+    expect(screen.queryByTestId('gov-action-schema-drift')).toBeNull()
+  })
+
   it('renders governance overview layout sections after the summary resolves', async () => {
     // The page shell deliberately renders before the asynchronous summary.
     // Hold the response to exercise that intermediate state deterministically.

@@ -1462,6 +1462,18 @@ def _open_schema_field_drift_count(db: Session) -> int | None:
         return None
 
 
+def _open_schema_field_drift_streams(db: Session) -> list[dict[str, Any]]:
+    """Streams with OPEN findings; empty when the aggregate fails."""
+
+    try:
+        from app.schema_observation.operator_workflow import list_open_schema_field_drift_streams
+
+        return list_open_schema_field_drift_streams(db)
+    except Exception:
+        logger.exception("dashboard_open_schema_field_drift_streams_degraded")
+        return []
+
+
 def get_runtime_dashboard_summary(
     db: Session,
     limit: int,
@@ -1646,6 +1658,7 @@ def get_runtime_dashboard_summary(
         ),
         validation_operational=validation_operational,
         open_schema_field_drift_count=_open_schema_field_drift_count(db),
+        open_schema_field_drift_streams=_open_schema_field_drift_streams(db),
     )
 
 

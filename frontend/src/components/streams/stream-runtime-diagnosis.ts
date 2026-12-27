@@ -54,6 +54,8 @@ export type BuildStreamDiagnosisInput = {
   recentErrorMessage: string | null
   /** Exact current Run Now source failure. Overrides stale healthy-window projections until a newer run starts. */
   currentRunFailureMessage?: string | null
+  /** Set when the newest run failed while it read or transformed the events (BFS F-2727). */
+  transformFailureMessage?: string | null
   canMutateWorkspace: boolean
   canRuntimeControl: boolean
   canBackfill: boolean
@@ -296,6 +298,13 @@ function buildSourceCause(input: BuildStreamDiagnosisInput): DiagnosisCause {
 }
 
 function buildMappingCause(input: BuildStreamDiagnosisInput): DiagnosisCause {
+  if (input.transformFailureMessage) {
+    return cause(
+      'mapping',
+      'critical',
+      `The latest run failed in the Transform and delivered nothing: ${input.transformFailureMessage.replace(/\.$/, '')}.`,
+    )
+  }
   if (!input.hasRuntimeEvidence) {
     return cause('mapping', 'unknown', 'Mapping evidence has not loaded.')
   }

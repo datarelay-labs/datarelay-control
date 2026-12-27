@@ -184,7 +184,7 @@ export function WizardRouteProcessingDetailPanel({
       ])
     }
     if (concern === 'protection' && !nextOverrides.protection) {
-      nextOverrides.protection = buildRouteProtectionOverrideFromGlobal(state.dataProtection)
+      nextOverrides.protection = buildRouteProtectionOverrideFromGlobal(state.dataProtection, draft.key)
     }
     if (concern === 'policy' && !nextOverrides.policy) nextOverrides.policy = { deliveryBehavior: 'continue' }
     patchRoute({ inherit, overrides: nextOverrides })
@@ -236,7 +236,7 @@ export function WizardRouteProcessingDetailPanel({
   }
 
   const patchRouteProtection = (patch: Partial<WizardDataProtectionState>) => {
-    const current = draft.overrides?.protection ?? buildRouteProtectionOverrideFromGlobal(state.dataProtection)
+    const current = draft.overrides?.protection ?? buildRouteProtectionOverrideFromGlobal(state.dataProtection, draft.key)
     patchRoute({
       overrides: {
         ...draft.overrides,
@@ -356,6 +356,7 @@ export function WizardRouteProcessingDetailPanel({
               <RouteClassificationOverridesSection
                 state={{ routeClassificationOverrides: routeFloors }}
                 routeDrafts={[draft]}
+                allRouteDrafts={state.destinations.routeDrafts}
                 onChange={(patch) => patchRouteFloors(patch.routeClassificationOverrides ?? [])}
               />
               </>

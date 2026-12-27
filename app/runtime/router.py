@@ -283,6 +283,8 @@ def _raise_mapping_save_http_error(exc: BaseException) -> None:
                 "violations": violations,
             },
         ) from exc
+    if isinstance(exc, control_service.TransformConfigError):
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     if isinstance(exc, ModuleNotFoundError):
         failed_import = exc.name or (str(exc.args[0]) if exc.args else None)
         logger.error(
@@ -403,6 +405,8 @@ async def save_route_mapping_ui_config(
                 "violations": exc.violations,
             },
         ) from exc
+    except control_service.TransformConfigError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
@@ -441,6 +445,8 @@ async def save_route_enrichment_ui_config(
             status_code=404,
             detail={"error_code": "ROUTE_NOT_FOUND", "message": f"route not found: {exc.route_id}"},
         ) from exc
+    except control_service.TransformConfigError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
@@ -1796,6 +1802,11 @@ async def acknowledge_stream_schema_field_drift(
             finding_id=finding_id,
             actor_username=actor.actor_username or "system",
             note=body.note,
+        )
+        journal.record_audit_event(
+            db, action="SCHEMA_CHANGE_ACKNOWLEDGED", entity_type="STREAM_SCHEMA_CHANGE",
+            entity_id=int(finding.id), request=request,
+            details={"stream_id": stream_id, "field_path": finding.field_path, "status": finding.status},
         )
         db.commit()
     except DriftFindingNotFoundError as exc:
@@ -3462,7 +3473,7 @@ async def discard_stream_replay_event(
     from app.replay import service as replay_engine_service
 
     try:
-        result = replay_engine_service.discard_replay_event(db, event_id)
+        result = replay_engine_service.discard_replay_event(db, event_id, request=request)
     except replay_engine_service.ReplayEventNotFoundError as exc:
         raise HTTPException(
             status_code=404,
@@ -3779,6 +3790,8 @@ async def start_runtime_stream(
             status_code=404,
             detail={"error_code": "STREAM_NOT_FOUND", "message": f"stream not found: {exc.stream_id}"},
         ) from exc
+    except control_service.TransformConfigError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except control_service.StreamStopInProgressError as exc:
         raise HTTPException(
             status_code=409,
@@ -4088,6 +4101,8 @@ async def save_runtime_stream_enrichment(
 
     try:
         return control_service.save_runtime_stream_enrichment(db, stream_id, payload)
+    except control_service.TransformConfigError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except control_service.StreamNotFoundError as exc:
         raise HTTPException(
             status_code=404,

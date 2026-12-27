@@ -20,7 +20,10 @@ export type StreamDeleteImpactState =
     }
 
 type StreamDeleteConfirmDialogProps = {
+  streamId: string
   streamName: string
+  /** Two Streams can have the same name: the number and the Connector say which one it is. */
+  connectorName?: string | null
   confirmValue: string
   onConfirmValueChange: (value: string) => void
   busy: boolean
@@ -106,6 +109,8 @@ function impactBlockReason(impact: StreamDeleteImpactState | undefined): string 
 }
 
 export function StreamDeleteConfirmDialog({
+  streamId,
+  connectorName,
   streamName,
   confirmValue,
   onConfirmValueChange,
@@ -122,7 +127,7 @@ export function StreamDeleteConfirmDialog({
       open
       onOpenChange={onOpenChange}
       title="Delete stream permanently?"
-      targetName={streamName}
+      targetName={`${streamName} (Stream #${streamId}${connectorName ? `, Connector ${connectorName}` : ''})`}
       impactBullets={[...STREAM_DELETE_IMPACT_BULLETS, ...streamDeleteHeldDataBullets(impact)]}
       dependencies={heldDataDependencies(impact)}
       reversibility={STREAM_DELETE_REVERSIBILITY}

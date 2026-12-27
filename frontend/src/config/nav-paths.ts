@@ -46,6 +46,16 @@ export function streamRuntimePath(streamId: string): string {
   return `/streams/${encodeURIComponent(streamId)}/runtime`
 }
 
+/** Schema tab of one Stream, where its schema changes are reviewed. */
+export function streamSchemaPath(streamId: number): string {
+  return `${streamRuntimePath(String(streamId))}?tab=schema`
+}
+
+/** Where open schema changes are reviewed: the Stream itself, or the Governance list when there are several. */
+export function schemaChangesPath(streams: ReadonlyArray<{ stream_id: number }> | null | undefined): string {
+  return streams?.length === 1 ? streamSchemaPath(streams[0].stream_id) : NAV_PATH.governance
+}
+
 /** Streams console with a source-product group row pre-expanded (dashboard drill-down). */
 export function streamsExpandedGroupPath(productLabel: string): string {
   const label = productLabel.trim()

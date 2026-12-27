@@ -10,7 +10,7 @@ ExportKind = Literal["workspace", "connector", "stream"]
 # Phase 1 contract (specs/015): additive + clone only. full_restore is retired.
 ImportMode = Literal["additive", "clone"]
 PreviewClassification = Literal["safe_create", "overwrite_candidate", "blocked"]
-# E-124: explicit choice when an imported connector/destination name already exists.
+# E-124: explicit choice when an imported connector, stream or destination name already exists.
 NameConflictChoice = Literal["skip", "rename"]
 
 
@@ -87,9 +87,9 @@ class ImportClassificationSummary(BaseModel):
 
 
 class ImportNameConflict(BaseModel):
-    """An imported connector/destination whose final display name already exists (E-124)."""
+    """An imported connector, stream or destination whose final display name already exists (E-124)."""
 
-    entity_type: Literal["connector", "destination"]
+    entity_type: Literal["connector", "stream", "destination"]
     name: str
     export_id: int | None = None
     existing_ids: list[int] = Field(default_factory=list)
@@ -115,7 +115,7 @@ class ImportPreviewResponse(BaseModel):
     classification_summary: ImportClassificationSummary = Field(default_factory=ImportClassificationSummary)
     name_conflicts: list[ImportNameConflict] = Field(
         default_factory=list,
-        description="Connectors/destinations whose name already exists; apply requires on_name_conflict.",
+        description="Connectors, streams and destinations whose name already exists; apply requires on_name_conflict.",
     )
     requires_name_conflict_choice: bool = Field(
         default=False, description="True when apply needs on_name_conflict because name_conflicts is not empty."
@@ -154,7 +154,7 @@ class ImportApplyRequest(BaseModel):
     on_name_conflict: NameConflictChoice | None = Field(
         default=None,
         description=(
-            "Required when the preview lists name_conflicts. skip: do not create connectors/destinations whose "
+            "Required when the preview lists name_conflicts. skip: do not create connectors, streams or destinations whose "
             "name already exists (and nothing that depends on them). rename: create them under a new unique "
             "name ('<name> (2)'). Without it the apply is refused and nothing is written."
         ),
@@ -185,7 +185,7 @@ class ImportSecretReentry(BaseModel):
 
 
 class ImportSkippedEntity(BaseModel):
-    entity_type: Literal["connector", "destination", "route"]
+    entity_type: Literal["connector", "stream", "destination", "route"]
     name: str
     export_id: int | None = None
     reason: Literal["NAME_EXISTS", "DESTINATION_SKIPPED"]
@@ -193,7 +193,7 @@ class ImportSkippedEntity(BaseModel):
 
 
 class ImportRenamedEntity(BaseModel):
-    entity_type: Literal["connector", "destination"]
+    entity_type: Literal["connector", "stream", "destination"]
     name: str
     new_name: str
     entity_id: int

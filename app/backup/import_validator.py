@@ -553,21 +553,21 @@ def validate_import_bundle(
                     }
                 )
 
-    # Connector / destination name collisions with existing DB rows (E-124). Apply never creates a same-name
+    # Connector / stream / destination name collisions with existing DB rows (E-124). Apply never creates a same-name
     # duplicate silently: it requires an explicit skip / rename choice for every collision listed here.
     name_conflicts = find_name_conflicts(db, bundle, mode=mode, suffix=clone_name_suffix)
     for nc in name_conflicts:
-        is_connector = nc["entity_type"] == "connector"
+        kind = str(nc["entity_type"])
         findings.append(
             {
                 "classification": "overwrite_candidate",
                 "entity_type": nc["entity_type"],
-                "code": "CONNECTOR_NAME_EXISTS" if is_connector else "DESTINATION_NAME_EXISTS",
+                "code": f"{kind.upper()}_NAME_EXISTS",
                 "message": nc["message"],
                 "details": {
                     "name": nc["name"],
                     "existing_ids": nc["existing_ids"],
-                    ("export_connector_id" if is_connector else "export_destination_id"): nc["export_id"],
+                    f"export_{kind}_id": nc["export_id"],
                 },
             }
         )
@@ -595,8 +595,19 @@ def validate_import_bundle(
         "enrichments": len(enrichments),
         "destinations": len(destinations),
         "routes": len(routes),
-        "checkpoints": len(checkpoints),
+        # A clone starts without a checkpoint, so none is announced.
+        "checkpoints": 0 if mode == "clone" else len(checkpoints),
     }
+    if mode == "clone" and checkpoints:
+        warnings.append(
+            {
+                "code": "CLONE_WITHOUT_CHECKPOINTS",
+                "message": (
+                    "Checkpoints are not taken over in Clone mode: the copies start without a saved position. "
+                    "Use Additive mode to continue where the exported Streams stopped."
+                ),
+            }
+        )
 
     ok = not conflicts
     overwrite_n = len([f for f in findings if f.get("classification") == "overwrite_candidate"])

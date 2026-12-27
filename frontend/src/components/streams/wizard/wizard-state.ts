@@ -39,6 +39,7 @@ import {
   mergeStreamConfigJson,
 } from './wizard-stream-config-sync'
 import { buildPersistParams, normalizePaginationLabel } from '../stream-edit-request-params'
+import { normalizeWizardDetectedField } from './wizard-data-protection-fields'
 import { databaseCheckpointIssue } from './wizard-database-sample'
 import { evaluateSyncPositionBinding, wizardDestinationGateReady } from './wizard-step-gates'
 
@@ -1048,11 +1049,26 @@ export function buildRouteTransformOverrideFromGlobal(
   }
 }
 
+/**
+ * Start values of a Route's own Protection. A row that the shared step already overrides for this
+ * Route starts with that action, so switching to an own Protection never weakens it (BFS F-2736).
+ */
 export function buildRouteProtectionOverrideFromGlobal(
   dataProtection: WizardDataProtectionState,
+  routeDraftKey: string,
 ): WizardRouteProtectionOverrideState {
+  const current = new Map(
+    (dataProtection.routeOverrides ?? [])
+      .filter((o) => o.enabled && o.routeDraftKey === routeDraftKey)
+      .map((o) => [normalizeWizardDetectedField(o.fieldPath), o] as const),
+  )
   return {
-    intents: dataProtection.intents.map((intent) => ({ ...intent })),
+    intents: dataProtection.intents.map((intent) => {
+      const own = current.get(normalizeWizardDetectedField(intent.detectedField))
+      return own
+        ? { ...intent, protectionAction: own.protectionAction, deliveryBehavior: own.deliveryBehavior }
+        : { ...intent }
+    }),
     unknownNormalFieldPolicy: dataProtection.unknownNormalFieldPolicy,
     unknownSensitiveFieldPolicy: dataProtection.unknownSensitiveFieldPolicy,
   }
@@ -1086,7 +1102,7 @@ export function normalizeWizardRouteDraft(
   if (!inherit.protection && !draft.overrides?.protection && globalState) {
     draft.overrides = {
       ...draft.overrides,
-      protection: buildRouteProtectionOverrideFromGlobal(globalState.dataProtection),
+      protection: buildRouteProtectionOverrideFromGlobal(globalState.dataProtection, draft.key),
     }
   }
   return draft
@@ -1167,9 +1183,14 @@ export function computeWizardRouteProcessingStatuses(
 }
 
 export function globalTransformConfigured(
-  state: Pick<WizardState, 'mapping' | 'transformRules' | 'mappingMode' | 'fullEventJsonataExpression' | 'fullEventRegexConfigJson'>,
+  state: Pick<
+    WizardState,
+    'mapping' | 'transformRules' | 'mappingMode' | 'fullEventJsonataExpression' | 'fullEventRegexConfigJson'
+  > &
+    Partial<Pick<WizardState, 'enrichment'>>,
 ): boolean {
   if (wizardMappingContentReady(state as WizardState)) return true
+  if (state.enrichment?.some((rule) => rule.enabled && rule.fieldName.trim().length > 0)) return true
   return state.transformRules.some((rule) => rule.outputField.trim().length > 0)
 }
 
@@ -1481,6 +1502,27 @@ export function wizardMappingContentReady(
   )
 }
 
+/**
+ * The Transform step has something to deliver: mapped fields, a transform expression, or the
+ * source event itself when unmapped fields pass through. Used by Deploy and by the step tiles, so
+ * no step can call the Transform finished while Deploy refuses it (BFS F-2715).
+ */
+export function wizardTransformReady(
+  state: Pick<
+    WizardState,
+    | 'mapping'
+    | 'mappingMode'
+    | 'fullEventJsonataExpression'
+    | 'fullEventRegexConfigJson'
+    | 'transformRules'
+    | 'unmappedFieldsPolicy'
+  >,
+): boolean {
+  if (wizardMappingContentReady(state)) return true
+  if (state.mappingMode === 'full_event_jsonata' || state.mappingMode === 'full_event_regex') return false
+  return state.transformRules.some((r) => r.outputField.trim()) || state.unmappedFieldsPolicy === 'pass_through'
+}
+
 /** Display count for Review: basic field rows, or 1 for full-event transform modes. */
 export function wizardEffectiveMappedFieldCount(
   state: Pick<
@@ -1575,10 +1617,7 @@ export function computeReviewGateTerms(state: WizardState): WizardReviewGateTerm
         syncPositionBinding.status !== 'unbound' &&
         syncPositionBinding.status !== 'unsupported'
   const previewReady = isRemote || isWebhook ? apiTestRan : recordsGateReady && !previewErr
-  const mappingReady =
-    wizardMappingContentReady(state) ||
-    state.transformRules.some((r) => r.outputField.trim()) ||
-    ((isRemote || isWebhook) && state.unmappedFieldsPolicy === 'pass_through')
+  const mappingReady = wizardTransformReady(state)
   // Completion reflects the same required delivery-path validity as the Deploy gate.
   const destinationsReady = wizardDestinationGateReady(state)
   const dataProtectionReady = wizardDataProtectionStepComplete(state.dataProtection)

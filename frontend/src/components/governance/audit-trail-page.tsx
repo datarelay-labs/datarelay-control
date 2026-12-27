@@ -37,6 +37,8 @@ const EVENT_TYPES: readonly AuditEventType[] = [
   'REPLAY_STARTED',
   'REPLAY_COMPLETED',
   'REPLAY_FAILED',
+  'REPLAY_DISCARDED',
+  'POLICY_DELETED',
 ] as const
 const STATUSES: readonly AuditStatus[] = [
   'ACTIVE',

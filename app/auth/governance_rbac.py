@@ -287,7 +287,7 @@ def require_policy_activate():
         if not can_policy_activate(ctx.role):
             raise _forbidden(
                 "GOVERNANCE_ACTIVATE_FORBIDDEN",
-                "Policy activation requires Governance Approver role.",
+                "Activating or retiring a policy requires Governance Approver role.",
                 ctx.role,
             )
         return ctx

@@ -1758,6 +1758,8 @@ export function StreamEditWizardPage({
       </nav>
       {streamDeleteOpen && state ? (
         <StreamDeleteConfirmDialog
+          streamId={streamId}
+          connectorName={state.connector.connectorName}
           streamName={persistedStreamName}
           confirmValue={streamDeleteConfirm}
           onConfirmValueChange={setStreamDeleteConfirm}

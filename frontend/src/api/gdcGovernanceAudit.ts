@@ -19,6 +19,8 @@ export type AuditEventType =
   | 'REPLAY_STARTED'
   | 'REPLAY_COMPLETED'
   | 'REPLAY_FAILED'
+  | 'REPLAY_DISCARDED'
+  | 'POLICY_DELETED'
 
 export type AuditStatus =
   | 'ACTIVE'

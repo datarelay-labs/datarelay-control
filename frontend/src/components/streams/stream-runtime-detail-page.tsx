@@ -859,6 +859,12 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
     if (newest.errorCode === 'SOURCE_FETCH_FAILED') return `Source fetch failed: ${newest.rawMessage ?? newest.message}`
     return currentSourceRunFailureMessage(newest.rawMessage)
   }, [currentRunSourceFailure, timelineRecentLogs])
+  const transformFailure = useMemo(() => {
+    const newest = newestRunTimelineLine(timelineRecentLogs ?? [])
+    return newest?.level === 'ERROR' && newest.errorCode === 'TRANSFORM_FAILED'
+      ? (newest.rawMessage ?? newest.message)
+      : null
+  }, [timelineRecentLogs])
   const diagnosticDisplayStatus: StreamRuntimeStatus = durableSourceFailure ? 'ERROR' : displayStatus
 
   const numericOverlay = useMemo(
@@ -1178,6 +1184,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         checkpointBehindDelivery,
         recentErrorMessage: issueCtx.recentErrors[0]?.message ?? null,
         currentRunFailureMessage: durableSourceFailure,
+        transformFailureMessage: transformFailure,
         canMutateWorkspace,
         canRuntimeControl,
         canBackfill,
@@ -1193,6 +1200,7 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       diagnosticDisplayStatus,
       hasRuntimeObsApi,
       durableSourceFailure,
+      transformFailure,
       governanceSnapshot,
       operationalIssues,
       showCheckpointObservability,

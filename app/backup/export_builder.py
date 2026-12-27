@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.backup.event_content import checkpoint_without_event, without_event_samples
 from app.backup.export_validation import (
     build_export_integrity_report,
     redact_known_secret_literals,
@@ -116,9 +117,13 @@ def _stream_dict(st: Stream) -> dict[str, Any]:
     }
 
 
-def _stream_rows(db: Session, streams: list[Stream]) -> list[dict[str, Any]]:
+def _stream_rows(db: Session, streams: list[Stream], *, event_samples: bool = False) -> list[dict[str, Any]]:
     children = stream_rule_rows(db, [int(s.id) for s in streams], mask=True)
-    return [{**_stream_dict(s), **children.get(int(s.id), {})} for s in streams]
+    rows = [{**_stream_dict(s), **children.get(int(s.id), {})} for s in streams]
+    if not event_samples:
+        for row in rows:
+            row["config_json"] = without_event_samples(row["config_json"])
+    return rows
 
 
 def _mapping_dict(m: Mapping) -> dict[str, Any]:
@@ -277,12 +282,22 @@ def _destination_name_map(db: Session, dest_ids: set[int]) -> dict[int, str]:
     return {int(d.id): str(d.name) for d in rows}
 
 
-def _checkpoint_dict(c: Checkpoint) -> dict[str, Any]:
+def _checkpoint_rows(db: Session, checkpoints: list[Checkpoint]) -> list[dict[str, Any]]:
+    stream_ids = {int(c.stream_id) for c in checkpoints}
+    configs = (
+        {int(sid): config for sid, config in db.query(Stream.id, Stream.config_json).filter(Stream.id.in_(stream_ids)).all()}
+        if stream_ids
+        else {}
+    )
+    return [_checkpoint_dict(c, configs.get(int(c.stream_id))) for c in checkpoints]
+
+
+def _checkpoint_dict(c: Checkpoint, stream_config: dict[str, Any] | None) -> dict[str, Any]:
     return {
         "id": c.id,
         "stream_id": c.stream_id,
         "checkpoint_type": c.checkpoint_type,
-        "checkpoint_value_json": mask_secrets_and_pem(dict(c.checkpoint_value_json or {})),
+        "checkpoint_value_json": mask_secrets_and_pem(checkpoint_without_event(c.checkpoint_value_json, stream_config)),
         "updated_at": _iso(c.updated_at),
     }
 
@@ -387,7 +402,7 @@ def build_workspace_export(
     routes = db.query(Route).order_by(Route.id.asc()).all()
     payload["routes"] = _route_rows(db, routes)
     if include_checkpoints:
-        payload["checkpoints"] = [_checkpoint_dict(r) for r in db.query(Checkpoint).order_by(Checkpoint.id.asc()).all()]
+        payload["checkpoints"] = _checkpoint_rows(db, db.query(Checkpoint).order_by(Checkpoint.id.asc()).all())
     _finalize_integrity(db, payload, strict_masking=strict_masking)
     return payload
 
@@ -401,6 +416,7 @@ def build_connector_export(
     include_checkpoints: bool,
     include_destinations: bool,
     strict_masking: bool = True,
+    event_samples: bool = False,
 ) -> dict[str, Any]:
     c = db.get(Connector, connector_id)
     if c is None:
@@ -423,7 +439,7 @@ def build_connector_export(
         return payload
     streams = db.query(Stream).filter(Stream.connector_id == connector_id).order_by(Stream.id.asc()).all()
     stream_ids = [int(s.id) for s in streams]
-    payload["streams"] = _stream_rows(db, streams)
+    payload["streams"] = _stream_rows(db, streams, event_samples=event_samples)
     if stream_ids:
         payload["mappings"] = [
             _mapping_dict(m)
@@ -434,10 +450,9 @@ def build_connector_export(
             for e in db.query(Enrichment).filter(Enrichment.stream_id.in_(stream_ids)).order_by(Enrichment.id.asc()).all()
         ]
         if include_checkpoints:
-            payload["checkpoints"] = [
-                _checkpoint_dict(x)
-                for x in db.query(Checkpoint).filter(Checkpoint.stream_id.in_(stream_ids)).order_by(Checkpoint.id.asc()).all()
-            ]
+            payload["checkpoints"] = _checkpoint_rows(
+                db, db.query(Checkpoint).filter(Checkpoint.stream_id.in_(stream_ids)).order_by(Checkpoint.id.asc()).all()
+            )
         if include_routes:
             routes = db.query(Route).filter(Route.stream_id.in_(stream_ids)).order_by(Route.id.asc()).all()
             payload["routes"] = _route_rows(db, routes)
@@ -489,7 +504,7 @@ def build_stream_export(
     if include_checkpoints:
         cp = db.query(Checkpoint).filter(Checkpoint.stream_id == stream_id).first()
         if cp:
-            payload["checkpoints"] = [_checkpoint_dict(cp)]
+            payload["checkpoints"] = _checkpoint_rows(db, [cp])
     if include_routes:
         routes = db.query(Route).filter(Route.stream_id == stream_id).order_by(Route.id.asc()).all()
         payload["routes"] = _route_rows(db, routes)

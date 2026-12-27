@@ -79,7 +79,7 @@ function defaultRouteOverride(fieldPath: string): WizardRouteProtectionOverride 
   }
 }
 
-/** On a Route card: the shared step already overrides this field on this Route, and that row wins. */
+/** On a Route card: this rule replaces a different override of the shared step for this Route (BFS F-2301). */
 function SharedRouteOverrideNote({
   intent,
   overrides,
@@ -90,6 +90,7 @@ function SharedRouteOverrideNote({
   const fieldPath = normalizeWizardDetectedField(intent.detectedField)
   const shared = overrides.find((o) => o.enabled && normalizeWizardDetectedField(o.fieldPath) === fieldPath)
   if (!fieldPath || !shared) return null
+  if (shared.protectionAction === intent.protectionAction && shared.deliveryBehavior === intent.deliveryBehavior) return null
   const delivery = DELIVERY_BEHAVIORS.find((opt) => opt.value === shared.deliveryBehavior)?.label
   return (
     <p
@@ -97,7 +98,7 @@ function SharedRouteOverrideNote({
       data-testid={`shared-route-override-note-${intent.key}`}
     >
       The shared Data Protection step has a Route override for this field ({protectionActionLabel(shared.protectionAction)}
-      {delivery ? `, ${delivery}` : ''}). It replaces this rule. Change or remove it there.
+      {delivery ? `, ${delivery}` : ''}). This rule replaces it when you save.
     </p>
   )
 }

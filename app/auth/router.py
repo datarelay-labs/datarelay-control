@@ -441,6 +441,8 @@ def change_own_password(
 
     try:
         validate_new_platform_password(payload.new_password)
+        if payload.new_password == payload.current_password:
+            raise ValueError("The new password must be different from the current password.")
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

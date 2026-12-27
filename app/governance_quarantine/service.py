@@ -42,10 +42,11 @@ from app.governance_violations.service import (
     _derive_severity,
     _derive_violation_status,
     _humanize_quarantine_reason,
-    _load_replayed_stream_ids,
+    _linked_to_quarantine,
+    _load_replayed_quarantine_ids,
     _load_stream_names,
     _load_stream_policy_map,
-    _related_replays_for_stream,
+    _related_replays_for_quarantine,
     _resolve_policy_context,
     _violation_id_for_quarantine,
     _window_bounds,
@@ -59,9 +60,6 @@ from app.quarantine.models import (
     StreamQuarantineEvent,
 )
 from app.replay.models import (
-    REPLAY_CONTEXT_ORIGIN_KEY,
-    REPLAY_CONTEXT_ORIGIN_QUARANTINE,
-    REPLAY_CONTEXT_QUARANTINE_EVENT_ID_KEY,
     REPLAY_STATUS_PENDING,
     StreamReplayEvent,
 )
@@ -162,21 +160,15 @@ def _classification_from_events(events: list[dict[str, Any]]) -> str | None:
 
 
 def _derive_display_status(
-    db: Session,
     *,
     quarantine_status: str,
-    stream_id: int,
-    event_time: datetime,
-    until: datetime,
-    replayed_streams: set[int],
+    quarantine_event_id: int,
+    replayed_quarantine_ids: set[int],
 ) -> str:
     violation_status = _derive_violation_status(
-        db,
         quarantine_status=quarantine_status,
-        stream_id=int(stream_id),
-        event_time=event_time,
-        until=until,
-        replayed_streams=replayed_streams,
+        quarantine_event_id=quarantine_event_id,
+        replayed_quarantine_ids=replayed_quarantine_ids,
     )
     if violation_status == "REPLAYED":
         return QUARANTINE_DISPLAY_REPLAYED
@@ -319,8 +311,7 @@ def _row_to_entry(
     *,
     stream_names: dict[int, str],
     stream_policies: dict[int, list[GovernancePolicy]],
-    replayed_streams: set[int],
-    until: datetime,
+    replayed_quarantine_ids: set[int],
 ) -> GovernanceQuarantineEntry:
     meta = row.metadata_json if isinstance(row.metadata_json, dict) else {}
     runtime_names = [str(n) for n in (meta.get("policy_names") or []) if n]
@@ -329,16 +320,14 @@ def _row_to_entry(
         stream_id=int(row.stream_id),
         stream_policies=stream_policies,
         runtime_policy_names=runtime_names,
+        held_at=row.created_at,
     )
     events = _extract_stored_events(row)
     classification = _classification_from_events(events)
     status = _derive_display_status(
-        db,
         quarantine_status=str(row.status),
-        stream_id=int(row.stream_id),
-        event_time=row.created_at,
-        until=until,
-        replayed_streams=replayed_streams,
+        quarantine_event_id=int(row.id),
+        replayed_quarantine_ids=replayed_quarantine_ids,
     )
     route_id, route_name, destination_name = _held_route(db, meta)
     return GovernanceQuarantineEntry(
@@ -425,7 +414,9 @@ def list_governance_quarantine_events(
     stream_ids = {int(r.stream_id) for r in rows}
     stream_names = _load_stream_names(db, stream_ids)
     stream_policies = _load_stream_policy_map(db, stream_ids)
-    replayed_streams = _load_replayed_stream_ids(db, stream_ids=stream_ids, since=since, until=until)
+    replayed_quarantine_ids = _load_replayed_quarantine_ids(
+        db, stream_ids=stream_ids, quarantine_event_ids={int(r.id) for r in rows}
+    )
 
     entries: list[GovernanceQuarantineEntry] = []
     for row in rows:
@@ -434,8 +425,7 @@ def list_governance_quarantine_events(
             row,
             stream_names=stream_names,
             stream_policies=stream_policies,
-            replayed_streams=replayed_streams,
-            until=until,
+            replayed_quarantine_ids=replayed_quarantine_ids,
         )
         if _matches_filters(
             entry,
@@ -461,19 +451,19 @@ def get_governance_quarantine_detail(
     if row is None:
         raise GovernanceQuarantineNotFoundError(quarantine_id)
 
-    since, until = _window_bounds(window)
     stream_ids = {int(row.stream_id)}
     stream_names = _load_stream_names(db, stream_ids)
     stream_policies = _load_stream_policy_map(db, stream_ids)
-    replayed_streams = _load_replayed_stream_ids(db, stream_ids=stream_ids, since=since, until=until)
+    replayed_quarantine_ids = _load_replayed_quarantine_ids(
+        db, stream_ids=stream_ids, quarantine_event_ids={int(row.id)}
+    )
 
     entry = _row_to_entry(
         db,
         row,
         stream_names=stream_names,
         stream_policies=stream_policies,
-        replayed_streams=replayed_streams,
-        until=until,
+        replayed_quarantine_ids=replayed_quarantine_ids,
     )
 
     meta = row.metadata_json if isinstance(row.metadata_json, dict) else {}
@@ -483,6 +473,7 @@ def get_governance_quarantine_detail(
         stream_id=int(row.stream_id),
         stream_policies=stream_policies,
         runtime_policy_names=runtime_names,
+        held_at=row.created_at,
     )
 
     policy_json: dict[str, Any] | None = None
@@ -512,11 +503,8 @@ def get_governance_quarantine_detail(
             event_count=r.event_count,
             last_replay_at=r.last_replay_at,
         )
-        for r in _related_replays_for_stream(
-            db,
-            stream_id=int(row.stream_id),
-            after=row.created_at,
-            until=until,
+        for r in _related_replays_for_quarantine(
+            db, stream_id=int(row.stream_id), quarantine_event_id=int(row.id)
         )
     ]
 
@@ -571,19 +559,16 @@ def get_governance_quarantine_detail(
 
 
 def _find_pending_replay_for_quarantine(db: Session, row: StreamQuarantineEvent) -> StreamReplayEvent | None:
-    """Find the pending replay the operator is explicitly associating to this quarantine.
+    """The pending replay job that carries this held event.
 
-    Replay list/audit correlation never infers quarantine provenance from time alone.
-    This legacy-compatible selector is used only inside the explicit Quarantine
-    "Replay" action; the selected replay is stamped with durable provenance before
-    execution.
+    Other jobs of the same Stream are failed deliveries of other events; executing one of
+    them would send the wrong event and leave this one held (F-2758).
     """
     return db.execute(
         select(StreamReplayEvent)
         .where(
-            StreamReplayEvent.stream_id == int(row.stream_id),
             StreamReplayEvent.status == REPLAY_STATUS_PENDING,
-            StreamReplayEvent.created_at >= row.created_at,
+            *_linked_to_quarantine({int(row.id)}, stream_ids={int(row.stream_id)}),
         )
         .order_by(StreamReplayEvent.created_at.asc(), StreamReplayEvent.id.asc())
         .limit(1)
@@ -597,8 +582,9 @@ def _replay_availability(db: Session, row: StreamQuarantineEvent) -> tuple[bool,
         return False, "Discarded events cannot be replayed."
     if _find_pending_replay_for_quarantine(db, row) is None:
         return False, (
-            "No pending replay job exists for this stream since the event was quarantined. "
-            "Quarantined events are held, not queued for replay: use Release to deliver the held event."
+            "This event is held, not queued for replay. Use Release to deliver it."
+            if str(row.status) == QUARANTINE_STATUS_QUARANTINED
+            else "This event has no replay job of its own."
         )
     return True, None
 
@@ -814,24 +800,12 @@ def bulk_replay_quarantine_events(
                 GovernanceQuarantineBulkItemResult(
                     id=int(quarantine_id),
                     outcome="failed",
-                    message="No pending replay event found for this quarantine item.",
+                    message=_replay_availability(db, row)[1] or "This event has no replay job of its own.",
                 )
             )
             continue
 
         try:
-            # The Quarantine Replay action is the authoritative association point.
-            # Persist explicit provenance so Replay/Audit surfaces never have to
-            # infer correlation from "same stream + earlier quarantine" timing.
-            replay_context = (
-                dict(replay_row.delivery_context_json)
-                if isinstance(replay_row.delivery_context_json, dict)
-                else {}
-            )
-            replay_context[REPLAY_CONTEXT_ORIGIN_KEY] = REPLAY_CONTEXT_ORIGIN_QUARANTINE
-            replay_context[REPLAY_CONTEXT_QUARANTINE_EVENT_ID_KEY] = int(row.id)
-            replay_row.delivery_context_json = replay_context
-            db.flush()
             result = replay_service.execute_replay_event(db, int(replay_row.id), request=request)
             outcome = str(result.get("outcome") or "unknown")
             if outcome == "replayed":

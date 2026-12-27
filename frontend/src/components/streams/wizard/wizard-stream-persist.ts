@@ -26,6 +26,7 @@ import {
   expectedRouteTransformProcessingStatus,
   routeTransformOverridePersistPayload,
   wizardFieldMappingsReady,
+  wizardTransformReady,
   type WizardRouteDraft,
   type WizardState,
 } from './wizard-state'
@@ -38,7 +39,8 @@ import {
   persistWizardRouteGovernanceBundles,
   verifyWizardRouteGovernanceEffective,
 } from './wizard-route-governance-bundle'
-import { formatApiErrorMessage } from '../../../lib/api-error-message'
+import { formatApiErrorMessage, parseApiError } from '../../../lib/api-error-message'
+import { UNMAPPED_FIELDS_POLICY_KEY } from '../../../utils/advancedTransformConfig'
 
 export type WizardStreamPersistResult = {
   ok: boolean
@@ -574,7 +576,11 @@ export async function persistWizardStreamEdits(
   const priorHadEnrichment = confirmed != null && Object.keys(enrichmentDictFromRows(confirmed.enrichment, {
     advancedPassthrough: confirmed.enrichmentPassthrough,
   })).length > 0
-  const clearMapping = confirmed != null && !hasMapping && priorHadMapping
+  // Without mapped fields only pass-through still delivers something, so only that can be saved.
+  const clearsMapping = confirmed != null && !hasMapping && priorHadMapping
+  const canClearMapping = wizardTransformReady(state)
+  const clearMapping = clearsMapping && canClearMapping
+  const mappingToSave = clearMapping ? { [UNMAPPED_FIELDS_POLICY_KEY]: 'pass_through' } : fieldMappings
   const clearEnrichment = confirmed != null && !hasEnrichment && priorHadEnrichment
   const enrichmentSignature = (candidate: WizardState) =>
     JSON.stringify({
@@ -584,19 +590,20 @@ export async function persistWizardStreamEdits(
       passthrough: candidate.enrichmentPassthrough ?? {},
     })
   const enrichmentUnchanged = confirmed != null && enrichmentSignature(confirmed) === enrichmentSignature(state)
-  if (clearMapping || clearEnrichment) {
+  if (clearsMapping && !canClearMapping) {
     errors.push(
-      'mapping-ui: clearing saved stream mapping or enrichment is not supported. Existing server values were not changed and this draft is not confirmed.',
+      'Transform not saved: nothing would be delivered, because no field is mapped and unmapped fields are dropped. The saved mapping is still in use. Map at least one field or set Unmapped fields to Pass Through.',
     )
   }
-  const sendEnrichment = !clearEnrichment && hasEnrichment && !enrichmentUnchanged
-  if ((!clearMapping && hasMapping) || sendEnrichment) {
+  // An empty rule list is a valid choice and has to reach the server (BFS F-2741).
+  const sendEnrichment = clearEnrichment || (hasEnrichment && !enrichmentUnchanged)
+  if (hasMapping || clearMapping || sendEnrichment) {
     try {
       await saveStreamMappingUiConfigStrict(streamId, {
         mapping:
-          !clearMapping && hasMapping
+          hasMapping || clearMapping
             ? {
-                field_mappings: fieldMappings,
+                field_mappings: mappingToSave,
                 raw_payload_mode: state.mappingRawPayloadMode ?? null,
                 event_array_path:
                   state.stream.useWholeResponseAsEvent || !state.stream.eventArrayPath.trim()
@@ -624,7 +631,13 @@ export async function persistWizardStreamEdits(
       })
       persistedObjects.push(`Stream #${streamId} Mapping/Enrichment`)
     } catch (err) {
-      errors.push(`mapping-ui: ${formatApiErrorMessage(err)}`)
+      // A rule the server refuses stays in the draft, so that it can be corrected (BFS F-2727).
+      const refused = parseApiError(err)
+      errors.push(
+        refused.code === 'TRANSFORM_CONFIG_INVALID'
+          ? `Transform not saved: ${refused.message}`
+          : `mapping-ui: ${formatApiErrorMessage(err)}`,
+      )
       notPersistedObjects.push(`Stream #${streamId} Mapping/Enrichment`)
     }
   }

@@ -1,6 +1,6 @@
 """Name-collision detection shared by import preview and apply (E-124).
 
-Connectors and destinations are identified by display name in the operator UI, so an import that silently
+Connectors, streams and destinations are identified by display name in the operator UI, so an import that silently
 creates a second entity with an existing name leaves the operator unable to tell them apart. Preview reports
 every collision; apply refuses to proceed without an explicit choice (``skip`` or ``rename``) and never
 creates a same-name duplicate.
@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.connectors.models import Connector
 from app.destinations.models import Destination
+from app.streams.models import Stream
 
 NAME_MAX_LENGTH = 255
 NAME_CONFLICT_CHOICES: tuple[str, ...] = ("skip", "rename")
@@ -28,6 +29,12 @@ def import_connector_name(row: dict[str, Any], suffix: str) -> str:
     """Final display name of an imported connector (clone mode appends ``suffix``)."""
 
     return str(row.get("name") or "imported-connector") + suffix
+
+
+def import_stream_name(row: dict[str, Any], suffix: str) -> str:
+    """Final display name of an imported stream (clone mode appends ``suffix``)."""
+
+    return str(row.get("name") or "imported-stream") + suffix
 
 
 def import_destination_name(row: dict[str, Any], export_id: int) -> str:
@@ -64,7 +71,7 @@ def _message(entity: str, name: str, existing_ids: list[int]) -> str:
 
 
 def find_name_conflicts(db: Session, bundle: dict[str, Any], *, mode: str, suffix: str) -> list[dict[str, Any]]:
-    """Connectors and destinations of ``bundle`` whose final name already exists in this database."""
+    """Connectors, streams and destinations of ``bundle`` whose final name already exists in this database."""
 
     out: list[dict[str, Any]] = []
     connectors = [c for c in (bundle.get("connectors") or []) if isinstance(c, dict) and c.get("id") is not None]
@@ -82,6 +89,22 @@ def find_name_conflicts(db: Session, bundle: dict[str, Any], *, mode: str, suffi
                         "export_id": int(c["id"]),
                         "existing_ids": list(ids),
                         "message": _message("connector", name, ids),
+                    }
+                )
+    streams = [s for s in (bundle.get("streams") or []) if isinstance(s, dict) and s.get("id") is not None]
+    if streams:
+        stream_index = existing_name_index(db, Stream)
+        for s in streams:
+            name = import_stream_name(s, suffix if mode == "clone" else "")
+            ids = stream_index.get(normalize_name(name))
+            if ids:
+                out.append(
+                    {
+                        "entity_type": "stream",
+                        "name": name,
+                        "export_id": int(s["id"]),
+                        "existing_ids": list(ids),
+                        "message": _message("stream", name, ids),
                     }
                 )
     if destinations:

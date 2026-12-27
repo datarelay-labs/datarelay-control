@@ -24,6 +24,7 @@ from app.backup.name_conflicts import (
     find_name_conflicts,
     import_connector_name,
     import_destination_name,
+    import_stream_name,
     normalize_name,
     unique_name,
 )
@@ -312,7 +313,7 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
             detail={
                 "error_code": "IMPORT_NAME_CONFLICT_UNRESOLVED",
                 "message": (
-                    "Some connectors or destinations in this import already exist by name. Nothing was imported. "
+                    "Some connectors, streams or destinations in this import already exist by name. Nothing was imported. "
                     "Choose skip (do not create them) or rename (create them under a new unique name) and apply again."
                 ),
                 "name_conflicts": name_conflicts,
@@ -321,11 +322,16 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
         )
     conflict_by_connector = {c["export_id"]: c for c in name_conflicts if c["entity_type"] == "connector"}
     conflict_by_destination = {c["export_id"]: c for c in name_conflicts if c["entity_type"] == "destination"}
+    conflict_by_stream = {c["export_id"]: c for c in name_conflicts if c["entity_type"] == "stream"}
     taken_connector_names: set[str] = set()
+    taken_stream_names: set[str] = set()
     taken_destination_names: set[str] = set()
     if name_conflicts and choice == "rename":
         taken_connector_names = set(existing_name_index(db, Connector)) | {
             normalize_name(import_connector_name(c, suffix)) for c in (bundle.get("connectors") or []) if isinstance(c, dict)
+        }
+        taken_stream_names = set(existing_name_index(db, Stream)) | {
+            normalize_name(import_stream_name(s, suffix)) for s in (bundle.get("streams") or []) if isinstance(s, dict)
         }
         taken_destination_names = set(existing_name_index(db, Destination)) | {
             normalize_name(import_destination_name(d, int(d["id"])))
@@ -469,9 +475,23 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
         new_sid = src_old_to_new.get(int(st.get("source_id", -1)))
         if new_cid is None or new_sid is None:
             continue
-        name = str(st.get("name") or "imported-stream")
-        if suffix:
-            name = name + suffix
+        name = import_stream_name(st, suffix)
+        original_name = name
+        stream_conflict = conflict_by_stream.get(old_id)
+        if stream_conflict is not None:
+            if choice == "skip":
+                skipped.append(
+                    ImportSkippedEntity(
+                        entity_type="stream",
+                        name=name,
+                        export_id=old_id,
+                        reason="NAME_EXISTS",
+                        existing_ids=list(stream_conflict["existing_ids"]),
+                    )
+                )
+                continue
+            name = unique_name(name, taken_stream_names)
+            taken_stream_names.add(normalize_name(name))
         row = Stream(
             connector_id=new_cid,
             source_id=new_sid,
@@ -489,6 +509,10 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
         stream_old_to_new[old_id] = int(row.id)
         stream_rows[int(row.id)] = row
         created_streams.append(int(row.id))
+        if name != original_name:
+            renamed.append(
+                ImportRenamedEntity(entity_type="stream", name=original_name, new_name=name, entity_id=int(row.id))
+            )
 
     # A receiver source may pin its stream by id; remap it to the stream created above (or drop a dangling pin).
     for src_row in source_rows.values():
@@ -654,7 +678,9 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
             edit_path = f"/destinations/{new_entity}" if new_entity is not None else ""
         if new_entity is None:
             continue
-        display_name = item["name"] + suffix if (suffix and item["entity_type"] == "connector") else item["name"]
+        # The name it was created with: a renamed copy must not be confused with the original.
+        entity_model = Connector if item["entity_type"] == "connector" else Destination
+        display_name = str(db.query(entity_model.name).filter(entity_model.id == int(new_entity)).scalar() or item["name"])
         secrets_to_reenter.append(
             ImportSecretReentry(
                 entity_type=item["entity_type"],
@@ -663,7 +689,7 @@ def apply_import(db: Session, body: ImportApplyRequest, *, request: Any = None) 
                 source_type=item["source_type"],
                 fields=list(item["fields"]),
                 blocks_operation=bool(item["blocks_operation"]),
-                message=item["message"],
+                message=str(item["message"]).replace(repr(item["name"]), repr(display_name), 1),
                 edit_path=edit_path,
             )
         )
@@ -704,6 +730,8 @@ def clone_connector(db: Session, connector_id: int, name_suffix: str) -> tuple[i
         include_checkpoints=False,
         include_destinations=False,
         strict_masking=False,
+        # A clone stays inside this installation and keeps the samples of its original.
+        event_samples=True,
     )
     if not bundle.get("connectors"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"error_code": "CONNECTOR_NOT_FOUND", "message": str(connector_id)})

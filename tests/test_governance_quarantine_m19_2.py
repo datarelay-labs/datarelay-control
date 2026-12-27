@@ -271,7 +271,12 @@ def test_bulk_replay_quarantine(governance_write_client: TestClient, db_session:
         delivery_kind="base_route",
         status=REPLAY_STATUS_PENDING,
         protected_payload_json={"events": [{"id": 1}]},
-        delivery_context_json={"destination_type": "WEBHOOK"},
+        # Only a job that carries this held event may be replayed from it (BFS F-2758).
+        delivery_context_json={
+            "destination_type": "WEBHOOK",
+            REPLAY_CONTEXT_ORIGIN_KEY: REPLAY_CONTEXT_ORIGIN_QUARANTINE,
+            REPLAY_CONTEXT_QUARANTINE_EVENT_ID_KEY: q_row.id,
+        },
         event_count=1,
         created_at=now - timedelta(hours=1),
         updated_at=now,

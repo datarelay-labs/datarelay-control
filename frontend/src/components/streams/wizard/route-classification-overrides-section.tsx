@@ -32,10 +32,13 @@ function defaultClassificationOverride(): WizardRouteClassificationOverride {
 export function RouteClassificationOverridesSection({
   state,
   routeDrafts,
+  allRouteDrafts = routeDrafts,
   onChange,
 }: {
   state: Pick<WizardDataProtectionState, 'routeClassificationOverrides'>
   routeDrafts: readonly WizardRouteDraft[]
+  /** All Routes of the Stream, so that a Route has the same number here as in the other lists. */
+  allRouteDrafts?: readonly WizardRouteDraft[]
   onChange: (patch: Partial<WizardDataProtectionState>) => void
 }) {
   const overrides = state.routeClassificationOverrides
@@ -43,11 +46,11 @@ export function RouteClassificationOverridesSection({
   const destinationNames = useContext(WizardDestinationNamesContext)
   const routeLabels = useMemo(() => {
     const labels = new Map<string, string>()
-    routeDrafts.forEach((draft, index) => {
+    allRouteDrafts.forEach((draft, index) => {
       labels.set(draft.key, wizardRouteLabel(index, draft.destinationId, destinationNames))
     })
     return labels
-  }, [destinationNames, routeDrafts])
+  }, [allRouteDrafts, destinationNames])
 
   const updateOverrides = (next: WizardRouteClassificationOverride[]) => {
     onChange({ routeClassificationOverrides: next })

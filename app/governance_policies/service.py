@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,6 +23,10 @@ from app.governance_policies.models import (
     StreamPolicyAssignment,
 )
 from app.streams.repository import get_stream_by_id
+
+
+POLICY_AUDIT_ENTITY = "GOVERNANCE_POLICY"
+POLICY_AUDIT_DELETE = "GOVERNANCE_POLICY_DELETE"
 
 
 class GovernancePolicyNotFoundError(Exception):
@@ -311,7 +316,9 @@ def retire_policy(db: Session, policy_id: int) -> GovernancePolicy:
     return _transition_policy_status(db, policy_id=policy_id, target_status=POLICY_STATUS_RETIRED)
 
 
-def delete_governance_policy(db: Session, policy_id: int) -> None:
+def delete_governance_policy(db: Session, policy_id: int, *, request: Request | None = None) -> None:
+    from app.governance_approval.service import approval_history_for_audit
+
     row = get_governance_policy(db, policy_id)
     if row is None:
         raise GovernancePolicyNotFoundError(policy_id)
@@ -319,8 +326,43 @@ def delete_governance_policy(db: Session, policy_id: int) -> None:
         raise GovernancePolicyLifecycleError(
             f"only retired policies can be deleted (current status: {row.status})"
         )
+    # The approval events are removed with the policy: keep them in the audit row of the delete.
+    record_policy_audit(
+        db,
+        action=POLICY_AUDIT_DELETE,
+        policy_id=policy_id,
+        policy_name=str(row.name),
+        request=request,
+        version=int(row.version),
+        activated_at=row.activated_at.isoformat() if row.activated_at else None,
+        retired_at=row.retired_at.isoformat() if row.retired_at else None,
+        approval_history=approval_history_for_audit(db, policy_id),
+    )
     db.delete(row)
     db.flush()
+
+
+def record_policy_audit(
+    db: Session,
+    *,
+    action: str,
+    policy_id: int,
+    policy_name: str,
+    request: Request | None = None,
+    **details: Any,
+) -> None:
+    """Every change of a policy leaves a row in the audit log, which outlives the policy (F-2765)."""
+
+    from app.audit.service import record_audit_log
+
+    record_audit_log(
+        db,
+        action=action,
+        entity_type=POLICY_AUDIT_ENTITY,
+        entity_id=int(policy_id),
+        metadata={"entity_name": policy_name, **details},
+        request=request,
+    )
 
 
 def list_policy_assignments(db: Session, policy_id: int) -> list[dict[str, Any]]:

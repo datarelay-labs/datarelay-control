@@ -482,6 +482,7 @@ def test_preview_without_conflicts_requires_no_choice(client: TestClient, db_ses
     bundle = _bundle(client, ids)
     bundle["connectors"][0]["name"] = "wpf-brand-new-name"
     bundle["destinations"][0]["name"] = "wpf-brand-new-dest"
+    bundle["streams"][0]["name"] = "wpf-brand-new-stream"
     prev = _preview(client, bundle)
     assert prev["name_conflicts"] == []
     assert prev["requires_name_conflict_choice"] is False
@@ -556,8 +557,10 @@ def test_apply_rename_creates_unique_names_and_never_duplicates(client: TestClie
     dest_names = _names(db_session, Destination)
     assert len(set(dest_names)) == len(dest_names) == 3
     renamed = first.json()["renamed"]
+    stream_name = bundle["streams"][0]["name"]
     assert {(r["entity_type"], r["name"], r["new_name"]) for r in renamed} == {
         ("connector", "wpf-export-connector", "wpf-export-connector (2)"),
+        ("stream", stream_name, f"{stream_name} (2)"),
         ("destination", "wpf-export-dest", "wpf-export-dest (2)"),
     }
     # Imported streams are re-bound to the renamed destination, never to the original one.
@@ -570,6 +573,7 @@ def test_apply_skip_destination_only_skips_routes_that_use_it(client: TestClient
     ids = _seed_secret_bearing_graph(db_session)
     bundle = _bundle(client, ids)
     bundle["connectors"][0]["name"] = "wpf-new-connector-only"
+    bundle["streams"][0]["name"] = "wpf-new-stream-only"
     prev = _preview(client, bundle)
     assert [c["entity_type"] for c in prev["name_conflicts"]] == ["destination"]
     res = _apply(client, bundle, prev["preview_token"], on_name_conflict="skip")

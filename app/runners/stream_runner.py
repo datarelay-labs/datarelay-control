@@ -46,7 +46,13 @@ from app.schema_drift_policy.delivery_log_stages import (
 from app.http.shared_request_builder import build_runtime_checkpoint_template_context
 from app.runtime.copy_utils import copy_event_dict, copy_events, copy_json_value, slim_checkpoint_for_log
 from app.routes.repository import disable_route, failure_policy_disable_reason
-from app.runtime.errors import MappingError, ProtectionApplicationError, QuarantinePersistenceError, SourceFetchError
+from app.runtime.errors import (
+    EnrichmentError,
+    MappingError,
+    ProtectionApplicationError,
+    QuarantinePersistenceError,
+    SourceFetchError,
+)
 from app.runtime.stream_context import StreamContext
 from app.runtime.manual_run_attempt import ManualRunAttempt, ManualRunRejected, stage_manual_run_reservation
 from app.streams.repository import update_stream_status
@@ -804,6 +810,8 @@ class StreamRunner(BaseRunner):
             error_code = "RUNTIME_INTERNAL_ERROR"
             if isinstance(exc, SourceFetchError):
                 error_code = "SOURCE_FETCH_FAILED"
+            elif isinstance(exc, (MappingError, EnrichmentError)):
+                error_code = "TRANSFORM_FAILED"
             elif isinstance(exc, ProtectionApplicationError):
                 error_code = "PROTECTION_APPLICATION_FAILED"
             elif isinstance(exc, QuarantinePersistenceError):

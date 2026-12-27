@@ -22,6 +22,7 @@ const READ_BACK_UNAVAILABLE =
  */
 export function classifyPersistError(error: string): PersistConcern {
   const text = error.toLowerCase()
+  if (text.startsWith('transform not saved')) return 'unconfirmed'
   if (text.includes('mapping-ui')) return 'mapping'
   if (text.includes('schema-drift')) return 'unconfirmed'
   if (

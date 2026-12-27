@@ -262,6 +262,6 @@ describe('StepDataProtection', () => {
       { key: 'o', fieldPath: '$.email', routeDraftKey: 'r2', protectionAction: 'hash', deliveryBehavior: 'block', enabled: true },
     ]
     render(<StepDataProtection state={routeScoped} onChange={vi.fn()} sharedIntents={sharedIntents} />)
-    expect(screen.getByTestId('shared-route-override-note-row-1')).toHaveTextContent('It replaces this rule.')
+    expect(screen.getByTestId('shared-route-override-note-row-1')).toHaveTextContent('This rule replaces it when you save.')
   })
 })

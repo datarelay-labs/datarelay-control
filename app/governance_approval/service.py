@@ -144,6 +144,20 @@ def _load_events_for_policy(db: Session, policy_id: int) -> list[GovernancePolic
     )
 
 
+def approval_history_for_audit(db: Session, policy_id: int) -> list[dict[str, Any]]:
+    """The approval trail as plain values, for the audit row written when the policy is deleted."""
+
+    return [
+        {
+            "event_type": ev.event_type,
+            "actor": ev.actor,
+            "comment": ev.comment,
+            "created_at": ev.created_at.isoformat(),
+        }
+        for ev in _load_events_for_policy(db, policy_id)
+    ]
+
+
 def _latest_submit_index(events: list[GovernancePolicyApprovalEvent]) -> int | None:
     for idx in range(len(events) - 1, -1, -1):
         if events[idx].event_type == APPROVAL_EVENT_SUBMITTED:

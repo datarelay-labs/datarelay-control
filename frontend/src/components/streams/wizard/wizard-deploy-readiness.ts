@@ -18,7 +18,7 @@ import {
   computeLegacySubstepCompletion,
   computeReviewGateTerms,
   wizardDataProtectionIntentReady,
-  wizardMappingContentReady,
+  wizardTransformReady,
   type RouteProcessingStatus,
   type WizardLegacySubstepKey,
   type WizardRouteDraft,
@@ -435,10 +435,7 @@ export function computeDeployReadiness(
   const syncPositionOk = isDatabase ? dbIssue == null : !httpRecordSelection || wizardCheckpointConfirmed(state)
 
   const mappedCount = state.mapping.filter((m) => m.outputField.trim() && m.sourceJsonPath.trim()).length
-  const mappingReady =
-    wizardMappingContentReady(state) ||
-    state.transformRules.some((r) => r.outputField.trim()) ||
-    (!httpRecordSelection && !isDatabase && state.unmappedFieldsPolicy === 'pass_through')
+  const mappingReady = wizardTransformReady(state)
   const enrichmentDupes = countDuplicateEnrichmentKeys(state.enrichment)
   const enrichmentValid =
     state.enrichment.length === 0 || state.enrichment.every((e) => e.fieldName.trim().length > 0)

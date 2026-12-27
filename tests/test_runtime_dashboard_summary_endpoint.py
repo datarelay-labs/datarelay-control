@@ -676,3 +676,6 @@ def test_dashboard_open_schema_field_drift_count_open_only(
 
     body = dashboard_client.get("/api/v1/runtime/dashboard/summary").json()
     assert body["open_schema_field_drift_count"] == 2
+    assert [(row["stream_id"], row["open_count"]) for row in body["open_schema_field_drift_streams"]] == [
+        (h1["stream_id"], 2)
+    ]

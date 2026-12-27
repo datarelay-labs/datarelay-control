@@ -44,6 +44,11 @@ impl BasicMapping {
         })
     }
 
+    /// Names of the mapped output fields, in persisted order.
+    pub fn output_fields(&self) -> impl Iterator<Item = &Arc<str>> {
+        self.fields.iter().map(|(name, _)| name)
+    }
+
     /// Project one event. Output values share structure with the event
     /// (copy-on-write), so no deep copy is made.
     pub fn apply(&self, event: &Value) -> Result<Value> {

@@ -66,19 +66,13 @@ function deliveryBehaviorToPolicyAction(behavior: WizardDeliveryBehavior): Polic
   return 'quarantine'
 }
 
-function classificationLevelForAction(action: WizardProtectionAction): ClassificationLevel | null {
-  switch (action) {
-    // Audit only leaves the value as is but the field stays sensitive: it keeps its
-    // classification so the policy matches and records an audit decision (BFS F-303).
-    case 'audit':
-    case 'mask_full':
-    case 'mask_partial':
-    case 'tokenize':
-    case 'hash':
-      return 'CONFIDENTIAL'
-    default:
-      return 'CONFIDENTIAL'
-  }
+/**
+ * Level of the classification rule that goes with a protection rule. Every action keeps it, Audit
+ * only included, so the policy matches and records an audit decision (BFS F-303). A secret stays
+ * Restricted as it is without a rule: protecting it must not lower the event's level (BFS F-2738).
+ */
+function classificationLevelForClass(sensitivityClass: WizardSensitivityClass): ClassificationLevel {
+  return sensitivityClass === 'secret' ? 'RESTRICTED' : 'CONFIDENTIAL'
 }
 
 function aggregateIntents(intents: WizardDataProtectionIntent[]): AggregatedClassIntent[] {
@@ -89,7 +83,7 @@ function aggregateIntents(intents: WizardDataProtectionIntent[]): AggregatedClas
     const fieldPath = intent.detectedField.trim()
     const sensitivityClass = inferWizardSensitivityClass(fieldPath)
     const existing = byClass.get(sensitivityClass)
-    const classificationLevel = classificationLevelForAction(intent.protectionAction)
+    const classificationLevel = classificationLevelForClass(sensitivityClass)
     const needsFieldProtection = protectionActionNeedsFieldRule(intent.protectionAction)
 
     if (!existing) {

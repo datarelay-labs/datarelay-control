@@ -71,10 +71,11 @@ def _add_open_drift(db: Session, stream_id: int, field_path: str) -> StreamSchem
 
 
 def _configure_nickname_mapping(db: Session, stream_id: int) -> None:
+    """Map everything but ``$.user.nickname``: that field arrives through pass-through and is unknown."""
+
     mapping = db.query(Mapping).filter(Mapping.stream_id == stream_id).one()
     mapping.field_mappings_json = {
         **dict(mapping.field_mappings_json or {}),
-        "nickname": "$.user.nickname",
         "event_id": "$.id",
         "message": "$.message",
     }
@@ -215,7 +216,7 @@ def test_unknown_normal_require_review_delivers_with_review_log(
         if log.get("stage") == "schema_drift_policy_review_required"
     ]
     assert review_logs
-    assert review_logs[0]["field_path"] == "$.nickname"
+    assert review_logs[0]["field_path"] == "$.user.nickname"
     assert review_logs[0]["policy_type"] == "unknown_normal"
     assert review_logs[0]["sensitive"] is False
 
@@ -261,8 +262,7 @@ def test_unknown_normal_quarantine_blocks_delivery_and_checkpoint(
         quarantine_row,
         stream_names={stream_id: fixture["stream_name"]},
         stream_policies={},
-        replayed_streams=set(),
-        until=quarantine_row.created_at,
+        replayed_quarantine_ids=set(),
     )
     assert entry.policy_name == "Schema Drift Policy — Unknown Normal Field"
     merged = merge_schema_drift_quarantine(
@@ -804,7 +804,7 @@ def test_require_review_persists_schema_drift_delivery_log(
     )
     assert review_rows
     assert review_rows[0].message.startswith("Schema drift policy review required:")
-    assert review_rows[0].payload_sample.get("field_path") == "$.nickname"
+    assert review_rows[0].payload_sample.get("field_path") == "$.user.nickname"
     assert review_rows[0].payload_sample.get("policy_type") == "unknown_normal"
     assert review_rows[0].payload_sample.get("sensitive") is False
 
@@ -841,7 +841,7 @@ def test_quarantine_persists_schema_drift_delivery_log(
     assert summary_rows[0].message == "Schema drift policy: quarantine"
     assert summary_rows[0].payload_sample.get("action") == "quarantine"
     assert summary_rows[0].payload_sample.get("policy_type") == "unknown_normal"
-    assert "$.nickname" in summary_rows[0].payload_sample.get("field_paths", [])
+    assert "$.user.nickname" in summary_rows[0].payload_sample.get("field_paths", [])
 
 
 def _ssn_context(stream_id: int) -> Any:

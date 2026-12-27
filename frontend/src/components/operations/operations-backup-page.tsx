@@ -34,6 +34,8 @@ const MODE_HELP: Record<ImportMode, { title: string; body: string }> = {
   },
 }
 
+const ENTITY_LABELS = { connector: 'Connector', stream: 'Stream', destination: 'Destination' } as const
+
 const NEW_WEBHOOK_URL_FIELD = 'Webhook URL (new)'
 
 /** A new webhook URL is copied from the connector, the other values are entered. */
@@ -257,7 +259,8 @@ export function OperationsBackupPage() {
           <p className="mt-1 leading-relaxed opacity-90">
             Secrets are never written to an export: credentials, tokens and free-text request bodies that contain them are
             replaced by ******** and the file reports how many fields were masked (export_integrity). Re-enter them after
-            importing. PostgreSQL backup/restore remains the database recovery path and is intentionally separate from
+            importing. Event data is left out too: sample values of received fields and the last delivered event of a
+            checkpoint are not in the file; the saved position is. PostgreSQL backup/restore remains the database recovery path and is intentionally separate from
             this workspace.
           </p>
         </div>
@@ -512,7 +515,7 @@ export function OperationsBackupPage() {
                     <ul className="list-inside list-disc space-y-1 text-xs text-amber-950 dark:text-amber-50">
                       {nameConflicts.map((c) => (
                         <li key={`${c.entity_type}-${c.export_id}-${c.name}`}>
-                          {c.entity_type === 'connector' ? 'Connector' : 'Destination'} <strong>{c.name}</strong> already
+                          {ENTITY_LABELS[c.entity_type]} <strong>{c.name}</strong> already
                           exists (id {c.existing_ids.join(', ')})
                         </li>
                       ))}

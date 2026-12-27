@@ -29,7 +29,7 @@ export type ImportNameConflictChoice = 'skip' | 'rename'
 
 /** A connector/destination of the bundle whose final name already exists (apply needs an explicit choice). */
 export type ImportNameConflict = {
-  entity_type: 'connector' | 'destination'
+  entity_type: 'connector' | 'stream' | 'destination'
   name: string
   export_id: number | null
   existing_ids: number[]
@@ -49,7 +49,7 @@ export type ImportPreviewResult = {
 }
 
 export type ImportSkippedEntity = {
-  entity_type: 'connector' | 'destination' | 'route'
+  entity_type: 'connector' | 'stream' | 'destination' | 'route'
   name: string
   export_id: number | null
   reason: 'NAME_EXISTS' | 'DESTINATION_SKIPPED'
@@ -57,7 +57,7 @@ export type ImportSkippedEntity = {
 }
 
 export type ImportRenamedEntity = {
-  entity_type: 'connector' | 'destination'
+  entity_type: 'connector' | 'stream' | 'destination'
   name: string
   new_name: string
   entity_id: number

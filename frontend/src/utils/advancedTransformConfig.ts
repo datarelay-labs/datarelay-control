@@ -12,6 +12,11 @@ const FIELD_MAPPING_PRESERVED_META_KEYS = new Set([
   UNMAPPED_FIELDS_POLICY_KEY,
 ])
 
+/** Keys of `field_mappings` that are settings, not output fields (same list as the server). */
+export function isFieldMappingMetaKey(key: string): boolean {
+  return key === TRANSFORM_RULES_KEY || key === ADVANCED_FIELDS_KEY || FIELD_MAPPING_PRESERVED_META_KEYS.has(key)
+}
+
 /**
  * Preserve stored mapping metadata that legacy field editors do not own.
  * transform_rules is intentionally excluded because the active editor owns it.

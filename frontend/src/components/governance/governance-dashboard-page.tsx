@@ -22,13 +22,13 @@ import {
 } from '../../api/gdcGovernanceViolations'
 import { clearOperationalSnapshotCache, getOperationalSnapshot } from '../../api/operationalSnapshot'
 import { fetchRuntimeDashboardSummary } from '../../api/gdcRuntime'
-import { NAV_PATH } from '../../config/nav-paths'
+import { NAV_PATH, streamSchemaPath } from '../../config/nav-paths'
 import { cn } from '../../lib/utils'
 import { buttonClassName } from '../ui/button-classes'
 import { MetricTile } from '../ui/metric-tile'
 import { SectionHeader } from '../ui/section-header'
 import { StatusChip, type StatusChipStatus } from '../ui/status-chip'
-import { deriveGovernanceOperationalIssues } from './governance-operational-issues'
+import { deriveGovernanceOperationalIssues, type GovernanceOperationalIssueCounts } from './governance-operational-issues'
 import { formatPlatformRelative } from '../../lib/platform-timestamps'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import {
@@ -139,15 +139,11 @@ function OperationalSignalCard({
 export function GovernanceDashboardPage() {
   const [summary, setSummary] = useState<GovernanceDashboardSummaryResponse | null>(null)
   const [violations, setViolations] = useState<GovernanceViolationEntry[]>([])
-  const [operationalIssues, setOperationalIssues] = useState<{
-    noDataStreams: number | null
-    lowVolumeStreams: number | null
-    schemaDriftCount: number | null
-    destinationCapacityWarnings: number | null
-  }>({
+  const [operationalIssues, setOperationalIssues] = useState<GovernanceOperationalIssueCounts>({
     noDataStreams: null,
     lowVolumeStreams: null,
     schemaDriftCount: null,
+    schemaDriftStreams: [],
     destinationCapacityWarnings: null,
   })
   const [window, setWindow] = useState<ViolationWindow>('24h')
@@ -267,7 +263,15 @@ export function GovernanceDashboardPage() {
         priority: quarantined > 0 ? 2 : 42,
         count: quarantined,
       },
-      {
+      ...operationalIssues.schemaDriftStreams.map((stream, index) => ({
+        label: `Check ${formatCount(stream.open_count)} schema change${stream.open_count === 1 ? '' : 's'} on ${stream.stream_name} (Stream #${stream.stream_id})`,
+        to: streamSchemaPath(stream.stream_id),
+        tone: 'green' as const,
+        testId: `gov-action-schema-drift-${stream.stream_id}`,
+        priority: 3 + index / 100,
+        count: stream.open_count,
+      })),
+      ...(operationalIssues.schemaDriftStreams.length > 0 ? [] : [{
         label:
           schemaChanges != null
             ? `Check ${formatCount(schemaChanges)} schema change${schemaChanges === 1 ? '' : 's'}`
@@ -277,10 +281,10 @@ export function GovernanceDashboardPage() {
         testId: 'gov-action-schema-drift',
         priority: schemaChanges != null && schemaChanges > 0 ? 3 : 43,
         count: schemaChanges ?? 0,
-      },
+      }]),
     ]
     return actions.sort((a, b) => a.priority - b.priority)
-  }, [summary, operationalIssues.schemaDriftCount])
+  }, [summary, operationalIssues.schemaDriftCount, operationalIssues.schemaDriftStreams])
 
   const quickActions = [
     {

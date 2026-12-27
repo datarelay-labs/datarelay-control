@@ -324,8 +324,9 @@ def list_open_field_drifts(db: Session, stream_id: int) -> list[StreamSchemaFiel
 def list_unresolved_field_drifts(db: Session, stream_id: int) -> list[StreamSchemaFieldDrift]:
     """Findings the drift policy still applies to.
 
-    Acknowledge only records that an operator saw the finding; the field stays unknown until
-    the baseline is reset or it is resolved, so the policy must not stop (BFS F-1313).
+    Acknowledge records that an operator saw the finding. It ends a required review of a normal
+    field, but must not switch off Drop or Quarantine (BFS F-1313, F-2734), so acknowledged
+    findings are returned too and the policy decides.
     """
 
     return [

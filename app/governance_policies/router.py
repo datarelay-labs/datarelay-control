@@ -51,6 +51,7 @@ from app.governance_policies.service import (
     list_policy_assignments,
     preview_governance_policy,
     preview_policy_json,
+    record_policy_audit,
     retire_policy,
     set_policy_assignments,
     submit_policy_for_review,
@@ -78,6 +79,7 @@ async def get_governance_policies(
 @router.post("/policies", response_model=GovernancePolicyResponse, status_code=201)
 async def post_governance_policy(
     body: GovernancePolicyCreateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     _auth=Depends(require_governance_write()),
 ) -> GovernancePolicyResponse:
@@ -89,6 +91,9 @@ async def post_governance_policy(
             category=body.category,
             status=body.status,
             policy_json=body.policy_json.model_dump(),
+        )
+        record_policy_audit(
+            db, action="GOVERNANCE_POLICY_CREATE", policy_id=row.id, policy_name=row.name, request=request
         )
         db.commit()
     except GovernancePolicyValidationError as exc:
@@ -124,11 +129,12 @@ async def get_governance_policy_by_id(
 async def put_governance_policy(
     policy_id: int,
     body: GovernancePolicyUpdateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     _auth=Depends(require_governance_write()),
 ) -> GovernancePolicyResponse:
     try:
-        update_governance_policy(
+        row = update_governance_policy(
             db,
             policy_id=policy_id,
             name=body.name,
@@ -136,6 +142,14 @@ async def put_governance_policy(
             category=body.category,
             status=body.status,
             policy_json=body.policy_json.model_dump() if body.policy_json is not None else None,
+        )
+        record_policy_audit(
+            db,
+            action="GOVERNANCE_POLICY_UPDATE",
+            policy_id=row.id,
+            policy_name=row.name,
+            request=request,
+            version=int(row.version),
         )
         db.commit()
     except GovernancePolicyNotFoundError as exc:
@@ -178,7 +192,10 @@ async def post_governance_policy_submit_review(
 ) -> GovernancePolicyResponse:
     try:
         # F-187: record the submitter exactly like POST /governance/approvals/{id}/submit does.
-        submit_policy_for_review(db, policy_id, actor=resolve_governance_actor(request))
+        row = submit_policy_for_review(db, policy_id, actor=resolve_governance_actor(request))
+        record_policy_audit(
+            db, action="GOVERNANCE_POLICY_SUBMIT", policy_id=row.id, policy_name=row.name, request=request
+        )
         db.commit()
     except GovernancePolicyNotFoundError as exc:
         db.rollback()
@@ -215,7 +232,10 @@ async def post_governance_policy_activate(
                 actor=resolve_governance_actor(request),
                 allow_self_approval=bool(body and body.allow_self_approval),
             )
-        activate_policy(db, policy_id)
+        row = activate_policy(db, policy_id)
+        record_policy_audit(
+            db, action="GOVERNANCE_POLICY_ACTIVATE", policy_id=row.id, policy_name=row.name, request=request
+        )
         db.commit()
     except GovernancePolicyNotFoundError as exc:
         db.rollback()
@@ -241,11 +261,15 @@ async def post_governance_policy_activate(
 @router.post("/policies/{policy_id}/retire", response_model=GovernancePolicyResponse)
 async def post_governance_policy_retire(
     policy_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     _auth=Depends(require_policy_activate()),
 ) -> GovernancePolicyResponse:
     try:
-        retire_policy(db, policy_id)
+        row = retire_policy(db, policy_id)
+        record_policy_audit(
+            db, action="GOVERNANCE_POLICY_RETIRE", policy_id=row.id, policy_name=row.name, request=request
+        )
         db.commit()
     except GovernancePolicyNotFoundError as exc:
         db.rollback()
@@ -265,11 +289,12 @@ async def post_governance_policy_retire(
 @router.delete("/policies/{policy_id}", status_code=204)
 async def delete_governance_policy_by_id(
     policy_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     _auth=Depends(require_governance_write()),
 ) -> None:
     try:
-        delete_governance_policy(db, policy_id)
+        delete_governance_policy(db, policy_id, request=request)
         db.commit()
     except GovernancePolicyNotFoundError as exc:
         db.rollback()
@@ -307,6 +332,7 @@ async def get_governance_policy_assignments(
 async def put_governance_policy_assignments(
     policy_id: int,
     body: GovernancePolicyAssignmentsRequest,
+    request: Request,
     db: Session = Depends(get_db),
     _auth=Depends(require_governance_write()),
 ) -> GovernancePolicyAssignmentsResponse:
@@ -315,6 +341,15 @@ async def put_governance_policy_assignments(
             db,
             policy_id=policy_id,
             assignments=[entry.model_dump() for entry in body.assignments],
+        )
+        policy = get_governance_policy(db, policy_id)
+        record_policy_audit(
+            db,
+            action="GOVERNANCE_POLICY_ASSIGN",
+            policy_id=policy_id,
+            policy_name=str(policy.name) if policy is not None else "",
+            request=request,
+            stream_ids=[int(entry["stream_id"]) for entry in assignments if entry["enabled"]],
         )
         db.commit()
     except GovernancePolicyNotFoundError as exc:

@@ -29,7 +29,7 @@ from app.schema_drift_policy.path_resolve import (
 )
 from app.schema_drift_policy.schemas import SchemaDriftPolicyConfig, load_schema_drift_policy
 from app.schema_observation.drift_detection import list_unresolved_field_drifts
-from app.schema_observation.models import DRIFT_CATEGORY_FIELD_ADDED
+from app.schema_observation.models import DRIFT_CATEGORY_FIELD_ADDED, DRIFT_STATUS_ACKNOWLEDGED
 from app.sensitive_detection.context import SensitiveDetectionContext
 
 logger = logging.getLogger(__name__)
@@ -158,7 +158,7 @@ def _known_schema_paths(
         if isinstance(source, str) and source.strip().startswith("$"):
             known.add(source.strip())
         elif isinstance(source, dict):
-            for key in ("source", "source_path", "path", "json_path"):
+            for key in ("source", "source_path", "source_json_path", "path", "json_path"):
                 value = source.get(key)
                 if isinstance(value, str) and value.strip().startswith("$"):
                     known.add(value.strip())
@@ -288,6 +288,8 @@ def apply_schema_drift_policy_to_batch(
     # A false-positive decision answers "is it sensitive": the field then follows the policy
     # for normal fields (BFS F-1402).
     not_sensitive = _false_positive_paths(db, stream_id) if sensitive_by_path else set()
+    mapped_paths = _known_schema_paths(field_mappings=field_mappings)
+    mapped_paths |= _known_schema_paths(field_mappings=shared_field_mappings)
 
     for drift in open_drifts:
         extracted_path = str(drift.field_path or "").strip()
@@ -317,6 +319,16 @@ def apply_schema_drift_policy_to_batch(
         sensitivity_class = sensitive_by_path.get(enriched_path)
         is_sensitive = enriched_path in sensitive_by_path and not ({extracted_path, enriched_path} & not_sensitive)
         if not is_sensitive:
+            # A normal field is decided once the operator maps it, whatever the policy says, or
+            # acknowledges it while it waits for review (BFS F-2734, F-2735). A sensitive field
+            # keeps its policy until a protection rule or a false-positive decision covers it.
+            if extracted_path in mapped_paths:
+                continue
+            if (
+                config.unknown_normal_field_policy == "require_review"
+                and str(drift.status) == DRIFT_STATUS_ACKNOWLEDGED
+            ):
+                continue
             sensitivity_class = None
         unknown_fields.append(
             UnknownFieldMatch(

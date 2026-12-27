@@ -16,6 +16,7 @@ import {
 import { notifyStreamGovernanceChanged } from '../../lib/stream-governance-events'
 import { compatibleGovernancePreload } from '../../lib/stream-governance-snapshot'
 import { cn } from '../../lib/utils'
+import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { formatApiErrorMessage } from '../../lib/api-error-message'
@@ -80,6 +81,8 @@ export function SensitiveFindingsPanel({
   const [summary, setSummary] = useState<StreamSensitiveFindingsSummaryResponse | null>(preload ?? null)
   const [findings, setFindings] = useState<SensitiveFinding[]>([])
   const [acknowledgedFindings, setAcknowledgedFindings] = useState<SensitiveFinding[]>([])
+  const [falsePositives, setFalsePositives] = useState<SensitiveFinding[]>([])
+  const [falsePositiveQuestion, setFalsePositiveQuestion] = useState<SensitiveFinding | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [applyFindingId, setApplyFindingId] = useState<number | null>(null)
@@ -93,6 +96,10 @@ export function SensitiveFindingsPanel({
     setLoading(true)
     setError(null)
     try {
+      const all = await fetchStreamSensitiveFindings(streamId, 'all')
+      setFalsePositives(
+        (all?.findings ?? []).filter((f) => f.status === 'resolved' && f.resolution === 'false_positive'),
+      )
       const skipSummary = opts?.skipSummary === true
       if (skipSummary) {
         const [d, ack] = await Promise.all([
@@ -196,7 +203,24 @@ export function SensitiveFindingsPanel({
     setMessage(null)
     try {
       await resolveSensitiveFinding(streamId, findingId, 'false_positive')
-      setMessage('Marked as false positive.')
+      setFalsePositiveQuestion(null)
+      setMessage('Marked as false positive. The field is no longer protected as sensitive.')
+      await load()
+      notifyStreamGovernanceChanged(streamId)
+    } catch (e) {
+      setMessage(formatApiErrorMessage(e))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function onUndoFalsePositive(finding: SensitiveFinding) {
+    if (!canOperate) return
+    setActionBusy(true)
+    setMessage(null)
+    try {
+      await acknowledgeSensitiveFinding(streamId, finding.id)
+      setMessage(`${finding.field_path} is treated as sensitive again. Apply protection to set how it is delivered.`)
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
@@ -358,7 +382,7 @@ export function SensitiveFindingsPanel({
                         <button
                           type="button"
                           disabled={actionBusy}
-                          onClick={() => void onFalsePositive(f.id)}
+                          onClick={() => setFalsePositiveQuestion(f)}
                           className="rounded border border-slate-200/90 px-2 py-0.5 text-[10px] font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-gdc-border dark:hover:bg-gdc-rowHover"
                         >
                           False positive
@@ -372,6 +396,54 @@ export function SensitiveFindingsPanel({
           </table>
         </div>
       ) : null}
+
+      {falsePositives.length > 0 ? (
+        <div className="mt-4" data-testid="sensitive-false-positives">
+          <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+            Marked as false positive (not protected as sensitive)
+          </p>
+          <ul className="mt-1 space-y-1">
+            {falsePositives.map((f) => (
+              <li key={`fp-${f.id}`} className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="font-mono text-[10px]">{f.field_path}</span>
+                <span>{classLabel(f.sensitivity_class)}</span>
+                {canOperate ? (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    aria-label={`Undo false positive for ${f.field_path}`}
+                    onClick={() => void onUndoFalsePositive(f)}
+                    className="rounded border border-slate-200/90 px-2 py-0.5 text-[10px] font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-gdc-border dark:hover:bg-gdc-rowHover"
+                  >
+                    Undo
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <DangerousActionDialog
+        open={falsePositiveQuestion != null}
+        onOpenChange={(open) => {
+          if (!open) setFalsePositiveQuestion(null)
+        }}
+        title="Mark this field as not sensitive?"
+        targetName={falsePositiveQuestion?.field_path}
+        impactBullets={[
+          'The value will be delivered as received to every Destination of this Stream, unless a protection rule covers the field.',
+          'A protection rule that was added from this finding is switched off.',
+        ]}
+        reversibility="You can undo this here later. Events delivered in the meantime cannot be recalled."
+        risk="high"
+        primaryLabel="Mark as false positive"
+        busy={actionBusy}
+        onConfirm={() => {
+          if (falsePositiveQuestion != null) void onFalsePositive(falsePositiveQuestion.id)
+        }}
+        dataTestId="false-positive-dialog"
+      />
 
       {applyFindingId != null && canOperate ? (
         <div

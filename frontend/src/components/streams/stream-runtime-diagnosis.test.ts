@@ -43,6 +43,12 @@ function input(overrides: Partial<BuildStreamDiagnosisInput> = {}): BuildStreamD
 }
 
 describe('buildStreamDiagnosis', () => {
+  it('names a Transform failure of the latest run instead of a clear mapping (BFS F-2727)', () => {
+    const diagnosis = buildStreamDiagnosis(input({ transformFailureMessage: 'JSONata evaluation failed: x' }))
+    expect(diagnosis.causes.find((item) => item.key === 'mapping')).toMatchObject({ tone: 'critical' })
+    expect(diagnosis.whatHappened).toContain('JSONata evaluation failed: x')
+  })
+
   it('keeps a calm summary when evidence shows no failure', () => {
     const diagnosis = buildStreamDiagnosis(input())
     expect(diagnosis.whatHappened).toMatch(/No source, mapping, schema drift/i)

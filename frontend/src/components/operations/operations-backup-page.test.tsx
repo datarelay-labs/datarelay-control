@@ -243,7 +243,10 @@ describe('OperationsBackupPage', () => {
       conflicts: [],
       warnings: [],
       unsupported_items: [],
-      name_conflicts: [{ entity_type: 'destination', name: 'd1', export_id: 1, existing_ids: [3], message: 'm' }],
+      name_conflicts: [
+        { entity_type: 'destination', name: 'd1', export_id: 1, existing_ids: [3], message: 'm' },
+        { entity_type: 'stream', name: 's1', export_id: 2, existing_ids: [8], message: 'm' },
+      ],
       requires_name_conflict_choice: true,
       preview_token: 'tok-3',
     })
@@ -262,6 +265,7 @@ describe('OperationsBackupPage', () => {
       target: { value: '{"version":2,"connectors":[{"id":4,"name":"x"}]}' },
     })
     await user.click(screen.getByRole('button', { name: 'Validate & preview' }))
+    expect(await screen.findByTestId('backup-name-conflicts')).toHaveTextContent('Stream s1 already exists (id 8)')
     await user.selectOptions(
       await screen.findByRole('combobox', { name: 'When a name already exists' }),
       'rename',

@@ -929,7 +929,7 @@ export function ApprovalWorkflowPage() {
                   'The policy is withdrawn from its assigned Streams. Named policies are preview only, so event delivery does not change.',
                   'It stays in the catalog as Retired and can then be deleted.',
                 ]
-              : ['The retired policy definition and its assignments are removed. This cannot be undone.']
+              : ['The retired policy definition and its assignments are removed. This cannot be undone. Its approval history stays in Governance Audit.']
           }
           risk={lifecycleConfirm === 'retire' ? 'medium' : 'high'}
           primaryLabel={lifecycleConfirm === 'retire' ? 'Retire policy' : 'Delete policy'}

@@ -58,6 +58,11 @@ from app.runtime.schemas import (
     StreamUISaveRequest,
     StreamUISaveResponse,
 )
+from app.runtime.transform_validation import (
+    TransformConfigError,
+    assert_stream_transform_can_run,
+    assert_transform_can_run,
+)
 from app.streams.models import Stream
 
 
@@ -152,6 +157,8 @@ def stage_stream_start(db: Session, stream_id: int, request: object | None = Non
     # overlap two runs and duplicate deliveries, so Start is refused until the stop completes.
     if str(stream.status) == "STOPPING" and not _stream_runtime_is_terminal(stream_id):
         raise StreamStopInProgressError(stream_id)
+    # A Transform that cannot run would lose every event (BFS F-2727).
+    assert_stream_transform_can_run(db, stream_id)
     stream.enabled = True
     stream.status = "RUNNING"
     journal.record_audit_event(
@@ -248,7 +255,7 @@ def stage_selected_stream_start(
 def start_stream(db: Session, stream_id: int, request: object | None = None) -> RuntimeStreamControlResponse:
     try:
         stream = stage_stream_start(db, stream_id, request)
-    except StreamStopInProgressError:
+    except (StreamStopInProgressError, TransformConfigError):
         db.rollback()
         raise
     db.commit()
@@ -387,6 +394,7 @@ def save_runtime_stream_mapping(
     fields = dict(payload.field_mappings)
 
     _assert_mapping_paths_relative_to_extracted_event(fields, payload.event_array_path, payload.event_root_path)
+    assert_transform_can_run(field_mappings=fields)
 
     if mapping is None:
         mapping = Mapping(
@@ -447,6 +455,11 @@ def stage_runtime_mapping_ui_config(
     stream = db.query(Stream).filter(Stream.id == stream_id).first()
     if stream is None:
         raise StreamNotFoundError(stream_id)
+
+    assert_transform_can_run(
+        field_mappings=payload.mapping.field_mappings if payload.mapping is not None else None,
+        enrichment=payload.enrichment.enrichment if payload.enrichment is not None else None,
+    )
 
     mapping_saved = False
     enrichment_saved = False
@@ -640,6 +653,7 @@ def save_runtime_stream_enrichment(
 
     db_policy = _ENRICHMENT_OVERRIDE_API_TO_DB[payload.override_policy]
     fields = dict(payload.enrichment)
+    assert_transform_can_run(enrichment=fields)
 
     enrichment = db.query(Enrichment).filter(Enrichment.stream_id == stream_id).first()
     if enrichment is None:

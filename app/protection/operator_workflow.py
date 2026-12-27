@@ -20,6 +20,7 @@ from app.protection.models import (
 from app.sensitive_detection.detection import _confirm_runs
 from app.sensitive_detection.models import (
     FINDING_STATUS_ACKNOWLEDGED,
+    FINDING_STATUS_OPEN,
     FINDING_STATUS_RESOLVED,
     RESOLUTION_FALSE_POSITIVE,
     RESOLUTION_PROTECTION_APPLIED,
@@ -285,6 +286,7 @@ def upsert_protection_rules_direct_bulk(
                     "existing_rule_id": int(rule.id) if rule is not None else None,
                 }
             )
+    reopen_unprotected_findings(db, stream_id=stream_id)
     return out, created, updated, skipped
 
 
@@ -460,6 +462,50 @@ def _acknowledged_finding_for_path(
     return finding
 
 
+def reopen_unprotected_findings(db: Session, *, stream_id: int) -> list[str]:
+    """Open findings again whose protection rule was removed or switched off (F-2772).
+
+    A finding resolved as "protection applied" is only settled while something still protects
+    the field; otherwise it leaves the Stream in clear with nothing for the operator to see.
+    """
+
+    from app.routes.models import Route
+
+    db.flush()
+    resolved = list(
+        db.execute(
+            select(StreamSensitiveFinding).where(
+                StreamSensitiveFinding.stream_id == stream_id,
+                StreamSensitiveFinding.status == FINDING_STATUS_RESOLVED,
+                StreamSensitiveFinding.resolution == RESOLUTION_PROTECTION_APPLIED,
+            )
+        ).scalars()
+    )
+    if not resolved:
+        return []
+    rule_paths = [str(rule.field_path) for rule in load_enabled_rules(db, stream_id)]
+    has_routes = (
+        db.execute(select(Route.id).where(Route.stream_id == stream_id, Route.enabled.is_(True)).limit(1)).first()
+        is not None
+    )
+    reopened: list[str] = []
+    for finding in resolved:
+        path = str(finding.field_path)
+        if any(path == rule or path.startswith((f"{rule}.", f"{rule}[")) for rule in rule_paths):
+            continue
+        if has_routes and not routes_not_protecting_field(db, stream_id=stream_id, field_path=path):
+            continue
+        finding.status = FINDING_STATUS_OPEN
+        finding.resolution = None
+        finding.resolved_at = None
+        finding.resolved_by = None
+        finding.acknowledged_at = None
+        finding.acknowledged_by = None
+        reopened.append(path)
+    db.flush()
+    return reopened
+
+
 def patch_protection_rule(
     db: Session,
     *,
@@ -486,6 +532,8 @@ def patch_protection_rule(
     if sensitivity_class is not None:
         rule.sensitivity_class = sensitivity_class
     rule.updated_at = datetime.now(timezone.utc)
+    if enabled is False:
+        reopen_unprotected_findings(db, stream_id=stream_id)
     return rule
 
 
