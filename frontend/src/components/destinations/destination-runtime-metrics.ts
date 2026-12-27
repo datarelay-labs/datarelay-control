@@ -116,7 +116,7 @@ function destinationRecoveryNote(row: DestinationListItem, healthRow: Destinatio
   if (hasDeliveryAfterFailedProbe(row, healthRow)) {
     return 'Delivery recovered after the last failed connection test. Retest to confirm the probe.'
   }
-  if (Number.isFinite(successAt) && Number.isFinite(failureAt) && successAt > failureAt &&
+  if (Number.isFinite(successAt) && Number.isFinite(failureAt) && successAt >= failureAt &&
       row.last_connectivity_test_success !== false) {
     return 'Delivery recovered; the selected-window success rate still includes earlier failures.'
   }

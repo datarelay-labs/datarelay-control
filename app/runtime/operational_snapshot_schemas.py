@@ -61,6 +61,7 @@ class OperationalRouteSnapshot(BaseModel):
     destination_type: str | None = None
     enabled: bool
     failure_policy: str | None = None
+    turned_off_by_failure_policy: bool = False
     health_status: OperationalHealthStatus
     delivered_eps_1m: float
     failed_eps_1m: float

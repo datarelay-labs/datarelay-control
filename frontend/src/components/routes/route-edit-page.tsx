@@ -887,10 +887,6 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           <p className="text-[13px] text-slate-600 dark:text-gdc-muted">
             Configure how data is delivered from the stream to the destination.
           </p>
-          <p className="text-[11px] text-slate-500 dark:text-gdc-muted">
-            Save state ·{' '}
-            {isCreateMode ? 'API-backed (POST /api/v1/routes/)' : 'API-backed (PUT /api/v1/routes/{id})'}
-          </p>
           {!isCreateMode && backendRouteId != null && canOpenGovernanceWorkspace ? (
             <Link
               to={governanceWorkspacePath({
@@ -1438,7 +1434,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
 
       <p className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-gdc-muted">
         <ShieldCheck className="h-3 w-3" />
-        Delivery settings persist on the route entity; transform overrides use route_mappings and route_enrichments when enabled.
+        Delivery settings belong to this Route. Its own mapping and enrichment are used only when you turn them on.
       </p>
 
       {discardOpen ? (

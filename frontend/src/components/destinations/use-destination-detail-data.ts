@@ -49,6 +49,7 @@ export type DestinationDetailRuntimeBundle = {
     streamName: string
     deliveryMode: string
     status: 'ACTIVE' | 'PAUSED' | 'ERROR' | 'IDLE' | 'DEGRADED'
+    turnedOffByFailurePolicy?: boolean
     epsAvg: number
     successRate5m: number | null
   }[]
@@ -56,7 +57,10 @@ export type DestinationDetailRuntimeBundle = {
   currentEps: number | null
   failed24h: number | null
   avgLatencyMs: number | null
+  /** Latest successful delivery. */
   lastDeliveryAt: string | null
+  /** Latest delivery attempt, successful or not. */
+  lastActivityAt: string | null
   lastErrorMessage: string | null
   recentActivity: ReturnType<typeof mapLogToDeliveryActivity>[]
   recentFailures: ReturnType<typeof mapLogToRecentFailure>[]
@@ -270,6 +274,7 @@ export function useDestinationDetailData(destinationId: number | null): Destinat
         streamName: r.stream_name,
         deliveryMode: metrics.deliveryMode,
         status: r.route_enabled === false ? ('PAUSED' as const) : metrics.status,
+        turnedOffByFailurePolicy: snapshotRoutes.some((s) => s.route_id === r.route_id && s.turned_off_by_failure_policy === true),
         epsAvg: metrics.epsAvg,
         successRate5m: metrics.successRate5m,
       }
@@ -300,7 +305,11 @@ export function useDestinationDetailData(destinationId: number | null): Destinat
 
   const currentEps = useMemo(() => computeDestinationCurrentEps(snapshotDest), [snapshotDest])
 
-  const failed24h = useMemo(() => failureCountFromAnalytics(failuresAnalytics), [failuresAnalytics])
+  // Same source as the success rate, so the two figures always agree (BFS F-2743).
+  const failed24h = useMemo(
+    () => outcomeRow?.failure_events ?? failureCountFromAnalytics(failuresAnalytics),
+    [outcomeRow, failuresAnalytics],
+  )
 
   const recentActivity = useMemo(
     () => recentLogs.slice(0, 8).map((log) => mapLogToDeliveryActivity(log, routeNameById)),
@@ -319,13 +328,16 @@ export function useDestinationDetailData(destinationId: number | null): Destinat
     [recentLogs, routeNameById],
   )
 
-  const lastDeliveryAt = useMemo(
+  const lastDeliveryAt =
+    failuresAnalytics?.last_success_at ?? healthRow?.metrics.last_success_at ?? snapshotDest?.last_success_at ?? null
+
+  const lastActivityAt = useMemo(
     () =>
       lastActivityIso(
-        failuresAnalytics?.last_success_at ?? healthRow?.metrics.last_success_at ?? snapshotDest?.last_success_at,
+        lastDeliveryAt,
         failuresAnalytics?.last_failure_at ?? healthRow?.metrics.last_failure_at ?? snapshotDest?.last_error_at,
       ),
-    [failuresAnalytics, healthRow, snapshotDest],
+    [lastDeliveryAt, failuresAnalytics, healthRow, snapshotDest],
   )
 
   const lastErrorMessage = snapshotDest?.last_error_message ?? null
@@ -346,6 +358,7 @@ export function useDestinationDetailData(destinationId: number | null): Destinat
     failed24h,
     avgLatencyMs,
     lastDeliveryAt,
+    lastActivityAt,
     lastErrorMessage,
     recentActivity,
     recentFailures,

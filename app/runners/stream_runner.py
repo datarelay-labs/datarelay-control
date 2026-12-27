@@ -2348,6 +2348,7 @@ class StreamRunner(BaseRunner):
                             "max_retries": policy.max_retries,
                             "retry_backoff": policy.backoff_mode,
                             "retry_attempts": attempts,
+                            "event_count": len(events),
                         }
                     )
                     if self._dedup_summary is not None:

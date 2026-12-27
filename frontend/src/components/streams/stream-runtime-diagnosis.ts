@@ -92,6 +92,14 @@ export function humanizeRouteFailureMessage(message: string | null | undefined):
   return text.replace(/\.$/, '')
 }
 
+/** Browser dates stop at milliseconds; a retry can succeed within the same one (BFS F-2718). */
+export function isAtOrAfter(value: string, other: string): boolean {
+  const byMs = Date.parse(value) - Date.parse(other)
+  if (byMs !== 0) return byMs > 0
+  const micros = (iso: string) => (/\.(\d+)/.exec(iso)?.[1] ?? '').padEnd(6, '0')
+  return micros(value) >= micros(other)
+}
+
 /**
  * Routes whose newest delivery evidence is a failure. Derived from the same Route Metrics rows the
  * Routes panel uses, so the diagnosis names the Route and Destination at fault.
@@ -110,10 +118,9 @@ export function deriveFailingRoutes(
   const out: FailingRoute[] = []
   for (const row of rows) {
     if (!row.enabled || !(row.failed_last_hour > 0) || !row.last_failure_at) continue
-    const failMs = Date.parse(row.last_failure_at)
     const okMs = row.last_success_at ? Date.parse(row.last_success_at) : Number.NaN
     // A success after the newest failure means the Route recovered.
-    if (Number.isFinite(okMs) && Number.isFinite(failMs) && okMs > failMs) continue
+    if (row.last_success_at && isAtOrAfter(row.last_success_at, row.last_failure_at)) continue
     out.push({
       routeId: row.route_id,
       destinationName: row.destination_name,
@@ -391,7 +398,11 @@ function buildDestinationCause(input: BuildStreamDiagnosisInput): DiagnosisCause
   }
   if (degraded || lowSuccess) {
     const issue = degraded ?? lowSuccess
-    return cause('destination', 'attention', issue?.detail ?? 'Delivery is below the healthy threshold.')
+    // No Route is failing now, so say that the failures ended (BFS F-2748).
+    const ended = (input.failedDeliveriesLastHour ?? 0) > 0
+      ? ' The failures have ended: the latest delivery on every active Route succeeded.'
+      : ''
+    return cause('destination', 'attention', `${issue?.detail ?? 'Delivery is below the healthy threshold.'}${ended}`)
   }
   const failedDeliveries = input.failedDeliveriesLastHour ?? 0
   if (input.deliveryPctKnown && failedDeliveries > 0) {

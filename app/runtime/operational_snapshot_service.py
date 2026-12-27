@@ -134,6 +134,7 @@ def classify_stream_health(
     failed_route_count: int = 0,
     healthy_route_count: int = 0,
     route_count: int = 0,
+    failing_route_count: int | None = None,
     now: datetime | None = None,
 ) -> OperationalHealthStatus:
     """Classify stream operational health.
@@ -150,6 +151,11 @@ def classify_stream_health(
     STOPPING), or not observed yet. HEALTHY requires a success inside the
     freshness window when ``now`` is given; an older success with nothing newer
     is DEGRADED ("no recent ingest/delivery observed").
+
+    ``failed_route_count`` also counts Routes that work again but failed or retried in
+    the last minutes. ``failing_route_count`` counts only Routes whose newest outcome is
+    a failure: with none left and a newer success the Stream is DEGRADED, not ERROR
+    (BFS F-2748).
     """
 
     if not enabled:
@@ -167,14 +173,15 @@ def classify_stream_health(
     healthy_routes = max(0, int(healthy_route_count or 0))
     success_is_fresh = not is_observation_stale(last_success_at, now)
 
-    recovered = (
+    success_is_newest = (
         last_success_at is not None
         and success_is_fresh
         and (last_error_at is None or last_success_at >= last_error_at)
-        and failed_routes == 0
     )
-    if recovered:
+    if success_is_newest and failed_routes == 0:
         return "HEALTHY"
+    if success_is_newest and failing_route_count == 0:
+        return "DEGRADED"
 
     if last_error_at is not None and last_success_at is None:
         return "ERROR"
@@ -260,7 +267,10 @@ def classify_destination_health(
     ERROR escalates the destination only when that delivery evidence shows a
     failure, so policy-only route problems never make a destination unhealthy.
     Route DEGRADED is derived from delivery failures/retries only and still
-    escalates. A passing connectivity test without deliveries is not a health
+    escalates. When the last delivery failed and no Route is left to try again (for
+    example turned off by its failure policy), the destination stays ERROR until
+    that failure is old, then IDLE; an older success does not make it HEALTHY
+    (BFS F-2753). A passing connectivity test without deliveries is not a health
     verdict (IDLE); ``last_connectivity_test_success`` is accepted for callers
     but no longer yields HEALTHY.
     """
@@ -278,6 +288,8 @@ def classify_destination_health(
             return "DEGRADED"
     if any(h == "DEGRADED" for h in route_healths):
         return "DEGRADED"
+    if delivery_failing and last_error_at is not None and (last_success_at is None or last_error_at > last_success_at):
+        return "IDLE" if is_observation_stale(last_error_at, now) else "ERROR"
     if last_success_at is not None and not is_observation_stale(last_success_at, now):
         return "HEALTHY"
     return "IDLE"
@@ -448,6 +460,7 @@ def _with_failure_policy_problems(
     """
 
     problems: list[OperationalProblem] = []
+    auto_disabled: set[int] = set()
     paused = {s.stream_id: s for s in snapshot.streams if s.enabled and str(s.status or "").upper() == "PAUSED"}
     for stream in paused.values():
         cause = max(
@@ -488,6 +501,7 @@ def _with_failure_policy_problems(
             route = by_id.get(int(route_id))
             if route is None:
                 continue
+            auto_disabled.add(route.route_id)
             problems.append(
                 OperationalProblem(
                     severity="critical",
@@ -504,7 +518,11 @@ def _with_failure_policy_problems(
             )
     if not problems:
         return snapshot
-    return snapshot.model_copy(update={"problems": [*problems, *snapshot.problems]})
+    routes = [
+        r.model_copy(update={"turned_off_by_failure_policy": True}) if r.route_id in auto_disabled else r
+        for r in snapshot.routes
+    ]
+    return snapshot.model_copy(update={"routes": routes, "problems": [*problems, *snapshot.problems]})
 
 
 def _assemble_snapshot_from_physical(rows: PhysicalOperationalRows) -> OperationalSnapshotResponse:
@@ -608,6 +626,9 @@ def _assemble_snapshot_from_physical(rows: PhysicalOperationalRows) -> Operation
                 failed_route_count=failed_route_count,
                 healthy_route_count=healthy_route_count,
                 route_count=route_count,
+                failing_route_count=sum(
+                    1 for rid in routes_by_stream.get(stream.id, []) if route_health_by_id[rid] == "ERROR"
+                ),
                 now=rows.now,
             )
         else:
@@ -832,6 +853,7 @@ def _assemble_snapshot(bulk: OperationalSnapshotBulkData) -> OperationalSnapshot
             failed_route_count=failed_route_count,
             healthy_route_count=healthy_route_count,
             route_count=route_count,
+            failing_route_count=sum(1 for h in route_healths if h == "ERROR"),
             now=bulk.now,
         )
         cp = bulk.checkpoints.get(stream.id)
@@ -966,6 +988,19 @@ def _stream_success_stale(stream: OperationalStreamSnapshot, now: datetime | Non
     return stream.last_error_at is None or stream.last_error_at <= stream.last_success_at
 
 
+def _stream_recovery_note(
+    stream: OperationalStreamSnapshot, route_snapshots: list[OperationalRouteSnapshot]
+) -> str | None:
+    """Say that the failures ended when every Route delivers again (BFS F-2748)."""
+
+    if stream.last_success_at is None or stream.last_error_at is None or stream.last_success_at <= stream.last_error_at:
+        return None
+    if any(r.stream_id == stream.stream_id and r.health_status == "ERROR" for r in route_snapshots):
+        return None
+    last_error = stream.last_error_at.astimezone(timezone.utc).strftime("%H:%M:%S UTC")
+    return f"Working again: the last failure was at {last_error} and nothing failed after it."
+
+
 def _build_problems(
     *,
     stream_snapshots: list[OperationalStreamSnapshot],
@@ -991,15 +1026,21 @@ def _build_problems(
                 )
             )
         elif stream.failure_rate_5m is not None and stream.failure_rate_5m > 0.0:
+            recovery = _stream_recovery_note(stream, route_snapshots)
             problems.append(
                 OperationalProblem(
                     severity="warning",
                     scope="stream",
                     stream_id=stream.stream_id,
-                    title=f"Stream {stream.stream_name} had failures in the last 5 minutes",
+                    title=(
+                        f"Stream {stream.stream_name} recovered after failures in the last 5 minutes"
+                        if recovery
+                        else f"Stream {stream.stream_name} had failures in the last 5 minutes"
+                    ),
                     # Failed source reads count as well as failed deliveries (BFS F-1604).
                     message=(
-                        f"{stream.failure_rate_5m:.2f}% of runs and deliveries failed."
+                        (f"{recovery} " if recovery else "")
+                        + f"{stream.failure_rate_5m:.2f}% of runs and deliveries failed."
                         + (f" Last error: {stream.last_error_message}" if stream.last_error_message else "")
                     ),
                     last_seen_at=stream.last_error_at,

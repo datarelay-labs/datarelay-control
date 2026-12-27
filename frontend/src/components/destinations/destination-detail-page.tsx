@@ -27,6 +27,12 @@ import { DESTINATION_NOT_FOUND_MESSAGE } from './destination-detail-model'
 
 type MainTab = 'overview' | 'routes' | 'delivery' | 'health' | 'failures'
 
+function routeStatusLabel(route: { status: string; turnedOffByFailurePolicy?: boolean }): string {
+  if (route.turnedOffByFailurePolicy) return 'Turned off by failure policy'
+  if (route.status === 'PAUSED') return 'Disabled'
+  return route.status === 'IDLE' ? 'Not observed' : route.status
+}
+
 function healthToneFromUi(h: DestinationUiHealth): 'success' | 'warning' | 'error' | 'neutral' {
   switch (h) {
     case 'Healthy':
@@ -333,7 +339,11 @@ export function DestinationDetailPage() {
                     : undefined
                 }
               />
-              <KpiCard label="Failed events (24h)" value={failureCountLabel} />
+              <KpiCard
+                label="Failed events (24h)"
+                value={failureCountLabel}
+                hint="Every failed try counts, also repeated tries of the same events"
+              />
               <KpiCard
                 label="Last delivery"
                 value={runtime.lastDeliveryAt ? relativeShort(runtime.lastDeliveryAt) : '—'}
@@ -379,7 +389,7 @@ export function DestinationDetailPage() {
             <RuntimeHealthSidebar
               uiHealth={runtime.uiHealth}
               lastError={runtime.lastErrorMessage}
-              lastDeliveryAt={runtime.lastDeliveryAt}
+              lastActivityAt={runtime.lastActivityAt}
             />
             <RecentFailuresSidebar
               failures={runtime.recentFailures}
@@ -406,6 +416,9 @@ export function DestinationDetailPage() {
           <section className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-gdc-border dark:bg-gdc-card">
             <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">Recent failure events (24h)</h3>
             <p className="mt-1 text-2xl font-bold tabular-nums text-red-700 dark:text-red-300">{failureCountLabel}</p>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-gdc-muted">
+              Every failed try counts, also repeated tries of the same events.
+            </p>
             {runtime.failed24h != null && runtime.failed24h > 0 ? (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Link
@@ -508,8 +521,8 @@ export function RoutesTable({
                       className="uppercase"
                     >
                       {verified
-                        ? r.status === 'IDLE' ? 'Not observed' : r.status
-                        : lastReported ? `Last reported ${r.status === 'IDLE' ? 'Not observed' : r.status}` : 'Unverified'}
+                        ? routeStatusLabel(r)
+                        : lastReported ? `Last reported ${routeStatusLabel(r)}` : 'Unverified'}
                     </StatusBadge>
                   </td>
                   <td className={cn(opTd, 'tabular-nums')}>{verified ? formatThroughputEps(r.epsAvg) : '—'}</td>
@@ -708,11 +721,11 @@ function DestinationInfoPanel({
 function RuntimeHealthSidebar({
   uiHealth,
   lastError,
-  lastDeliveryAt,
+  lastActivityAt,
 }: {
   uiHealth: DestinationUiHealth
   lastError: string | null
-  lastDeliveryAt: string | null
+  lastActivityAt: string | null
 }) {
   return (
     <section className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-gdc-border dark:bg-gdc-card">
@@ -724,7 +737,7 @@ function RuntimeHealthSidebar({
         <ul className="mt-3 space-y-1.5 text-[11px]">
           <li className="flex justify-between gap-2">
             <span className="text-slate-500 dark:text-gdc-muted">Last activity</span>
-            <span className="font-medium">{lastDeliveryAt ? relativeShort(lastDeliveryAt) : '—'}</span>
+            <span className="font-medium">{lastActivityAt ? relativeShort(lastActivityAt) : '—'}</span>
           </li>
           <li className="flex justify-between gap-2">
             <span className="text-slate-500 dark:text-gdc-muted">Current throughput</span>

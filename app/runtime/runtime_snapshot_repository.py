@@ -472,6 +472,7 @@ def recompute_and_upsert_snapshots(
             failed_route_count=failed_route_count,
             healthy_route_count=healthy_route_count,
             route_count=route_count,
+            failing_route_count=sum(1 for h in route_healths if h == "ERROR"),
             now=now,
         )
         cp = checkpoints.get(stream.id)

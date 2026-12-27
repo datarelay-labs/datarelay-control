@@ -302,6 +302,21 @@ describe('failing route identification (F-146)', () => {
     expect(diagnosis.whatHappened).toContain('Route #12')
   })
 
+  it('counts a retry that succeeded in the same millisecond as recovery (F-2718)', () => {
+    const row = { ...rows.find((r) => r.route_id === 12)!, last_failure_at: '2026-12-27T02:45:37.120100Z' }
+    expect(deriveFailingRoutes([{ ...row, last_success_at: '2026-12-27T02:45:37.120900Z' }])).toEqual([])
+    expect(deriveFailingRoutes([{ ...row, last_success_at: '2026-12-27T02:45:37.120050Z' }])).toHaveLength(1)
+  })
+
+  it('says that the failures ended when the success rate is still low (F-2748)', () => {
+    const issue = { key: 'low-success', label: 'Low delivery success', tone: 'warning' as const, detail: 'Success rate 34.8% is below 90%.' }
+    const detail = (overrides: Partial<BuildStreamDiagnosisInput>) =>
+      buildStreamDiagnosis(input({ issues: [issue], deliveryPctKnown: true, deliveryPct: 34.8, failingRoutes: [], ...overrides }))
+        .causes.find((cause) => cause.key === 'destination')?.detail
+    expect(detail({ failedDeliveriesLastHour: 61 })).toContain('The failures have ended')
+    expect(detail({ failedDeliveriesLastHour: 0 })).not.toContain('The failures have ended')
+  })
+
   it('is critical when the failing Route never succeeded', () => {
     const diagnosis = buildStreamDiagnosis(
       input({ failingRoutes: [{ routeId: 7, destinationName: 'syslog-x', message: 'HTTP 500', allFailing: true }] }),

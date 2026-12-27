@@ -182,7 +182,11 @@ function RouteHealthEvidence({ routeId, streamId }: RouteHealthPanelProps) {
 
       {!loading && !error && !hasScoreEvidence ? (
         <p className="text-sm text-slate-600 dark:text-gdc-muted" data-testid="route-health-empty">
-          {scoreCountsKnown ? 'This Route has no deliveries in this time window, so it has no health score yet.' : 'Health score evidence is unavailable; missing outcome counts are not zero.'}
+          {scoreCountsKnown
+            ? (scopedFailures?.totals?.success_events ?? 0) + (scopedFailures?.totals?.failure_events ?? 0) > 0
+              ? 'The health score looks only at the latest minutes, and this Route had no deliveries in them. The figures below cover the whole time window.'
+              : 'This Route has no deliveries in this time window, so it has no health score yet.'
+            : 'Health score evidence is unavailable; missing outcome counts are not zero.'}
         </p>
       ) : !loading && !error && hasScoreEvidence && detail?.score ? (
         <HealthScoreCard score={detail.score} dense />

@@ -111,6 +111,17 @@ describe('M5-01 Route-scoped operational evidence', () => {
 
 
 describe('M5-01 honest empty and partial evidence', () => {
+  it('does not say "no deliveries" when only the latest minutes were quiet (F-2720)', async () => {
+    health.mockImplementation(async (id: number) => {
+      const base = routeHealth(id)
+      return { ...base, score: { ...base.score, metrics: { ...base.score.metrics, success_count: 0, failure_count: 0 } } }
+    })
+    render(node(1))
+    const empty = await screen.findByTestId('route-health-empty')
+    expect(empty).toHaveTextContent('looks only at the latest minutes')
+    expect(empty).not.toHaveTextContent('no deliveries in this time window')
+  })
+
   it('does not present an empty-window score as healthy', async () => {
     const empty = routeHealth(1, 100)
     empty.score.metrics.success_count = 0

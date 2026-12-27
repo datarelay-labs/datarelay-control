@@ -66,6 +66,8 @@ export type OperationalRouteSnapshot = {
   destination_type: string | null
   enabled: boolean
   failure_policy: string | null
+  /** The Route is off because its own failure policy turned it off. */
+  turned_off_by_failure_policy?: boolean
   health_status: OperationalHealthStatus
   delivered_eps_1m: number
   failed_eps_1m: number
