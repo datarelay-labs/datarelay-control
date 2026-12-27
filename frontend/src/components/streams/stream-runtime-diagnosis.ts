@@ -1,5 +1,13 @@
 import type { StreamRuntimeStatus } from '../../api/streamRows'
-import { logsPath, streamEditPath, streamMappingPath, streamRuntimePath } from '../../config/nav-paths'
+import {
+  connectorDetailPath,
+  destinationDetailPath,
+  logsPath,
+  routeEditPath,
+  streamEditPath,
+  streamMappingPath,
+  streamRuntimePath,
+} from '../../config/nav-paths'
 import type { OperationalIssue, StreamGovernanceSnapshot } from '../../lib/stream-governance-snapshot'
 
 /**
@@ -68,6 +76,10 @@ export type BuildStreamDiagnosisInput = {
   autoDisabledRoutes?: readonly FailingRoute[]
   /** Deliveries that failed in the last hour, also when later ones succeeded (BFS F-1801). */
   failedDeliveriesLastHour?: number | null
+  /** The Connector holds the source address and sign-in, so a source failure is fixed there (BFS F-2746). */
+  connector?: { id: number; name: string | null } | null
+  /** Webhook posts refused in the last hour because of a wrong or missing secret (BFS F-2749). */
+  rejectedPosts?: { count: number; since: string; latest: string } | null
   /** Policy decisions in the last hour that dropped events with "Block delivery" (BFS F-1804). */
   blockedLastHour?: number | null
 }
@@ -76,6 +88,7 @@ export type PausedByFailurePolicy = { route: FailingRoute | null }
 
 export type FailingRoute = {
   routeId: number
+  destinationId?: number | null
   destinationName: string
   message: string | null
   /** True when no delivery of this Route succeeded after its latest failure. */
@@ -107,6 +120,7 @@ export function isAtOrAfter(value: string, other: string): boolean {
 export function deriveFailingRoutes(
   rows: ReadonlyArray<{
     route_id: number
+    destination_id?: number | null
     destination_name: string
     enabled: boolean
     failed_last_hour: number
@@ -123,6 +137,7 @@ export function deriveFailingRoutes(
     if (row.last_success_at && isAtOrAfter(row.last_success_at, row.last_failure_at)) continue
     out.push({
       routeId: row.route_id,
+      destinationId: row.destination_id,
       destinationName: row.destination_name,
       message: humanizeRouteFailureMessage(row.last_error_message),
       allFailing: !Number.isFinite(okMs),
@@ -133,6 +148,7 @@ export function deriveFailingRoutes(
 
 type FailurePolicyRow = {
   route_id: number
+  destination_id?: number | null
   destination_name: string
   enabled: boolean
   failure_policy: string
@@ -171,6 +187,7 @@ export function isAutoDisabledRoute(row: { enabled: boolean; disable_reason?: st
 export function deriveAutoDisabledRoutes(rows: readonly FailurePolicyRow[]): FailingRoute[] {
   return rows.filter(isAutoDisabledRoute).map((row) => ({
     routeId: row.route_id,
+    destinationId: row.destination_id,
     destinationName: row.destination_name,
     message: humanizeRouteFailureMessage(row.last_error_message),
     allFailing: true,
@@ -276,6 +293,15 @@ function buildSourceCause(input: BuildStreamDiagnosisInput): DiagnosisCause {
   }
   if (input.displayStatus === 'UNKNOWN') {
     return cause('source', 'unknown', 'Source status is not confirmed by the current runtime snapshot.')
+  }
+  if (input.rejectedPosts) {
+    const { count, since, latest } = input.rejectedPosts
+    return cause(
+      'source',
+      'attention',
+      `${count} ${count === 1 ? 'post' : 'posts'} from the sender ${count === 1 ? 'was' : 'were'} rejected in the last hour because of a wrong or missing secret (HTTP 401)${count === 1 ? `, at ${latest}` : `, first at ${since}, latest at ${latest}`}. Rejected posts are not stored.`,
+      'Posts rejected',
+    )
   }
   const destinationIssue = input.issues.some((issue) =>
     issue.key === 'destination' || issue.key === 'destination-degraded' || issue.key === 'low-success',
@@ -478,7 +504,34 @@ function buildNextSteps(input: BuildStreamDiagnosisInput, causes: readonly Diagn
   if (input.displayStatus === 'STOPPED' && input.canRuntimeControl) {
     steps.push({ id: 'start', label: 'Start stream', kind: 'start' })
   }
+  if (input.connector && (input.rejectedPosts || (source?.tone === 'critical' && input.currentRunFailureMessage))) {
+    steps.push({
+      id: 'connector',
+      label: input.connector.name ? `Check Connector ${input.connector.name}` : 'Check the Connector',
+      kind: 'link',
+      href: connectorDetailPath(String(input.connector.id)),
+    })
+  }
   if (destination && (destination.tone === 'critical' || destination.tone === 'attention')) {
+    for (const route of (input.autoDisabledRoutes ?? []).slice(0, 2)) {
+      steps.push({
+        id: `route-${route.routeId}`,
+        label: `Open Route #${route.routeId} to turn it on`,
+        kind: 'link',
+        href: routeEditPath(String(route.routeId)),
+      })
+    }
+    const checked = new Set<number>()
+    for (const route of [...(input.failingRoutes ?? []), ...(input.autoDisabledRoutes ?? [])]) {
+      if (route.destinationId == null || checked.has(route.destinationId) || checked.size === 2) continue
+      checked.add(route.destinationId)
+      steps.push({
+        id: `destination-${route.destinationId}`,
+        label: `Check Destination ${route.destinationName || `#${route.destinationId}`}`,
+        kind: 'link',
+        href: destinationDetailPath(String(route.destinationId)),
+      })
+    }
     steps.push({ id: 'events', label: 'Review recent events', kind: 'link', href: runtimeTab(input.streamId, 'events') })
     steps.push({
       id: 'logs',

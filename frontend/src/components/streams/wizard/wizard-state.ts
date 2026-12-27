@@ -561,7 +561,7 @@ export type WizardIncrementalRequestTestResult = {
   returnedRecordCount: number
   /** Returned records newer than the tested checkpoint; null/undefined when it could not be compared. */
   newerRecordCount?: number | null
-  warningCode?: 'NO_NEWER_RECORDS' | null
+  warningCode?: 'NO_NEWER_RECORDS' | 'OLD_RECORDS_RETURNED' | null
   testedCheckpointDisplay: string
   substitutedRequestBody: string
   sampleRecords: Array<Record<string, unknown>>

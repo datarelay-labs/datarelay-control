@@ -130,6 +130,22 @@ describe('useIncrementalRequestTest newer-than-checkpoint verdict', () => {
     expect(res.newerRecordCount).toBe(1)
     expect(res.message).toBe('Incremental request looks good.')
   })
+
+  it('accepts a record at the checkpoint next to newer ones', async () => {
+    const res = await runWithResponse([{ timestamp: '2026-10-29T11:00:00Z' }, { timestamp: '2026-10-29T12:00:00Z' }])
+    expect(res.status).toBe('success')
+  })
+
+  it('warns when older records came back next to a newer one (F-2716)', async () => {
+    const res = await runWithResponse([
+      { timestamp: '2026-10-29T09:00:00Z' },
+      { timestamp: '2026-10-29T10:00:00Z' },
+      { timestamp: '2026-10-29T12:00:00Z' },
+    ])
+    expect(res.status).toBe('warning')
+    expect(res.warningCode).toBe('OLD_RECORDS_RETURNED')
+    expect(res.message).toContain('2 of 3 returned records are older than the tested checkpoint')
+  })
 })
 
 describe('IncrementalRequestTestSection warning state', () => {

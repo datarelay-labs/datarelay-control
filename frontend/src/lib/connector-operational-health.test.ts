@@ -260,3 +260,13 @@ describe('dataFreshnessReason', () => {
     expect(dataFreshnessReason(iso, now)).toBe('No Data (1h)')
   })
 })
+
+describe('rejected posts (F-2749)', () => {
+  it('is the reason of the Connector warning', () => {
+    const ops = opsWithStreams([stream(1, 'warning', 'Posts rejected (HTTP 401)')])
+    expect(computeConnectorHealth(baseConnector(), ops)).toMatchObject({
+      health: 'Warning',
+      reason: 'Posts rejected (HTTP 401)',
+    })
+  })
+})

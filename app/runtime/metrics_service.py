@@ -48,6 +48,7 @@ from app.runtime.schemas import (
     StreamMetricsRecentRun,
     StreamMetricsRouteHealthRow,
     StreamMetricsStreamBlock,
+    StreamRejectedPosts,
     StreamMetricsTimeBucket,
     StreamRuntimeKpis,
     StreamRuntimeMetricsResponse,
@@ -55,6 +56,7 @@ from app.runtime.schemas import (
     ThroughputTimePoint,
 )
 from app.streams.models import Stream
+from app.streams.runtime_eligibility import is_push_only_stream_type
 
 UTC = timezone.utc
 
@@ -231,7 +233,7 @@ def build_stream_runtime_metrics(
     snapshot_id: str | None = None,
 ) -> StreamRuntimeMetricsResponse:
     if snapshot_id is not None:
-        return materialize_live_aggregate_snapshot(
+        metrics = materialize_live_aggregate_snapshot(
             db,
             scope="stream_runtime_metrics",
             key=f"stream_id={int(stream_id)};window={window}",
@@ -239,7 +241,31 @@ def build_stream_runtime_metrics(
             model_type=StreamRuntimeMetricsResponse,
             builder=lambda: _build_stream_runtime_metrics(db, stream_id, window=window, snapshot_id=snapshot_id),
         )
-    return _build_stream_runtime_metrics(db, stream_id, window=window, snapshot_id=snapshot_id)
+    else:
+        metrics = _build_stream_runtime_metrics(db, stream_id, window=window, snapshot_id=snapshot_id)
+    return _with_push_ingest_facts(db, metrics)
+
+
+def _with_push_ingest_facts(db: Session, metrics: StreamRuntimeMetricsResponse) -> StreamRuntimeMetricsResponse:
+    """A push Stream has no scheduled run: its last run is its last post, and refused posts have no run at all."""
+
+    from app.runtime.operational_snapshot_repository import fetch_rejected_webhook_posts
+
+    block = metrics.stream
+    stream_type = db.query(Stream.stream_type).filter(Stream.id == block.id).scalar()
+    if not is_push_only_stream_type(stream_type):
+        return metrics
+    rejected = fetch_rejected_webhook_posts(db, stream_ids=[block.id]).get(block.id)
+    outcomes = [at for at in (block.last_success_at, block.last_error_at) if at is not None]
+    update = {
+        "last_run_at": max(outcomes) if outcomes else None,
+        "rejected_posts": (
+            StreamRejectedPosts(count=rejected.count, first_at=rejected.first_at, last_at=rejected.last_at)
+            if rejected is not None
+            else None
+        ),
+    }
+    return metrics.model_copy(update={"stream": block.model_copy(update=update)})
 
 
 def _build_stream_runtime_metrics(

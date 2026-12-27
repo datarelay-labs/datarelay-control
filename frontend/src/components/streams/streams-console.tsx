@@ -88,6 +88,7 @@ import {
   streamSeverityFromCauses,
 } from '../../lib/stream-console-issue-causes'
 import type { StreamsMetricsWindow } from '../../constants/streamConsoleFilters'
+import { fetchStreamHealthList } from '../../api/gdcRuntimeHealth'
 import { parseConnectorFilterFromSearch, connectorFilterIsNumericId } from '../../constants/streamConsoleFilters'
 import {
   loadStreamsAutoRefresh,
@@ -135,7 +136,7 @@ async function enrichStreamConsoleRows(
   gen: number,
   loadGenRef: MutableRefObject<number>,
   isCancelled: () => boolean,
-  _metricsWindow: StreamsMetricsWindow,
+  metricsWindow: StreamsMetricsWindow,
   _snapshotId: string | undefined,
   fetchOpts: { signal?: AbortSignal },
   setters: {
@@ -190,6 +191,15 @@ async function enrichStreamConsoleRows(
     return mergeConnectorIntoRow(row, connMeta ?? null)
   })
   setters.setDisplayRows(withConnectors)
+
+  // The server counts deliveries for at most 24 hours; a longer range shows no count (BFS F-2756).
+  if (metricsWindow === '7d' || metricsWindow === '30d') return
+  const counted = await fetchStreamHealthList({ window: metricsWindow, scoring_mode: 'historical_analytics' })
+  if (!counted || !isCurrent()) return
+  const deliveriesByStreamId = new Map(counted.rows.map((row) => [String(row.stream_id), row.metrics.success_count]))
+  setters.setDisplayRows((rows) =>
+    rows.map((row) => ({ ...row, windowDeliveries: deliveriesByStreamId.get(row.id) ?? 0 })),
+  )
 }
 
 /** Lazy mapping-ui enrichment — deferred until group expand or flat-table visibility (P1). */

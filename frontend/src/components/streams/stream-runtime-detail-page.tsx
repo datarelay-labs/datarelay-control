@@ -918,6 +918,10 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
 
   const hasRuntimeObsApi = runtimeStats != null || runtimeHealth != null || runtimeMetrics != null
 
+  const hasQuietRoute =
+    (routesErr ?? 0) === 0 &&
+    (runtimeMetrics?.route_runtime ?? []).some((row) => row.enabled && !(row.failed_last_hour > 0))
+
   const runtimeWorkflow = useMemo(
     () =>
       computeStreamWorkflow({
@@ -930,8 +934,10 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         routesError: routesErr ?? 0,
         hasConnector: true,
         sourceType: streamEntity?.stream_type ?? null,
+        // A Route without recent traffic is set up, not in need of attention (BFS F-2745).
+        enabledDeliveryRoute: hasQuietRoute,
       }),
-    [streamId, displayStatus, events1h, deliveryPct, routesTotal, routesOk, routesErr, streamEntity?.stream_type],
+    [streamId, displayStatus, events1h, deliveryPct, routesTotal, routesOk, routesErr, hasQuietRoute, streamEntity?.stream_type],
   )
 
   const donutTotal = useMemo(() => eventsBreakdownData.reduce((s, x) => s + x.value, 0), [eventsBreakdownData])
@@ -1005,6 +1011,16 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       }),
     [failingDestinations, streamId, displayStatus, durableSourceFailure, runtimeWorkflow, deliveryPct, runtimeMetrics, routesErr, runtimeSourceUi.runtime.usesPushIngest, governanceSnapshot],
   )
+
+  const rejectedPosts = useMemo(() => {
+    const rejected = runtimeMetrics?.stream.rejected_posts
+    if (!rejected || !(rejected.count > 0)) return null
+    return {
+      count: rejected.count,
+      since: formatTimestampWithResolvedTimezone(rejected.first_at, { precision: 'second' }),
+      latest: formatTimestampWithResolvedTimezone(rejected.last_at, { precision: 'second' }),
+    }
+  }, [runtimeMetrics?.stream.rejected_posts])
 
   const lastRunLabel = useMemo(() => {
     const at = runtimeMetrics?.stream.last_run_at ?? null
@@ -1192,6 +1208,11 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
         failingRoutes,
         pausedByFailurePolicy,
         autoDisabledRoutes,
+        connector:
+          streamEntity?.connector_id != null
+            ? { id: streamEntity.connector_id, name: connectorDisplayName ?? null }
+            : null,
+        rejectedPosts,
         failedDeliveriesLastHour: failedLastHour,
         blockedLastHour,
       }),
@@ -1217,6 +1238,9 @@ function StreamRuntimeDetailContent({ streamId }: { streamId: string }) {
       failingRoutes,
       pausedByFailurePolicy,
       autoDisabledRoutes,
+      streamEntity?.connector_id,
+      connectorDisplayName,
+      rejectedPosts,
       failedLastHour,
       blockedLastHour,
     ],

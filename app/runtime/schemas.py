@@ -229,6 +229,14 @@ class StreamMetricsCheckpoint(BaseModel):
     value: dict[str, Any] = Field(default_factory=dict)
 
 
+class StreamRejectedPosts(BaseModel):
+    """Webhook posts of the last hour refused because of a wrong or missing secret (HTTP 401)."""
+
+    count: int
+    first_at: datetime
+    last_at: datetime
+
+
 class StreamMetricsStreamBlock(BaseModel):
     """Stream identity + runtime timestamps for metrics panel."""
 
@@ -239,6 +247,7 @@ class StreamMetricsStreamBlock(BaseModel):
     last_success_at: datetime | None = None
     last_error_at: datetime | None = None
     last_checkpoint: StreamMetricsCheckpoint | None = None
+    rejected_posts: StreamRejectedPosts | None = None
 
 
 class StreamRuntimeKpis(BaseModel):

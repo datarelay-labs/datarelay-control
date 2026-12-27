@@ -84,6 +84,7 @@ class StreamEntityRow:
     source_id: int
     enabled: bool
     status: str
+    stream_type: str = ""
 
 
 @dataclass(frozen=True)
@@ -491,6 +492,102 @@ def fetch_stream_source_failures(
     return out
 
 
+@dataclass(frozen=True)
+class RejectedPostsRow:
+    """Webhook posts of the last hour that were refused because of a wrong or missing secret."""
+
+    stream_id: int
+    count: int
+    first_at: datetime
+    last_at: datetime
+
+
+REJECTED_POSTS_WINDOW = timedelta(hours=1)
+
+
+def fetch_rejected_webhook_posts(db: Session, *, stream_ids: list[int] | None = None) -> dict[int, RejectedPostsRow]:
+    """Count the 401 answers to webhook senders per Stream (BFS F-2749)."""
+
+    if stream_ids is not None and not stream_ids:
+        return {}
+    query = db.query(
+        DeliveryLog.stream_id,
+        func.count(DeliveryLog.id),
+        func.min(DeliveryLog.created_at),
+        func.max(DeliveryLog.created_at),
+    ).filter(
+        DeliveryLog.stage == "webhook_auth_failed",
+        DeliveryLog.created_at >= datetime.now(timezone.utc) - REJECTED_POSTS_WINDOW,
+        DeliveryLog.stream_id.isnot(None),
+    )
+    if stream_ids is not None:
+        query = query.filter(DeliveryLog.stream_id.in_(stream_ids))
+    try:
+        rows = query.group_by(DeliveryLog.stream_id).all()
+    except OperationalError:
+        db.rollback()
+        logger.warning("rejected_posts_degraded", extra={"stage": "rejected_posts_degraded"})
+        return {}
+    return {
+        int(r[0]): RejectedPostsRow(stream_id=int(r[0]), count=int(r[1]), first_at=r[2], last_at=r[3]) for r in rows
+    }
+
+
+def fetch_window_traffic(db: Session, *, window_seconds: int = 300) -> tuple[int, int] | None:
+    """Incoming and delivered source events of the window, each event counted once.
+
+    A run that delivered nothing and kept its checkpoint reads the same events again at the
+    next poll, so only the newest such run counts, and only while no later run finished
+    (BFS F-2744).
+    """
+
+    sql = text(
+        """
+        WITH runs AS (
+            SELECT id, stream_id, run_id, created_at,
+                   CASE WHEN payload_sample ->> 'input_events' ~ '^[0-9]+$'
+                        THEN (payload_sample ->> 'input_events')::bigint ELSE 0 END AS input_events,
+                   NOT (COALESCE(payload_sample ->> 'success_events', '') = '0'
+                        AND COALESCE(payload_sample ->> 'checkpoint_updated', 'false') <> 'true') AS done
+            FROM delivery_logs
+            WHERE stage = 'run_complete'
+              AND created_at >= :since
+              AND UPPER(COALESCE(level, '')) <> 'DEBUG'
+        ),
+        ranked AS (
+            SELECT runs.*,
+                   MAX(id) FILTER (WHERE done) OVER (PARTITION BY stream_id) AS last_done,
+                   MAX(id) FILTER (WHERE NOT done) OVER (PARTITION BY stream_id) AS last_open
+            FROM runs
+            WHERE input_events > 0
+        )
+        SELECT COALESCE(SUM(input_events) FILTER (
+                   WHERE done OR (id = last_open AND id > COALESCE(last_done, 0))), 0),
+               COALESCE(SUM(input_events) FILTER (
+                   WHERE done AND EXISTS (
+                       SELECT 1 FROM delivery_logs sent
+                       WHERE sent.stream_id = ranked.stream_id
+                         AND sent.run_id = ranked.run_id
+                         AND sent.stage = ANY(:success_stages)
+                         AND sent.created_at >= ranked.created_at - INTERVAL '1 hour')), 0)
+        FROM ranked
+        """
+    )
+    try:
+        row = db.execute(
+            sql,
+            {
+                "since": datetime.now(timezone.utc) - timedelta(seconds=int(window_seconds)),
+                "success_stages": sorted(SUCCESS_STAGES),
+            },
+        ).first()
+    except OperationalError:
+        db.rollback()
+        logger.warning("window_traffic_degraded", extra={"stage": "window_traffic_degraded"})
+        return None
+    return (int(row[0]), int(row[1])) if row is not None else None
+
+
 def fetch_connector_names(db: Session, *, connector_ids: list[int]) -> dict[int, str]:
     """Connector display names for attribution (bulk, one query)."""
 
@@ -558,6 +655,7 @@ def load_all_streams(db: Session) -> list[StreamEntityRow]:
         Stream.source_id,
         Stream.enabled,
         Stream.status,
+        Stream.stream_type,
     ).order_by(Stream.id.asc())
     return [
         StreamEntityRow(
@@ -567,6 +665,7 @@ def load_all_streams(db: Session) -> list[StreamEntityRow]:
             source_id=int(r[3]),
             enabled=bool(r[4]),
             status=str(r[5] or ""),
+            stream_type=str(r[6] or ""),
         )
         for r in rows.all()
     ]

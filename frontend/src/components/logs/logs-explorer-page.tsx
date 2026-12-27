@@ -1479,7 +1479,11 @@ export function LogsExplorerPage() {
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-[11px] text-slate-600 dark:border-gdc-border dark:text-gdc-muted">
             <span>
               <span className="font-semibold text-slate-700 dark:text-slate-200">Matching logs:</span>{' '}
-              {logsFetchLoading ? '…' : filteredRowsBase.length.toLocaleString()}
+              {logsFetchLoading
+                ? '…'
+                : (logsTotals?.total_rows ?? 0) > filteredRowsBase.length
+                  ? `${filteredRowsBase.length.toLocaleString()} loaded of ${logsTotals?.total_rows.toLocaleString()} in this window`
+                  : filteredRowsBase.length.toLocaleString()}
             </span>
             <span>
               <span className="font-semibold text-slate-700 dark:text-slate-200">Stream:</span> {summaryStreamLabel ?? '—'}

@@ -43,6 +43,12 @@ vi.mock('../../api/operationalSnapshot', () => ({
   getOperationalSnapshot: (...args: unknown[]) => getOperationalSnapshot(...args),
 }))
 
+const fetchStreamHealthList = vi.fn(async (_params: { window?: string }): Promise<unknown> => null)
+vi.mock('../../api/gdcRuntimeHealth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/gdcRuntimeHealth')>()),
+  fetchStreamHealthList: (params: { window?: string }) => fetchStreamHealthList(params),
+}))
+
 function snapshotWithRoutes(destinationName: string | null = 'Splunk Prod') {
   return {
     global: {
@@ -212,5 +218,20 @@ describe('StreamsConsole snapshot-first destination labels', () => {
     })
     expect(fetchRoutesList).not.toHaveBeenCalled()
     expect(fetchDestinationsList).not.toHaveBeenCalled()
+  })
+
+  it('shows the deliveries counted in the selected time range (F-2756)', async () => {
+    fetchStreamHealthList.mockImplementation(async (params) => ({
+      rows: [{ stream_id: 2, metrics: { success_count: params.window === '15m' ? 31 : 412 } }],
+    }))
+    render(
+      <MemoryRouter>
+        <StreamsConsole />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/412 deliveries/)).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByTestId('streams-time-range'), '15m')
+    expect(await screen.findByText(/31 deliveries/)).toBeInTheDocument()
+    expect(fetchStreamHealthList).toHaveBeenLastCalledWith({ window: '15m', scoring_mode: 'historical_analytics' })
   })
 })

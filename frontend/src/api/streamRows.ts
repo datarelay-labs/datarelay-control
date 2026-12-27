@@ -43,7 +43,10 @@ export type StreamConsoleRow = {
   /** True when either stats or health API returned a body for this stream. */
   hasRuntimeApiSnapshot: boolean
   /** Processed events in the selected metrics window (bulk `events_1h` field). */
+  /** Current rate as events per hour; an estimate for low-volume checks, never shown as a count (BFS F-2756). */
   events1h: number
+  /** Deliveries counted in the selected time range; empty until loaded or when the range has no count. */
+  windowDeliveries?: number | null
   events24h: number
   /** Window-normalized ingest rate from bulk `events_per_second`. */
   ingestEps: number
@@ -394,7 +397,10 @@ export function enrichStreamRowFromOperationalSnapshot(
       ? 'warning'
       : null
   const sourceProblem = streamProblems.find(
-    (p) => p.error_code === 'SOURCE_AUTH_FAILED' || p.error_code === 'SOURCE_FETCH_FAILED',
+    (p) =>
+      p.error_code === 'SOURCE_AUTH_FAILED' ||
+      p.error_code === 'SOURCE_FETCH_FAILED' ||
+      p.error_code === 'SOURCE_POSTS_REJECTED',
   )
   const checkpointLagSeconds = snapshot.checkpoint_lag_seconds
   // Mirror backend should_flag_checkpoint_stale exactly: an enabled stream is stale when

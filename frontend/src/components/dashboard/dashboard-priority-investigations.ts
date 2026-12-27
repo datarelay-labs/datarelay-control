@@ -32,7 +32,7 @@ function issueReason(health: OperationalHealthStatus, problemTitle?: string): st
 
 function isSourceProblem(problem: OperationalProblem | undefined): problem is OperationalProblem {
   const code = problem?.error_code
-  return code === 'SOURCE_AUTH_FAILED' || code === 'SOURCE_FETCH_FAILED'
+  return code === 'SOURCE_AUTH_FAILED' || code === 'SOURCE_FETCH_FAILED' || code === 'SOURCE_POSTS_REJECTED'
 }
 
 function sourceReason(problem: OperationalProblem): string {
@@ -42,6 +42,7 @@ function sourceReason(problem: OperationalProblem): string {
       ? `Source access denied${status}`
       : `Source authentication failed${status}`
   }
+  if (problem.error_code === 'SOURCE_POSTS_REJECTED') return `Posts from the sender are rejected${status}`
   return `Source fetch failing${status}`
 }
 

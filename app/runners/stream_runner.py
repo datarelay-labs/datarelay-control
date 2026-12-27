@@ -950,6 +950,7 @@ class StreamRunner(BaseRunner):
             send_fn=self._make_route_delivery_send_fn(runtime_stream),
             run_id=self._run_id,
         )
+        self._log_routes_off_by_failure_policy(runtime_stream, len(shared_batch.extracted_events))
 
         if pipeline.stage_results:
             tx_stats["mapped_count"] = len(pipeline.stage_results[0].events)
@@ -1603,6 +1604,28 @@ class StreamRunner(BaseRunner):
 
         _ = (stream_id, runtime_stream, delivery_events, tx_stats)
         return None
+
+    def _log_routes_off_by_failure_policy(self, runtime_stream: Any, event_count: int) -> None:
+        """Leave a trace of the events that a Route missed while its failure policy kept it off (BFS F-2754)."""
+
+        if event_count <= 0 or self._run_opts.backfill_job_id is not None:
+            return
+        events = "1 event was" if event_count == 1 else f"{event_count} events were"
+        for off in _get(runtime_stream, "routes_off_by_failure_policy", []) or []:
+            self._log(
+                {
+                    "stage": "route_skip",
+                    "stream_id": int(_get(runtime_stream, "id")),
+                    "route_id": off["route_id"],
+                    "destination_id": off["destination_id"],
+                    "skip_reason": "route_off_by_failure_policy",
+                    "event_count": event_count,
+                    "message": (
+                        f"{events} not sent: the failure policy turned this Route off. "
+                        "Turn the Route on, then use Backfill to send them."
+                    ),
+                }
+            )
 
     def _fan_out(
         self,

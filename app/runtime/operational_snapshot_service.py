@@ -16,7 +16,9 @@ from app.runtime.operational_snapshot_repository import (
     SourceFailureRow,
     WindowAggregateRow,
     fetch_connector_names,
+    fetch_rejected_webhook_posts,
     fetch_stream_source_failures,
+    fetch_window_traffic,
     load_operational_snapshot_bulk_data,
     load_physical_operational_rows,
 )
@@ -29,6 +31,7 @@ from app.runtime.operational_snapshot_schemas import (
     OperationalSnapshotResponse,
     OperationalStreamSnapshot,
 )
+from app.streams.runtime_eligibility import is_push_only_stream_type
 
 _CHECKPOINT_LAG_WARNING_SECONDS = 3600
 # "Observed recently" window. Reuses the existing 3600 s checkpoint-stale value
@@ -135,6 +138,7 @@ def classify_stream_health(
     healthy_route_count: int = 0,
     route_count: int = 0,
     failing_route_count: int | None = None,
+    push_ingest: bool = False,
     now: datetime | None = None,
 ) -> OperationalHealthStatus:
     """Classify stream operational health.
@@ -150,7 +154,8 @@ def classify_stream_health(
     IDLE means "no health verdict": disabled, operator-stopped (PAUSED/STOPPED/
     STOPPING), or not observed yet. HEALTHY requires a success inside the
     freshness window when ``now`` is given; an older success with nothing newer
-    is DEGRADED ("no recent ingest/delivery observed").
+    is DEGRADED ("no recent ingest/delivery observed"). A push (webhook) Stream waits for its
+    sender, so the same silence is IDLE there, not a warning (BFS F-2745).
 
     ``failed_route_count`` also counts Routes that work again but failed or retried in
     the last minutes. ``failing_route_count`` counts only Routes whose newest outcome is
@@ -205,7 +210,9 @@ def classify_stream_health(
     if last_success_at is not None:
         # A success older than the freshness window with nothing newer is no
         # longer evidence of health.
-        return "HEALTHY" if success_is_fresh else "DEGRADED"
+        if success_is_fresh:
+            return "HEALTHY"
+        return "IDLE" if push_ingest else "DEGRADED"
     return "IDLE"
 
 
@@ -353,6 +360,7 @@ def build_operational_snapshot(db: Session) -> OperationalSnapshotResponse:
     else:
         bulk = load_operational_snapshot_bulk_data(db)
         snapshot = _assemble_snapshot(bulk)
+    snapshot = _with_window_traffic(db, _with_rejected_post_problems(db, snapshot))
     return _with_failure_policy_problems(db, _with_source_failure_problems(db, snapshot))
 
 
@@ -449,6 +457,57 @@ def _with_source_failure_problems(
     if not extra:
         return snapshot
     return snapshot.model_copy(update={"problems": [*extra, *snapshot.problems]})
+
+
+def _with_window_traffic(db: Session, snapshot: OperationalSnapshotResponse) -> OperationalSnapshotResponse:
+    """Additive: incoming and delivered events of the last 5 minutes without repeated reads."""
+
+    traffic = fetch_window_traffic(db)
+    if traffic is None:
+        return snapshot
+    totals = {"incoming_events_5m": traffic[0], "delivered_events_5m": traffic[1]}
+    return snapshot.model_copy(update={"global_": snapshot.global_.model_copy(update=totals)})
+
+
+def _with_rejected_post_problems(
+    db: Session, snapshot: OperationalSnapshotResponse
+) -> OperationalSnapshotResponse:
+    """Additive: a webhook sender uses a wrong secret and no post was delivered since (BFS F-2749)."""
+
+    candidates = {s.stream_id: s for s in snapshot.streams if s.enabled and not is_operator_stopped_status(s.status)}
+    rejected = {
+        sid: row
+        for sid, row in fetch_rejected_webhook_posts(db, stream_ids=sorted(candidates)).items()
+        if candidates[sid].last_success_at is None or candidates[sid].last_success_at < row.last_at
+    }
+    if not rejected:
+        return snapshot
+    names = fetch_connector_names(
+        db, connector_ids=[candidates[sid].connector_id for sid in rejected if candidates[sid].connector_id is not None]
+    )
+    problems = []
+    for sid, row in sorted(rejected.items()):
+        stream = candidates[sid]
+        name = names.get(stream.connector_id) if stream.connector_id is not None else None
+        posts = "1 post was" if row.count == 1 else f"{row.count} posts were"
+        problems.append(
+            OperationalProblem(
+                severity="warning",
+                scope="stream",
+                stream_id=sid,
+                title=f"Stream {stream.stream_name}: posts from the sender are rejected (HTTP 401)",
+                message=(
+                    f"{posts} rejected in the last hour because of a wrong or missing secret. "
+                    f"Compare the sender's secret with {f'Connector {name}' if name else 'the Connector'}."
+                ),
+                last_seen_at=row.last_at,
+                error_code="SOURCE_POSTS_REJECTED",
+                http_status=401,
+                connector_id=stream.connector_id,
+                connector_name=name,
+            )
+        )
+    return snapshot.model_copy(update={"problems": [*problems, *snapshot.problems]})
 
 
 def _with_failure_policy_problems(
@@ -629,6 +688,7 @@ def _assemble_snapshot_from_physical(rows: PhysicalOperationalRows) -> Operation
                 failing_route_count=sum(
                     1 for rid in routes_by_stream.get(stream.id, []) if route_health_by_id[rid] == "ERROR"
                 ),
+                push_ingest=is_push_only_stream_type(stream.stream_type),
                 now=rows.now,
             )
         else:
@@ -854,6 +914,7 @@ def _assemble_snapshot(bulk: OperationalSnapshotBulkData) -> OperationalSnapshot
             healthy_route_count=healthy_route_count,
             route_count=route_count,
             failing_route_count=sum(1 for h in route_healths if h == "ERROR"),
+            push_ingest=is_push_only_stream_type(stream.stream_type),
             now=bulk.now,
         )
         cp = bulk.checkpoints.get(stream.id)

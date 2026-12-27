@@ -23,6 +23,7 @@ export type StreamHealthCounts = {
 const REASON_PRIORITY = {
   authenticationFailed: 1,
   connectionFailed: 2,
+  postsRejected: 2.5,
   noData: 3,
   sourceError: 4,
   destinationError: 5,
@@ -233,19 +234,22 @@ function countIssueTypes(streams: readonly ConnectorStreamOpsSummary[]): {
   sourceError: number
   destinationError: number
   connectionError: number
+  postsRejected: number
 } {
   let noData = 0
   let sourceError = 0
   let destinationError = 0
   let connectionError = 0
+  let postsRejected = 0
   for (const s of streams) {
     const issue = s.primary_issue ?? ''
     if (issue.startsWith('No Data')) noData += 1
     else if (/connection|timeout|unreachable|refused/i.test(issue)) connectionError += 1
     else if (issue === 'Source Error') sourceError += 1
+    else if (issue.startsWith('Posts rejected')) postsRejected += 1
     else if (issue === 'Destination Error') destinationError += 1
   }
-  return { noData, sourceError, destinationError, connectionError }
+  return { noData, sourceError, destinationError, connectionError, postsRejected }
 }
 
 /** Critical stream count → connector health tier (small-connector aware). */
@@ -316,6 +320,10 @@ export function computeConnectorHealth(
     candidates.push({ rank: REASON_PRIORITY.sourceError, reason: 'Source Error', health: 'Warning' })
   } else if (issues.sourceError > 0 && issues.sourceError >= issues.destinationError) {
     candidates.push({ rank: REASON_PRIORITY.sourceError, reason: 'Source Error', health: 'Warning' })
+  }
+
+  if (issues.postsRejected > 0) {
+    candidates.push({ rank: REASON_PRIORITY.postsRejected, reason: 'Posts rejected (HTTP 401)', health: 'Warning' })
   }
 
   if (issues.destinationError > 0) {

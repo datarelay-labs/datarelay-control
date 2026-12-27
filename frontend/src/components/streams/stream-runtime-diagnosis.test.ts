@@ -416,3 +416,46 @@ describe('failure policy and blocked evidence (BFS F-1801, F-1804, F-1806, F-180
     expect(both?.detail).toContain('dropped events 2 times')
   })
 })
+
+describe('next steps lead to the place of the fix (F-2746, F-2749)', () => {
+  it('starts with the Connector when the source sign-in fails', () => {
+    const diagnosis = buildStreamDiagnosis(
+      input({
+        displayStatus: 'ERROR',
+        currentRunFailureMessage: 'Source fetch failed: HTTP 401',
+        connector: { id: 7, name: 'orders-api' },
+      }),
+    )
+    expect(diagnosis.nextSteps[0]).toMatchObject({ label: 'Check Connector orders-api', href: '/connectors/7' })
+  })
+
+  it('starts with the Destination of a failing Route', () => {
+    const diagnosis = buildStreamDiagnosis(
+      input({
+        failingRoutes: [{ routeId: 5, destinationId: 9, destinationName: 'webhook2', message: 'refused', allFailing: true }],
+        connector: { id: 7, name: 'orders-api' },
+      }),
+    )
+    expect(diagnosis.nextSteps[0]).toMatchObject({ label: 'Check Destination webhook2', href: '/destinations/9' })
+    expect(diagnosis.nextSteps.some((step) => step.id === 'connector')).toBe(false)
+  })
+
+  it('starts with the Route that its failure policy turned off', () => {
+    const diagnosis = buildStreamDiagnosis(
+      input({
+        autoDisabledRoutes: [{ routeId: 5, destinationId: 9, destinationName: 'webhook2', message: null, allFailing: true }],
+      }),
+    )
+    expect(diagnosis.nextSteps.slice(0, 2).map((step) => step.href)).toEqual(['/routes/5/edit', '/destinations/9'])
+  })
+
+  it('names rejected posts as a source problem', () => {
+    const diagnosis = buildStreamDiagnosis(
+      input({ rejectedPosts: { count: 5, since: '04:13:43', latest: '04:14:12' }, connector: { id: 3, name: null } }),
+    )
+    expect(diagnosis.whatHappened).toContain(
+      '5 posts from the sender were rejected in the last hour because of a wrong or missing secret (HTTP 401), first at 04:13:43, latest at 04:14:12',
+    )
+    expect(diagnosis.nextSteps[0]).toMatchObject({ label: 'Check the Connector', href: '/connectors/3' })
+  })
+})

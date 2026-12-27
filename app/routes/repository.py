@@ -33,6 +33,22 @@ def update_route_status(db: Session, route_id: int, status: str) -> Route | None
 AUTO_DISABLE_REASON_PREFIX = "Turned off by its failure policy"
 
 
+def get_routes_off_by_failure_policy(db: Session, stream_id: int) -> list[dict[str, int]]:
+    """Routes of the Stream that their failure policy, not an operator, turned off."""
+
+    rows = (
+        db.query(Route.id, Route.destination_id)
+        .filter(
+            Route.stream_id == stream_id,
+            Route.enabled == False,  # noqa: E712
+            Route.disable_reason.like(f"{AUTO_DISABLE_REASON_PREFIX}%"),
+        )
+        .order_by(Route.id.asc())
+        .all()
+    )
+    return [{"route_id": int(r[0]), "destination_id": int(r[1])} for r in rows]
+
+
 def failure_policy_disable_reason(error: str) -> str:
     """Operator-facing reason for an automatic disable, within the column length."""
 

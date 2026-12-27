@@ -21,7 +21,7 @@ from app.classification.models import StreamClassificationRule
 from app.protection.models import StreamPolicyRule
 from app.route_transform.models import RouteEnrichment, RouteMapping
 from app.routes.models import Route
-from app.routes.repository import get_enabled_routes_by_stream_id
+from app.routes.repository import get_enabled_routes_by_stream_id, get_routes_off_by_failure_policy
 from app.runtime.stream_context import StreamContext
 from app.sources.models import Source
 from app.streams.repository import get_stream_by_id
@@ -306,6 +306,10 @@ def load_stream_context(
         "route_overrides": route_overrides,
         "governance_rules": governance_rules,
         "routes": runtime_routes,
+        # Not part of the run; the runner only records that these Routes missed the events (BFS F-2754).
+        "routes_off_by_failure_policy": (
+            [] if preview_route_id is not None else get_routes_off_by_failure_policy(db, stream_id)
+        ),
     }
 
     return StreamContext(

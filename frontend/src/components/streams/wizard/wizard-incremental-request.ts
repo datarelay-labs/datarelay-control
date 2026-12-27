@@ -852,6 +852,27 @@ export function readCheckpointFromTestRecord(
 }
 
 /**
+ * Count returned records that are older than the tested checkpoint: a source that applies the filter returns none
+ * (BFS F-2716). Text values have no reliable order, so they are never counted.
+ */
+export function countRecordsOlderThanTestCheckpoint(
+  recordValues: unknown[],
+  test: Extract<IncrementalRequestTestCheckpointResult, { kind: 'ok' }>,
+): number {
+  const toNumber =
+    test.valueKind === 'timestamp' ? parseTimestampMs : test.valueKind === 'numeric' ? parseNumericValue : null
+  if (!toNumber) return 0
+  const base = typeof test.value === 'number' ? test.value : toNumber(test.value)
+  if (base == null) return 0
+  return recordValues.filter((raw) => {
+    const value = coerceCheckpointScalarValue(raw)
+    if (isBlankValue(value) || typeof value === 'object') return false
+    const n = toNumber(value)
+    return n != null && n < base
+  }).length
+}
+
+/**
  * Count returned record checkpoint values strictly newer than the tested checkpoint.
  * Returns null when no value can be compared (blank / non-scalar / different kind), so callers do not warn
  * on an unknown result.

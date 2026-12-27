@@ -236,9 +236,18 @@ export function deriveTrafficOverviewFromSnapshot(
     return { incomingEvents: null, outgoingEvents: null, deliverySuccessRatePct: null, windowLabel: '5m' }
   }
   const g = selectGlobalKpi(snapshot)
+  const successRate = aggregateDeliverySuccessRateFromSnapshot(snapshot)
+  const counted = snapshot.global
+  if (counted?.incoming_events_5m != null && counted.delivered_events_5m != null) {
+    return {
+      incomingEvents: counted.incoming_events_5m > 0 ? counted.incoming_events_5m : null,
+      outgoingEvents: counted.incoming_events_5m > 0 ? counted.delivered_events_5m : null,
+      deliverySuccessRatePct: successRate,
+      windowLabel: '5m',
+    }
+  }
   const ingestEps = g.eps5m ?? g.eps1m ?? 0
   const incoming = ingestEps > 0 ? Math.round(ingestEps * SNAPSHOT_WINDOW_SECONDS) : null
-  const successRate = aggregateDeliverySuccessRateFromSnapshot(snapshot)
   const outgoing =
     incoming != null && successRate != null ? Math.round((incoming * successRate) / 100) : null
   return {

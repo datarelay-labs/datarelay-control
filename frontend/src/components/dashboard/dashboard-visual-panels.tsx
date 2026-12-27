@@ -1784,7 +1784,7 @@ export function TrafficOverviewPanel({
           label="Delivery Gap"
           value={measuredCount(deliveryGap)}
           unit={deliveryGapPct != null ? `(${deliveryGapPct.toFixed(1)}%)` : undefined}
-          caption="Incoming events not yet reflected as successful delivery"
+          caption="Incoming events not delivered yet. Events that are tried again count once."
           className={gapIsMaterial ? 'border-status-warning-border' : undefined}
         />
         <Link to={NAV_PATH.destinations} data-testid="dashboard-traffic-success" className={trafficTileLinkClass}>

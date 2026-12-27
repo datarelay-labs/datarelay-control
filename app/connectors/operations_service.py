@@ -111,11 +111,18 @@ def _stream_primary_issue(
     *,
     window: str,
     last_success: datetime | None = None,
+    source_failing: bool = False,
+    posts_rejected: bool = False,
     now: datetime | None = None,
 ) -> str | None:
     st = str(stream.status or "").strip().upper()
     if st in {"STOPPED", "PAUSED", "IDLE"}:
         return None
+    # Health counts failed runs too, so the cause comes from the newest source outcome (BFS F-2747).
+    if source_failing:
+        return "Source Error"
+    if posts_rejected:
+        return "Posts rejected (HTTP 401)"
     chip = _window_chip(window)
     total = 0
     if health is not None:
@@ -301,6 +308,14 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
         ).all()
         if last_success_at is not None
     }
+    from app.runtime.operational_snapshot_repository import (
+        fetch_rejected_webhook_posts,
+        fetch_stream_source_failures,
+    )
+
+    active_ids = [int(s.id) for s in streams if s.enabled]
+    source_failures = fetch_stream_source_failures(db, group_ids=active_ids)
+    rejected_posts = fetch_rejected_webhook_posts(db, stream_ids=active_ids)
     events_24h_by_stream = _events_24h_by_stream(db, until=now)
     previous_1h_by_stream = _fetch_previous_1h_events_by_stream(db, until=now)
 
@@ -332,7 +347,19 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
             last_success = snapshot_last_success.get(sid)
 
         label = _health_level_to_label(health.level if health is not None else None, str(stream.status or ""))
-        primary_issue = _stream_primary_issue(stream, health, window=w, last_success=last_success, now=now)
+        rejected = rejected_posts.get(sid)
+        posts_rejected = rejected is not None and (last_success is None or last_success < rejected.last_at)
+        primary_issue = _stream_primary_issue(
+            stream,
+            health,
+            window=w,
+            last_success=last_success,
+            source_failing=sid in source_failures,
+            posts_rejected=posts_rejected,
+            now=now,
+        )
+        if label == "healthy" and primary_issue is not None and (sid in source_failures or posts_rejected):
+            label = "warning"
         stream_dests = dests_by_stream.get(sid, set())
         streams_by_connector[cid].append(
             ConnectorStreamOpsSummary(
@@ -364,7 +391,7 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
         ):
             stale_by_connector[cid] += 1
         dests_by_connector[cid].update(stream_dests)
-        if label in {"warning", "critical"}:
+        if label in {"warning", "critical"} and sid not in source_failures and not posts_rejected:
             affected_dests_by_connector[cid].update(stream_dests)
         events_1h_by_connector[cid] += events_1h
         events_previous_1h_by_connector[cid] += previous_1h_by_stream.get(sid, 0)

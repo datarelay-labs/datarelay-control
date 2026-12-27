@@ -126,6 +126,7 @@ export function formatSuccessRate(pct: number, known: boolean): string {
 
 export type StreamRateRow = {
   events1h: number
+  windowDeliveries?: number | null
   ingestEps: number
   eps1m?: number | null
   eps5m?: number | null
@@ -368,7 +369,7 @@ export function computeGroupOperationalStats(rows: readonly StreamConsoleRow[]):
     else if (severity === 'warning') warningCount += 1
     else if (severity === 'stopped') stoppedCount += 1
     else healthyCount += 1
-    if (row.hasRuntimeApiSnapshot) totalEvents += row.events1h
+    totalEvents += row.windowDeliveries ?? 0
   }
 
   const operationalSeverity = rows.length ? groupOperationalSeverity(severities) : 'healthy'
@@ -385,7 +386,7 @@ export function computeGroupOperationalStats(rows: readonly StreamConsoleRow[]):
   }
 }
 
-/** The runtime counters add one per Route, so this is a number of deliveries, not of source events. */
+/** An event sent on two Routes is two deliveries, so this is not a number of source events. */
 export function formatCompactEventCount(totalEvents: number): string {
   if (totalEvents <= 0) return ''
   if (totalEvents >= 1_000_000) return `${(totalEvents / 1_000_000).toFixed(1)}M deliveries`

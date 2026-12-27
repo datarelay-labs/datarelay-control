@@ -31,6 +31,9 @@ export type OperationalGlobalSnapshot = {
   total_eps_5m: number
   avg_latency_ms: number | null
   last_activity_at: string | null
+  /** Source events of the last 5 minutes; events read again after a failed delivery count once. */
+  incoming_events_5m?: number | null
+  delivered_events_5m?: number | null
 }
 
 export type OperationalStreamSnapshot = {
