@@ -119,11 +119,18 @@ def stage_destination_update(db: Session, destination_id: int, payload: Destinat
         ) from exc
 
     dest_before = serialize_destination_config(row)
+    tested_type, tested_config = str(row.destination_type), dict(row.config_json or {})
     for key, value in update.items():
         if key in {"config_json", "rate_limit_json"} and value is not None:
             setattr(row, key, dict(value))
         else:
             setattr(row, key, value)
+    if str(row.destination_type) != tested_type or dict(row.config_json or {}) != tested_config:
+        # The stored test result describes the connection it was measured on, not the edited one.
+        row.last_connectivity_test_at = None
+        row.last_connectivity_test_success = None
+        row.last_connectivity_test_latency_ms = None
+        row.last_connectivity_test_message = None
     row.updated_at = utcnow()
     journal.record_audit_event(
         db,

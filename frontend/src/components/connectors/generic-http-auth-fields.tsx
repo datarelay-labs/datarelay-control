@@ -17,6 +17,22 @@ export const DEFAULT_SESSION_LOGIN_HEADERS: Record<string, string> = {
   Accept: 'application/json',
 }
 
+const BODY_MODE_CONTENT_TYPES: Record<string, string> = {
+  json: 'application/json',
+  form_urlencoded: 'application/x-www-form-urlencoded',
+}
+
+/** Headers with the Content-Type that fits the login body mode, or null when a Content-Type typed by the user must stay. */
+function loginHeadersForBodyMode(
+  headers: Record<string, string> | null | undefined,
+  mode: ConnectorWritePayload['login_body_mode'],
+): Record<string, string> | null {
+  const wanted = BODY_MODE_CONTENT_TYPES[String(mode)]
+  const key = Object.keys(headers ?? {}).find((k) => k.toLowerCase() === 'content-type')
+  if (!wanted || !key || !Object.values(BODY_MODE_CONTENT_TYPES).includes(String(headers?.[key]).trim().toLowerCase())) return null
+  return { ...headers, [key]: wanted }
+}
+
 /** Login request body template. Placeholders are replaced at runtime with the username and password from the form. */
 export const DEFAULT_SESSION_LOGIN_BODY_TEMPLATE: Record<string, string> = {
   username: '{{username}}',
@@ -188,8 +204,8 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
           </CaptionedField>
           <CaptionedField caption="API Key Location">
             <select aria-label="API Key Location" value={form.api_key_location ?? 'headers'} onChange={(e) => set('api_key_location', e.target.value as 'headers' | 'query_params')} className={httpSelect}>
-              <option value="headers">headers</option>
-              <option value="query_params">query_params</option>
+              <option value="headers">Header</option>
+              <option value="query_params">Query parameter</option>
             </select>
           </CaptionedField>
         </div>
@@ -254,12 +270,17 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
                 if (v === 'form_urlencoded' && !(form.login_body_raw ?? '').trim()) {
                   set('login_body_raw', 'username={{username}}&password={{password}}')
                 }
+                const headers = loginHeadersForBodyMode(form.login_headers, v)
+                if (headers) {
+                  set('login_headers', headers)
+                  setLoginHeadersDraft(null)
+                }
               }}
               className={httpSelect}
             >
-              <option value="json">json</option>
-              <option value="form_urlencoded">form_urlencoded</option>
-              <option value="raw">raw</option>
+              <option value="json">JSON</option>
+              <option value="form_urlencoded">Form (URL-encoded)</option>
+              <option value="raw">Raw text</option>
             </select>
           </label>
           <label className="flex flex-wrap items-center gap-2 md:col-span-2 text-[12px] font-medium text-slate-700 dark:text-slate-200">
@@ -734,14 +755,14 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
                   onChange={(e) => set('token_auth_mode', e.target.value)}
                   className={httpSelect}
                 >
-                  <option value="basic_user_api_key">basic_user_api_key</option>
-                  <option value="basic_user_password">basic_user_password</option>
-                  <option value="basic_client_secret">basic_client_secret</option>
-                  <option value="bearer">bearer</option>
-                  <option value="api_key_header">api_key_header</option>
-                  <option value="api_key_query">api_key_query</option>
-                  <option value="custom_headers">custom_headers</option>
-                  <option value="none">none</option>
+                  <option value="basic_user_api_key">Basic: User ID and API Key</option>
+                  <option value="basic_user_password">Basic: User ID and Password</option>
+                  <option value="basic_client_secret">Basic: Client ID and Client Secret</option>
+                  <option value="bearer">Bearer token</option>
+                  <option value="api_key_header">API key in a header</option>
+                  <option value="api_key_query">API key in a query parameter</option>
+                  <option value="custom_headers">Custom headers</option>
+                  <option value="none">None</option>
                 </select>
               </CaptionedField>
               <CaptionedField caption="Token Content-Type" className="md:col-span-2">
@@ -759,10 +780,10 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
               </CaptionedField>
               <CaptionedField caption="Token body mode" className="md:col-span-2">
                 <select aria-label="Token body mode" value={form.token_body_mode ?? 'empty'} onChange={(e) => set('token_body_mode', e.target.value)} className={httpSelect}>
-                  <option value="empty">empty</option>
-                  <option value="form">form</option>
-                  <option value="json">json</option>
-                  <option value="raw">raw</option>
+                  <option value="empty">No body</option>
+                  <option value="form">Form (URL-encoded)</option>
+                  <option value="json">JSON</option>
+                  <option value="raw">Raw text</option>
                 </select>
               </CaptionedField>
               <label className="md:col-span-2 block space-y-1">
@@ -790,9 +811,9 @@ export function GenericHttpAuthFields({ form, authType, set, configured }: Props
                   onChange={(e) => set('access_token_injection', e.target.value)}
                   className={httpSelect}
                 >
-                  <option value="bearer_authorization">bearer_authorization</option>
-                  <option value="custom_header">custom_header</option>
-                  <option value="query_param">query_param</option>
+                  <option value="bearer_authorization">Authorization header (Bearer)</option>
+                  <option value="custom_header">Custom header</option>
+                  <option value="query_param">Query parameter</option>
                 </select>
               </CaptionedField>
               {(form.access_token_injection ?? 'bearer_authorization') === 'custom_header' ? (

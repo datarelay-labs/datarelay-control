@@ -306,7 +306,7 @@ export function NewConnectorWizardPage({
     if (authType === 'bearer' && !form.bearer_token?.trim()) return 'Bearer token is required.'
     if (authType === 'api_key') {
       if (!form.api_key_name?.trim() || !form.api_key_value?.trim()) return 'API key name and value are required.'
-      if (!form.api_key_location || !['headers', 'query_params'].includes(form.api_key_location)) return 'API key location must be headers or query_params.'
+      if (!form.api_key_location || !['headers', 'query_params'].includes(form.api_key_location)) return 'Choose an API Key Location: Header or Query parameter.'
     }
     if (authType === 'oauth2_client_credentials') {
       if (!form.oauth2_client_id?.trim() || !form.oauth2_client_secret?.trim() || !form.oauth2_token_url?.trim()) {

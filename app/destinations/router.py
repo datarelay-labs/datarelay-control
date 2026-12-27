@@ -1,6 +1,7 @@
 """Destination HTTP routes."""
 
 from collections import defaultdict
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import or_
@@ -32,7 +33,7 @@ from app.failover_routing.models import StreamFailoverRoute
 from app.platform_admin import journal
 from app.routes.models import Route
 from app.streams.delete_scope import purge_runtime_analytics
-from app.security.secrets import mask_config_payload
+from app.security.secrets import MASKED_SECRET_SENTINEL, mask_config_payload, preserve_masked_secrets
 
 router = APIRouter()
 
@@ -103,13 +104,67 @@ async def create_destination(payload: DestinationCreate, request: Request, db: S
     return _masked_read(row)
 
 
+def _endpoint_origin(config: dict) -> tuple[str, str, int | None] | None:
+    try:
+        parts = urlsplit(str(config.get("url") or "").strip())
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme.lower())
+    except ValueError:
+        return None
+    return (parts.scheme.lower(), (parts.hostname or "").lower(), port) if parts.hostname else None
+
+
+def _preview_test_config(db: Session, payload: DestinationPreviewTest) -> tuple[dict, list[str]]:
+    """Return the config to probe and the names of masked headers that had to be left out.
+
+    The browser only ever holds the mask of a stored header. The stored value is filled in here, and only while
+    the form still points at the saved server, so a test cannot carry a stored secret to another address.
+    """
+
+    config = dict(payload.config_json or {})
+    if payload.destination_id is not None:
+        row = db.query(Destination).filter(Destination.id == payload.destination_id).first()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "error_code": "DESTINATION_NOT_FOUND",
+                    "message": f"destination not found: {payload.destination_id}",
+                },
+            )
+        stored = dict(row.config_json or {})
+        origin = _endpoint_origin(config)
+        if (
+            str(row.destination_type) == str(payload.destination_type)
+            and origin is not None
+            and origin == _endpoint_origin(stored)
+        ):
+            config = preserve_masked_secrets(config, stored)
+    headers = config.get("headers")
+    if not isinstance(headers, dict):
+        return config, []
+    unsent = sorted(str(name) for name, value in headers.items() if value == MASKED_SECRET_SENTINEL)
+    if unsent:
+        config["headers"] = {name: value for name, value in headers.items() if value != MASKED_SECRET_SENTINEL}
+    return config, unsent
+
+
 @router.post("/preview-test", response_model=DestinationTestResult)
 async def preview_test_destination(
     payload: DestinationPreviewTest, request: Request, db: Session = Depends(get_db)
 ) -> DestinationTestResult:
     """Connectivity probe using unsaved form values (does not persist results on a destination row)."""
 
-    raw = run_destination_connectivity_probe(str(payload.destination_type), dict(payload.config_json or {}))
+    config, unsent_headers = _preview_test_config(db, payload)
+    raw = run_destination_connectivity_probe(str(payload.destination_type), config)
+    if unsent_headers:
+        names = ", ".join(unsent_headers)
+        raw = {
+            **raw,
+            "message": (
+                f"{raw.get('message') or ''} Saved header value not sent: {names}. A saved value is only sent to the "
+                "saved address. Remove the header and add it again with its value to test the new address."
+            ).strip(),
+        }
     # Outbound side effect — record who initiated the probe.
     journal.record_audit_event(
         db,

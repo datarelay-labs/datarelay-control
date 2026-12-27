@@ -158,7 +158,7 @@ const HTTP: SourceTypeUiPresentation = {
   wizardApiTest: {
     leadParagraph:
       'Authenticate with the connector (including session cookies when configured), execute the configured HTTP request, and preview the live response. Use JSON Preview to inspect the tree, pick paths, and extract event-shaped records for mapping. Malformed JSON in the request body is blocked before any network call.',
-    idleBlockedTail: 'complete the HTTP endpoint path on the Stream Configuration step',
+    idleBlockedTail: 'enter the Endpoint path in Connect → Request Configuration',
     idleReady:
       'Click the primary action for a live request using connector auth and the HTTP Request step as configured (query, body, and headers). Use "Use placeholder data" if the upstream is unreachable from this environment.',
   },
@@ -210,7 +210,7 @@ const REMOTE: SourceTypeUiPresentation = {
   wizardApiTest: {
     leadParagraph:
       'Runs a remote-file connectivity probe over SSH/SFTP-based access for the configured directory and pattern, lists matched files, then fetches a capped parser sample. JSON Preview shows how parsed rows surface as events for mapping.',
-    idleBlockedTail: 'complete the remote directory on the Stream Configuration step',
+    idleBlockedTail: 'enter the Remote directory in Connect → Remote files',
     idleReady:
       'Click the primary action to run the probe and sample fetch using connector auth and your remote path settings. Use "Use placeholder data" only when you need a local placeholder response.',
   },
@@ -262,7 +262,7 @@ const DATABASE: SourceTypeUiPresentation = {
   wizardApiTest: {
     leadParagraph:
       'Runs a query test with SELECT-only safeguards, returns a bounded row sample, and previews how checkpoint fields line up with result columns. JSON Preview is used to inspect structured rows and tune event extraction for mapping.',
-    idleBlockedTail: 'complete the SQL query and connection details on the Stream Configuration step',
+    idleBlockedTail: 'complete the query in Connect → SQL query',
     idleReady:
       'Click the primary action to execute the query test with connector-side credentials. Use "Use placeholder data" only when you need a local placeholder response.',
   },
@@ -314,7 +314,7 @@ const S3: SourceTypeUiPresentation = {
   wizardApiTest: {
     leadParagraph:
       'Verifies S3 connectivity for the configured bucket and prefix, lists a bounded set of object keys, and shows a parser sample. JSON Preview helps you see how object metadata becomes events and how ordering aligns with the checkpoint field.',
-    idleBlockedTail: 'complete bucket and prefix settings on the Stream Configuration step',
+    idleBlockedTail: 'complete the bucket and prefix settings in Connect → S3 objects',
     idleReady:
       'Click the primary action to run the object list and parser preview with connector credentials. Use "Use placeholder data" only when you need a local placeholder response.',
   },

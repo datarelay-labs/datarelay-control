@@ -1166,7 +1166,7 @@ export function StepApiTest({
             disabled={busy || !canRunLiveApiTest}
             title={
               !canRunLiveApiTest
-                ? `Select a ${WIZARD_LABEL.sourceConnection.toLowerCase()} and complete the required fields on the Stream Configuration step before running a live preview.`
+                ? `Select a ${WIZARD_LABEL.sourceConnection.toLowerCase()} and complete the required fields in the Connect step before running a live preview.`
                 : undefined
             }
             className="inline-flex h-8 items-center gap-1 rounded-md bg-violet-600 px-3 text-[12px] font-semibold text-white shadow-sm hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"

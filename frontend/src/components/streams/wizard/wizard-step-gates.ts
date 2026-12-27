@@ -300,6 +300,9 @@ export function wizardSampleStepBlockReason(state: WizardState): string {
     if (state.connector.sourceType === 'WEBHOOK_RECEIVER') {
       return 'Run a successful webhook receiver test on the Run Test tab.'
     }
+    if (state.connector.sourceType === 'HTTP_API_POLLING' && !state.stream.endpoint.trim()) {
+      return 'Enter the Endpoint path in Connect → Request Configuration, then run the test.'
+    }
     return 'Run a successful API Test on the Run Test tab.'
   }
   if (state.connector.sourceType === 'DATABASE_QUERY') return databaseCheckpointIssue(state) ?? 'Review the SQL sample.'
@@ -308,7 +311,7 @@ export function wizardSampleStepBlockReason(state: WizardState): string {
       state.connector.sourceType === 'REMOTE_FILE_POLLING' &&
       state.stream.remoteDirectory.trim().length === 0
     ) {
-      return 'Set a remote directory on Stream Configuration.'
+      return 'Enter the Remote directory in Connect → Remote files.'
     }
     return 'Complete required fields on this step before continuing.'
   }

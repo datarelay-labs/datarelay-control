@@ -52,6 +52,11 @@ After successful destination delivery, the runtime checkpoint may include:
 - `last_processed_mtime` (and `last_processed_last_modified`)
 - `last_processed_size`, `last_processed_offset`, `last_processed_hash`
 
+A file whose modification time or size changes counts as new content and is read again from the start, also when
+lines were only appended (`specs/029-remote-file-polling-source/spec.md`, File mutation handling). The offset is used
+only to continue a file that has not changed since. For files that grow, turn on Deduplication on the Edit Stream page
+before the first run; its history starts empty, so events delivered earlier are not recognised.
+
 S3 object polling checkpoints keep `last_processed_key` / `last_processed_last_modified` / `last_processed_etag` unchanged.
 
 ## Connectivity test

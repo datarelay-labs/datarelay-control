@@ -262,14 +262,14 @@ function OverviewTab({
       {/* ── Queue ── */}
       <SectionBox title="Queue">
         <div className="grid grid-cols-2 gap-2">
-          <MetricCard label="Current Queue" value="—" note="API required" />
-          <MetricCard label="Peak Queue" value="—" note="API required" />
-          <MetricCard label="Oldest Age" value="—" note="API required" />
-          <MetricCard label="Retry Queue" value="—" note="API required" />
+          <MetricCard label="Current Queue" value="—" note="Not available" />
+          <MetricCard label="Peak Queue" value="—" note="Not available" />
+          <MetricCard label="Oldest Age" value="—" note="Not available" />
+          <MetricCard label="Retry Queue" value="—" note="Not available" />
         </div>
         <div className="mt-2">
           <p className="mb-1 text-[9px] text-slate-600 dark:text-gdc-muted uppercase tracking-wider">Queue Trend</p>
-          <Placeholder label="Time-series API required for queue trend" />
+          <Placeholder label="Queue trend is not available" />
         </div>
       </SectionBox>
 
@@ -281,7 +281,7 @@ function OverviewTab({
           sub="ms"
         />
         <MetricCard label="Retry Rate" value="—" sub="%" />
-        <MetricCard label="Retry Count" value="—" note="API required" />
+        <MetricCard label="Retry Count" value="—" note="Not available" />
       </div>
 
       {/* ── Issues ── */}
@@ -587,16 +587,16 @@ function PerformanceTab({ row }: { row: DestinationOverviewRow }) {
       {/* Delivery Latency breakdown */}
       <SectionBox title="Delivery Latency Breakdown">
         <div className="grid grid-cols-2 gap-2">
-          <MetricCard label="Delivery Latency" value="—" sub="ms" note="API required" />
-          <MetricCard label="Network Time" value="—" sub="ms" note="API required" />
-          <MetricCard label="Transform Time" value="—" sub="ms" note="API required" />
-          <MetricCard label="Protection Time" value="—" sub="ms" note="API required" />
-          <MetricCard label="Policy Time" value="—" sub="ms" note="API required" />
-          <MetricCard label="Serialization" value="—" sub="ms" note="API required" />
+          <MetricCard label="Delivery Latency" value="—" sub="ms" note="Not available" />
+          <MetricCard label="Network Time" value="—" sub="ms" note="Not available" />
+          <MetricCard label="Transform Time" value="—" sub="ms" note="Not available" />
+          <MetricCard label="Protection Time" value="—" sub="ms" note="Not available" />
+          <MetricCard label="Policy Time" value="—" sub="ms" note="Not available" />
+          <MetricCard label="Serialization" value="—" sub="ms" note="Not available" />
         </div>
         <div className="mt-3">
           <p className="mb-1 text-[9px] uppercase tracking-wider text-slate-600 dark:text-gdc-muted">Latency Trend</p>
-          <Placeholder label="Latency time-series API required" />
+          <Placeholder label="Latency trend is not available" />
         </div>
       </SectionBox>
 

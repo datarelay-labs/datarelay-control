@@ -112,7 +112,7 @@ describe('DestinationsManagementPage - webhook headers survive an edit (F-137)',
     expect(body.config_json.headers).toEqual({ Authorization: '********' })
   })
 
-  it('never sends the mask placeholder as a real header value when testing unsaved form values', async () => {
+  it('names the saved destination in a test so the server fills in the masked header values (F-2710)', async () => {
     const user = userEvent.setup()
     previewTestDestination.mockResolvedValue({ success: true, latency_ms: 3, message: 'ok' })
     render(
@@ -125,7 +125,29 @@ describe('DestinationsManagementPage - webhook headers survive an edit (F-137)',
 
     await waitFor(() => expect(previewTestDestination).toHaveBeenCalledTimes(1))
     const body = previewTestDestination.mock.calls[0][0] as { config_json: Record<string, unknown> }
-    expect(body.config_json.headers).toBeUndefined()
+    expect(body).toMatchObject({ destination_id: 7 })
+    expect(body.config_json.headers).toEqual({ Authorization: '********', 'X-BFS-Dest': '********' })
+  })
+
+  it('drops a finished test result when a connection field changes (F-2711)', async () => {
+    const user = userEvent.setup()
+    previewTestDestination.mockResolvedValue({ success: true, latency_ms: 3, message: 'HTTP 200' })
+    render(
+      <MemoryRouter>
+        <DestinationsManagementPage />
+      </MemoryRouter>,
+    )
+    await openEditSheet(user)
+    await user.click(await screen.findByRole('button', { name: /test connection/i }))
+    expect(await screen.findByText(/Test finished \(ok\)/)).toBeInTheDocument()
+
+    // A field the test does not depend on keeps the result.
+    fireEvent.change(screen.getByDisplayValue('Protected Hook'), { target: { value: 'Renamed Hook' } })
+    expect(screen.getByText(/Test finished \(ok\)/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByDisplayValue('https://hook.example/ingest'), { target: { value: 'https://hook.example:9/' } })
+    expect(screen.queryByText(/Test finished/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('destination-probe-stale')).toBeInTheDocument()
   })
   it('adds a header with a write-only value next to the masked stored ones (F-136)', async () => {
     const user = userEvent.setup()

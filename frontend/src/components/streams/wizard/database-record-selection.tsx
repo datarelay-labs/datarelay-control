@@ -22,7 +22,7 @@ export function DatabaseRecordSelection({ state }: { state: WizardState }) {
         <div><dt className="font-semibold">Sample evidence</dt><dd>{rows.length ? `${rows.length} returned rows · preview cap 25` : schema ? `${schema.total_events} events in saved Union Schema` : hasSample ? 'No returned rows' : 'Run Test to fetch sample rows'}</dd></div>
       </dl>
       <p className="text-xs text-slate-600 dark:text-gdc-muted">
-        Change the SQL checkpoint column in Connect → Request Configuration. Preview does not advance the runtime checkpoint.
+        Change the SQL checkpoint column in Connect → SQL query. Preview does not advance the runtime checkpoint.
       </p>
       {issue && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{issue}</p>}
       {schema && <UnionSchemaStatusCard state={state} extractedEventCount={rows.length || schema.total_events} />}

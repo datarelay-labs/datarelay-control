@@ -7,6 +7,7 @@ import {
 } from '../../api/gdcBackup'
 import { deleteConnector, fetchConnectorById, updateConnector, type ConnectorWritePayload } from '../../api/gdcConnectors'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { AuthHealthCheckFields } from './auth-health-check-fields'
 import { CaptionedField } from './captioned-field'
 import { cn } from '../../lib/utils'
 import { ConnectorAuthTestPanel, type AuthTestHttpMethod } from './connector-auth-test-panel'
@@ -193,6 +194,7 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         max_request_bytes: row.max_request_bytes ?? 1048576,
         payload_preview: row.payload_preview ?? '',
         auth_test_path: row.auth_test_path ?? '',
+        auth_health_check_interval: row.auth_health_check_interval ?? 'disabled',
       })
       setConfiguredSecrets({
         basic_password: Boolean(row.auth.basic_password_configured),
@@ -575,6 +577,12 @@ function ConnectorDetailContent({ connectorId }: { connectorId: string }) {
         </div>
       )}
 
+      <section className={cn('w-full min-w-0 max-w-full rounded-lg border p-4', gdcUi.cardShell)}>
+        <AuthHealthCheckFields
+          value={form.auth_health_check_interval}
+          onChange={(v) => set('auth_health_check_interval', v)}
+        />
+      </section>
       </fieldset>
       {canTestConnectors && !isWebhook ? (
       <ConnectorAuthTestPanel

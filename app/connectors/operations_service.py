@@ -528,6 +528,21 @@ def _resolve_connector_auth_check_path(
     return requested or "/"
 
 
+def _remote_file_auth_check_stream_config(db: Session, connector_id: int) -> dict[str, Any]:
+    """Directory to list for a saved Remote File connector.
+
+    The directory belongs to the Stream, so use the first Stream that has one. Without a Stream, list the
+    directory the account lands in after login: that still proves host key, credentials and SFTP.
+    """
+
+    streams = db.query(Stream).filter(Stream.connector_id == connector_id).order_by(Stream.id.asc()).all()
+    for stream in streams:
+        cfg = stream.config_json if isinstance(stream.config_json, dict) else {}
+        if str(cfg.get("remote_directory") or "").strip():
+            return {key: cfg[key] for key in ("remote_directory", "file_pattern", "recursive") if key in cfg}
+    return {"remote_directory": "."}
+
+
 def run_connector_auth_check_and_persist(
     connector_id: int,
     *,
@@ -561,6 +576,11 @@ def run_connector_auth_check_and_persist(
             source_config=source_config,
             requested_path=test_path,
         )
+        remote_file_config = (
+            _remote_file_auth_check_stream_config(db, connector_id)
+            if str(source.source_type or "").strip().upper() in {"REMOTE_FILE_POLLING", "REMOTE_FILE"}
+            else None
+        )
     finally:
         db.close()
 
@@ -569,6 +589,7 @@ def run_connector_auth_check_and_persist(
         inline_flat_source=source_config,
         method=method,
         test_path=resolved_path,
+        remote_file_stream_config=remote_file_config,
     )
     result = run_connector_auth_test(payload, None)
     finished = datetime.now(UTC)

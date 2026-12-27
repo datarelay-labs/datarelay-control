@@ -202,6 +202,11 @@ export function StepConfig({ state, section = 'request', onChange }: StepConfigP
                 <option value="LINE_DELIMITED_TEXT">LINE_DELIMITED_TEXT</option>
               </select>
             </Field>
+            <p className="text-[11px] text-slate-600 dark:text-gdc-muted md:col-span-2" data-testid="remote-file-reread-note">
+              A file that changes is read again from the start, so events already delivered from it are delivered again,
+              also when lines are only added at the end. If your files grow, save the Stream without starting it and turn on
+              Deduplication on its Edit page before the first run.
+            </p>
           </>
         ) : isWebhook ? (
           <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 text-[11px] dark:border-gdc-border dark:bg-gdc-card md:col-span-2">

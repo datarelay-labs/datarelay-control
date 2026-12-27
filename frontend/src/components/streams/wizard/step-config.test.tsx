@@ -27,6 +27,15 @@ function ControlledStepConfig({ onPatch }: { onPatch?: (patch: Partial<WizardCon
 }
 
 describe('StepConfig', () => {
+  it('says that a changed remote file is read again and points to Deduplication (F-2723)', () => {
+    const state = buildInitialState()
+    state.connector.sourceType = 'REMOTE_FILE_POLLING'
+    render(<StepConfig state={state} section="request" onChange={vi.fn()} />)
+    const note = screen.getByTestId('remote-file-reread-note')
+    expect(note).toHaveTextContent(/read again from the start/i)
+    expect(note).toHaveTextContent(/Deduplication/)
+  })
+
   it('gives the Stream name and Endpoint path inputs programmatic labels (F-007)', () => {
     render(<ControlledStepConfig />)
     expect(screen.getByLabelText('Stream name *')).toBeInstanceOf(HTMLInputElement)

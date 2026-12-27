@@ -1423,7 +1423,7 @@ def _run_connector_auth_test(
                 {
                     "ok": False,
                     "error_type": "remote_directory_required",
-                    "message": "remote_file_stream_config.remote_directory is required for REMOTE_FILE_POLLING connectivity test",
+                    "message": "Enter the Remote directory to run this test.",
                 },
             )
         cfg = _normalize_remote_file_source_for_runtime(dict(source_config))

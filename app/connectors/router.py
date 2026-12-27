@@ -1466,6 +1466,10 @@ async def update_connector(
     if payload.source_type is not None and _normalize_source_type(str(payload.source_type)) != st_source:
         raise _bad_request("Changing source_type is not supported on connector update")
 
+    stored_config = dict(source.config_json) if isinstance(source.config_json, dict) else {}
+    stored_operational = stored_config.pop("operational", None)
+    stored_auth = dict(source.auth_json or {})
+
     if "name" in update and payload.name is not None:
         row.name = payload.name.strip()
     if "product_group" in update:
@@ -1500,6 +1504,19 @@ async def update_connector(
         source.config_json = _build_config_json(payload, existing=source.config_json, partial=True)
         source.auth_json = _build_auth_json(payload, existing_auth=source.auth_json, partial=True)
 
+    # The config builders above return connection fields only. Carry the stored health-check settings over, so
+    # an update that does not mention them keeps them. The last result describes the connection it was measured
+    # on, so it is kept only while that connection is unchanged.
+    if isinstance(stored_operational, dict):
+        same_connection = source.config_json == stored_config and dict(source.auth_json or {}) == stored_auth
+        source.config_json = {
+            **source.config_json,
+            "operational": {
+                key: value
+                for key, value in stored_operational.items()
+                if same_connection or key not in {"last_auth_check_at", "last_auth_check_status", "last_auth_error"}
+            },
+        }
     source.config_json = _apply_operational_from_payload(source.config_json, payload, partial=True)
     now = utcnow()
     row.updated_at = now

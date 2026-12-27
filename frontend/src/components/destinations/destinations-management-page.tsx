@@ -198,19 +198,14 @@ function extraConfigHeaders(form: FormState): Record<string, unknown> {
 }
 
 /** Unmanaged keys to send, or none when the destination type was changed in the form. */
-function preservedExtraConfig(form: FormState, forProbe: boolean): Record<string, unknown> {
-  if (form.extraConfigType !== form.destination_type) return {}
-  const out: Record<string, unknown> = { ...form.extraConfig }
-  if (forProbe && 'headers' in out) {
-    // The unsaved-form probe has no stored row to restore masked values from; never send the
-    // placeholder as if it were the real header value.
-    const kept = Object.fromEntries(
-      Object.entries(extraConfigHeaders(form)).filter(([, v]) => v !== MASKED_HEADER_PLACEHOLDER),
-    )
-    if (Object.keys(kept).length > 0) out.headers = kept
-    else delete out.headers
-  }
-  return out
+function preservedExtraConfig(form: FormState): Record<string, unknown> {
+  return form.extraConfigType === form.destination_type ? { ...form.extraConfig } : {}
+}
+
+/** The part of the form a connection test depends on. */
+function connectionFingerprint(form: FormState): string {
+  const { destination_type, config_json } = payloadFromForm(form)
+  return JSON.stringify([destination_type, config_json])
 }
 
 function defaultPortFor(type: DestinationListItem['destination_type']): string {
@@ -244,9 +239,9 @@ function buildCapacityRateLimitJson(form: FormState): Record<string, unknown> {
   return rl
 }
 
-function payloadFromForm(form: FormState, options: { forProbe?: boolean } = {}): DestinationWritePayload {
+function payloadFromForm(form: FormState): DestinationWritePayload {
   const rate_limit_json = buildCapacityRateLimitJson(form)
-  const extra = preservedExtraConfig(form, options.forProbe === true)
+  const extra = preservedExtraConfig(form)
 
   if (form.destination_type === 'WEBHOOK_POST') {
     return {
@@ -564,6 +559,8 @@ type FormProbeResult = {
   latencyMs: number
   message: string
   testedAt: string
+  /** Connection fields the test ran with. */
+  fingerprint: string
 }
 
 // ─── Capacity Recommendation Card ─────────────────────────────────────────────
@@ -861,10 +858,15 @@ export function DestinationsManagementPage() {
   )
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | null>(null)
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false)
-  const [probeOk, setProbeOk] = useState<boolean | null>(null)
+  const [probeOkState, setProbeOk] = useState<boolean | null>(null)
   const [probeBusy, setProbeBusy] = useState(false)
-  const [probeBanner, setProbeBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
-  const [probeResult, setProbeResult] = useState<FormProbeResult | null>(null)
+  const [probeBannerState, setProbeBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
+  const [probeResultState, setProbeResult] = useState<FormProbeResult | null>(null)
+  // A result belongs to the connection fields it was measured with; it is not shown next to edited ones.
+  const probeStale = probeResultState != null && probeResultState.fingerprint !== connectionFingerprint(form)
+  const probeOk = probeStale ? null : probeOkState
+  const probeBanner = probeStale ? null : probeBannerState
+  const probeResult = probeStale ? null : probeResultState
   const [testBusyId, setTestBusyId] = useState<number | null>(null)
   const testBusyRef = useRef(false)
   const [actionBusyId, setActionBusyId] = useState<number | null>(null)
@@ -1057,11 +1059,11 @@ export function DestinationsManagementPage() {
 
   async function onProbeForm() {
     if (!canTestDestinations || !canMutateDestinations) return
+    setProbeOk(null)
+    setProbeResult(null)
+    setProbeBanner(null)
     if (pendingWebhookHeader) {
       setHeaderError('Request header not added. Select Add header or Clear draft before testing.')
-      setProbeOk(null)
-      setProbeResult(null)
-      setProbeBanner(null)
       return
     }
     if (!form.name.trim()) {
@@ -1078,17 +1080,18 @@ export function DestinationsManagementPage() {
     }
     const transportError = validateTransportForm(form)
     if (transportError) {
-      setProbeOk(null)
-      setProbeResult(null)
       setProbeBanner({ tone: 'error', text: transportError })
       return
     }
     setProbeBusy(true)
-    setProbeBanner(null)
     setLocalError(null)
+    const fingerprint = connectionFingerprint(form)
     try {
-      const payload = payloadFromForm(form, { forProbe: true })
-      const result = await previewTestDestination(payload)
+      // Stored header values stay on the server: the masked ones are filled in there from the saved destination.
+      const result = await previewTestDestination({
+        ...payloadFromForm(form),
+        ...(sheetMode === 'edit' && editingId != null ? { destination_id: editingId } : {}),
+      })
       const testedAt = formatTimestampWithResolvedTimezone(new Date().toISOString(), { precision: 'second' })
       setProbeOk(result.success)
       setProbeResult({
@@ -1097,6 +1100,7 @@ export function DestinationsManagementPage() {
         latencyMs: Number(result.latency_ms),
         message: result.message,
         testedAt,
+        fingerprint,
       })
       setProbeBanner({
         tone: result.success ? 'success' : 'error',
@@ -1106,7 +1110,7 @@ export function DestinationsManagementPage() {
       const testedAt = formatTimestampWithResolvedTimezone(new Date().toISOString(), { precision: 'second' })
       const message = formatApiErrorMessage(err, 'Connection test request failed.')
       setProbeOk(false)
-      setProbeResult({ success: false, latencyMs: 0, message, testedAt })
+      setProbeResult({ success: false, latencyMs: 0, message, testedAt, fingerprint })
       setProbeBanner({ tone: 'error', text: message })
     } finally {
       setProbeBusy(false)
@@ -1173,6 +1177,12 @@ export function DestinationsManagementPage() {
         const updated = await updateDestination(editingId, {
           ...payload,
           expected_updated_at: expectedUpdatedAt,
+        })
+        // A test from before this edit says nothing about the saved connection.
+        setTestResultById((prev) => {
+          const next = new Map(prev)
+          next.delete(editingId)
+          return next
         })
         setFormBaseline(form)
         setExpectedUpdatedAt(updated.updated_at ?? expectedUpdatedAt)
@@ -1764,6 +1774,11 @@ export function DestinationsManagementPage() {
                 <p className="mt-1 text-[12px] text-red-700/90 dark:text-red-200/90">Fix the highlighted fields, then save again.</p>
               </div>
             ) : null}
+            {probeStale && (
+              <p role="status" data-testid="destination-probe-stale" className="text-[12px] text-slate-600 dark:text-gdc-muted">
+                The connection fields changed after the last test. Run Test Connection again.
+              </p>
+            )}
             {probeBanner && (
               <div
                 role="status"
@@ -1827,10 +1842,10 @@ export function DestinationsManagementPage() {
                             })
                           }}
                         >
-                          <option value="SYSLOG_UDP">SYSLOG_UDP</option>
-                          <option value="SYSLOG_TCP">SYSLOG_TCP</option>
-                          <option value="SYSLOG_TLS">SYSLOG_TLS</option>
-                          <option value="WEBHOOK_POST">WEBHOOK_POST</option>
+                          <option value="SYSLOG_UDP">Syslog UDP</option>
+                          <option value="SYSLOG_TCP">Syslog TCP</option>
+                          <option value="SYSLOG_TLS">Syslog TLS</option>
+                          <option value="WEBHOOK_POST">Webhook (HTTP POST)</option>
                         </select>
                       </label>
                     </div>
@@ -2077,6 +2092,7 @@ export function DestinationsManagementPage() {
                       <div className="flex items-center gap-2">
                         <input
                           type="number"
+                          aria-label="Maximum Throughput"
                           min={1}
                           max={1000000}
                           step={1}
@@ -2087,6 +2103,7 @@ export function DestinationsManagementPage() {
                           onChange={(e) => setForm((s) => ({ ...s, capacityLimitEps: e.target.value }))}
                         />
                         <select
+                          aria-label="Maximum Throughput unit"
                           disabled={form.capacityUnlimited}
                           className="h-10 rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 text-[13px] text-slate-900 dark:text-slate-50 focus:border-slate-400 dark:focus:border-slate-500 focus:outline-none disabled:opacity-40"
                           value="EPS"
@@ -2184,32 +2201,6 @@ export function DestinationsManagementPage() {
                       <span className="mt-0.5 shrink-0 text-sky-400">ⓘ</span>
                       <span>Capacity settings are used for monitoring and alerting only. They do not throttle or limit delivery.</span>
                     </div>
-                  </div>
-                </section>
-
-                <div className="border-t border-slate-200/80 dark:border-gdc-border" />
-
-                {/* ── Section 3: Advanced ── */}
-                <section>
-                  <div className="mb-3 flex items-center gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-200/80 dark:border-gdc-border text-[11px] font-bold text-slate-500 dark:text-gdc-muted">3</span>
-                    <div>
-                      <p className="text-[13px] font-semibold text-slate-500 dark:text-gdc-muted">Advanced <span className="text-[11px] font-normal text-slate-600 dark:text-gdc-muted">(Optional)</span></p>
-                      <p className="text-[11px] text-slate-600 dark:text-gdc-muted">Additional connection settings.</p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {['Timeout & Retry', 'Buffer & Performance', 'Compression', 'TLS / Security', 'Other Settings'].map((label) => (
-                      <button
-                        key={label}
-                        type="button"
-                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 py-1.5 text-[11px] text-slate-500 dark:text-gdc-muted hover:border-slate-600 hover:text-slate-600 dark:text-gdc-muted"
-                        disabled
-                      >
-                        <ChevronRight className="h-3 w-3" />
-                        {label}
-                      </button>
-                    ))}
                   </div>
                 </section>
 

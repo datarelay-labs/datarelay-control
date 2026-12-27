@@ -250,31 +250,31 @@ def _parse_token_custom_headers(val: Any) -> dict[str, str]:
 def _vendor_jwt_validate_credentials(auth_cfg: dict[str, Any], mode: str) -> str | None:
     if mode == "basic_user_api_key":
         if not str(auth_cfg.get("user_id") or "").strip() or not str(auth_cfg.get("api_key") or ""):
-            return "user_id and api_key are required for basic_user_api_key"
+            return "Enter the User ID and the API Key."
     elif mode == "basic_user_password":
         uid = str(auth_cfg.get("user_id") or "").strip()
         pw = str(auth_cfg.get("basic_password") or auth_cfg.get("password") or "").strip()
         if not uid or not pw:
-            return "user_id and basic_password are required for basic_user_password"
+            return "Enter the User ID and the Password."
     elif mode == "basic_client_secret":
         cid = str(auth_cfg.get("oauth2_client_id") or auth_cfg.get("client_id") or "").strip()
         sec = str(auth_cfg.get("oauth2_client_secret") or auth_cfg.get("client_secret") or "").strip()
         if not cid or not sec:
-            return "oauth2_client_id and oauth2_client_secret are required for basic_client_secret"
+            return "Enter the Client ID and the Client Secret."
     elif mode == "bearer":
         tok = str(auth_cfg.get("bearer_token") or auth_cfg.get("refresh_token") or "").strip()
         if not tok:
             return "bearer_token or refresh_token is required for bearer token exchange"
     elif mode == "api_key_header":
         if not str(auth_cfg.get("api_key_name") or "").strip() or str(auth_cfg.get("api_key_value") or "") == "":
-            return "api_key_name and api_key_value are required for api_key_header"
+            return "Enter the name and the value of the API key header."
     elif mode == "api_key_query":
         if not str(auth_cfg.get("api_key_name") or "").strip() or str(auth_cfg.get("api_key_value") or "") == "":
-            return "api_key_name and api_key_value are required for api_key_query"
+            return "Enter the name and the value of the API key query parameter."
     elif mode == "custom_headers":
         ch = _parse_token_custom_headers(auth_cfg.get("token_custom_headers"))
         if not ch:
-            return "token_custom_headers must be a non-empty JSON object for custom_headers"
+            return "Enter at least one header in Token request custom headers (JSON)."
     return None
 
 

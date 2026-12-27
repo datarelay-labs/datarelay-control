@@ -35,6 +35,28 @@ describe('ConnectorDetailPage missing resource recovery', () => {
 })
 
 describe('ConnectorDetailPage auth test draft truth', () => {
+  it('shows the saved Auth Health Check interval and sends it back on Save (F-2702)', async () => {
+    fetchConnectorByIdMock.mockResolvedValue({
+      id: 7, name: 'Health interval', description: '', status: 'STOPPED', connector_type: 'generic_http',
+      source_type: 'HTTP_API_POLLING', source_id: 11, stream_count: 0, host: 'https://a.test', base_url: 'https://a.test',
+      verify_ssl: true, http_proxy: null, common_headers: {}, auth_type: 'no_auth', auth: { auth_type: 'no_auth' },
+      auth_health_check_interval: '15m',
+    })
+    updateConnectorMock.mockResolvedValue({})
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={['/connectors/7']}>
+        <Routes><Route path="/connectors/:connectorId" element={<ConnectorDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByLabelText('Every 15 minutes')).toBeChecked()
+    await user.type(screen.getByLabelText('Description'), 'x')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(updateConnectorMock).toHaveBeenCalled())
+    expect(updateConnectorMock.mock.calls.at(-1)?.[1]).toMatchObject({ auth_health_check_interval: '15m' })
+    updateConnectorMock.mockReset()
+  })
+
   it('tests the visible unsaved bearer token instead of only the persisted connector id', async () => {
     fetchConnectorByIdMock.mockResolvedValue({
       id: 7,
