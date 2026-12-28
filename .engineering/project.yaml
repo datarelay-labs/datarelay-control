@@ -1,7 +1,7 @@
 engineering_system:
   version: 1.7.0
   mode: adopted
-  baseline: 1e12573f5d24f93d5498dea3580f2a87bcb518d6
+  baseline: 2f2c94eb2dd466afb7ac9677d58e0cd2362bef00
   ci_mode: native
   native_ci_workflows:
   - .github/workflows/backend-tests.yml
@@ -10,8 +10,8 @@ engineering_system:
   - .github/workflows/frontend-focused.yml
   - .github/workflows/e2e-smoke.yml
   merge_gate_status: advisory
-  policy_epoch: 26
-  governance_epoch: 1
+  policy_epoch: 28
+  governance_epoch: 2
 project:
   name: data-relay-control
   type: enterprise-data-control-gateway
