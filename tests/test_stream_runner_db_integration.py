@@ -231,12 +231,13 @@ def test_stream_runner_does_not_update_checkpoint_on_failure(monkeypatch: pytest
         syslog_sender=_SenderOK(),
     )
     called: list[int] = []
-    monkeypatch.setattr(mod, "disable_route", lambda _db, route_id: called.append(route_id))
+    monkeypatch.setattr(mod, "disable_route", lambda _db, route_id, reason=None: called.append((route_id, reason)))
     db = type("DB", (), {"query": lambda self, model: None})()
     context = _build_context("DISABLE_ROUTE_ON_FAILURE")
     runner.run(context, db=db)
     assert checkpoint_service.updated_db == []
-    assert called == [100]
+    assert [route_id for route_id, _ in called] == [100]
+    assert called[0][1].startswith("Turned off by its failure policy after a failed delivery: ")
     assert context.stream["routes"][0]["enabled"] is False
 
 

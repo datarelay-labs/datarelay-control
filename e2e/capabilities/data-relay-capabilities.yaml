@@ -1068,7 +1068,7 @@ wizard:
       - frontend/src/components/streams/wizard/record-selection-workspace.test.tsx
     required_e2e: []
     evidence:
-      - file: app/parsers/event_extractor.py
+      - file: native/crates/drc-plane/src/extract.rs
         symbol: extract_events
         note: Uses event_array_path
       - file: frontend/src/components/streams/wizard/wizard-step-gates.ts
@@ -1092,7 +1092,7 @@ wizard:
       - file: frontend/src/components/streams/wizard/record-selection-workspace.tsx
         symbol: RecordSelectionWorkspace
         note: Optional Event Root
-      - file: app/parsers/event_extractor.py
+      - file: native/crates/drc-plane/src/extract.rs
         symbol: extract_events
         note: event_root_path
     limitations:
@@ -1562,7 +1562,7 @@ processing:
       - file: app/mappers/unmapped_policy.py
         symbol: should_pass_through_unmapped
         note: pass_through | drop_unmapped
-      - file: app/mappers/pass_through.py
+      - file: native/crates/drc-plane/src/pass_through.rs
         symbol: merge_unknown_field_pass_through
         note: Runtime merge
     limitations: []
@@ -1767,8 +1767,8 @@ governance:
         symbol: ALLOWED_PROTECTION_ACTIONS
         note: tokenize
       - file: app/protection/engine.py
-        symbol: apply_protection_mode
-        note: Tokenization path
+        symbol: protect_batch
+        note: Tokenization path (vault tokens resolved before native masking)
     limitations: []
 
   - id: governance.protection.hash
@@ -1807,8 +1807,8 @@ governance:
       - file: app/stream_governance/constants.py
         symbol: ALLOWED_PROTECTION_ACTIONS
         note: drop_field
-      - file: app/protection/field_drop.py
-        symbol: field_drop
+      - file: native/crates/drc-protect/src/engine.rs
+        symbol: drop_at
         note: Remove field
     limitations:
       - Legacy UI label remove may normalize to mask_partial in some paths
@@ -2452,9 +2452,9 @@ test_infrastructure:
       - file: .github/workflows/e2e-regression.yml
         symbol: e2e-regression
         note: CI regression
-      - file: docker-compose.test.yml
-        symbol: wiremock-test
-        note: Test stack WireMock
+      - file: scripts/test/run-native-backend.sh
+        symbol: smoke / regression modes
+        note: Native WireMock E2E runner
     limitations:
       - Some local scripts default WireMock :18080 while helpers/CI use :28080
 
@@ -2478,9 +2478,9 @@ test_infrastructure:
       - file: .github/workflows/external-runtime-e2e.yml
         symbol: external-runtime-e2e
         note: CI external runtime
-      - file: docker-compose.test.yml
-        symbol: minio-test / postgres-query-test / sftp-test
-        note: Fixture services
+      - file: scripts/test/native-source-fixtures.sh
+        symbol: start_native_sources
+        note: Native fixture services (PostgreSQL, MinIO, SFTP)
     limitations:
       - MySQL/MariaDB/SSH-SCP lab services not in main source_e2e CI job
 

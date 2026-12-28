@@ -42,7 +42,7 @@ export function RoutesProblemRoutesPanel({ consoleRows, limit, evidenceState = '
           <tbody>
             {problems.length === 0 ? (
               <tr className={opTr}>
-                <td className={cn(opTd, 'py-6 text-center text-[12px] text-slate-500')} colSpan={6}>
+                <td className={cn(opTd, 'py-6 text-center text-[12px] text-slate-500 dark:text-gdc-muted')} colSpan={6}>
                   {evidenceState === 'current' ? 'No problem routes in the current snapshot.'
                     : evidenceState === 'stale' ? 'No problems in the last reported snapshot · current state unverified.'
                       : 'Route issues not verified · runtime snapshot unavailable.'}

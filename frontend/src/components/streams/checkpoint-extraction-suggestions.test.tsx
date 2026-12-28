@@ -80,7 +80,7 @@ describe('CheckpointExtractionSuggestionsPanel', () => {
     expect(screen.getByText('TIMESTAMP')).toBeInTheDocument()
     expect(screen.getByText(/Suggested event array path/)).toBeInTheDocument()
     expect(screen.getByText('Warnings')).toBeInTheDocument()
-    expect(screen.getByText(/GDC only injects checkpoint variables where configured/)).toBeInTheDocument()
+    expect(screen.getByText(/Data Relay only injects checkpoint variables where configured/)).toBeInTheDocument()
   })
 
   it('apply suggestion buttons update form state via handlers', async () => {

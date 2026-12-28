@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.enrichers.enrichment_engine import apply_enrichments_batch
 from app.mappers.mapper import apply_mappings_with_results
 from app.classification.engine import classification_enabled
+from app.protection.follow import FieldFollower
 from app.route_protection.stage import route_protection_stage
 from app.route_classification.stage import route_classification_stage
 from app.route_policy.stage import route_policy_stage
@@ -25,7 +26,7 @@ from app.runners.route_context import (
     SharedBatchContext,
 )
 from app.runners.route_transform_config import transform_config_cache_key
-from app.runners.stream_dedup import propagate_dedup_metadata
+from app.runtime.dataplane import copy_transport_metadata, shallow_copy_events
 from app.runtime.errors import MappingError
 
 
@@ -35,32 +36,14 @@ PreviewIssueFn = Callable[[str, str | None, str, str], None]
 
 
 def _copy_transport_metadata(raw_events: list[dict[str, Any]], transformed: list[dict[str, Any]]) -> None:
-    if len(raw_events) != len(transformed):
-        return
-    s3_meta_keys = ("s3_bucket", "s3_key", "s3_last_modified", "s3_etag", "s3_size")
-    db_meta_keys = ("gdc_db_watermark", "gdc_db_order_value")
-    remote_meta_keys = (
-        "remote_path",
-        "remote_mtime",
-        "remote_size",
-        "gdc_remote_path",
-        "gdc_remote_mtime",
-        "gdc_remote_size",
-        "gdc_remote_offset",
-        "gdc_remote_hash",
-        "gdc_remote_protocol",
-        "gdc_remote_host",
-    )
-    for idx, enriched in enumerate(transformed):
-        raw_ev = raw_events[idx]
-        if not isinstance(raw_ev, dict) or not isinstance(enriched, dict):
-            continue
-        for mk in s3_meta_keys + db_meta_keys + remote_meta_keys:
-            if mk in raw_ev and mk not in enriched:
-                enriched[mk] = raw_ev[mk]
-        # Preserve stream dedup registry keys through route transform so
-        # last_n_hours / checkpoint_window scopes work after route-on delivery.
-        propagate_dedup_metadata(raw_ev, enriched)
+    """Carry S3 / DB / remote-file locators and stream dedup registry keys onto transformed events.
+
+    Only keys the transformed event lacks are copied, index by index, and only when the
+    batches have the same length (Rust data plane, one call per batch). The dedup keys keep
+    ``last_n_hours`` / ``checkpoint_window`` scopes working after route-on delivery.
+    """
+
+    copy_transport_metadata(raw_events, transformed)
 
 
 def _apply_route_transform(
@@ -145,6 +128,56 @@ def _apply_route_transform(
         }
     )
     return enriched_events, timeline
+
+
+def _uses_shared_transform(transform_config: RouteTransformConfig | None) -> bool:
+    return transform_config is None or (
+        transform_config.mapping_source == "stream" and transform_config.enrichment_source == "stream"
+    )
+
+
+def _field_follower(
+    shared_batch: SharedBatchContext,
+    transform_config: RouteTransformConfig | None,
+    events: list[dict[str, Any]],
+) -> FieldFollower:
+    """Where the Route's Transform put each field; Routes with the same Transform share it."""
+
+    shared = _uses_shared_transform(transform_config)
+    cache_key = f"{shared}:{transform_config_cache_key(transform_config) if transform_config is not None else ''}"
+    if cache_key not in shared_batch.field_followers:
+        shared_batch.field_followers[cache_key] = FieldFollower(
+            source_events=shared_batch.extracted_events,
+            output_events=events,
+            field_mappings=transform_config.field_mappings if transform_config is not None else None,
+            enrichment=transform_config.enrichment if transform_config is not None else None,
+            shared_events=None if shared else shared_batch.shared_transform_events,
+            shared_field_mappings=None if shared else shared_batch.shared_field_mappings,
+        )
+    return shared_batch.field_followers[cache_key]
+
+
+def _evaluate_route_drift_policy(
+    route_ctx: RouteRuntimeContext,
+    shared_batch: SharedBatchContext,
+    transform_config: RouteTransformConfig | None,
+    events: list[dict[str, Any]],
+) -> Any:
+    """Drift policy on a Route's own output; None keeps the shared-phase result.
+
+    A Route that inherits the whole shared Transform has the output that the shared phase
+    already evaluated. Routes with the same effective override share one evaluation.
+    """
+
+    evaluator = shared_batch.route_drift_policy_evaluator
+    if evaluator is None or _uses_shared_transform(transform_config) or not events:
+        return None
+    cache_key = transform_config_cache_key(transform_config)
+    if cache_key not in shared_batch.route_drift_policy_cache:
+        shared_batch.route_drift_policy_cache[cache_key] = evaluator(
+            route_ctx.route_id, transform_config, events, route_ctx.processing_state.field_follower
+        )
+    return shared_batch.route_drift_policy_cache[cache_key]
 
 
 def _route_protection_rules_from_ctx(route_ctx: RouteRuntimeContext) -> list[Any]:
@@ -232,9 +265,13 @@ def process_route_pipeline(
     if preview_fn is not None:
         preview_fn("transform", current_events)
     route_ctx.processing_state.current_events = current_events
+    route_ctx.processing_state.field_follower = _field_follower(shared_batch, transform_config, current_events)
+    route_ctx.processing_state.schema_drift_policy_result = _evaluate_route_drift_policy(
+        route_ctx, shared_batch, transform_config, current_events
+    )
 
     # Preserve pre-protection transform output for checkpoint (mask delivery only).
-    checkpoint_events = [dict(ev) if isinstance(ev, dict) else ev for ev in current_events]
+    checkpoint_events = shallow_copy_events(current_events)
 
     protection_started = time.monotonic()
     stream_protection_rules = list(shared_batch.shared_runtime_data.get("stream_protection_rules") or [])
@@ -393,7 +430,7 @@ def process_route_pipeline(
         modified=modified,
         stage_timeline=timeline,
         protection_duration_ms=protection_duration_ms,
-        auto_protect_count=len(shared_batch.ephemeral_auto_protect_rules),
+        auto_protect_count=len(shared_batch.ephemeral_rules_for(route_ctx)),
         classification_result=classification_result,
         classification_duration_ms=classification_duration_ms,
         policy_result=policy_result,

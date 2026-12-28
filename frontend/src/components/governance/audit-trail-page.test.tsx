@@ -135,6 +135,17 @@ describe('AuditTrailPage', () => {
     expect(row).toHaveTextContent('Quarantined')
   })
 
+  it('says when the list holds only the newest part (F-2842)', async () => {
+    vi.spyOn(gdcGovernanceAudit, 'fetchGovernanceAuditEvents').mockResolvedValue({
+      window: '24h',
+      total: 2,
+      matched: 149,
+      events: [sampleEvent, openEvent],
+    })
+    renderPage()
+    expect(await screen.findByTestId('audit-list-cut')).toHaveTextContent('Only the newest 2 of 149 events are listed')
+  })
+
   it('shows empty state when no events', async () => {
     vi.spyOn(gdcGovernanceAudit, 'fetchGovernanceAuditEvents').mockResolvedValue({
       window: '24h',

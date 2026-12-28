@@ -1,6 +1,6 @@
 /**
  * Unit tests for Continuous E2E profile + lifecycle + tick (dry-run).
- * No platform / Docker required.
+ * No running platform required.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

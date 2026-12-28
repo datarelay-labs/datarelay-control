@@ -14,7 +14,7 @@ from app.formatters.message_prefix import compact_event_json
 from app.mappers.mapper import apply_mappings
 from app.enrichers.enrichment_engine import apply_enrichments
 from app.mappings.models import Mapping
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.routes.models import Route
 from app.runtime.errors import EnrichmentError, MappingError, ParserError, PreviewRequestError
 from app.runtime.preview_service import build_route_delivery_preview_messages
@@ -150,8 +150,10 @@ def run_stream_pipeline_debug(
     field_mappings = (
         {str(k): str(v) for k, v in (mapping.field_mappings_json or {}).items()} if mapping else {}
     )
-    event_array_path = mapping.event_array_path if mapping else None
-    event_root_path = mapping.event_root_path if mapping else None
+    # Without a mapping row the record path is in the Stream itself (F-2815).
+    stream_config = dict(stream.config_json or {})
+    event_array_path = mapping.event_array_path if mapping else stream_config.get("event_array_path")
+    event_root_path = mapping.event_root_path if mapping else stream_config.get("event_root_path")
     enrichment_cfg = dict(enrichment.enrichment_json or {}) if enrichment else {}
     override_policy = str(enrichment.override_policy or "KEEP_EXISTING") if enrichment else "KEEP_EXISTING"
 
@@ -249,7 +251,7 @@ def run_stream_pipeline_debug(
     from app.classification.service import classify_events_for_preview
     from app.protection.policy_engine import evaluate_batch as evaluate_policy_batch
     from app.protection.policy_service import evaluate_policies_for_preview
-    from app.protection.service import commit_identity_vault_after_preview, protect_events_for_delivery
+    from app.protection.service import commit_identity_vault_after_preview, protect_preview_events
     from app.sensitive_detection.context import build_sensitive_detection_context
 
     detection_context = build_sensitive_detection_context(
@@ -262,10 +264,13 @@ def run_stream_pipeline_debug(
         enriched_events=[enriched_event],
         detection_context=detection_context,
     )
-    protected_events, _ = protect_events_for_delivery(
+    protected_events = protect_preview_events(
         db,
         stream_id=int(stream_id),
-        enriched_events=[enriched_event],
+        source_events=[raw_event_out],
+        output_events=[enriched_event],
+        field_mappings=field_mappings,
+        enrichment=enrichment_cfg,
     )
     commit_identity_vault_after_preview(db, int(stream_id))
     policy_result = evaluate_policy_batch(

@@ -102,7 +102,7 @@ class StreamRuntimeStatsResponse(BaseModel):
 
 
 class WebhookIngestRecentResult(BaseModel):
-    """Latest pipeline ingest outcome from committed delivery_logs (if any)."""
+    """Latest pipeline ingest or pre-pipeline rejection from committed delivery_logs (if any)."""
 
     at: datetime | None = None
     outcome: Literal["success", "partial", "failed", "none"] = "none"
@@ -137,6 +137,10 @@ class WebhookIngestObservabilityResponse(BaseModel):
     malformed_payload_count: int = Field(
         default=0,
         description="delivery_logs rows with WEBHOOK_INVALID_PAYLOAD or WEBHOOK_PAYLOAD_TOO_LARGE when logged.",
+    )
+    busy_rejection_count: int = Field(
+        default=0,
+        description="Posts answered with 503 because the Stream stayed busy for the whole wait; the sender has to retry.",
     )
     recent_ingest: WebhookIngestRecentResult
     recent_logs: list[RecentDeliveryLogItem]
@@ -225,6 +229,22 @@ class StreamMetricsCheckpoint(BaseModel):
     value: dict[str, Any] = Field(default_factory=dict)
 
 
+class StreamRejectedPosts(BaseModel):
+    """Webhook posts of the last hour refused because of a wrong or missing secret (HTTP 401)."""
+
+    count: int
+    first_at: datetime
+    last_at: datetime
+
+
+class StreamSkippedSourceFiles(BaseModel):
+    """Files or objects of the last hour that a run could not read completely."""
+
+    count: int
+    last_at: datetime
+    message: str
+
+
 class StreamMetricsStreamBlock(BaseModel):
     """Stream identity + runtime timestamps for metrics panel."""
 
@@ -235,6 +255,8 @@ class StreamMetricsStreamBlock(BaseModel):
     last_success_at: datetime | None = None
     last_error_at: datetime | None = None
     last_checkpoint: StreamMetricsCheckpoint | None = None
+    rejected_posts: StreamRejectedPosts | None = None
+    skipped_source_files: StreamSkippedSourceFiles | None = None
 
 
 class StreamRuntimeKpis(BaseModel):
@@ -302,10 +324,12 @@ class StreamMetricsRecentRun(BaseModel):
     run_id: str
     started_at: datetime
     duration_ms: int = 0
-    status: Literal["SUCCESS", "PARTIAL", "FAILED", "NO_EVENTS"]
+    # HELD: a policy kept every event back and no Destination refused anything.
+    status: Literal["SUCCESS", "PARTIAL", "FAILED", "HELD", "NO_EVENTS"]
     events: int = 0
     delivered: int = 0
     failed: int = 0
+    held: int = 0
 
 
 class RouteRuntimeLatencyTrendPoint(BaseModel):
@@ -453,6 +477,14 @@ class RecentUnhealthyStreamItem(BaseModel):
     last_problem_at: datetime
 
 
+class SchemaDriftStreamItem(BaseModel):
+    """One Stream with open schema changes."""
+
+    stream_id: int
+    stream_name: str
+    open_count: int
+
+
 class DashboardSummaryResponse(BaseModel):
     """GET /runtime/dashboard/summary response body."""
 
@@ -474,6 +506,8 @@ class DashboardSummaryResponse(BaseModel):
     validation_operational: ValidationOperationalSummaryResponse | None = None
     # Global OPEN StreamSchemaFieldDrift findings; null when the aggregate is unavailable.
     open_schema_field_drift_count: int | None = None
+    # The Streams those findings are on (most first, bounded).
+    open_schema_field_drift_streams: list[SchemaDriftStreamItem] = Field(default_factory=list)
     read_status: Literal["ok", "degraded", "partial", "stale"] = "ok"
     warnings: list[str] = Field(default_factory=list)
 
@@ -614,6 +648,8 @@ class RuntimeLogSearchItem(BaseModel):
     latency_ms: int | None = None
     error_code: str | None = None
     created_at: datetime
+    # Decision counts a governance-stage row recorded (BFS F-403/F-502).
+    governance_facts: dict[str, Any] | None = None
 
 
 class RuntimeLogSearchResponse(BaseModel):
@@ -654,6 +690,14 @@ class RuntimeLogsPageItem(BaseModel):
     retry_count: int = 0
     http_status: int | None = None
     latency_ms: int | None = None
+    batch_id: str | None = None
+    policy_action: str | None = None
+    decision_reason: str | None = None
+    delivery_disposition: str | None = None
+    skip_reason: str | None = None
+    quarantine_event_id: int | None = None
+    # Decision counts a governance-stage row recorded (BFS F-403/F-502).
+    governance_facts: dict[str, Any] | None = None
 
 
 class RuntimeLogsPageResponse(BaseModel):
@@ -918,6 +962,7 @@ class RuntimeStreamRunOnceResponse(BaseModel):
     route_delivery_blocked_count: int | None = None
     route_delivery_review_count: int | None = None
     route_delivery_quarantine_count: int | None = None
+    duplicate_event_count: int | None = None
     checkpoint_updated: bool = False
     transaction_committed: bool = False
     runtime_run_id: str | None = None
@@ -1719,6 +1764,9 @@ class DeliveryLogReplayRequest(BaseModel):
     """POST /runtime/replay/delivery-log/{log_id} request body."""
 
     dry_run: bool = False
+    # Explicit operator override: replay even though the same failed events were already
+    # delivered by an earlier Logs replay or a Replay Center job (duplicates are possible).
+    allow_redelivery: bool = False
 
 
 class DeliveryLogReplayResponse(BaseModel):
@@ -2568,6 +2616,7 @@ class StreamSampleDataSaveRequest(BaseModel):
     checkpoint_test_result: dict[str, Any] | None = None
 
 class StreamIncrementalFetchConfig(BaseModel):
+    cursor_semantics: Literal["exclusive_numeric"] | None = None
     strategy: IncrementalFetchStrategy | None = None
     watermark_field: str | None = None
     cursor_field: str | None = None

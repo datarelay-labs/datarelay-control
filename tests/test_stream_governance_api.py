@@ -365,6 +365,30 @@ def test_missing_action_when_enabled(
     assert _api_detail(put.json())["error_code"] == "ROUTE_OVERRIDE_MISSING_ACTION"
 
 
+def test_field_override_may_set_the_delivery_behavior_only(
+    governance_client: TestClient,
+    db_session: Session,
+) -> None:
+    """The Route's own field rule holds the protection (BFS F-1904)."""
+
+    fixture = _seed_stream_runtime(db_session)
+    stream_id = fixture["stream_id"]
+    route_id = fixture["route_ids"][0]
+    row = {"field_path": "$.dob", "route_id": route_id, "delivery_behavior": "block", "enabled": True}
+
+    put = _put_governance(governance_client, stream_id, {"enabled": True, "rules": [], "route_overrides": [row]})
+    assert put.status_code == 200
+    stored = put.json()["route_overrides"]
+    assert [(o["field_path"], o["protection_action"], o["delivery_behavior"]) for o in stored] == [
+        ("$.dob", None, "block")
+    ]
+    assert _get_effective(governance_client, stream_id).status_code == 200
+
+    put = _put_governance(governance_client, stream_id, {"enabled": True, "rules": [], "route_overrides": [row, row]})
+    assert put.status_code == 422
+    assert _api_detail(put.json())["error_code"] == "INVALID_ROUTE_OVERRIDE_DUPLICATE"
+
+
 def test_invalid_protection_action_rejected(
     governance_client: TestClient,
     db_session: Session,

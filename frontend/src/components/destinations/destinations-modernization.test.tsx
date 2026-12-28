@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { HealthBadge, CapacityCell } from './destination-mini-charts'
+import { DestinationDetailDrawer } from './destination-detail-drawer'
 import { DestinationsManagementPage } from './destinations-management-page'
 import { DestinationDetailPage } from './destination-detail-page'
 import { DestinationsHealthOverview } from './destinations-health-overview'
@@ -325,5 +327,35 @@ describe('DestinationDetailPage capacity truth', () => {
     )
     expect(await screen.findByTestId('destination-capacity-maximum')).toHaveTextContent('No limit')
     expect(screen.getByTestId('destination-capacity-usage')).toHaveTextContent('—')
+  })
+})
+
+describe('Destination alert evidence', () => {
+  it('does not manufacture open alerts, times, counts or routes from historical health factors', async () => {
+    const row = healthyRow({ runtime: {
+      ...healthyRow().runtime,
+      recentIssues: ['Historical window: High failure rate', 'Previous connection test failed: certificate'],
+      recoveryNote: 'Delivery recovered; earlier failures are retained.',
+    } })
+    render(<MemoryRouter><DestinationDetailDrawer row={row} onClose={vi.fn()} /></MemoryRouter>)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Alerts' }))
+    const panel = screen.getByTestId('destination-health-observations')
+    expect(panel).toHaveTextContent('not persisted alert records')
+    expect(panel).toHaveTextContent('Historical window: High failure rate')
+    expect(panel).toHaveTextContent('Delivery recovered')
+    expect(panel).not.toHaveTextContent('First seen:')
+    expect(panel).not.toHaveTextContent('Route: #')
+    expect(panel).not.toHaveTextContent('Occurrences:')
+    expect(panel).not.toHaveTextContent('Open')
+  })
+})
+
+describe('Destination light theme readability', () => {
+  it('uses explicit contrasting light/dark status styles and muted capacity copy', () => {
+    render(<><HealthBadge health="Healthy" /><HealthBadge health="Critical" /><HealthBadge health="No Data" /><CapacityCell currentEps={null} capacityLimitEps={null} /></>)
+    expect(screen.getByText('Healthy')).toHaveClass('text-emerald-800', 'dark:text-emerald-300')
+    expect(screen.getByText('Critical')).toHaveClass('text-red-800', 'dark:text-red-300')
+    expect(screen.getByText('No Data')).toHaveClass('text-slate-700', 'dark:text-slate-400')
+    expect(screen.getByText('No limit')).toHaveClass('text-slate-600', 'dark:text-slate-400')
   })
 })

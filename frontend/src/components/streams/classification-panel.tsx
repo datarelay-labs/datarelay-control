@@ -16,6 +16,10 @@ import {
 } from '../../api/gdcRouteClassification'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { Link } from 'react-router-dom'
+import { streamEditPath } from '../../config/nav-paths'
 
 const LEVEL_ORDER: ClassificationLevel[] = ['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED']
 
@@ -106,7 +110,7 @@ export function ClassificationPanel({
         setError('Classification APIs unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -126,7 +130,7 @@ export function ClassificationPanel({
       setMessage('Rule updated.')
       await load()
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -175,6 +179,20 @@ export function ClassificationPanel({
         </p>
       ) : null}
 
+      {routeEffective?.override_level ? (
+        <p
+          role="status"
+          data-testid="classification-override-note"
+          className="mt-2 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-2 text-[12px] text-violet-950 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-100"
+        >
+          In force for this Route: <strong>{routeEffective.override_level}</strong> or higher for every event (Override Classification). It is set under{' '}
+          <Link to={streamEditPath(String(streamId))} className="font-semibold underline underline-offset-2">
+            Route Processing of the Data Flow
+          </Link>
+          , not by the rules below.
+        </p>
+      ) : null}
+
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div className="rounded-lg border border-slate-100 bg-slate-50/80 p-2.5 dark:border-gdc-border dark:bg-gdc-row/40">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
@@ -201,7 +219,7 @@ export function ClassificationPanel({
           </p>
           <p className="mt-1 text-[11px] text-slate-500 dark:text-gdc-muted">
             {summary?.last_classified_at
-              ? `Last run: ${new Date(summary.last_classified_at).toLocaleString()}`
+              ? `Last run: ${formatTimestampWithResolvedTimezone(summary.last_classified_at)}`
               : isRouteScope
                 ? 'Route-scoped rules (stream metrics not shown).'
                 : 'No classification runs logged yet'}
@@ -231,7 +249,7 @@ export function ClassificationPanel({
                     ? 'Loading…'
                     : routeEffective && routeEffective.rule_count > 0
                       ? 'No route-local classification rules. Effective ' + routeEffective.processing_status + ' configuration applies from ' + routeEffective.persisted_source + ' scope (' + routeEffective.rule_count + ' rule(s)).'
-                      : 'No explicit classification rules (defaults apply from sensitive findings).'}
+                      : routeEffective?.override_level ? 'No classification rules. The override above applies.' : 'No explicit classification rules (defaults apply from sensitive findings).'}
                 </td>
               </tr>
             ) : (

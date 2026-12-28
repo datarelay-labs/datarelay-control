@@ -102,7 +102,7 @@ Product constraints confirmed in code:
 | Preview vs runtime sensitive | suggestion heuristic | findings API | detector | Different implementations — not comparable 1:1 |
 | Playwright browser E2E | local scripts | — | — | **Not in CI** (frontend-tests runs Vitest + build only) |
 | WireMock port defaults | — | — | — | Some scripts default `:18080`; helpers/CI use `:28080` |
-| MySQL/MariaDB | lab compose only | rejected by product | N | Lab fixtures ≠ product `db_type` support |
+| MySQL/MariaDB | lab fixtures only | rejected by product | N | Lab fixtures ≠ product `db_type` support |
 
 ---
 
@@ -146,10 +146,10 @@ Product constraints confirmed in code:
 
 Priority-ordered inputs for the next phase:
 
-1. **Unified browser E2E stack** — compose profile joining API + UI + WireMock + webhook-receiver + syslog + MinIO + PG query + SFTP; single env contract for Playwright (`REQUIRE_AUTH`, ports, credentials).
+1. **Unified browser E2E stack** — one native lab profile joining API + UI + WireMock + webhook-receiver + syslog + MinIO + PG query + SFTP; single env contract for Playwright (`REQUIRE_AUTH`, ports, credentials).
 2. **Auth emulators (WireMock)** — already strong for HTTP auth; add missing **403** source fault; keep 401/429/500/retry scenarios.
 3. **Destination auth fixture** — webhook with required Authorization header; optional Syslog TLS mTLS receiver already partially present via `syslog-test`.
-4. **Per-source Playwright fixtures** — seeded or API-created connectors for S3 (MinIO), PostgreSQL query, SFTP; reuse `scripts/testing/source-e2e/seed-fixtures.sh`.
+4. **Per-source Playwright fixtures** — seeded or API-created connectors for S3 (MinIO), PostgreSQL query, SFTP; reuse `scripts/test/native-source-seed.py`.
 5. **Route Processing runtime** — test env uses the canonical ON path. Explicit false is rejected and is not a supported matrix axis.
 6. **Governance fixtures** — quarantine events, replayable deliveries, policy packages for ops-page Playwright.
 7. **CI Playwright job** — smoke subset first (record-selection + operator-auth + one deploy path); keep backend WireMock CI as-is.
@@ -157,7 +157,7 @@ Priority-ordered inputs for the next phase:
 
 Reusable today (do not rebuild):
 
-- `docker-compose.test.yml` services
+- Native fixture services (`scripts/test/native-source-fixtures.sh`)
 - `tests/wiremock/mappings/**`
 - `tests/e2e_wiremock_helpers.py`, `tests/e2e_runtime_helpers.py`, `tests/e2e_syslog_helpers.py`
 - Dev Validation Lab + `[DEV E2E]` visible seed (preserve 5–20 EPS)
@@ -249,7 +249,7 @@ cd e2e && npm run scenarios:generate && npm run scenarios:validate
 | Coverage gate | `e2e/scenarios/validate-scenario-coverage.ts` |
 | Generated matrices | `e2e/scenarios/generated/*.json` |
 | Matrix runner | `e2e/matrix/full-matrix.spec.ts` |
-| Manual runner | `./e2e/run-full-e2e-lab.sh all-matrix …` |
+| Manual runner | `cd e2e && npm run test:matrix` |
 | Automated Full Matrix CI | **None** — no `full-e2e-*.yml` workflows in the repo |
 
 Outcomes used (no silent skips): `PASS` | `FAIL` | `BLOCKED` | `NOT_APPLICABLE` | `NOT_IMPLEMENTED`.
@@ -262,7 +262,7 @@ Outcomes used (no silent skips): `PASS` | `FAIL` | `BLOCKED` | `NOT_APPLICABLE` 
 
 Release Gate binds Full Matrix evidence to commits and blocks stale/incomplete/regressed releases.
 
-Developers do **not** need to run Full Matrix (181) or Cross-Product for routine PR work. Those suites are **manual** (`./e2e/run-full-e2e-lab.sh`, `e2e/` npm scripts). Normal PR CI stays path-filtered and cheap.
+Developers do **not** need to run Full Matrix (181) or Cross-Product for routine PR work. Those suites are **manual** (`e2e/` npm scripts). Normal PR CI stays path-filtered and cheap.
 
 | Gate | Mechanism | Scope |
 | ---- | --------- | ----- |
@@ -270,14 +270,14 @@ Developers do **not** need to run Full Matrix (181) or Cross-Product for routine
 | PR (path-filtered E2E) | `e2e-smoke.yml`, optional `source-adapter-e2e.yml` / `external-runtime-e2e.yml` | WireMock smoke / adapter / runtime when paths match |
 | Nightly (pytest) | `e2e-regression.yml` | WireMock/syslog pytest regression — **not** the Full Matrix |
 | Full Matrix / XP / RC / Release evidence | Manual CLI | `release-gate evaluate` / `rc` / `validate-evidence` against local run evidence |
-| Continuous Lab / Keycloak | Manual / ON_DEMAND | `e2e/continuous/`, `e2e/real-apps/` — not normal PR CI |
+| Continuous Lab / real-apps | Manual / ON_DEMAND | `e2e/continuous/`, `e2e/real-apps/` — not normal PR CI |
 
 ### Resource cleanup policy
 
 - Track created IDs in `e2e/reports/<run-id>/created-resources.json`.
 - Order: evidence → cleanup (API by ID) → validate; keep test exit code.
 - Preserve `[DEV VALIDATION]` and non-owned developer resources; preserve evidence files.
-- Manual: `./e2e/run-full-e2e-lab.sh cleanup --run-id <id>`, `cleanup-stale`, `validate-cleanup --run-id <id>`.
+- Manual: `npm run cleanup -- --run-id <id>`, `npm run cleanup:stale`, `npm run cleanup:validate -- --run-id <id>` (in `e2e/`).
 
 | Artifact | Path |
 | -------- | ---- |
@@ -307,8 +307,9 @@ npm run release-gate:build-baseline -- --run-id <pass-run-id>
 ### Local evaluation
 
 ```bash
-./e2e/run-full-e2e-lab.sh release-gate evaluate --run-id phase33_final
-./e2e/run-full-e2e-lab.sh release-gate compare-baseline
+cd e2e
+npm run release-gate:evaluate -- --run-id phase33_final
+npm run release-gate:compare-baseline
 ```
 
 Gate statuses: `PASS` | `FAIL` | `STALE` | `INCOMPLETE`.

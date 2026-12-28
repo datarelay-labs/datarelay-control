@@ -29,6 +29,11 @@ _FIELD_LABELS = {
     "password": "Password",
     "private_key": "Private key",
     "private_key_passphrase": "Private key passphrase",
+    "token_body": "Token body",
+    "login_body_raw": "Login body",
+    "preflight_body_raw": "Preflight body",
+    "request_body": "Request body",
+    "payload_preview": "Sample payload",
 }
 
 
@@ -55,7 +60,9 @@ def collect_secret_reentry(bundle: dict[str, Any]) -> list[dict[str, Any]]:
             *[f"{p}" for p in find_masked_secret_paths(s.get("auth_json") or {})],
             *[f"{p}" for p in find_masked_secret_paths(s.get("config_json") or {})],
         ]
-        if not paths:
+        new_url = "receiver_key" in paths
+        paths = [path for path in paths if path != "receiver_key"]
+        if not paths and not new_url:
             continue
         stype = str(s.get("source_type") or "").strip().upper()
         cid = s.get("connector_id")
@@ -67,6 +74,18 @@ def collect_secret_reentry(bundle: dict[str, Any]) -> list[dict[str, Any]]:
             else "Until then this connector cannot authenticate to its source."
         )
         kind = _SOURCE_LABELS.get(stype, "connector")
+        steps = []
+        if labels:
+            steps.append(
+                "secrets are never stored in exports. After import, open the connector "
+                f"and re-enter: {', '.join(labels)}. {consequence}"
+            )
+        if new_url:
+            steps.append(
+                "the webhook URL contains a secret key, so the imported connector gets a new URL. "
+                "Copy it from the connector page and give it to the sender."
+            )
+            labels = [*labels, "Webhook URL (new)"]
         items.append(
             {
                 "entity_type": "connector",
@@ -76,10 +95,7 @@ def collect_secret_reentry(bundle: dict[str, Any]) -> list[dict[str, Any]]:
                 "source_type": stype,
                 "fields": labels,
                 "blocks_operation": True,
-                "message": (
-                    f"{cname!r} ({kind}): secrets are never stored in exports. After import, open the connector "
-                    f"and re-enter: {', '.join(labels)}. {consequence}"
-                ),
+                "message": f"{cname!r} ({kind}): " + " Also, ".join(steps),
             }
         )
     for d in bundle.get("destinations") or []:

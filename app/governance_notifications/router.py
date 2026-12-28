@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.auth.governance_rbac import (
@@ -12,6 +12,7 @@ from app.auth.governance_rbac import (
     require_roles,
 )
 from app.database import get_db, get_db_read_bounded
+from app.platform_admin import journal
 from app.governance_notifications.models import NOTIFICATION_STATUSES
 from app.governance_notifications.schemas import (
     GovernanceNotificationConfigResponse,
@@ -42,10 +43,18 @@ async def get_governance_notification_config(
 @router.put("/notifications/config", response_model=GovernanceNotificationConfigResponse)
 async def put_governance_notification_config(
     body: GovernanceNotificationConfigUpdateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     _auth=_write_auth,
 ) -> GovernanceNotificationConfigResponse:
     result = NotificationService.update_config(db, body)
+    journal.record_audit_event(
+        db, action="GOVERNANCE_NOTIFICATION_CONFIG_UPDATED",
+        entity_type="GOVERNANCE_NOTIFICATION_CONFIG",
+        details={"changed_fields": sorted(body.model_fields_set),
+                 "email_enabled": result.email_enabled, "webhook_enabled": result.webhook_enabled},
+        request=request,
+    )
     db.commit()
     return result
 

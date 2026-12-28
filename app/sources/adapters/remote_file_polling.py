@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import logging
 import tempfile
 from datetime import datetime, timezone
@@ -14,10 +13,12 @@ from typing import Any
 import paramiko
 from scp import SCPClient
 
+from app.runtime.dataplane import json_loads_many
 from app.runtime.errors import SourceFetchError
 from app.sources.adapters.base import SourceAdapter
 from app.sources.adapters.s3_object_polling import parse_s3_object_records
 from app.sources.remote_file_ssh import iter_remote_file_candidates, open_ssh_client
+from app.sources.fetch_notes import note_more_from, note_skipped, skipped_lines_reason
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +206,10 @@ def _ndjson_line_events_with_offsets(
 
     enc = str(encoding or "utf-8").strip() or "utf-8"
     i = _align_line_start(body, start)
-    out: list[tuple[dict[str, Any], int]] = []
+    # Split and decode lines first; a decode failure is raised only after the lines before
+    # it were handled (same order as line-by-line processing).
+    lines: list[tuple[int, str, int]] = []
+    decode_error: Exception | None = None
     line_no = 0
     while i < len(body):
         if body[i : i + 1] in (b"\n", b"\r"):
@@ -219,14 +223,24 @@ def _ndjson_line_events_with_offsets(
             chunk = body[i:nl]
             end = nl + 1
         line_no += 1
-        piece = chunk.decode(enc).strip()
-        if not piece:
-            i = end
-            continue
         try:
-            obj = json.loads(piece)
-        except Exception as exc:
+            piece = chunk.decode(enc).strip()
+        except Exception as exc:  # noqa: BLE001 - re-raised below, in line order
+            decode_error = exc
+            break
+        if piece:
+            lines.append((line_no, piece, end))
+        i = end
+
+    # One Rust data-plane call decodes every JSON line.
+    parsed = json_loads_many([piece for _, piece, _ in lines])
+    out: list[tuple[dict[str, Any], int]] = []
+    skipped_lines: list[int] = []
+    for (line_no, _, end), (ok, obj) in zip(lines, parsed):
+        if not ok:
+            exc = obj
             if lenient_ndjson:
+                skipped_lines.append(line_no)
                 logger.info(
                     "%s",
                     {
@@ -236,20 +250,22 @@ def _ndjson_line_events_with_offsets(
                         "error_type": type(exc).__name__,
                     },
                 )
-                i = end
                 continue
             raise SourceFetchError(f"remote file {object_key!r}: invalid JSON on line {line_no}") from exc
         if not isinstance(obj, dict):
             if lenient_ndjson:
+                skipped_lines.append(line_no)
                 logger.info(
                     "%s",
                     {"stage": "remote_file_ndjson_line_skipped_non_object", "object_key": object_key, "line_no": line_no},
                 )
-                i = end
                 continue
             raise SourceFetchError(f"remote file {object_key!r}: line {line_no} must be a JSON object")
         out.append((dict(obj), end))
-        i = end
+    if skipped_lines:
+        note_skipped(object_key, skipped_lines_reason(skipped_lines, empty=not out))
+    if decode_error is not None:
+        raise decode_error
     return out
 
 
@@ -370,6 +386,26 @@ class RemoteFilePollingAdapter(SourceAdapter):
         stream_config: dict[str, Any],
         checkpoint: dict[str, Any] | None,
     ) -> Any:
+        """Poll once; every connection, login or transfer fault is a source failure."""
+
+        try:
+            return self._fetch(source_config, stream_config, checkpoint)
+        except SourceFetchError:
+            raise
+        except paramiko.AuthenticationException as exc:
+            raise SourceFetchError("Remote file server rejected the credentials") from exc
+        except (OSError, EOFError, ValueError, paramiko.SSHException) as exc:
+            host = str(_get(source_config, "host") or "").strip()
+            port = int(_get(source_config, "port", 22) or 22)
+            detail = str(getattr(exc, "strerror", None) or exc or "").strip() or type(exc).__name__
+            raise SourceFetchError(f"Remote file source {host}:{port} failed: {detail}") from exc
+
+    def _fetch(
+        self,
+        source_config: dict[str, Any],
+        stream_config: dict[str, Any],
+        checkpoint: dict[str, Any] | None,
+    ) -> Any:
         protocol = normalize_remote_file_transfer_protocol(str(_get(source_config, "protocol") or "sftp"))
 
         host = str(_get(source_config, "host") or "").strip()
@@ -411,6 +447,7 @@ class RemoteFilePollingAdapter(SourceAdapter):
         sftp: paramiko.SFTPClient | None = None
         events: list[dict[str, Any]] = []
         files_fetched = 0
+        last_read: datetime | None = None
 
         try:
             try:
@@ -437,8 +474,12 @@ class RemoteFilePollingAdapter(SourceAdapter):
                 elif _should_skip_entire_file(mtime, path, size, checkpoint, w_lm, w_key):
                     continue
                 if files_fetched >= max_files:
+                    if replay_start is not None and last_read is not None:
+                        note_more_from(last_read)
                     break
+                last_read = mdt if replay_start is not None and replay_end is not None else None
                 if size > max_bytes:
+                    note_skipped(path, f"larger than the size limit ({size} of {max_bytes} bytes); nothing was read from it")
                     logger.info(
                         "%s",
                         {
@@ -464,6 +505,7 @@ class RemoteFilePollingAdapter(SourceAdapter):
                     )
                     continue
                 except OSError as exc:
+                    note_skipped(path, "the file could not be downloaded; it is tried again while no newer file was read")
                     logger.info(
                         "%s",
                         {"stage": "remote_file_fetch_failed", "path": path, "error_type": type(exc).__name__},

@@ -386,3 +386,48 @@ def test_stored_last_auth_error_from_before_the_fix_is_masked_on_read() -> None:
 
     assert "OLD-LEAK-12345" not in err
     assert f"api_key={_MASK}" in err and "limit=2" in err
+
+
+def test_probe_preserves_url_query_with_query_auth(monkeypatch):
+    client = _install(monkeypatch, _EchoClient())
+    res = run_connector_auth_test(
+        ConnectorAuthTestRequest(
+            inline_flat_source=_api_key_query_source(_SECRET),
+            method="GET", test_path="/events?limit=2&tag=a&tag=b&empty=",
+            query_params={"offset": "3"},
+        ), None,
+    )
+    query = httpx.URL(client.calls[0][1]).params
+    assert query["limit"] == "2"
+    assert query.get_list("tag") == ["a", "b"]
+    assert query["empty"] == ""
+    assert query["offset"] == "3"
+    assert query["api_key"] == _SECRET
+    assert _SECRET not in _all_text(res)
+    assert res.ok
+
+
+def test_stream_api_test_preserves_endpoint_query_with_query_auth(monkeypatch):
+    requests = []
+    real_client = httpx.Client
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": {"events": [{"id": 1}]}})
+
+    monkeypatch.setattr("app.connectors.auth_execute.httpx.Client",
+                        lambda *a, **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    result = run_http_api_test(
+        HttpApiTestRequest(
+            source_config=_api_key_query_source(_SECRET),
+            stream_config={"method": "GET", "endpoint": "/events?limit=2&tag=a&tag=b",
+                           "params": {"offset": "3"}, "event_array_path": "data.events"},
+        ),
+    )
+    query = requests[0].url.params
+    assert query["limit"] == "2"
+    assert query.get_list("tag") == ["a", "b"]
+    assert query["offset"] == "3"
+    assert query["api_key"] == _SECRET
+    assert _SECRET not in _all_text(result)
+    assert result.ok

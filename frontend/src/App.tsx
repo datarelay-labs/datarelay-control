@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { AppShellLayout, NotFoundPage, PlaceholderPage } from './components/layout/app-shell-layout'
 import { PreserveSearchRedirect } from './components/layout/preserve-search-redirect'
 import {
@@ -7,7 +7,7 @@ import {
   RequireStreamParam,
 } from './components/layout/require-entity-route'
 import { OssRouteGuard } from './components/oss/oss-route-guard'
-import { NAV_PATH } from './config/nav-paths'
+import { NAV_PATH, streamEditWizardStepPath, type StreamWizardStepKey } from './config/nav-paths'
 import { PAGE_TITLE, type AppNavKey } from './config/app-navigation'
 import {
   LazyAdminSettingsPage,
@@ -27,8 +27,6 @@ import {
   LazyGovernanceShell,
   LazyGovernanceWorkspacePage,
   LazyLogsExplorerPage,
-  LazyMappingEditPage,
-  LazyMappingsOverviewPage,
   LazyNewConnectorWizardPage,
   LazyNewStreamWizardPage,
   LazyNotificationsPage,
@@ -40,10 +38,7 @@ import {
   LazyRouteEditPage,
   LazyRoutesOverviewPage,
   LazyRuntimeAnalyticsPage,
-  LazyStreamApiTestPage,
-  LazyStreamEnrichmentPage,
   LazyStreamEditPage,
-  LazyStreamMappingPage,
   LazyStreamRuntimeDetailPage,
   LazyStreamsConsole,
   LazyTemplatesOverviewPage,
@@ -62,6 +57,12 @@ const PLACEHOLDER_NAV_KEYS: AppNavKey[] = []
 
 import { DisplayTimezoneProvider } from './contexts/display-timezone-context'
 
+/** Addresses of the former separate mapping, enrichment and source test pages (F-2773). */
+function StreamEditorRedirect({ step }: { step: StreamWizardStepKey }) {
+  const { streamId = '' } = useParams<{ streamId: string }>()
+  return <Navigate to={streamEditWizardStepPath(streamId, step)} replace />
+}
+
 export default function App() {
   return (
     <DisplayTimezoneProvider>
@@ -70,10 +71,10 @@ export default function App() {
         <Route index element={<Navigate to={NAV_PATH.dashboard} replace />} />
         <Route path="streams" element={<LazyStreamsConsole />} />
         <Route path="streams/new" element={<LazyNewStreamWizardPage />} />
-        <Route path="streams/:streamId/api-test" element={<RequireStreamParam><LazyStreamApiTestPage /></RequireStreamParam>} />
-        <Route path="streams/:streamId/enrichment" element={<RequireStreamParam><LazyStreamEnrichmentPage /></RequireStreamParam>} />
+        <Route path="streams/:streamId/api-test" element={<StreamEditorRedirect step="sample" />} />
+        <Route path="streams/:streamId/enrichment" element={<StreamEditorRedirect step="route_processing" />} />
         <Route path="streams/:streamId/runtime" element={<LazyStreamRuntimeDetailPage />} />
-        <Route path="streams/:streamId/mapping" element={<RequireStreamParam><LazyStreamMappingPage /></RequireStreamParam>} />
+        <Route path="streams/:streamId/mapping" element={<StreamEditorRedirect step="route_processing" />} />
         <Route path="streams/:streamId/edit" element={<RequireStreamParam><LazyStreamEditPage /></RequireStreamParam>} />
         <Route path="monitoring" element={<LazyDashboardOverview />} />
         <Route path="help" element={<LazyHelpCenterPage />} />
@@ -98,8 +99,8 @@ export default function App() {
         <Route path="connectors" element={<LazyConnectorsOverviewPage />} />
         <Route path="connectors/new" element={<LazyNewConnectorWizardPage />} />
         <Route path="connectors/:connectorId" element={<RequireConnectorParam><LazyConnectorDetailPage /></RequireConnectorParam>} />
-        <Route path="mappings" element={<LazyMappingsOverviewPage />} />
-        <Route path="mappings/:mappingId/edit" element={<RequireStreamParam param="mappingId"><LazyMappingEditPage /></RequireStreamParam>} />
+        <Route path="mappings" element={<PreserveSearchRedirect to={NAV_PATH.streams} />} />
+        <Route path="mappings/:streamId/edit" element={<StreamEditorRedirect step="route_processing" />} />
         <Route path="destinations" element={<LazyDestinationsManagementPage />} />
         <Route path="destinations/:destinationId" element={<LazyDestinationDetailPage />} />
         <Route path="routes" element={<LazyRoutesOverviewPage />} />
@@ -156,6 +157,8 @@ export default function App() {
         {PLACEHOLDER_NAV_KEYS.map((key) => (
           <Route key={key} path={key} element={<PlaceholderPage title={PAGE_TITLE[key]} />} />
         ))}
+        {/* The sign-in form is shown for every address; after sign-in /login itself is not a page (BFS F-1411). */}
+        <Route path="login" element={<Navigate to="/" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

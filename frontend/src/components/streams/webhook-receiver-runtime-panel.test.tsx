@@ -57,12 +57,37 @@ describe('WebhookReceiverRuntimePanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('webhook-ingest-metrics')).toBeInTheDocument()
     })
-    expect(screen.getByTestId('webhook-metric-ingest-attempts')).toHaveTextContent('3')
+    await waitFor(() => expect(screen.getByTestId('webhook-metric-ingest-attempts')).toHaveTextContent('3'))
     expect(screen.getByTestId('webhook-metric-deliveries-ok')).toHaveTextContent('2')
     expect(screen.getByTestId('webhook-recent-logs')).toBeInTheDocument()
     expect(screen.getByText('/api/v1/ingest/webhook/rx-7')).toBeInTheDocument()
     expect(screen.getByText('Bearer token')).toBeInTheDocument()
     expect(screen.queryByText(/checkpoint/i)).not.toBeInTheDocument()
+  })
+
+  it('shows a rejected request distinctly from a delivery failure', async () => {
+    vi.mocked(gdcRuntime.fetchStreamWebhookIngestObservability).mockResolvedValue({
+      ...basePayload, ingest_attempts: 0, failed_deliveries: 0, auth_failures: 2,
+      recent_ingest: { ...basePayload.recent_ingest, outcome: 'failed', stage: 'webhook_auth_failed', run_id: null },
+    })
+    render(<MemoryRouter><WebhookReceiverRuntimePanel streamId={7} /></MemoryRouter>)
+    expect(await screen.findByText('Rejected before delivery')).toBeInTheDocument()
+    expect(screen.getByTestId('webhook-metric-auth-failures')).toHaveTextContent('2')
+    expect(screen.getByTestId('webhook-metric-deliveries-failed')).toHaveTextContent('0')
+  })
+
+  it('counts posts that were refused because the Stream stayed busy (F-1602)', async () => {
+    vi.mocked(gdcRuntime.fetchStreamWebhookIngestObservability).mockResolvedValue({ ...basePayload, busy_rejection_count: 3 })
+    render(<MemoryRouter><WebhookReceiverRuntimePanel streamId={7} /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('webhook-metric-busy')).toHaveTextContent('Refused while busy3'))
+  })
+
+  it('does not present unavailable telemetry as observed zero', async () => {
+    vi.mocked(gdcRuntime.fetchStreamWebhookIngestObservability).mockResolvedValue(null)
+    render(<MemoryRouter><WebhookReceiverRuntimePanel streamId={7} /></MemoryRouter>)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Webhook ingest observability unavailable')
+    expect(screen.getByTestId('webhook-metric-auth-failures')).toHaveTextContent('—')
+    expect(screen.getByTestId('webhook-recent-logs-empty')).toHaveTextContent('Webhook logs unavailable')
   })
 
   it('shows disabled receiver banner when source or stream is off', async () => {

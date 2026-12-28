@@ -126,12 +126,9 @@ class DeliveryLogIncrementalAggregateCache:
         with self._lock:
             if fact.id in self._facts_by_id:
                 return
+            # The watermark stays where the last refresh left it: another process may have
+            # written rows with lower ids that this cache has not read yet (BFS F-2751).
             self._facts_by_id[fact.id] = fact
-            if fact.id > self._watermark_id:
-                self._watermark_id = fact.id
-            self._table_count += 1
-            if self._max_created_at is None or fact.created_at > self._max_created_at:
-                self._max_created_at = fact.created_at
 
     def refresh(self, db: Session) -> None:
         table_count, max_id, max_created_at = db.query(
@@ -194,6 +191,22 @@ class DeliveryLogIncrementalAggregateCache:
             self._watermark_id = max_id
             self._table_count = table_count
             self._max_created_at = max_created_at
+            has_gap = len(self._facts_by_id) < table_count
+        if has_gap:
+            self._load_skipped_rows(db, max_id=max_id)
+
+    def _load_skipped_rows(self, db: Session, *, max_id: int) -> None:
+        """Read rows below the watermark that were committed after a higher id was read."""
+
+        table_ids = {int(r[0]) for r in db.query(DeliveryLog.id).filter(DeliveryLog.id <= max_id)}
+        with self._lock:
+            missing = sorted(table_ids - self._facts_by_id.keys())
+        for start in range(0, len(missing), 1000):
+            rows = db.query(DeliveryLog).filter(DeliveryLog.id.in_(missing[start : start + 1000])).all()
+            facts = [_fact_from_row(row) for row in rows]
+            with self._lock:
+                for fact in facts:
+                    self._facts_by_id[fact.id] = fact
 
     def facts(
         self,

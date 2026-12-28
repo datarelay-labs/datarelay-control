@@ -160,3 +160,12 @@ M0 plan/authority checks are separate from 57 product-outcome tasks. Product acc
 Temporary delivery scheduling authority is existing #354/#413 with `UX_EXCLUSIVE_LOCK=ACTIVE`. Execute this WBS before other product work; a blocking dependency is resolved only as the minimum part of its named UX task. If blocked, continue another dependency-ready task **within the same WBS**, never return to unrelated RC41 audits/features. Retain original product backlog in paused state and prior evidence, not erased or marked done. Scope reduction/removal/defer requires explicit owner disposition for the exact promise/WBS ID. Whole-product "complete except E2E" cannot be reported while any promised UX outcome is unimplemented.
 
 The first execution after documentary registration is M1-01 environment binding, then current-condition same-tool retry of M1-02 native seeding and M1-05 native scheduler when prerequisites allow. The first user-visible proof is the HTTP/two-Route slice through masking, final-payload comparison, bounded sends, real receipts and one-Route fault/recovery. Historical sequence/port/HEAD notes in section 7 are retained as evidence only; they no longer select runnable work.
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Native MCP compatibility (subsequent workstream)
+
+The approved Native MCP direction retains current Flow-First objects, explicit readiness, revision and preview/actual-delivery distinctions; AI uses the same APIs/services as UI. No replacement of this exclusive UX program or BFS/FUE gates. [Architecture and acceptance](../architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md).

@@ -31,7 +31,7 @@ from tests.e2e_wiremock_helpers import (
 pytestmark = [pytest.mark.wiremock_integration, pytest.mark.e2e_regression]
 skip_no_wiremock = pytest.mark.skipif(
     not wiremock_reachable(DEFAULT_WIREMOCK),
-    reason=f"WireMock not reachable at {DEFAULT_WIREMOCK} (start: docker compose --profile test up -d wiremock)",
+    reason=f"WireMock not reachable at {DEFAULT_WIREMOCK} (run via scripts/test/run-native-backend.sh, which starts the native WireMock fixture)",
 )
 
 

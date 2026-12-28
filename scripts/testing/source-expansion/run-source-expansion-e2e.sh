@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Focused tests for DATABASE_QUERY / REMOTE_FILE_POLLING adapters + validation lab gates.
-# Optional: start docker compose dev-validation profile and run seed-* scripts first (see docs/testing/dev-validation-lab.md).
+# Optional: point DATABASE_QUERY_PG_URL at a seeded fixture PostgreSQL database first.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT"

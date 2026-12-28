@@ -222,15 +222,21 @@ export function StepSource({
               <p className="font-semibold text-slate-800 dark:text-slate-200">Inherited from connector (read-only)</p>
               <dl className="mt-2 space-y-1.5">
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Name</dt>
+                  <dt className="text-slate-500 dark:text-gdc-muted">Name</dt>
                   <dd className="max-w-[70%] text-right font-medium text-slate-800 dark:text-slate-200">{c.connectorName || '—'}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Auth type</dt>
-                  <dd className="font-medium text-slate-800 dark:text-slate-200">{c.authType || '—'}</dd>
+                  <dt className="text-slate-500 dark:text-gdc-muted">{c.sourceType === 'WEBHOOK_RECEIVER' ? 'Inbound authentication' : 'Auth type'}</dt>
+                  <dd className="font-medium text-slate-800 dark:text-slate-200">{
+                    c.sourceType === 'WEBHOOK_RECEIVER'
+                      ? c.webhookAuthMode === 'shared_secret_header' ? 'Shared secret header'
+                        : c.webhookAuthMode === 'bearer_token' ? 'Bearer token'
+                          : c.webhookAuthMode === 'no_auth' ? 'No auth' : 'Unknown inbound authentication'
+                      : c.authType || '—'
+                  }</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">
+                  <dt className="text-slate-500 dark:text-gdc-muted">
                     {c.sourceType === 'S3_OBJECT_POLLING'
                       ? 'Endpoint URL'
                       : c.sourceType === 'REMOTE_FILE_POLLING'
@@ -266,7 +272,7 @@ export function StepSource({
             type="button"
             onClick={onOpenRequestConfiguration}
             data-testid="wizard-connect-open-request-configuration"
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-emerald-600 px-3 text-[12px] font-semibold text-white shadow-sm hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-[12px] font-semibold text-white shadow-sm hover:bg-emerald-800 dark:bg-emerald-700 dark:hover:bg-emerald-600"
           >
             {requestConfigurationLabel}
             <ArrowRight className="h-3.5 w-3.5" aria-hidden />

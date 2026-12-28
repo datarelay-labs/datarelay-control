@@ -2,17 +2,50 @@ import { ClipboardList, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { listAuditLogs, type AuditLogItemDto } from '../../api/gdcAudit'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { sessionRoleLabel } from '../../auth/role-labels'
 import { cn } from '../../lib/utils'
+import { useDisplayTimezoneOptional } from '../../contexts/display-timezone-context'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const PAGE_SIZE = 100
 
-function formatTs(iso: string | null | undefined) {
-  if (!iso) return '—'
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
+// Only render fixed labels for metadata fields declared by the audit producers.
+const CHANGE_FIELDS: Record<string, Record<string, string>> = {
+  GOVERNANCE_NOTIFICATION_CONFIG_UPDATED: {
+    approval_events: 'Approval events',
+    violation_events: 'Violation events',
+    quarantine_events: 'Quarantine events',
+    replay_events: 'Replay events',
+    email_enabled: 'Email enabled',
+    email_recipients: 'Email recipients',
+    webhook_enabled: 'Webhook enabled',
+    webhook_url: 'Webhook URL',
+  },
+  PROTECTION_RULE_UPDATED: {
+    protection_mode: 'Protection mode',
+    enabled: 'Enabled',
+    sensitivity_class: 'Sensitivity class',
+  },
+}
+
+function changedFieldLabels(row: AuditLogItemDto): string[] {
+  if (row.action === 'USER_UPDATED') {
+    const meta = row.metadata_json ?? {}
+    const role = typeof meta.role === 'string' ? sessionRoleLabel(meta.role) : 'Unknown role'
+    return [
+      ...(role !== 'Unknown role' ? [`Role: ${role}`] : []),
+      ...(meta.status === 'ACTIVE' ? ['Status: Active'] : meta.status === 'DISABLED' ? ['Status: Disabled'] : []),
+      ...(Object.prototype.hasOwnProperty.call(meta, 'timezone') ? ['Display timezone'] : []),
+      ...(meta.must_change_password === true ? ['Password reset (change required)'] : []),
+    ]
   }
+  const fields = Object.prototype.hasOwnProperty.call(CHANGE_FIELDS, row.action) ? CHANGE_FIELDS[row.action] : undefined
+  const reported = row.metadata_json?.changed_fields
+  if (!fields || !Array.isArray(reported)) return []
+  return Object.entries(fields)
+    .filter(([key]) => reported.includes(key))
+    .map(([, label]) => label)
 }
 
 function entityLabel(row: AuditLogItemDto) {
@@ -22,9 +55,9 @@ function entityLabel(row: AuditLogItemDto) {
 }
 
 function resultBadgeClass(result: string) {
-  if (result === 'success') return 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
-  if (result === 'failure') return 'border-red-500/35 bg-red-500/15 text-red-200'
-  return 'border-gdc-border bg-gdc-panel text-gdc-muted'
+  if (result === 'success') return 'border-emerald-500/35 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+  if (result === 'failure') return 'border-red-500/35 bg-red-500/15 text-red-800 dark:text-red-200'
+  return 'border-slate-200 bg-slate-50 text-slate-700 dark:border-gdc-border dark:bg-gdc-panel dark:text-gdc-muted'
 }
 
 type AppliedFilters = {
@@ -34,6 +67,8 @@ type AppliedFilters = {
 }
 
 export function AuditLogsPage() {
+  const displayTimezone = useDisplayTimezoneOptional()
+  const formatTimestamp = displayTimezone?.formatTimestamp ?? formatTimestampWithResolvedTimezone
   const [rows, setRows] = useState<AuditLogItemDto[]>([])
   const [total, setTotal] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -59,7 +94,7 @@ export function AuditLogsPage() {
       setTotal(res.total)
       setOffset(nextOffset)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load audit logs')
+      setError(formatApiErrorMessage(e, 'Failed to load audit logs'))
     } finally {
       setBusy(false)
     }
@@ -88,14 +123,14 @@ export function AuditLogsPage() {
     <div className="space-y-6" data-testid="audit-logs-page">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className={cn('text-xl font-semibold', gdcUi.textTitle)}>Audit Logs</h1>
+          <h2 className={cn('text-xl font-semibold', gdcUi.textTitle)}>Audit Logs</h2>
           <p className={cn(gdcUi.textMuted, 'mt-1 max-w-2xl text-sm')}>
             Operator and administrator actions recorded separately from runtime delivery logs.
           </p>
         </div>
         <button
           type="button"
-          className={gdcUi.secondaryBtn}
+          className={cn(gdcUi.secondaryBtn, 'inline-flex items-center gap-1.5')}
           disabled={busy}
           onClick={() => void load(offset, applied)}
           data-testid="audit-logs-refresh"
@@ -107,7 +142,7 @@ export function AuditLogsPage() {
 
       <div className={cn(gdcUi.cardShell, 'p-4')}>
         <div className="mb-4 flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-xs text-gdc-muted">
+          <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-gdc-muted">
             Action
             <input
               className={gdcUi.input}
@@ -117,7 +152,7 @@ export function AuditLogsPage() {
               data-testid="audit-filter-action"
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs text-gdc-muted">
+          <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-gdc-muted">
             Entity type
             <input
               className={gdcUi.input}
@@ -127,7 +162,7 @@ export function AuditLogsPage() {
               data-testid="audit-filter-entity"
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs text-gdc-muted">
+          <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-gdc-muted">
             Result
             <select
               className={gdcUi.input}
@@ -152,7 +187,7 @@ export function AuditLogsPage() {
         </div>
 
         {error ? (
-          <p className="text-sm text-red-300" data-testid="audit-logs-error">
+          <p className="text-sm text-red-700 dark:text-red-300" data-testid="audit-logs-error">
             {error}
           </p>
         ) : null}
@@ -160,7 +195,7 @@ export function AuditLogsPage() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-left text-sm" data-testid="audit-logs-table">
             <thead>
-              <tr className="border-b border-gdc-border text-xs uppercase tracking-wide text-gdc-muted">
+              <tr className="border-b border-slate-200 dark:border-gdc-border text-xs uppercase tracking-wide text-slate-600 dark:text-gdc-muted">
                 <th className="px-3 py-2 font-medium">Time</th>
                 <th className="px-3 py-2 font-medium">Actor</th>
                 <th className="px-3 py-2 font-medium">Action</th>
@@ -172,17 +207,17 @@ export function AuditLogsPage() {
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-3 py-8 text-center text-gdc-muted">
+                  <td colSpan={6} className="px-3 py-8 text-center text-slate-600 dark:text-gdc-muted">
                     {busy ? 'Loading…' : 'No audit entries match the current filters.'}
                   </td>
                 </tr>
               ) : (
                 rows.map((row) => (
-                  <tr key={row.id} className="border-b border-gdc-border/60 hover:bg-gdc-elevated/40">
-                    <td className="whitespace-nowrap px-3 py-2 text-gdc-muted">{formatTs(row.created_at)}</td>
+                  <tr key={row.id} className="border-b border-slate-200 dark:border-gdc-border/60 hover:bg-slate-50 dark:hover:bg-gdc-elevated/40">
+                    <td className="whitespace-nowrap px-3 py-2 text-slate-600 dark:text-gdc-muted">{formatTimestamp(row.created_at)}</td>
                     <td className="px-3 py-2">{row.actor_username || '—'}</td>
                     <td className="px-3 py-2 font-mono text-xs">{row.action}</td>
-                    <td className="px-3 py-2 text-gdc-muted">{entityLabel(row)}</td>
+                    <td className="px-3 py-2 text-slate-600 dark:text-gdc-muted">{entityLabel(row)}</td>
                     <td className="px-3 py-2">
                       <span
                         className={cn(
@@ -195,6 +230,11 @@ export function AuditLogsPage() {
                     </td>
                     <td className="max-w-md truncate px-3 py-2" title={row.summary || ''}>
                       {row.summary || '—'}
+                      {changedFieldLabels(row).length > 0 && (
+                        <div className="mt-1 whitespace-normal text-xs text-slate-600 dark:text-gdc-muted">
+                          Changed: {changedFieldLabels(row).join(', ')}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -202,7 +242,7 @@ export function AuditLogsPage() {
             </tbody>
           </table>
         </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-gdc-muted">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-gdc-muted">
           <p className="flex items-center gap-2">
             <ClipboardList className="h-3.5 w-3.5" />
             Showing {pageStart}-{pageEnd} of {total} entries

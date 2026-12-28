@@ -64,7 +64,7 @@ export function CheckpointExtractionSuggestionsPanel({
           </dd>
           {suggestions.suggestedExtractionPathRelative &&
           suggestions.suggestedExtractionPathRelative !== suggestions.suggestedExtractionPathAbsolute ? (
-            <dd className="mt-0.5 font-mono text-[10px] text-violet-800/80">
+            <dd className="mt-0.5 font-mono text-[10px] text-violet-800/80 dark:text-violet-200/80">
               Relative to each event: {suggestions.suggestedExtractionPathRelative}
             </dd>
           ) : null}

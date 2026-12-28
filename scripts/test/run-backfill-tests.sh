@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run Backfill Phase 2 foundation tests against the isolated PostgreSQL pytest catalog.
-# Prerequisites: postgres-test from docker-compose.test.yml listening on host 127.0.0.1:${GDC_TEST_POSTGRES_HOST_PORT:-55441}.
+# Prerequisites: a native PostgreSQL 16 test server listening on host 127.0.0.1:${GDC_TEST_POSTGRES_HOST_PORT:-55441}.
 #
 # Targets only the URL in TEST_DATABASE_URL (default: gdc_pytest on the smoke PostgreSQL port). This script
 # drops and recreates the public schema before alembic so upgrade head is reliable

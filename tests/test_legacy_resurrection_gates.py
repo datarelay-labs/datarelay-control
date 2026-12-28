@@ -141,11 +141,9 @@ def test_build_source_digest_changes_when_app_source_changes(tmp_path: Path) -> 
     repo = tmp_path / "repo"
     (repo / "app").mkdir(parents=True)
     (repo / "alembic").mkdir()
-    (repo / "docker").mkdir()
     (repo / "app" / "__init__.py").write_text("# a\n", encoding="utf-8")
     (repo / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
     (repo / "requirements.txt").write_text("fastapi\n", encoding="utf-8")
-    (repo / "docker" / "Dockerfile.api").write_text("FROM scratch\n", encoding="utf-8")
 
     first = compute_build_source_digest(repo)
     (repo / "app" / "__init__.py").write_text("# b-changed\n", encoding="utf-8")

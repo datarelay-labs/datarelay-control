@@ -76,7 +76,7 @@ beforeEach(() => {
   fetchDestinationsList.mockReset()
   deleteDestination.mockReset()
   fetchDestinationDeleteImpact.mockReset()
-  fetchDestinationDeleteImpact.mockResolvedValue(NO_HISTORY)
+  fetchDestinationDeleteImpact.mockImplementation(async (id: number) => ({ ...NO_HISTORY, destination_id: id }))
 })
 
 afterEach(() => {
@@ -97,6 +97,32 @@ describe('DestinationsManagementPage - delete is never a silent no-op (F-144)', 
     const block = await screen.findByTestId('destination-delete-dialog-block')
     expect(block).toHaveTextContent(/route/i)
     expect(screen.getByTestId('destination-delete-dialog-dependencies')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Orders (Stream #3, Route #5)' })).toHaveAttribute('href', '/streams/3/edit?step=destinations')
+    expect(screen.getByTestId('destination-delete-dialog-confirm')).toBeDisabled()
+    expect(deleteDestination).not.toHaveBeenCalled()
+  })
+
+  it('keeps deletion blocked when fresh impact reports a dependency missing from the list snapshot', async () => {
+    fetchDestinationsList.mockResolvedValue([row({ routes: [], streams_using_count: 0 })])
+    fetchDestinationDeleteImpact.mockResolvedValue({ ...NO_HISTORY, destination_id: 11, routes: 2, streams: 1 })
+    const user = userEvent.setup()
+    render(<MemoryRouter><DestinationsManagementPage /></MemoryRouter>)
+    await openDelete(user, 'Disabled Hook')
+    await waitFor(() => expect(screen.getByTestId('destination-delete-dialog-block')).toHaveTextContent(/2 routes on 1 stream/))
+    expect(screen.getByRole('link', { name: 'View current destination dependencies' })).toHaveAttribute('href', '/destinations/11')
+    await user.type(screen.getByTestId('destination-delete-dialog-type-name'), 'Disabled Hook')
+    expect(screen.getByTestId('destination-delete-dialog-confirm')).toBeDisabled()
+    expect(deleteDestination).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when delete impact belongs to another destination', async () => {
+    fetchDestinationsList.mockResolvedValue([row({ routes: [], streams_using_count: 0 })])
+    fetchDestinationDeleteImpact.mockResolvedValue({ ...NO_HISTORY, destination_id: 12 })
+    const user = userEvent.setup()
+    render(<MemoryRouter><DestinationsManagementPage /></MemoryRouter>)
+    await openDelete(user, 'Disabled Hook')
+    await waitFor(() => expect(screen.getByTestId('destination-delete-dialog-block')).toHaveTextContent(/does not match the selected destination/))
+    await user.type(screen.getByTestId('destination-delete-dialog-type-name'), 'Disabled Hook')
     expect(screen.getByTestId('destination-delete-dialog-confirm')).toBeDisabled()
     expect(deleteDestination).not.toHaveBeenCalled()
   })

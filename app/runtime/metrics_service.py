@@ -37,6 +37,7 @@ from app.runtime.visualization_contract import bucket_meta, visualization_meta_m
 from app.runtime.models import RuntimeStreamSnapshot
 from app.runtime.read_service import StreamNotFoundError
 from app.runtime.copy_utils import checkpoint_read_view
+from app.runtime.run_outcome import run_outcome
 from app.runtime.schemas import (
     RecentRouteErrorItem,
     RouteRuntimeLatencyTrendPoint,
@@ -47,6 +48,7 @@ from app.runtime.schemas import (
     StreamMetricsRecentRun,
     StreamMetricsRouteHealthRow,
     StreamMetricsStreamBlock,
+    StreamRejectedPosts,
     StreamMetricsTimeBucket,
     StreamRuntimeKpis,
     StreamRuntimeMetricsResponse,
@@ -54,6 +56,7 @@ from app.runtime.schemas import (
     ThroughputTimePoint,
 )
 from app.streams.models import Stream
+from app.streams.runtime_eligibility import is_push_only_stream_type
 
 UTC = timezone.utc
 
@@ -230,7 +233,7 @@ def build_stream_runtime_metrics(
     snapshot_id: str | None = None,
 ) -> StreamRuntimeMetricsResponse:
     if snapshot_id is not None:
-        return materialize_live_aggregate_snapshot(
+        metrics = materialize_live_aggregate_snapshot(
             db,
             scope="stream_runtime_metrics",
             key=f"stream_id={int(stream_id)};window={window}",
@@ -238,7 +241,37 @@ def build_stream_runtime_metrics(
             model_type=StreamRuntimeMetricsResponse,
             builder=lambda: _build_stream_runtime_metrics(db, stream_id, window=window, snapshot_id=snapshot_id),
         )
-    return _build_stream_runtime_metrics(db, stream_id, window=window, snapshot_id=snapshot_id)
+    else:
+        metrics = _build_stream_runtime_metrics(db, stream_id, window=window, snapshot_id=snapshot_id)
+    return _with_ingest_facts(db, metrics)
+
+
+def _with_ingest_facts(db: Session, metrics: StreamRuntimeMetricsResponse) -> StreamRuntimeMetricsResponse:
+    """Facts only the log rows hold: files a run could not read, posts that were refused.
+
+    A push Stream has no scheduled run: its last run is its last post, and refused posts have no run at all.
+    """
+
+    from app.runtime.operational_snapshot_repository import fetch_rejected_webhook_posts, fetch_skipped_source_files
+
+    block = metrics.stream
+    stream_type = db.query(Stream.stream_type).filter(Stream.id == block.id).scalar()
+    if not is_push_only_stream_type(stream_type):
+        skipped = fetch_skipped_source_files(db, stream_id=block.id)
+        if skipped is None:
+            return metrics
+        return metrics.model_copy(update={"stream": block.model_copy(update={"skipped_source_files": skipped})})
+    rejected = fetch_rejected_webhook_posts(db, stream_ids=[block.id]).get(block.id)
+    outcomes = [at for at in (block.last_success_at, block.last_error_at) if at is not None]
+    update = {
+        "last_run_at": max(outcomes) if outcomes else None,
+        "rejected_posts": (
+            StreamRejectedPosts(count=rejected.count, first_at=rejected.first_at, last_at=rejected.last_at)
+            if rejected is not None
+            else None
+        ),
+    }
+    return metrics.model_copy(update={"stream": block.model_copy(update=update)})
 
 
 def _build_stream_runtime_metrics(
@@ -588,29 +621,17 @@ def _build_stream_runtime_metrics(
     for row in completes:
         ps = _obs_row_payload(row.payload_sample)
         inp = _input_events_run_complete(ps)
-        succ = _payload_int(ps, "success_events")
-        if succ <= 0:
-            succ = _payload_int(ps, "delivered_event_count")
-        failed = max(0, inp - succ) if inp > 0 else 0
-        run_status: Literal["SUCCESS", "PARTIAL", "FAILED", "NO_EVENTS"]
-        if inp <= 0:
-            run_status = "NO_EVENTS"
-        elif succ >= inp:
-            run_status = "SUCCESS"
-        elif succ > 0:
-            run_status = "PARTIAL"
-        else:
-            run_status = "FAILED"
-
+        outcome = run_outcome(ps, input_events=inp)
         recent_runs.append(
             StreamMetricsRecentRun(
                 run_id=f"run-{row.id}",
                 started_at=row.created_at,
-                duration_ms=0,
-                status=run_status,
-                events=int(inp),
-                delivered=int(succ),
-                failed=int(failed),
+                duration_ms=outcome.duration_ms,
+                status=outcome.status,
+                events=outcome.events,
+                delivered=outcome.delivered,
+                failed=outcome.failed,
+                held=outcome.held,
             )
         )
 

@@ -11,6 +11,7 @@ import {
 } from '../../api/gdcGovernanceNotifications'
 import { NAV_PATH } from '../../config/nav-paths'
 import { governanceReadOnlyReason, governanceRoleLabel } from '../../lib/governance-rbac'
+import { ROW_ACTIVATION_CLASS, rowActivationProps } from '../../lib/row-activation'
 import { cn } from '../../lib/utils'
 import { isSessionExpired, readSession } from '../../auth/session'
 import { getSessionCapabilities } from '../../lib/rbac'
@@ -19,15 +20,15 @@ import { GovernanceInvestigationDrawer } from './governance-investigation-drawer
 import { Link } from 'react-router-dom'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 // Shape check only (mirrors the server rule): one "@", a dotted domain, no whitespace or list separators.
 const EMAIL_RECIPIENT_PATTERN = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/
 
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return d.toLocaleString()
+  return formatTimestampWithResolvedTimezone(iso)
 }
 
 function canManageNotificationRules(): boolean {
@@ -141,9 +142,11 @@ function DeliveryTable({
               {rows.map((row) => (
                 <tr
                   key={row.id}
-                  className={cn(opTr, onRowClick && 'cursor-pointer hover:bg-slate-50 dark:hover:bg-gdc-rowHover')}
+                  className={cn(opTr, onRowClick && ROW_ACTIVATION_CLASS)}
                   data-testid={`notification-event-${row.id}`}
-                  onClick={() => onRowClick?.(row)}
+                  {...(onRowClick
+                    ? rowActivationProps(`Open ${row.event_type.replace(/_/g, ' ')} from ${formatTime(row.created_at)}`, () => onRowClick(row))
+                    : {})}
                 >
                   <td className={opTd}>{formatTime(row.created_at)}</td>
                   <td className={opTd}>{row.event_type.replace(/_/g, ' ')}</td>
@@ -248,7 +251,7 @@ export function NotificationsPage() {
       setFailed(failedResp.events)
       setRecentSent(sentResp.events)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load notification settings')
+      setError(formatApiErrorMessage(e, 'Failed to load notification settings'))
     } finally {
       setLoading(false)
     }
@@ -298,7 +301,7 @@ export function NotificationsPage() {
       setDraft(updated)
       setMessage('Notification rules saved.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save notification rules')
+      setError(formatApiErrorMessage(e, 'Failed to save notification rules'))
     } finally {
       setSaving(false)
     }
@@ -315,7 +318,7 @@ export function NotificationsPage() {
       if (result.success) setMessage(result.message)
       else setError(result.message || 'Test notification was not accepted by the configured transport.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Test notification failed')
+      setError(formatApiErrorMessage(e, 'Test notification failed'))
     } finally {
       setTesting(null)
     }
@@ -598,21 +601,21 @@ export function NotificationsPage() {
           selectedEvent ? (
             <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[12px]">
               <div>
-                <dt className="text-slate-500">Event</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Event</dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">
                   {selectedEvent.event_type.replace(/_/g, ' ')}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Severity</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Severity</dt>
                 <dd>{selectedEvent.severity}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Status</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Status</dt>
                 <dd>{selectedEvent.status}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Time</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Time</dt>
                 <dd>{formatTime(selectedEvent.created_at)}</dd>
               </div>
             </dl>

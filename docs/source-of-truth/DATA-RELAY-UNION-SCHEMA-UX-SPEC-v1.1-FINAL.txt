@@ -922,3 +922,10 @@ Baseline을 공유한다.
 
 17. Destination별 처리 때문에 Stream 복제 금지
 ```
+
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Native MCP must expose bounded live sample evidence, record/event-root candidates, Union Schema, occurrence/type evidence and existing sensitive findings through current discovery services. Runtime data remains authoritative; no invented fields or silent baseline rewrites. Shared Stream-level Union Schema is used by every Route. Planned only; docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md.

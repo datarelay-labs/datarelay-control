@@ -17,9 +17,9 @@ def get_stream_with_source(db: Session, stream_id: int) -> Stream | None:
 
 
 def insert_backfill_job(db: Session, row: BackfillJob) -> BackfillJob:
+    # The service commits registration, progress and audit evidence together.
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    db.flush()
     return row
 
 

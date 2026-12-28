@@ -667,7 +667,7 @@ def seed_dev_validation_lab(db: Session) -> dict[str, Any]:
     _rename_lab_stream_if_exists(db, old_name=_lab("scp-json-security"), new_name=_lab("Remote File SCP JSON E2E"))
     _rename_lab_stream_if_exists(db, old_name=_lab("Stream remote-file-scp-json"), new_name=_lab("Remote File SCP JSON E2E"))
 
-    # --- Streams (see docs/testing/dev-validation-lab.md) ---
+    # --- Streams ---
     s_single = _ensure_stream(
         db,
         connector=_c("Generic REST")[0],

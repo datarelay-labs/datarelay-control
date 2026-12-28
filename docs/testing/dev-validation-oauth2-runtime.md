@@ -1,6 +1,6 @@
 # Dev validation lab — OAuth2 and token URL runtime behavior
 
-This note complements `docs/testing/dev-validation-lab.md` and `docs/runtime/runtime-capability-matrix.md`. It describes **what is actually exercised** when `[DEV VALIDATION]` HTTP streams run through `StreamRunner` (real `HttpPoller` → `apply_auth_to_http_request` → outbound HTTP).
+This note complements `app/dev_validation_lab/seeder.py` and `docs/runtime/runtime-capability-matrix.md`. It describes **what is actually exercised** when `[DEV VALIDATION]` HTTP streams run through `StreamRunner` (real `HttpPoller` → `apply_auth_to_http_request` → outbound HTTP).
 
 ## OAuth2 client credentials (`auth_type=oauth2_client_credentials`)
 
@@ -52,4 +52,4 @@ This is **not** the OAuth2 authorization-code refresh grant. It is the platform�
 ## Tests
 
 - `tests/test_plugin_adapters.py` — unit coverage for OAuth2 CC and JWT refresh strategies (mocked `httpx.Client`).
-- WireMock-backed lab: `./scripts/validation-lab/start.sh` + UI or `POST /api/v1/runtime/streams/{id}/run-once` with WireMock reachable.
+- WireMock-backed lab: a development API with `ENABLE_DEV_VALIDATION_LAB=true`, then the UI or `POST /api/v1/runtime/streams/{id}/run-once` with WireMock reachable.

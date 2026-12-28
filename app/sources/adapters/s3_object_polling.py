@@ -12,8 +12,10 @@ import boto3
 from botocore.client import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 
+from app.runtime.dataplane import json_loads, json_loads_many
 from app.runtime.errors import SourceFetchError
 from app.sources.adapters.base import SourceAdapter
+from app.sources.fetch_notes import note_more_from, note_skipped, skipped_lines_reason
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +89,7 @@ def parse_s3_object_records(
     if not stripped:
         return []
     try:
-        parsed = json.loads(text)
+        parsed = json_loads(text)
         if isinstance(parsed, list):
             out: list[dict[str, Any]] = []
             for idx, item in enumerate(parsed):
@@ -102,14 +104,21 @@ def parse_s3_object_records(
     except json.JSONDecodeError:
         pass
     records: list[dict[str, Any]] = []
-    for line_no, line in enumerate(text.splitlines(), start=1):
-        piece = line.strip()
-        if not piece:
-            continue
-        try:
-            obj = json.loads(piece)
-        except json.JSONDecodeError as exc:
+    numbered = [
+        (line_no, piece)
+        for line_no, piece in ((line_no, line.strip()) for line_no, line in enumerate(text.splitlines(), start=1))
+        if piece
+    ]
+    skipped_lines: list[int] = []
+    # One Rust data-plane call decodes every line; results are handled in line order.
+    parsed_lines = json_loads_many([piece for _, piece in numbered])
+    for (line_no, _), (ok, obj) in zip(numbered, parsed_lines):
+        if not ok:
+            exc = obj
+            if not isinstance(exc, json.JSONDecodeError):
+                raise exc
             if lenient_ndjson:
+                skipped_lines.append(line_no)
                 logger.info(
                     "%s",
                     {
@@ -123,6 +132,7 @@ def parse_s3_object_records(
             raise SourceFetchError(f"S3 object {object_key!r}: invalid JSON on line {line_no}") from exc
         if not isinstance(obj, dict):
             if lenient_ndjson:
+                skipped_lines.append(line_no)
                 logger.info(
                     "%s",
                     {
@@ -134,6 +144,8 @@ def parse_s3_object_records(
                 continue
             raise SourceFetchError(f"S3 object {object_key!r}: line {line_no} must be a JSON object")
         records.append(dict(obj))
+    if skipped_lines:
+        note_skipped(object_key, skipped_lines_reason(skipped_lines, empty=not records))
     return records
 
 
@@ -226,12 +238,16 @@ class S3ObjectPollingAdapter(SourceAdapter):
                     "error_type": type(exc).__name__,
                 },
             )
-            raise SourceFetchError("S3 ListObjectsV2 failed") from exc
+            response = getattr(exc, "response", None)
+            error = response.get("Error") if isinstance(response, dict) else None
+            code = str((error or {}).get("Code") or type(exc).__name__)
+            raise SourceFetchError(f"S3 ListObjectsV2 failed: {code}") from exc
 
         contents.sort(key=lambda it: (_object_tuple(it["LastModified"], str(it["Key"]))))
 
         events: list[dict[str, Any]] = []
         objects_fetched = 0
+        last_modified: datetime | None = None
         for meta in contents:
             key = str(meta.get("Key") or "")
             lm_raw = meta.get("LastModified")
@@ -246,8 +262,11 @@ class S3ObjectPollingAdapter(SourceAdapter):
             elif _should_skip_object(lm_raw, key, w_lm, w_key):
                 continue
             if objects_fetched >= max_objects:
+                if replay_start is not None and last_modified is not None:
+                    note_more_from(last_modified)
                 break
             objects_fetched += 1
+            last_modified = lm_utc
             etag_raw = str(meta.get("ETag") or "")
             etag = etag_raw.strip('"')
             size = int(meta.get("Size") or 0)

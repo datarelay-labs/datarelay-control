@@ -4,7 +4,7 @@ This document defines how to validate changes during GDC development. It applies
 
 ## Principles
 
-- Use the **isolated test stack** (`docker-compose.test.yml`) for WireMock E2E so the developer platform PostgreSQL is never targeted by `TEST_DATABASE_URL`. Host pytest uses **`127.0.0.1:55441/gdc_pytest`** (see `tests/db_test_policy.py`); **`gdc`** on that server is for the API / validation lab.
+- Use the **Native runner** (`scripts/test/run-native-backend.sh`) for WireMock E2E; it provisions its own PostgreSQL 16 cluster so the developer PostgreSQL is never targeted by `TEST_DATABASE_URL`. Host pytest uses **`127.0.0.1:55441/gdc_pytest`** (see `tests/db_test_policy.py`); **`gdc`** is reserved for a running API.
 - **Never** point `TEST_DATABASE_URL` at production or shared operator databases.
 - Prefer **fail-fast** local runs (`-x`) while iterating; use full runs before large merges.
 
@@ -14,12 +14,12 @@ This document defines how to validate changes during GDC development. It applies
 | --- | --- |
 | Small **frontend-only** change | Frontend-focused checks: `cd frontend && npm run build`, plus any focused frontend/unit tests that cover the touched UI or hooks. |
 | **Backend non-runtime** change (API, services, models outside execution pipeline) | Focused pytest for the touched area: `./scripts/testing/run-focused-tests.sh` and/or explicit `pytest` paths under `tests/`. |
-| **Runtime / auth / mapping / delivery / checkpoint** change | Focused pytest for touched modules **and** smoke E2E: `./scripts/testing/start-test-stack.sh` then `./scripts/testing/run-smoke-tests.sh` (same selection as `e2e_smoke`). |
+| **Runtime / auth / mapping / delivery / checkpoint** change | Focused pytest for touched modules **and** smoke E2E: `bash scripts/test/run-native-backend.sh PYTHON PG_BIN NEW_EVIDENCE smoke` (same selection as `e2e_smoke`). |
 | **Large architecture or migration** change | Focused pytest **and** full regression: `./scripts/testing/run-full-regression.sh` (or CI `e2e_regression` on `main` / scheduled). |
 
 ## Optional continuous smoke (`watch-e2e.sh`)
 
-`./scripts/testing/watch-e2e.sh` loops `e2e_smoke` on an interval (default **300s**; override `E2E_WATCH_INTERVAL_SEC`) and writes history under `.test-history/` (gitignored). See `docs/testing/continuous-test-environment.md` for start/stop and how to read the latest result.
+`./scripts/testing/watch-e2e.sh` loops `e2e_smoke` on an interval (default **300s**; override `E2E_WATCH_INTERVAL_SEC`) and writes history under `.test-history/` (gitignored).
 
 ### When a watcher is already running
 
@@ -36,4 +36,4 @@ This document defines how to validate changes during GDC development. It applies
 - Additional non-required workflows may still use top-level path filters (for example focused suites + `e2e_smoke` where configured).
 - `main` / scheduled: full `e2e_regression` workflow.
 
-See also: `docs/testing/continuous-test-environment.md`, `docs/testing/regression-policy.md`, `docs/testing/e2e-regression.md`.
+See also: `docs/testing/backend-full-test.md`, `docs/testing/regression-policy.md`, `docs/testing/e2e-regression.md`.

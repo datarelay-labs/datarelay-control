@@ -206,7 +206,7 @@ Existing tests to preserve: `test_route_*_effective.py`, `wizard-governance-pers
 4. Flag OFF: verify legacy delivery still succeeds; persisted rows visible in Route Edit.
 5. Flag ON (test env): verify `process_route_pipeline` applies route transform bundle end-to-end.
 
-Run via `./scripts/testing/run-smoke-tests.sh` after `./scripts/testing/start-test-stack.sh` when runtime-related.
+Run via the Native runner smoke mode (`bash scripts/test/run-native-backend.sh PYTHON PG_BIN NEW_EVIDENCE smoke`) when runtime-related.
 
 ---
 

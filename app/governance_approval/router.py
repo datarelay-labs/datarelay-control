@@ -32,7 +32,7 @@ from app.governance_approval.service import (
     submit_policy_approval,
 )
 from app.governance_policies.models import POLICY_STATUSES
-from app.governance_policies.service import GovernancePolicyNotFoundError
+from app.governance_policies.service import GovernancePolicyNotFoundError, record_policy_audit
 
 router = APIRouter()
 
@@ -122,6 +122,9 @@ async def post_governance_approval_submit(
     actor = resolve_governance_actor(request)
     try:
         row = submit_policy_approval(db, policy_id, comment=body.comment, actor=actor)
+        record_policy_audit(
+            db, action="GOVERNANCE_POLICY_SUBMIT", policy_id=row.id, policy_name=row.name, request=request
+        )
         db.commit()
     except GovernancePolicyNotFoundError as exc:
         db.rollback()
@@ -158,6 +161,9 @@ async def post_governance_approval_approve(
             actor=actor,
             allow_self_approval=body.allow_self_approval,
         )
+        record_policy_audit(
+            db, action="GOVERNANCE_POLICY_APPROVE", policy_id=row.id, policy_name=row.name, request=request
+        )
         db.commit()
     except GovernancePolicyNotFoundError as exc:
         db.rollback()
@@ -191,6 +197,9 @@ async def post_governance_approval_reject(
     actor = resolve_governance_actor(request)
     try:
         row = reject_policy(db, policy_id, comment=body.comment, actor=actor)
+        record_policy_audit(
+            db, action="GOVERNANCE_POLICY_REJECT", policy_id=row.id, policy_name=row.name, request=request
+        )
         db.commit()
     except GovernancePolicyNotFoundError as exc:
         db.rollback()
@@ -226,6 +235,9 @@ async def post_governance_approval_activate(
             comment=body.comment,
             actor=actor,
             allow_self_approval=body.allow_self_approval,
+        )
+        record_policy_audit(
+            db, action="GOVERNANCE_POLICY_ACTIVATE", policy_id=row.id, policy_name=row.name, request=request
         )
         db.commit()
     except GovernancePolicyNotFoundError as exc:

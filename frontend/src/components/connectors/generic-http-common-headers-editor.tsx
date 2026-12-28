@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 
 const rowCls =
@@ -8,26 +9,44 @@ type Props = {
   onChange: (next: Record<string, string>) => void
 }
 
-function rowsFromRecord(rec: Record<string, string>): Array<{ id: string; key: string; value: string }> {
+type HeaderRow = { id: string; key: string; value: string }
+
+let rowSeq = 0
+const nextRowId = () => `h-${++rowSeq}`
+
+function rowsFromRecord(rec: Record<string, string>): HeaderRow[] {
   const entries = Object.entries(rec || {})
-  return entries.map(([key, v], idx) => ({
-    id: `h-${idx}-${key}`,
+  return entries.map(([key, v]) => ({
+    id: nextRowId(),
     key,
     value: String(v ?? ''),
   }))
 }
 
-export function GenericHttpCommonHeadersEditor({ value, onChange }: Props) {
-  const rows = rowsFromRecord(value)
+function recordFromRows(rows: HeaderRow[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const r of rows) {
+    const k = r.key.trim()
+    if (!k) continue
+    out[k] = r.value
+  }
+  return out
+}
 
-  function push(nextRows: Array<{ id: string; key: string; value: string }>) {
-    const out: Record<string, string> = {}
-    for (const r of nextRows) {
-      const k = r.key.trim()
-      if (!k) continue
-      out[k] = r.value
-    }
-    onChange(out)
+export function GenericHttpCommonHeadersEditor({ value, onChange }: Props) {
+  // A row without a name yet exists only here: the saved headers cannot hold it.
+  const [rows, setRows] = useState(() => rowsFromRecord(value))
+  const [seenValue, setSeenValue] = useState(value)
+  if (value !== seenValue) {
+    setSeenValue(value)
+    const incoming = rowsFromRecord(value)
+    // Changed from outside (loaded, imported): show it. Our own change comes back equal to the rows.
+    if (JSON.stringify(recordFromRows(incoming)) !== JSON.stringify(recordFromRows(rows))) setRows(incoming)
+  }
+
+  function push(nextRows: HeaderRow[]) {
+    setRows(nextRows)
+    onChange(recordFromRows(nextRows))
   }
 
   function update(idx: number, patch: Partial<{ key: string; value: string }>) {
@@ -40,7 +59,7 @@ export function GenericHttpCommonHeadersEditor({ value, onChange }: Props) {
   }
 
   function add() {
-    push([...rows, { id: `h-${Date.now()}`, key: '', value: '' }])
+    push([...rows, { id: nextRowId(), key: '', value: '' }])
   }
 
   return (
@@ -79,6 +98,9 @@ export function GenericHttpCommonHeadersEditor({ value, onChange }: Props) {
           ))}
         </ul>
       )}
+      {rows.some((r) => !r.key.trim() && r.value.trim()) ? (
+        <p role="status" className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">A header without a name is not saved.</p>
+      ) : null}
     </div>
   )
 }

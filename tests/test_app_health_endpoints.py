@@ -20,6 +20,7 @@ def test_health_live_ok_without_db(client: TestClient, monkeypatch: pytest.Monke
     def _boom() -> Any:
         raise RuntimeError("db down")
 
+    monkeypatch.setattr("app.config.settings.REQUIRE_AUTH", True)
     monkeypatch.setattr("app.main.engine.connect", _boom)
     res = client.get("/health/live")
     assert res.status_code == 200
@@ -32,6 +33,7 @@ def test_health_and_ready_fail_closed_when_db_unavailable(
     def _boom() -> Any:
         raise RuntimeError("connection refused secret-detail")
 
+    monkeypatch.setattr("app.config.settings.REQUIRE_AUTH", True)
     monkeypatch.setattr("app.main.engine.connect", _boom)
     for path in ("/health", "/health/ready"):
         res = client.get(path)

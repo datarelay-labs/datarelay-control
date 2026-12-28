@@ -608,3 +608,38 @@ class TestBuildContext:
         import ssl as _ssl
         assert ctx.check_hostname is False
         assert ctx.verify_mode == _ssl.CERT_NONE
+
+
+def test_tls_probe_missing_ca_identifies_runtime_path(tmp_path: Path) -> None:
+    result = run_destination_connectivity_probe("SYSLOG_TLS", {
+        "host": "localhost", "port": 6514,
+        "tls_ca_cert_path": str(tmp_path / "absent.pem"),
+    })
+    assert result["success"] is False
+    assert result["detail"]["error_code"] == "TLS_CONTEXT_ERROR"
+    assert "tls_ca_cert_path" in result["message"]
+    assert "API/runtime host" in result["message"]
+
+
+def test_tls_probe_rejects_unpaired_client_key() -> None:
+    result = run_destination_connectivity_probe("SYSLOG_TLS", {
+        "host": "localhost", "port": 6514,
+        "tls_client_cert_path": " /test/client.crt ",
+        "tls_client_key_path": "  ",
+    })
+    assert result["success"] is False
+    assert result["detail"]["error_code"] == "TLS_CONFIG_INVALID"
+    assert "tls_client_key_path" in result["message"]
+
+
+def test_tls_probe_rejects_mismatched_client_certificate_and_key(tmp_path: Path) -> None:
+    cert = write_self_signed_cert(tmp_path, name="one")
+    other = write_self_signed_cert(tmp_path, name="two")
+    result = run_destination_connectivity_probe("SYSLOG_TLS", {
+        "host": "localhost", "port": 6514,
+        "tls_client_cert_path": str(cert.cert_path),
+        "tls_client_key_path": str(other.key_path),
+    })
+    assert result["success"] is False
+    assert result["detail"]["error_code"] == "TLS_CONTEXT_ERROR"
+    assert "certificate and key" in result["message"]

@@ -6,6 +6,7 @@ import { streamRuntimePath } from '../../config/nav-paths'
 import { cn } from '../../lib/utils'
 import { opStateRow, opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { ValidationHealthPill } from './validation-health-pill'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 export function ValidationAuthPage() {
   const [rows, setRows] = useState<ContinuousValidationRow[] | null>(null)
@@ -90,7 +91,7 @@ export function ValidationAuthPage() {
                   )}
                 </td>
                 <td className={opTd}>
-                  <span className="font-mono text-[10px]">{r.last_run_at ? new Date(r.last_run_at).toLocaleString() : '—'}</span>
+                  <span className="font-mono text-[10px]">{r.last_run_at ? formatTimestampWithResolvedTimezone(r.last_run_at) : '—'}</span>
                 </td>
               </tr>
             ))}

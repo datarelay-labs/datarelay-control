@@ -121,8 +121,10 @@ def test_startup_readiness_summary_payload_shape() -> None:
     assert body["db_ready"] is True
     assert body["migrations_ready"] is True
     assert body["scheduler_started"] is True
-    assert "frontend_expected" in body
-    assert "reverse_proxy_expected" in body
+    assert body["frontend_expected"] is True
+    from app.config import settings as _settings
+
+    assert body["reverse_proxy_expected"] is bool(_settings.GDC_TRUST_PROXY_HEADERS)
 
     snap_bad = StartupSnapshot(
         database_dbname=None,

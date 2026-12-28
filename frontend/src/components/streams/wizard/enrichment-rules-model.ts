@@ -79,13 +79,14 @@ export const ENRICHMENT_RULE_TYPES: ReadonlyArray<EnrichmentRuleTypeMeta> = [
   { type: 'normalize', label: 'Normalize', shortLabel: 'Normalize', description: 'Standardize format' },
 ]
 
-export const QUICK_ADD_PRESETS: ReadonlyArray<{ field: string; value: string; label: string }> = [
-  { field: 'vendor', value: 'Cybereason', label: 'Vendor' },
-  { field: 'product', value: 'EDR', label: 'Product' },
-  { field: 'log_type', value: 'malop', label: 'Log type' },
-  { field: 'event_source', value: 'connector', label: 'Event source' },
-  { field: 'collector_name', value: 'gdc-collector', label: 'Collector' },
-  { field: 'tenant', value: 'default', label: 'Tenant' },
+/** Field names only: the value depends on the source, so the operator fills it in (BFS F-2730). */
+export const QUICK_ADD_PRESETS: ReadonlyArray<{ field: string; label: string }> = [
+  { field: 'vendor', label: 'Vendor' },
+  { field: 'product', label: 'Product' },
+  { field: 'log_type', label: 'Log type' },
+  { field: 'event_source', label: 'Event source' },
+  { field: 'collector_name', label: 'Collector' },
+  { field: 'tenant', label: 'Tenant' },
 ]
 
 export function newEnrichmentRuleId(): string {
@@ -120,7 +121,6 @@ export function defaultRuleForType(type: EnrichmentRuleType, index: number): Wiz
         type,
         label: 'New Calculated',
         fieldName: `metadata.field_${n}`,
-        expression: "eventName.includes('Delete') ? 8 : eventName.includes('Create') ? 5 : 3",
       }
     case 'lookup':
       return {
@@ -136,11 +136,6 @@ export function defaultRuleForType(type: EnrichmentRuleType, index: number): Wiz
         type,
         label: 'Outcome Status',
         fieldName: 'metadata.outcome',
-        conditions: [
-          { id: newConditionId(), when: "status === 'success'", then: 'success' },
-          { id: newConditionId(), when: "status === 'failure'", then: 'failure' },
-        ],
-        conditionalDefault: 'unknown',
       }
     case 'normalize':
       return {

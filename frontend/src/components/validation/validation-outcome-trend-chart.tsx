@@ -10,13 +10,14 @@ import {
   YAxis,
 } from 'recharts'
 import type { ValidationOutcomeTrendBucket } from '../../api/types/gdcApi'
+import { formatMetricsBucketLabel } from '../../api/runtimeMetricsAdapter'
 
 export function ValidationOutcomeTrendChart({ buckets }: { buckets: ValidationOutcomeTrendBucket[] }) {
   const data = useMemo(
     () =>
       buckets.map((b) => ({
         ...b,
-        label: new Date(b.bucket_start).toLocaleString(undefined, { hour: '2-digit', minute: '2-digit' }),
+        label: formatMetricsBucketLabel(b.bucket_start),
       })),
     [buckets],
   )

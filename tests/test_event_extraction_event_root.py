@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.parsers.event_extractor import extract_events
+from app.runtime.dataplane import extract_events
 from app.runtime.preview_service import PreviewRequestError, run_mapping_draft_preview
 from app.runtime.schemas import MappingDraftPreviewRequest
 

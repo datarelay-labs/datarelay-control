@@ -1,5 +1,5 @@
 import type { OperationalSnapshotResponse } from '../../api/operationalSnapshot'
-import type { DashboardSummaryResponse } from '../../api/types/gdcApi'
+import type { DashboardSummaryResponse, SchemaDriftStreamItem } from '../../api/types/gdcApi'
 import { isLowVolumeEps } from '../../lib/low-volume-signal'
 
 export type GovernanceOperationalIssueCounts = {
@@ -9,6 +9,8 @@ export type GovernanceOperationalIssueCounts = {
   lowVolumeStreams: number | null
   /** null = API data unavailable (not the same as 0 drift alerts). */
   schemaDriftCount: number | null
+  /** Streams with open schema changes, most first. */
+  schemaDriftStreams: SchemaDriftStreamItem[]
   /** null = authoritative operational snapshot unavailable. */
   destinationCapacityWarnings: number | null
 }
@@ -54,6 +56,7 @@ export function deriveGovernanceOperationalIssues(
     noDataStreams,
     lowVolumeStreams,
     schemaDriftCount,
+    schemaDriftStreams: dashboard?.open_schema_field_drift_streams ?? [],
     destinationCapacityWarnings,
   }
 }

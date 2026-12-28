@@ -43,6 +43,11 @@ describe('buildGovernanceActionQueue', () => {
     expect(items.some((i) => i.id === 'violation-v-1')).toBe(true)
   })
 
+  it('links a group of open items to the page where they are handled (F-1505)', () => {
+    const group = buildGovernanceActionQueue(sampleQueue).find((i) => i.id === 'attention-failed_replays-critical')
+    expect(group?.ctas[0]?.to).toBe('/governance/replay?status=FAILED')
+  })
+
   it('includes Resolve and View details CTAs for violations', () => {
     const violation = buildGovernanceActionQueue(sampleQueue).find((i) => i.id === 'violation-v-1')
     expect(violation?.ctas.map((c) => c.label)).toEqual(['Resolve', 'View details'])

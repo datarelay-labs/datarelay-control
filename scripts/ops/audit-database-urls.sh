@@ -20,9 +20,6 @@ echo ""
 echo "=== Known orphan revision IDs (documented) ==="
 grep -RIn '20260513_0021_dl_parts\|KNOWN_ORPHAN' app docs scripts 2>/dev/null || true
 
-echo ""
-echo "=== Compose postgres catalog (POSTGRES_DB) ==="
-grep -RIn 'POSTGRES_DB:' docker-compose.platform.yml deploy/docker-compose.https.yml docker-compose.yml 2>/dev/null || true
 
 echo ""
 echo "=== Effective .env DATABASE_URL (masked) ==="
@@ -39,6 +36,4 @@ fi
 
 echo ""
 echo "Hints:"
-echo "  - docker-compose.platform.yml  -> catalog gdc, host port 55432"
-echo "  - deploy/docker-compose.https.yml -> catalog gdc (internal only)"
 echo "  - Run ./scripts/ops/validate-migrations.sh before upgrade"

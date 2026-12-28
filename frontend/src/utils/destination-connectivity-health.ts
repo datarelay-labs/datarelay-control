@@ -5,14 +5,14 @@ import type { OperationalUiHealthLabel } from '../lib/operational-snapshot-selec
 export type DestinationConnectivityFields = Pick<
   DestinationRead,
   'last_connectivity_test_success' | 'last_connectivity_test_at'
->
+> & { destination_type?: string | null }
 
 /** True when a persisted destination connectivity probe succeeded. */
 export function isDestinationConnectivityVerified(
   dest: DestinationConnectivityFields | undefined | null,
 ): boolean {
   if (!dest) return false
-  return dest.last_connectivity_test_success === true
+  return dest.destination_type !== 'SYSLOG_UDP' && dest.last_connectivity_test_success === true
 }
 
 function snapshotHasDeliveryTraffic(snapshot: OperationalDestinationSnapshot | null | undefined): boolean {
@@ -41,16 +41,17 @@ export function resolveDestinationListUiHealth(
   snapshotLabel: OperationalUiHealthLabel | undefined,
 ): OperationalUiHealthLabel {
   if (!row.enabled) return 'Disabled'
-  const connectivityOk = isDestinationConnectivityVerified(row)
+  const probeOk = row.last_connectivity_test_success === true
+  const probeLabel: OperationalUiHealthLabel = row.destination_type === 'SYSLOG_UDP' ? 'UDP sent · Receipt unconfirmed' : PROBE_ONLY_LABEL
   const hasTraffic = snapshotHasDeliveryTraffic(snapshot)
 
   if (isProblemLabel(snapshotLabel)) return snapshotLabel as OperationalUiHealthLabel
   if (snapshot?.health_status === 'ERROR') return 'Critical'
   if (snapshot?.health_status === 'DEGRADED') return 'Warning'
 
-  if (connectivityOk && !hasTraffic) return PROBE_ONLY_LABEL
+  if (probeOk && !hasTraffic) return probeLabel
 
   if (snapshotLabel) return snapshotLabel
-  if (connectivityOk) return PROBE_ONLY_LABEL
+  if (probeOk) return probeLabel
   return 'Idle'
 }

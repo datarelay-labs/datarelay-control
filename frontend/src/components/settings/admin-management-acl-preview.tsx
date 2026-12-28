@@ -5,6 +5,7 @@ import {
   type ManagementAccessPreviewDto,
 } from '../../api/gdcAdmin'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 import { cn } from '../../lib/utils'
 
 function parseCidrs(raw: string): Array<{ cidr: string }> {
@@ -37,7 +38,7 @@ export function AdminManagementAclPreview({ isAdministrator }: { isAdministrator
       // host + UI/API enforcement adapter is independently qualified.
       setResult(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to preview management access policy.')
+      setError(formatApiErrorMessage(err, 'Unable to preview management access policy.'))
     } finally {
       setBusy(false)
     }

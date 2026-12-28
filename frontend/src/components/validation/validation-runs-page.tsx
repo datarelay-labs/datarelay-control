@@ -5,6 +5,7 @@ import { fetchValidationRuns, type ValidationRunRow } from '../../api/gdcValidat
 import { logsExplorerPath } from '../../config/nav-paths'
 import { cn } from '../../lib/utils'
 import { opStateRow, opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 export function ValidationRunsPage() {
   const [searchParams] = useSearchParams()
@@ -78,7 +79,7 @@ export function ValidationRunsPage() {
               <tr key={r.id} className={opTr}>
                 <td className={opTd}>
                   <span className="font-mono text-[10px] text-slate-600 dark:text-gdc-mutedStrong">
-                    {new Date(r.created_at).toLocaleString()}
+                    {formatTimestampWithResolvedTimezone(r.created_at)}
                   </span>
                 </td>
                 <td className={opTd}>

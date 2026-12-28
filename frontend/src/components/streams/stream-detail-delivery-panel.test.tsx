@@ -33,6 +33,10 @@ describe('Stream schema delivery journey for read-only and editor roles', () => 
     mount('42', true)
     expect(screen.getByRole('link', { name: /Edit source connection/ })).toHaveAttribute('href', '/streams/42/edit?section=source')
     expect(screen.getByRole('link', { name: /Edit delivery paths/ })).toHaveAttribute('href', '/streams/42/edit?section=delivery')
+    expect(screen.getByRole('link', { name: /Open protection settings/ })).toHaveAttribute(
+      'href',
+      '/streams/42/edit?step=route_processing',
+    )
     expect(screen.getByRole('link', { name: 'Inspect Stream delivery logs' })).toHaveAttribute('href', '/logs?stream_id=42')
     expect(screen.getByRole('link', { name: 'Inspect Stream delivery trends (24h)' }))
       .toHaveAttribute('href', '/monitoring/analytics?window=24h&stream_id=42')

@@ -1,10 +1,15 @@
-"""Process-local scheduler diagnostics for runtime APIs (no DB)."""
+"""Scheduler diagnostics for runtime APIs (no DB).
+
+Uses the scheduler of this process, else the state the scheduler service publishes.
+"""
 
 from __future__ import annotations
 
 import weakref
 from datetime import datetime, timezone
 from typing import Any
+
+from app.scheduler.process_state import read_scheduler_process_state
 
 _scheduler_started_at: datetime | None = None
 _scheduler_ref: weakref.ref | None = None
@@ -63,23 +68,26 @@ def join_stream_worker(stream_id: int, timeout: float) -> bool:
 
 
 def scheduler_started_at() -> datetime | None:
-    return _scheduler_started_at
+    if _scheduler_started_at is not None:
+        return _scheduler_started_at
+    state = read_scheduler_process_state()
+    return datetime.fromisoformat(state["started_at"]) if state is not None else None
 
 
 def active_worker_count() -> int | None:
-    """Return live worker threads if a scheduler instance is registered."""
+    """Return live worker threads of the running scheduler, None when there is none."""
 
-    ref = _scheduler_ref
-    if ref is None:
-        return None
-    sched = ref()
-    if sched is None:
-        return None
-    return int(sched.alive_worker_count())
+    sched = get_scheduler()
+    if sched is not None and _scheduler_started_at is not None:
+        return int(sched.alive_worker_count())
+    state = read_scheduler_process_state()
+    if state is not None:
+        return int(state["active_workers"])
+    return int(sched.alive_worker_count()) if sched is not None else None
 
 
 def scheduler_uptime_seconds(now: datetime | None = None) -> float | None:
-    started = _scheduler_started_at
+    started = scheduler_started_at()
     if started is None:
         return None
     t = now or datetime.now(timezone.utc)

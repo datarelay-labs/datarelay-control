@@ -17,10 +17,12 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getAdminMaintenanceHealth, type MaintenanceHealthDto } from '../../api/gdcAdmin'
 import type { MigrationIntegrityReportDto } from '../../api/types/gdcApi'
-import { BACKUP_RESTORE_RUNBOOK_REPO_PATH, getBackupRestoreRunbookHref } from '../../lib/admin-runbook'
+import { getBackupRestoreRunbookHref } from '../../lib/admin-runbook'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { MigrationIntegrityPanel } from '../runtime/migration-integrity-panel'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const SECTION_STEP = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted'
 
@@ -39,7 +41,7 @@ function panelBadgeClass(status: string) {
 function fmtTs(iso: string | undefined) {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }
@@ -88,7 +90,7 @@ export function AdminMaintenanceCenter({ backendRole, busy, setBusy: _setBusy }:
       setData(await getAdminMaintenanceHealth())
     } catch (e) {
       setData(null)
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(formatApiErrorMessage(e))
     }
   }, [backendRole])
 
@@ -545,7 +547,7 @@ export function AdminMaintenanceCenter({ backendRole, busy, setBusy: _setBusy }:
                       Backup & Restore Runbook
                     </h4>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600 dark:text-gdc-muted">
-                      PostgreSQL backup and restore procedures, Docker examples, and safety checks. Read-only backup;
+                      PostgreSQL backup and restore procedures for native installs, and safety checks. Read-only backup;
                       restore requires explicit shell confirmation and never runs from this UI.
                     </p>
                     <div className="mt-2">
@@ -559,15 +561,31 @@ export function AdminMaintenanceCenter({ backendRole, busy, setBusy: _setBusy }:
                           Backup & Restore Runbook
                         </a>
                       ) : (
-                        <p className="text-[11px] text-slate-600 dark:text-gdc-muted">
-                          Open in repository:{' '}
-                          <code className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] dark:border-gdc-border dark:bg-gdc-card">
-                            {BACKUP_RESTORE_RUNBOOK_REPO_PATH}
-                          </code>{' '}
-                          (from workspace root). To show a link here, set{' '}
-                          <code className="font-mono text-[10px]">VITE_ADMIN_BACKUP_RESTORE_RUNBOOK_URL</code> at
-                          frontend build time.
-                        </p>
+                        <ol className="list-inside list-decimal space-y-1 text-[11px] leading-relaxed text-slate-600 dark:text-gdc-muted">
+                          <li>
+                            On the server, set <code className="font-mono text-[10px]">DATABASE_URL</code> to the value in{' '}
+                            <code className="font-mono text-[10px]">/etc/datarelay-control/datarelay-control.env</code> and{' '}
+                            <code className="font-mono text-[10px]">BACKUP_DIR</code> to{' '}
+                            <code className="font-mono text-[10px]">/var/lib/datarelay-control/backups</code>.
+                          </li>
+                          <li>
+                            Run{' '}
+                            <code className="break-all font-mono text-[10px]">
+                              /opt/datarelay-control/current/scripts/ops/backup-postgres.sh
+                            </code>{' '}
+                            as root. It only reads the database.
+                          </li>
+                          <li>
+                            Copy the archive and its .sha256 file to another host, together with a protected copy of{' '}
+                            <code className="font-mono text-[10px]">/etc/datarelay-control</code>. Without the keys in it,
+                            saved credentials cannot be read after a restore.
+                          </li>
+                          <li>
+                            Test a restore on a separate host with the same product and PostgreSQL version first. On this
+                            host a restore overwrites live data: stop the datarelay-control services and take a new backup
+                            before it.
+                          </li>
+                        </ol>
                       )}
                     </div>
                   </div>

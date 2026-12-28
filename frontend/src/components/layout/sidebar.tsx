@@ -95,7 +95,7 @@ function NavButton({
         active
           ? 'bg-violet-50 font-semibold text-violet-800 shadow-sm ring-1 ring-violet-100 dark:bg-violet-500/10 dark:text-violet-200 dark:ring-violet-400/20'
           : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-gdc-muted dark:hover:bg-gdc-rowHover dark:hover:text-gdc-foreground',
-        collapsed ? 'justify-center px-0' : nested ? 'pl-8 pr-3' : 'px-3',
+        collapsed ? 'justify-center px-0' : nested ? 'pl-7 pr-2' : 'px-3',
       )}
     >
       {!nested || collapsed ? (
@@ -106,10 +106,8 @@ function NavButton({
           )}
           aria-hidden
         />
-      ) : (
-        <span className="h-4 w-4 shrink-0" aria-hidden />
-      )}
-      {!collapsed ? <span className="truncate">{item.label}</span> : <span className="sr-only">{item.label}</span>}
+      ) : null}
+      {!collapsed ? <span className="truncate" title={item.label}>{item.label}</span> : <span className="sr-only">{item.label}</span>}
     </button>
   )
 }
@@ -205,16 +203,23 @@ export function Sidebar({
   offCanvas = false,
 }: SidebarProps) {
   const [environment, setEnvironment] = useState('Unknown')
+  const [apiVersion, setApiVersion] = useState<string | null>(null)
   const canCreateStream = useSyncExternalStore(onSessionChange, canCreateStreamForCurrentSession, () => false)
 
   useEffect(() => {
     let active = true
     getAdminSystemInfo()
       .then((info) => {
-        if (active) setEnvironment(environmentLabel(info.app_env))
+        if (active) {
+          setEnvironment(environmentLabel(info.app_env))
+          setApiVersion(info.app_version?.trim() || null)
+        }
       })
       .catch(() => {
-        if (active) setEnvironment('Unknown')
+        if (active) {
+          setEnvironment('Unknown')
+          setApiVersion(null)
+        }
       })
     return () => {
       active = false
@@ -338,8 +343,8 @@ export function Sidebar({
           <PersonaSwitcher persona={persona} collapsed={collapsed} onPersonaChange={onPersonaChange} />
         ) : null}
         {!collapsed ? (
-          <p className="px-2 text-[11px] text-slate-400 dark:text-gdc-muted">
-            {isInternalOperatorUiEnabled() ? 'v0.0.0' : 'v1.0.0-rc'}
+          <p className="px-2 text-[11px] text-slate-600 dark:text-gdc-muted">
+            {apiVersion ? `API version ${apiVersion}` : 'API version unavailable'}
           </p>
         ) : null}
 

@@ -6,9 +6,25 @@ import {
 } from '../../api/gdcRuntimePreview'
 import { redactConnectorAuthTestResponseForDisplay, RemoteFileProbeSummary } from './remote-file-probe-summary'
 import { getSessionCapabilities } from '../../lib/rbac'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 export type AuthTestHttpMethod = (typeof METHODS)[number]
+
+/** Plain words for a probe that never got an answer, so it does not read as a credential problem. */
+function describeUnreachableHost(reason: string | null): string | null {
+  if (!reason) return null
+  if (/connection refused|connection attempts failed/i.test(reason)) {
+    return 'Nothing answers at this address. Check the Host / Base URL and its port, and that the service is running.'
+  }
+  if (/name or service not known|name resolution|nodename nor servname|no address associated/i.test(reason)) {
+    return 'The host name could not be resolved. Check the Host / Base URL.'
+  }
+  if (/no route to host|network is unreachable/i.test(reason)) {
+    return 'There is no network path to this host. Check the Host / Base URL, the network and the firewall.'
+  }
+  return null
+}
 
 function S3ProbeSummary({ res }: { res: ConnectorAuthTestResponse }) {
   const keys = res.s3_sample_keys?.length ? res.s3_sample_keys : []
@@ -141,7 +157,7 @@ export function ConnectorAuthTestPanel({
         }
       }
     } catch (err) {
-      setAuthDetail(err instanceof Error ? err.message : String(err))
+      setAuthDetail(formatApiErrorMessage(err))
       setAuthBusy(false)
       return
     }
@@ -149,7 +165,7 @@ export function ConnectorAuthTestPanel({
       const res = await runConnectorAuthTest(payload)
       setAuthDetail(JSON.stringify(redactConnectorAuthTestResponseForDisplay(res), null, 2))
     } catch (e) {
-      const raw = e instanceof Error ? e.message : String(e)
+      const raw = formatApiErrorMessage(e)
       try {
         const parsed = JSON.parse(raw) as ConnectorAuthTestResponse
         setAuthDetail(JSON.stringify(redactConnectorAuthTestResponseForDisplay(parsed), null, 2))
@@ -184,8 +200,8 @@ export function ConnectorAuthTestPanel({
             </>
           ) : mode === 'remote_file' ? (
             <>
-              Verifies SSH reachability, authentication, SFTP availability, and that the configured directory can be listed. Enter the same <span className="font-semibold">remote_directory</span> and{' '}
-              <span className="font-semibold">file_pattern</span> you use on the stream. Passwords and keys are never returned in responses.
+              Verifies SSH reachability, authentication, SFTP availability, and that the configured directory can be listed. Enter the same <span className="font-semibold">Remote directory</span> and{' '}
+              <span className="font-semibold">File pattern</span> you use on the stream. Passwords and keys are never returned in responses.
             </>
           ) : (
             <>
@@ -256,6 +272,9 @@ export function ConnectorAuthTestPanel({
               <input type="checkbox" checked={rfRecursive} onChange={(e) => setRfRecursive(e.target.checked)} />
               Recursive directory scan
             </label>
+            <p className="text-[11px] text-slate-500 dark:text-gdc-muted md:col-span-2">
+              Used for this test only and not saved with the connector. Each Stream has its own directory and pattern.
+            </p>
           </div>
         ) : null}
         {authTestMethod !== 'GET' && mode !== 'remote_file' ? (
@@ -309,11 +328,13 @@ export function ConnectorAuthTestPanel({
                 parsed.success === true ||
                 parsed.ok === true ||
                 (typeof statusCode === 'number' && statusCode >= 200 && statusCode < 400 && parsed.success !== false)
-              const reason =
+              const rawReason =
                 parsed.message ||
                 parsed.error ||
                 parsed.error_type ||
                 (typeof statusCode === 'number' ? `HTTP ${statusCode}` : null)
+              const unreachable = success || mode !== 'http' ? null : describeUnreachableHost(rawReason)
+              const reason = unreachable ?? rawReason
               return (
                 <div
                   data-testid="auth-test-result-banner"
@@ -323,7 +344,7 @@ export function ConnectorAuthTestPanel({
                       : 'rounded border border-red-300 bg-red-50 px-3 py-2 text-[12px] font-semibold text-red-900 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-100'
                   }
                 >
-                  {success ? 'Authentication success' : 'Authentication failure'}
+                  {success ? 'Authentication success' : unreachable ? 'Host not reached' : 'Authentication failure'}
                   {reason ? <span className="mt-0.5 block font-normal opacity-90">{reason}</span> : null}
                 </div>
               )

@@ -94,6 +94,8 @@ function aggregatesFromRun(response: {
   route_delivery_review_count?: number | null
   route_delivery_quarantine_count?: number | null
   route_delivery_attempt_count?: number | null
+  outcome?: string | null
+  duplicate_event_count?: number | null
 }): RunDeliveryAggregates {
   return {
     successCount: response.route_delivery_success_count,
@@ -102,6 +104,8 @@ function aggregatesFromRun(response: {
     reviewCount: response.route_delivery_review_count,
     quarantineCount: response.route_delivery_quarantine_count,
     attemptCount: response.route_delivery_attempt_count,
+    outcome: response.outcome,
+    duplicateCount: response.duplicate_event_count,
   }
 }
 

@@ -24,8 +24,8 @@ describe('AdvancedTransformWorkspace', () => {
         filterUiMode="advanced"
       />,
     )
-    expect(screen.getByText(/외부 도구에서 작성한 JSONata/)).toBeInTheDocument()
-    expect(screen.getByText(/AI 호출을 수행하지 않습니다/)).toBeInTheDocument()
+    expect(screen.getByText(/Paste JSONata or Regex written in another tool/)).toBeInTheDocument()
+    expect(screen.getByText(/does not call any AI service/)).toBeInTheDocument()
     expect(screen.queryByText(/AI-assisted/i)).not.toBeInTheDocument()
   })
 

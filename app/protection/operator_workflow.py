@@ -20,6 +20,7 @@ from app.protection.models import (
 from app.sensitive_detection.detection import _confirm_runs
 from app.sensitive_detection.models import (
     FINDING_STATUS_ACKNOWLEDGED,
+    FINDING_STATUS_OPEN,
     FINDING_STATUS_RESOLVED,
     RESOLUTION_FALSE_POSITIVE,
     RESOLUTION_PROTECTION_APPLIED,
@@ -285,6 +286,7 @@ def upsert_protection_rules_direct_bulk(
                     "existing_rule_id": int(rule.id) if rule is not None else None,
                 }
             )
+    reopen_unprotected_findings(db, stream_id=stream_id)
     return out, created, updated, skipped
 
 
@@ -303,27 +305,7 @@ def create_protection_rule(
     if protection_mode not in PROTECTION_MODES:
         raise ProtectionRuleValidationError(f"invalid protection_mode: {protection_mode!r}")
     path = field_path.strip()
-    if not path.startswith("$"):
-        raise ProtectionRuleValidationError("field_path must start with $")
-
-    finding = db.execute(
-        select(StreamSensitiveFinding).where(
-            StreamSensitiveFinding.id == source_finding_id,
-            StreamSensitiveFinding.stream_id == stream_id,
-        )
-    ).scalar_one_or_none()
-    if finding is None:
-        raise SensitiveFindingNotFoundError(source_finding_id)
-    if finding.status != FINDING_STATUS_ACKNOWLEDGED:
-        raise SensitiveFindingStateError(
-            f"finding {source_finding_id} must be acknowledged (status={finding.status!r})"
-        )
-    if int(finding.confirm_run_count or 0) < _confirm_runs():
-        raise SensitiveFindingStateError(
-            f"finding {source_finding_id} not confirmed ({finding.confirm_run_count} < {_confirm_runs()})"
-        )
-    if finding.field_path != path:
-        raise ProtectionRuleValidationError("field_path must match the source finding field_path")
+    finding = _acknowledged_finding_for_path(db, stream_id=stream_id, source_finding_id=source_finding_id, path=path)
 
     now = datetime.now(timezone.utc)
     rule = StreamProtectionRule(
@@ -352,6 +334,178 @@ def create_protection_rule(
     return rule
 
 
+def apply_finding_protection(
+    db: Session,
+    *,
+    stream_id: int,
+    field_path: str,
+    sensitivity_class: str,
+    protection_mode: str,
+    source_finding_id: int,
+    enabled: bool,
+    actor_username: str,
+) -> tuple[StreamProtectionRule, bool]:
+    """Apply protection for a finding. Returns ``(rule, already_protected)``.
+
+    When an enabled rule already protects the finding's field (for example one the
+    Stream wizard wrote), the finding is resolved against that rule instead of failing
+    with a conflict the operator cannot act on (BFS F-401). The existing rule is left
+    as it is; its owner page changes it.
+    """
+
+    if protection_mode not in PROTECTION_MODES:
+        raise ProtectionRuleValidationError(f"invalid protection_mode: {protection_mode!r}")
+    path = field_path.strip()
+    finding = _acknowledged_finding_for_path(db, stream_id=stream_id, source_finding_id=source_finding_id, path=path)
+    existing = db.execute(
+        select(StreamProtectionRule).where(
+            StreamProtectionRule.stream_id == stream_id,
+            StreamProtectionRule.field_path == path,
+            StreamProtectionRule.enabled.is_(True),
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        _resolve_finding_protection_applied(
+            finding,
+            actor_username=actor_username,
+            now=datetime.now(timezone.utc),
+            note=f"Already protected by rule {int(existing.id)} ({existing.protection_mode}).",
+        )
+        return existing, True
+    rule = create_protection_rule(
+        db,
+        stream_id=stream_id,
+        field_path=path,
+        sensitivity_class=sensitivity_class,
+        protection_mode=protection_mode,
+        source_finding_id=source_finding_id,
+        enabled=enabled,
+        actor_username=actor_username,
+    )
+    return rule, False
+
+
+
+def routes_not_protecting_field(db: Session, *, stream_id: int, field_path: str) -> list[dict[str, Any]]:
+    """Enabled Routes that still deliver a field the Stream rules protect (BFS F-2401).
+
+    A Route with its own Protection rules does not use the Stream rules (specs/093 AC-9),
+    so a rule added from a finding does not reach it. The operator has to be told which.
+    """
+
+    from app.route_protection.models import RouteProtectionRule
+    from app.route_protection.resolver import resolve_route_protection_config
+    from app.routes.models import Route
+    from app.streams.models import Stream
+
+    stream = db.get(Stream, stream_id)
+    config = stream.config_json if stream is not None and isinstance(stream.config_json, dict) else {}
+    governance = config.get("governance")
+    overrides = governance.get("route_overrides") if isinstance(governance, dict) else None
+    overrides = [item for item in overrides or [] if isinstance(item, dict)]
+    stream_rules = load_enabled_rules(db, stream_id)
+    routes = db.execute(
+        select(Route).where(Route.stream_id == stream_id, Route.enabled.is_(True)).order_by(Route.id)
+    ).scalars().all()
+    own_rules: dict[int, list[Any]] = {}
+    for row in db.execute(
+        select(RouteProtectionRule).where(RouteProtectionRule.route_id.in_([int(r.id) for r in routes]))
+    ).scalars():
+        own_rules.setdefault(int(row.route_id), []).append(row)
+
+    missing: list[dict[str, Any]] = []
+    for route in routes:
+        route_id = int(route.id)
+        effective = resolve_route_protection_config(
+            route_id=route_id,
+            stream_id=stream_id,
+            route_protection_rules=own_rules.get(route_id),
+            stream_protection_rules=stream_rules,
+            route_overrides=overrides,
+        )
+        if not any(
+            field_path == rule.field_path or field_path.startswith((f"{rule.field_path}.", f"{rule.field_path}["))
+            for rule in effective.rules
+        ):
+            missing.append({"route_id": route_id, "name": (route.name or "").strip() or f"Route #{route_id}"})
+    return missing
+
+
+def _acknowledged_finding_for_path(
+    db: Session,
+    *,
+    stream_id: int,
+    source_finding_id: int,
+    path: str,
+) -> StreamSensitiveFinding:
+    if not path.startswith("$"):
+        raise ProtectionRuleValidationError("field_path must start with $")
+
+    finding = db.execute(
+        select(StreamSensitiveFinding).where(
+            StreamSensitiveFinding.id == source_finding_id,
+            StreamSensitiveFinding.stream_id == stream_id,
+        )
+    ).scalar_one_or_none()
+    if finding is None:
+        raise SensitiveFindingNotFoundError(source_finding_id)
+    if finding.status != FINDING_STATUS_ACKNOWLEDGED:
+        raise SensitiveFindingStateError(
+            f"finding {source_finding_id} must be acknowledged (status={finding.status!r})"
+        )
+    if int(finding.confirm_run_count or 0) < _confirm_runs():
+        raise SensitiveFindingStateError(
+            f"finding {source_finding_id} not confirmed ({finding.confirm_run_count} < {_confirm_runs()})"
+        )
+    if finding.field_path != path:
+        raise ProtectionRuleValidationError("field_path must match the source finding field_path")
+    return finding
+
+
+def reopen_unprotected_findings(db: Session, *, stream_id: int) -> list[str]:
+    """Open findings again whose protection rule was removed or switched off (F-2772).
+
+    A finding resolved as "protection applied" is only settled while something still protects
+    the field; otherwise it leaves the Stream in clear with nothing for the operator to see.
+    """
+
+    from app.routes.models import Route
+
+    db.flush()
+    resolved = list(
+        db.execute(
+            select(StreamSensitiveFinding).where(
+                StreamSensitiveFinding.stream_id == stream_id,
+                StreamSensitiveFinding.status == FINDING_STATUS_RESOLVED,
+                StreamSensitiveFinding.resolution == RESOLUTION_PROTECTION_APPLIED,
+            )
+        ).scalars()
+    )
+    if not resolved:
+        return []
+    rule_paths = [str(rule.field_path) for rule in load_enabled_rules(db, stream_id)]
+    has_routes = (
+        db.execute(select(Route.id).where(Route.stream_id == stream_id, Route.enabled.is_(True)).limit(1)).first()
+        is not None
+    )
+    reopened: list[str] = []
+    for finding in resolved:
+        path = str(finding.field_path)
+        if any(path == rule or path.startswith((f"{rule}.", f"{rule}[")) for rule in rule_paths):
+            continue
+        if has_routes and not routes_not_protecting_field(db, stream_id=stream_id, field_path=path):
+            continue
+        finding.status = FINDING_STATUS_OPEN
+        finding.resolution = None
+        finding.resolved_at = None
+        finding.resolved_by = None
+        finding.acknowledged_at = None
+        finding.acknowledged_by = None
+        reopened.append(path)
+    db.flush()
+    return reopened
+
+
 def patch_protection_rule(
     db: Session,
     *,
@@ -378,6 +532,8 @@ def patch_protection_rule(
     if sensitivity_class is not None:
         rule.sensitivity_class = sensitivity_class
     rule.updated_at = datetime.now(timezone.utc)
+    if enabled is False:
+        reopen_unprotected_findings(db, stream_id=stream_id)
     return rule
 
 

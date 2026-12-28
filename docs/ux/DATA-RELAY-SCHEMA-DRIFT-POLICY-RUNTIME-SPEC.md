@@ -293,6 +293,12 @@ Orchestrator는 Stream의 Mapping·Enrichment 설정으로 **alias map**을 구�
 | Operator | Governance 이슈에 “경로 해석 실패” warning (선택, post-MVP) |
 | Safe default | `require_review`에 준하는 로그만 남기고 **차단·mask 없음** |
 
+Sensitive fields do not depend on this resolution (BFS run 28): they are detected in the source event **and** in the delivered event, lists included, and followed through the Transform (`specs/065-protection-engine/spec.md`, Path semantics).
+
+- **Auto Protect** covers every sensitive field of the delivered event from the first batch: with or without a mapping, mapped or not, in a created or an imported Stream. Only a protection rule, "Audit only" or a false-positive decision takes its place.
+- **Remove field, Require Review and Quarantine** apply from the first batch to sensitive fields that the operator did not map; a Stream without field mappings has mapped none.
+- If the policy cannot be evaluated, the batch is not delivered and the checkpoint does not move.
+
 ### 6.5 Ambiguous leaf match
 
 Leaf segment가 복수 enriched path와 매칭되면 **실패** 처리 (§6.4와 동일).
@@ -531,3 +537,5 @@ Preview는 open drift DB row가 없을 수 있으므로, **시뮬레이션 모�
 `schema_drift_policy` → **신규 필드** (drift `field_added` + batch presence) 기반으로 **추가** 적용한다.
 
 동일 배치에서 intents의 quarantine policy rule과 drift quarantine이 동시에 매칭되면 **하나의 quarantine 이벤트**로 합침 (기존 `record_policy_quarantine_event` metadata에 both reasons).
+
+A batch can carry several new fields. Each field follows its own policy (normal or sensitive): Auto Protect and Drop always change the event, also when another new field in the same batch makes the Route hold it. The strongest action only decides whether the batch is held: Quarantine, then Require Review, then Drop / Auto Protect, then Pass Through. The quarantine record lists the fields that wait for a decision in `metadata.held_fields`.

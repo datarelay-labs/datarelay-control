@@ -171,7 +171,7 @@ function SchemaTreeNodeRow({
         {hasChildren ? (
           <button
             type="button"
-            className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-slate-500"
+            className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-slate-500 dark:text-gdc-muted"
             onClick={() => setExpanded((v) => !v)}
             aria-expanded={expanded}
             aria-label={expanded ? 'Collapse' : 'Expand'}
@@ -317,7 +317,7 @@ function GeneratedFieldsGroup({
       <div className="group flex items-center gap-1 rounded px-1 py-0.5">
         <button
           type="button"
-          className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-slate-500"
+          className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-slate-500 dark:text-gdc-muted"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-label={expanded ? 'Collapse Generated Fields' : 'Expand Generated Fields'}
@@ -361,7 +361,7 @@ export function UnionSchemaTree({
   return (
     <div className="font-mono text-[11px] leading-snug" data-testid="union-schema-tree">
       {!hasUnionFields && !hasGeneratedFields ? (
-        <p className="px-1 py-2 text-[11px] italic text-slate-500">No union schema fields.</p>
+        <p className="px-1 py-2 text-[11px] italic text-slate-500 dark:text-gdc-muted">No union schema fields.</p>
       ) : (
         <>
           {roots.map((node) => (

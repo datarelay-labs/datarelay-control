@@ -49,6 +49,11 @@ jobs:
       - name: Verify Control Foundation visual compatibility
         run: npm --prefix frontend run test -- --run src/m7-foundation-visual-contract.test.ts src/foundation-semantic-tokens.test.ts
 
+      # requirements.txt builds datarelay-dataplane (Rust) from ./native/crates/drc-py.
+      - uses: ./.github/actions/setup-native-toolchain
+        with:
+          cache-key: native-wheel
+          save-cache: "false"
       - name: Install existing Control backend dependencies
         run: python3 -m pip install --no-cache-dir -r requirements.txt
 

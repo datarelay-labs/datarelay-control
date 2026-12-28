@@ -7,6 +7,7 @@ import {
 } from '../../api/gdcConnectorsRegistry'
 import { NAV_PATH } from '../../config/nav-paths'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function StatusBadge({ status }: { status: ConnectorRegistrySummaryRead['status'] }) {
   const isValid = status === 'valid'
@@ -78,7 +79,7 @@ export function ConnectorCatalogPage() {
       const data = await fetchConnectorsRegistryList()
       setRows(data.connectors)
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : String(e))
+      setLoadError(formatApiErrorMessage(e))
       setRows([])
     } finally {
       setLoading(false)

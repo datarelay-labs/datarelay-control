@@ -31,6 +31,9 @@ export type OperationalGlobalSnapshot = {
   total_eps_5m: number
   avg_latency_ms: number | null
   last_activity_at: string | null
+  /** Source events of the last 5 minutes; events read again after a failed delivery count once. */
+  incoming_events_5m?: number | null
+  delivered_events_5m?: number | null
 }
 
 export type OperationalStreamSnapshot = {
@@ -66,6 +69,8 @@ export type OperationalRouteSnapshot = {
   destination_type: string | null
   enabled: boolean
   failure_policy: string | null
+  /** The Route is off because its own failure policy turned it off. */
+  turned_off_by_failure_policy?: boolean
   health_status: OperationalHealthStatus
   delivered_eps_1m: number
   failed_eps_1m: number

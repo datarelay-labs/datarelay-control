@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 import httpx
 
-from app.parsers.jsonpath_parser import find_values
+from app.runtime.dataplane import find_values
 from app.pollers.http_query_params import (
     drop_placeholder_pagination_params,
     httpx_body_kwargs,
@@ -197,6 +197,43 @@ def build_runtime_checkpoint_template_context(
     if "last_timestamp_ms" in context:
         context["last_timestamp_ms"] = normalize_checkpoint_timestamp_ms(context["last_timestamp_ms"])
 
+    return _with_backfill_window(context)
+
+
+# Set by the runner for a backfill: the window the operator selected (ISO UTC).
+BACKFILL_START_KEY = "gdc_backfill_start_iso"
+BACKFILL_END_KEY = "gdc_backfill_end_iso"
+
+
+def _backfill_bounds(context: dict[str, Any]) -> tuple[str, int, str, int] | None:
+    start_iso, end_iso = context.get(BACKFILL_START_KEY), context.get(BACKFILL_END_KEY)
+    start_ms, end_ms = checkpoint_timestamp_ms(start_iso), checkpoint_timestamp_ms(end_iso)
+    if start_ms is None or end_ms is None:
+        return None
+    return str(start_iso), start_ms, str(end_iso), end_ms
+
+
+def _in_notation_of(stored: Any, *, iso: str, epoch_ms: int) -> Any:
+    """The same instant in the notation of the stored checkpoint value (ISO, epoch seconds or epoch ms)."""
+
+    is_number = isinstance(stored, int | float) and not isinstance(stored, bool)
+    if not is_number and not _NUMERIC_TEXT.match(str(stored or "").strip()):
+        return iso
+    return epoch_ms if float(stored) >= _CHECKPOINT_EPOCH_MS_MIN else epoch_ms // 1000
+
+
+def _with_backfill_window(context: dict[str, Any]) -> dict[str, Any]:
+    """During a backfill the request starts at the selected window, not at the saved checkpoint (F-1503)."""
+
+    bounds = _backfill_bounds(context)
+    if bounds is None:
+        return context
+    start_iso, start_ms, _end_iso, _end_ms = bounds
+    for key in ("cursor", "value", "last_seen", "next_cursor"):
+        if checkpoint_timestamp_ms(context.get(key)) is not None:
+            context[key] = _in_notation_of(context[key], iso=start_iso, epoch_ms=start_ms)
+    context["last_timestamp"] = _in_notation_of(context.get("last_timestamp"), iso=start_iso, epoch_ms=start_ms)
+    context["last_timestamp_ms"] = start_ms
     return context
 
 
@@ -289,6 +326,7 @@ def time_template_replacements(checkpoint: dict[str, Any] | None = None) -> dict
       ``last_timestamp_ms``) in ISO UTC form. When there is no usable checkpoint timestamp yet (first run, cursor-only
       checkpoint, unparseable value) it falls back to ``end_ts`` minus 24 hours, the same default window as
       ``{{start_ms}}``, so the request never carries the literal placeholder or an open-ended lower bound.
+    * During a backfill all of them come from the window the operator selected.
     """
 
     now = _utc_now_seconds()
@@ -296,6 +334,18 @@ def time_template_replacements(checkpoint: dict[str, Any] | None = None) -> dict
     window_ms = _DEFAULT_TIME_WINDOW_MS
     now_iso = datetime.fromtimestamp(now, timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     ctx = checkpoint if isinstance(checkpoint, dict) else {}
+    bounds = _backfill_bounds(ctx)
+    if bounds is not None:
+        start_iso, start_ms, end_iso, end_ms = bounds
+        return {
+            "{{now}}": end_iso,
+            "{{runtime.now_ms}}": str(end_ms),
+            "{{runtime.now_iso}}": end_iso,
+            "{{start_ms}}": str(start_ms),
+            "{{end_ms}}": str(end_ms),
+            "{{end_ts}}": end_iso,
+            "{{start_ts}}": start_iso,
+        }
     start_ts = _canonical_start_ts(ctx.get("last_timestamp")) or _canonical_start_ts(ctx.get("last_timestamp_ms"))
     if start_ts is None:
         start_ts = _iso_z_from_seconds((now_ms - window_ms) / 1000)
@@ -393,6 +443,18 @@ def _lookup(cfg: dict[str, Any], keys: list[str], default: Any = None) -> Any:
     return default
 
 
+def merge_saved_http_source_config(config: dict | None, auth: dict | None) -> dict[str, Any]:
+    """Same saved Source merge for the poller and bounded preview projection."""
+    return {**(config or {}), **(auth or {})}
+
+
+def resolve_http_request_timeout(source_config: dict[str, Any],
+                                 stream_config: dict[str, Any]) -> float:
+    """Stream overrides Source; canonical seconds wins over the legacy alias."""
+    return float(_lookup(stream_config, ["timeout_seconds", "timeout"],
+                         _lookup(source_config, ["timeout_seconds", "timeout"], 30)))
+
+
 def join_base_url_endpoint(base_url: str, endpoint: str) -> str:
     base = base_url.rstrip("/")
     ep = endpoint if endpoint.startswith("/") else f"/{endpoint}"
@@ -414,6 +476,23 @@ def merge_shared_header_layers(*parts: dict[str, Any] | None) -> dict[str, str]:
         for k, v in part.items():
             out[str(k)] = str(v)
     return out
+
+
+def _has_checkpoint_position(context: dict[str, Any] | None) -> bool:
+    """True when a ``{{checkpoint.*}}`` placeholder has a stored position to resolve to."""
+
+    return any(
+        value not in (None, "", {}, [])
+        for key, value in (context or {}).items()
+        if key != "last_success_event"
+    )
+
+
+def _renders_to_a_value(value: Any, context: dict[str, Any] | None) -> bool:
+    """True when every ``{{checkpoint.*}}`` placeholder resolves and the result is not empty."""
+
+    rendered = str(render_runtime_checkpoint_templates(value, context)).strip()
+    return rendered != "" and "{{" not in rendered
 
 
 @dataclass(frozen=True)
@@ -475,7 +554,19 @@ def build_shared_http_request(
     common_src = dict(_lookup(source_config, ["headers", "common_headers"], {}) or {})
     stream_hdr = dict(_lookup(stream_config, ["headers"], {}) or {})
     params_raw = dict(_lookup(stream_config, ["params", "query_params"], {}) or {})
-    params_raw = drop_placeholder_pagination_params(stream_config, dict(params_raw))
+    position_ctx = runtime_checkpoint_ctx if mode == "runtime" else api_test_ctx
+    without_empty = drop_placeholder_pagination_params(
+        stream_config,
+        dict(params_raw),
+        checkpoint_available=_has_checkpoint_position(position_ctx),
+    )
+    # Only a value that would be empty is left out. A placeholder with a start value ("0") is sent by the
+    # first run as well, because the source test sends it (BFS F-2908).
+    params_raw = {
+        key: value
+        for key, value in params_raw.items()
+        if key in without_empty or _renders_to_a_value(value, position_ctx)
+    }
 
     if mode == "runtime":
         connector_headers = (

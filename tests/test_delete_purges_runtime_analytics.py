@@ -172,3 +172,45 @@ def test_destination_delete_purges_buckets_keyed_to_it(client: TestClient, db_se
         == 0
     )
     assert stream_id  # stream itself is untouched by a destination delete
+
+
+def _aggregate(db: Session, key: str) -> None:
+    from datetime import timedelta
+
+    from app.runtime.models import RuntimeAggregateSnapshot
+
+    now = datetime.now(timezone.utc)
+    db.add(
+        RuntimeAggregateSnapshot(
+            snapshot_scope="stream_metrics",
+            snapshot_key=key,
+            snapshot_id="snap-test",
+            generated_at=now,
+            window_start=now - timedelta(hours=1),
+            window_end=now,
+            payload_json={},
+            metric_meta_json={},
+            visualization_meta_json={},
+            expires_at=now + timedelta(hours=1),
+        )
+    )
+    db.commit()
+
+
+def test_stream_delete_purges_its_materialized_metric_snapshots_only(client: TestClient, db_session: Session) -> None:
+    """Cleanup residue in BFS run 834fb098: per-Stream metric snapshots outlived the Stream."""
+    from app.runtime.models import RuntimeAggregateSnapshot
+
+    doomed, _, _ = _seed(db_session, "doomed-agg")
+    kept, _, _ = _seed(db_session, "kept-agg")
+    db_session.commit()
+    doomed_id, kept_id = doomed.id, kept.id
+    _aggregate(db_session, f"stream_id={doomed_id};window=1h")
+    _aggregate(db_session, f"stream_id={doomed_id};window=24h")
+    _aggregate(db_session, f"stream_id={kept_id};window=1h")
+    _aggregate(db_session, f"stream_id={doomed_id}0;window=1h")
+
+    assert client.delete(f"/api/v1/streams/{doomed_id}").status_code == 204
+
+    keys = sorted(row.snapshot_key for row in db_session.query(RuntimeAggregateSnapshot).all())
+    assert keys == sorted([f"stream_id={kept_id};window=1h", f"stream_id={doomed_id}0;window=1h"])

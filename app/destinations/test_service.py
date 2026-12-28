@@ -24,6 +24,7 @@ from app.ai_providers.destination_config import resolve_ai_provider_destination_
 from app.destinations.models import Destination
 from app.formatters.config_resolver import resolve_formatter_config
 from app.formatters.syslog_formatter import format_syslog
+from app.runtime.errors import without_errno
 
 
 def _iso_now() -> str:
@@ -41,6 +42,11 @@ def _test_payload() -> dict[str, Any]:
 def run_destination_connectivity_probe(destination_type: str, config_json: dict[str, Any]) -> dict[str, Any]:
     """Execute a connectivity probe from type + config without requiring a persisted row."""
 
+    result = _probe_by_type(destination_type, config_json)
+    return {**result, "message": without_errno(str(result.get("message") or ""))}
+
+
+def _probe_by_type(destination_type: str, config_json: dict[str, Any]) -> dict[str, Any]:
     started = time.perf_counter()
     dtype = str(destination_type or "")
     cfg = dict(config_json or {})

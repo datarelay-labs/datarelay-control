@@ -1,6 +1,7 @@
 import type { TransformPreviewResponse } from '../../../api/gdcRuntimePreview'
 import { resolveJsonPath } from '../mapping-jsonpath'
 import type { FullEventRegexConfigDocument } from './wizard-full-event-regex-config'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 export function buildWizardJsonataPreviewFieldMappings(jsonataExpression: string): Record<string, unknown> {
   return {
@@ -55,7 +56,7 @@ function applyRegexConfigLocal(
         errors.push(`${rule.output_field}: pattern did not match`)
       }
     } catch (e) {
-      errors.push(`${rule.output_field}: invalid pattern (${e instanceof Error ? e.message : 'error'})`)
+      errors.push(`${rule.output_field}: invalid pattern (${formatApiErrorMessage(e, 'error')})`)
     }
   }
 

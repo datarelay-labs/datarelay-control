@@ -33,7 +33,7 @@ from app.governance_policies.models import (
     POLICY_STATUS_REVIEW,
     GovernancePolicy,
 )
-from app.governance_violations.models import VIOLATION_SEVERITY_HIGH
+from app.governance_violations.models import VIOLATION_SEVERITY_HIGH, VIOLATION_STATUS_QUARANTINED
 from app.governance_violations.service import list_governance_violations
 from app.quarantine.models import (
     QUARANTINE_STATUS_QUARANTINED,
@@ -321,7 +321,10 @@ def get_governance_operations_queue(db: Session) -> GovernanceOperationsQueueRes
         if str(item.approval_status) == "PENDING_REVIEW"
     ][:QUEUE_ITEM_LIMIT]
 
-    violations_raw = list_governance_violations(db, window="30d", limit=QUEUE_ITEM_LIMIT)
+    # The queue asks for action, so it lists open violations only (BFS F-1505).
+    violations_raw = list_governance_violations(
+        db, window="30d", status=VIOLATION_STATUS_QUARANTINED, limit=QUEUE_ITEM_LIMIT
+    )
     violations = [
         GovernanceOperationsViolationQueueItem(
             violation_id=str(item.id),
@@ -331,8 +334,7 @@ def get_governance_operations_queue(db: Session) -> GovernanceOperationsQueueRes
             status=str(item.status),
         )
         for item in violations_raw
-        if str(item.status).upper() not in {"RELEASED", "REPLAYED"}
-    ][:QUEUE_ITEM_LIMIT]
+    ]
 
     quarantine_raw = list_governance_quarantine_events(db, window="30d", status="QUARANTINED", limit=QUEUE_ITEM_LIMIT)
     quarantine = [

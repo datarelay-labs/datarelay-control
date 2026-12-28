@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from app.parsers.jsonpath_parser import find_values
+from app.runtime.dataplane import find_values
 
 IncrementalStrategy = Literal[
     "cursor",
@@ -414,6 +414,10 @@ def parse_incremental_fetch_config(stream_config: dict[str, Any] | None) -> Incr
         cursor_field = watermark_field
     if strategy in ("timestamp_watermark", "closed_window_watermark") and not watermark_field and cursor_field:
         watermark_field = cursor_field
+
+    primary_order_field = cursor_field if strategy == "cursor" else watermark_field
+    if tie_breaker_field and tie_breaker_field == primary_order_field:
+        tie_breaker_field = None
 
     stability = blob.get("stability_lag_seconds", blob.get("stability_lag"))
     if stability is None:
@@ -852,6 +856,8 @@ def normalize_incremental_fetch_config(payload: dict[str, Any] | None) -> dict[s
 
     raw = payload if isinstance(payload, dict) else {}
     out: dict[str, Any] = {}
+    if raw.get("cursor_semantics") == "exclusive_numeric":
+        out["cursor_semantics"] = "exclusive_numeric"
     if "strategy" in raw:
         strategy = raw.get("strategy")
         if strategy is None or str(strategy).strip() == "":

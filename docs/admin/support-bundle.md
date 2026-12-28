@@ -46,7 +46,7 @@ Row limits for logs and config-version tail are defined in `manifest.json` (defa
 ## Operational notes
 
 - Generating a bundle does **not** change retention, checkpoints, stream execution, or delivery.
-- For client build-time configuration, compare the deployed static bundle environment (e.g. Kubernetes/Compose) with the documented `VITE_*` keys listed in `backend_frontend_metadata.json`.
+- For client build-time configuration, compare the deployed static bundle environment (for example the native release `frontend/dist`) with the documented `VITE_*` keys listed in `backend_frontend_metadata.json`.
 
 Related spec: `specs/026-support-bundle/spec.md`.
 

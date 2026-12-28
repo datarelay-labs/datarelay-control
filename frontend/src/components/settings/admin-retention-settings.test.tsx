@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -156,6 +156,43 @@ describe('AdminRetentionSettings lifecycle workspace', () => {
     expect(setPageMsg).toHaveBeenCalledWith('Retention policy saved.')
   })
 
+  it('asks before a shorter period deletes data (F-2766)', async () => {
+    const user = userEvent.setup()
+    vi.mocked(putAdminRetentionPolicy).mockResolvedValue(retentionFixture)
+    renderPanel()
+    await screen.findByTestId('admin-retention-panel')
+    await user.click(screen.getByTestId('admin-retention-edit-policy'))
+    const days = Array.from(
+      screen.getByTestId('admin-retention-policy-dialog').querySelectorAll<HTMLInputElement>('input[type="number"]'),
+    ).find((input) => input.value === String(retentionFixture.logs.retention_days))!
+    fireEvent.change(days, { target: { value: '29' } })
+    vi.mocked(putAdminRetentionPolicy).mockClear()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    const question = screen.getByTestId('retention-shorter-dialog')
+    expect(question).toHaveTextContent('Logs: data older than 29 days is deleted (kept for 30 days until now).')
+    expect(question).toHaveTextContent('Deleted data cannot be restored.')
+    expect(question).not.toHaveTextContent('Runtime metrics')
+    expect(putAdminRetentionPolicy).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Save policy' }))
+    await waitFor(() => expect(putAdminRetentionPolicy).toHaveBeenCalledWith(expect.objectContaining({ logs_retention_days: 29 })))
+  })
+
+  it('names the category whose days are out of range instead of sending them (BFS run 22)', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+    await screen.findByTestId('admin-retention-panel')
+    await user.click(screen.getByTestId('admin-retention-edit-policy'))
+    const dialog = screen.getByTestId('admin-retention-policy-dialog')
+    const days = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="number"]')).find(
+      (input) => input.value === String(retentionFixture.logs.retention_days),
+    )!
+    fireEvent.change(days, { target: { value: '0' } })
+    vi.mocked(putAdminRetentionPolicy).mockClear()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(setPageErr).toHaveBeenCalledWith('Logs: days must be a whole number from 1 to 3650.')
+    expect(putAdminRetentionPolicy).not.toHaveBeenCalled()
+  })
+
   it('surfaces load errors with alert semantics', async () => {
     vi.mocked(getAdminRetentionPolicy).mockRejectedValue(new Error('retention down'))
     renderPanel()
@@ -171,9 +208,13 @@ describe('AdminRetentionSettings lifecycle workspace', () => {
       policy: retentionFixture,
     })
     renderPanel()
-    await screen.findByTestId('admin-retention-panel')
+    // The panel shell mounts before the async retention policy resolves. Wait
+    // for the actual category action before exercising the confirmation path.
+    const backupTempAction = await screen.findByRole('button', {
+      name: /Run cleanup now for Backup temp/i,
+    })
 
-    await user.click(screen.getByRole('button', { name: /Run cleanup now for Backup temp/i }))
+    await user.click(backupTempAction)
     expect(postAdminRetentionCleanupRun).not.toHaveBeenCalled()
     const dialog = await screen.findByTestId('admin-retention-run-confirm')
     expect(dialog).toHaveTextContent(/Backup temp: rows older than 3 days are deleted/i)

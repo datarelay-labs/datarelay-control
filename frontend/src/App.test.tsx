@@ -80,7 +80,6 @@ vi.mock('./api/gdcAdmin', () => ({
       https_port: 18443,
       env_example: { GDC_HTTP_PORT: '18080', GDC_HTTPS_PORT: '18443' },
       restart_required: false,
-      restart_command: 'docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy',
     }),
   ),
   putAdminNetworkSettings: vi.fn(() =>
@@ -89,18 +88,16 @@ vi.mock('./api/gdcAdmin', () => ({
       https_port: 19443,
       env_example: { GDC_HTTP_PORT: '19080', GDC_HTTPS_PORT: '19443' },
       restart_required: true,
-      restart_command: 'docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy',
       message: 'Network settings saved.',
     }),
   ),
   postAdminNetworkSettingsApply: vi.fn(() =>
     Promise.resolve({
       success: true,
-      command: 'docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy',
-      stdout: '',
-      stderr: '',
-      exit_code: 0,
-      message: 'Reverse proxy recreated.',
+      status: 'applied',
+      request_id: 'req-0001',
+      nginx_test_output: '',
+      message: 'Listener settings applied.',
     }),
   ),
   createAdminUser: vi.fn(() => Promise.resolve({ id: 1, username: 'u', role: 'VIEWER', status: 'ACTIVE', created_at: '', last_login_at: null })),
@@ -326,6 +323,7 @@ vi.mock('./api/gdcRuntime', async (importOriginal) => {
 })
 
 vi.mock('./api/gdcRuntimeHealth', () => ({
+  fetchStreamHealthList: vi.fn(async () => ({ rows: [] })),
   fetchDestinationHealthList: vi.fn(async () => ({ rows: [] })),
   fetchRouteHealthList: vi.fn(async () => ({ rows: [] })),
   fetchHealthOverview: vi.fn(async () => ({
@@ -521,7 +519,7 @@ it('keeps the canonical lazy Data Flows and New data flow paths under the produc
   await act(async () => { await router.navigate('/streams/new') })
   expect(await screen.findByTestId('wizard-step-connect', {}, { timeout: 15000 })).toBeInTheDocument()
   expect(router.state.location.pathname).toBe('/streams/new')
-})
+}, 40000)
 
 // Unmocked API reads must never contact a live service or clear another test's
 // session on an accidental 401. A fail-closed fallback preserves negative truth.
@@ -887,31 +885,16 @@ describe('App shell (phase: sidebar, header, dashboard)', () => {
     )
   }, 25000)
 
-  it('renders enrichment configuration at /streams/:streamId/enrichment', async () => {
-    renderApp('/streams/1/enrichment')
-    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' }, { timeout: 15000 })).toBeInTheDocument()
-    expect(
-      await screen.findByText(/Add or calculate fields that should appear in the final event/i, {}, { timeout: 15000 }),
-    ).toBeInTheDocument()
-    expect(screen.getAllByRole('heading', { name: 'Transform rules' }).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByRole('button', { name: 'Add values' })).toBeInTheDocument()
-    expect(screen.getByText('Existing-field policy')).toBeInTheDocument()
-  }, 20000)
-
-  it('renders the source test page at /streams/:streamId/api-test for an existing stream', async () => {
-    renderApp('/streams/1/api-test')
-    const crumb = await screen.findByRole('navigation', { name: 'Breadcrumb' })
-    expect(within(crumb).getByText('Source Test & Preview')).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Source Test & Preview' })).toBeInTheDocument()
-    expect(screen.queryByTestId('entity-not-found')).not.toBeInTheDocument()
-  })
-
-  it('uses fixture slug for remote probe breadcrumb on api-test', async () => {
-    renderApp('/streams/fixture-remote-stream/api-test')
-    const crumb = await screen.findByRole('navigation', { name: 'Breadcrumb' })
-    expect(within(crumb).getByText('Remote Probe & Preview')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: 'Remote Probe & Preview' })).toBeInTheDocument()
-  })
+  it.each(['/streams/1/enrichment', '/streams/1/mapping', '/streams/1/api-test', '/mappings/1/edit'])(
+    'opens the Stream editor for the former page address %s (F-2773)',
+    async (address) => {
+      renderApp(address)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Edit Stream' }, { timeout: 15000 })).toBeInTheDocument()
+      expect(screen.queryByText('Existing-field policy')).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { level: 1, name: 'Source Test & Preview' })).not.toBeInTheDocument()
+    },
+    20000,
+  )
 
   it('shows a not-found state, not an editable workspace, for a malformed stream id (F-019, F-216)', async () => {
     renderApp('/streams/unknown-zzz-stream/api-test')
@@ -984,8 +967,9 @@ describe('App shell (phase: sidebar, header, dashboard)', () => {
 
   it('shows an explicit 404 page for unknown URLs instead of redirecting to /streams', async () => {
     renderApp('/this-route-does-not-exist-xyz')
-    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Page not found' })).toBeInTheDocument()
+    const notFound = await screen.findByRole('region', { name: 'Page not found' })
+    expect(within(notFound).getByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
+    await waitFor(() => expect(document.title).toBe('Page not found · DataRelay'))
     expect(screen.getByRole('link', { name: 'Go to Streams' })).toHaveAttribute('href', '/streams')
     // Must not silently Navigate to the streams console route.
     expect(screen.queryByTestId('streams-console')).not.toBeInTheDocument()

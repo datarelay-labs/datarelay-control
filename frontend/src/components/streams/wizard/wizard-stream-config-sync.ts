@@ -171,7 +171,8 @@ export function readAdvancedStreamConfigFromPersisted(
   const checkpointMode =
     typeof ck.mode === 'string' && ck.mode.trim() ? ck.mode.trim() : 'Cursor'
   const checkpointSourcePath = checkpointSourcePathFromPersistedCursor(primaryCursor, eventArrayPath)
-  const checkpointSecondaryPath = checkpointSourcePathFromPersistedCursor(secondaryCursor, eventArrayPath)
+  const secondaryPath = checkpointSourcePathFromPersistedCursor(secondaryCursor, eventArrayPath)
+  const checkpointSecondaryPath = secondaryPath === checkpointSourcePath ? '' : secondaryPath
   const checkpointFieldType = checkpointSourcePath
     ? checkpointFieldTypeFromMode(checkpointMode)
     : ('' as WizardCheckpointFieldType)
@@ -216,10 +217,11 @@ export function buildAdvancedStreamConfigJsonPatch(
   >,
 ): Record<string, unknown> {
   const primary = persistedCursorPathFromCheckpoint(stream.checkpointSourcePath, stream.eventArrayPath)
-  const secondary = persistedCursorPathFromCheckpoint(
+  const secondaryCandidate = persistedCursorPathFromCheckpoint(
     stream.checkpointSecondaryPath,
     stream.eventArrayPath,
   )
+  const secondary = secondaryCandidate === primary ? '' : secondaryCandidate
   const mode =
     stream.checkpointMode.trim() ||
     (stream.checkpointSourcePath.trim() ? checkpointModeFromFieldType(stream.checkpointFieldType) : 'Cursor')
@@ -255,9 +257,14 @@ export function buildAdvancedStreamConfigJsonPatch(
 
 function clearCheckpointSentinels(checkpoint: Record<string, unknown>): Record<string, unknown> {
   const next = { ...checkpoint }
-  if (next.secondary_cursor_path === null) delete next.secondary_cursor_path
+  if (next.secondary_cursor_path === null || next.secondary_cursor_path === next.cursor_path) {
+    delete next.secondary_cursor_path
+  }
   if (Array.isArray(next.cursor_paths)) {
-    next.cursor_paths = next.cursor_paths.filter((item) => item != null && item !== '')
+    next.cursor_paths = [...new Set(next.cursor_paths.filter((item) => item != null && item !== ''))]
+  }
+  if (!next.secondary_cursor_path && Array.isArray(next.cursor_paths) && next.cursor_paths.length === 1 && next.comparator === 'lexicographical') {
+    next.comparator = 'single_field'
   }
   return next
 }

@@ -51,6 +51,7 @@ import {
   buildFullRequestUrl,
   effectiveRequestHeaders,
   wizardEffectiveMappedFieldCount,
+  wizardTransformReady,
   type AuthType,
   type WizardLegacySubstepKey,
   type WizardState,
@@ -59,6 +60,9 @@ import {
   wizardCreateIsConfigurationIncomplete,
   wizardCreateIsStartEligible,
 } from './wizard-create-fail-closed'
+import { formatTimestampWithResolvedTimezone } from '../../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
+import { PUSH_SOURCE_RUN_NOTE, resolveSourceTypePresentation } from '../../../utils/sourceTypePresentation'
 
 export type StepDeployProps = {
   state: WizardState
@@ -68,6 +72,10 @@ export type StepDeployProps = {
   canRuntimeControl?: boolean
   onStart: () => void
   onNavigateToLegacySubstep: (key: WizardLegacySubstepKey) => void
+  /** Edit mode supplies the scheduler state of the existing Stream. */
+  existingStreamSchedulerActive?: boolean
+  /** Create wizard: the created Stream was already started, so Start Stream has nothing left to do. */
+  createdStreamActive?: boolean
   /** Edit mode: block Start and Run Once until the visible draft matches a confirmed save. */
   runtimeVerificationBlocked?: boolean
   /** Edit mode shares one Run Once controller with the page header. */
@@ -91,20 +99,11 @@ function formatScheduleHuman(sec: number): string {
 
 function formatTimestamp(ms: number | null): string {
   if (ms == null) return '—'
-  try {
-    return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-  } catch {
-    return '—'
-  }
+  return Number.isFinite(ms) ? formatTimestampWithResolvedTimezone(new Date(ms).toISOString()) : '—'
 }
 
 function formatIsoDate(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  try {
-    return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
-  } catch {
-    return '—'
-  }
+  return formatTimestampWithResolvedTimezone(iso, { precision: 'second' })
 }
 
 function formatStreamDisplayId(id: number, createdIso?: string | null): string {
@@ -117,6 +116,11 @@ function formatStreamDisplayId(id: number, createdIso?: string | null): string {
     }
   }
   return `STR-${y}-${String(id).padStart(6, '0')}`
+}
+
+/** Database, S3, file and webhook sources sign in with their own fields, not with an HTTP auth type. */
+function usesConnectorCredentials(sourceType: string | null | undefined): boolean {
+  return Boolean(sourceType) && !String(sourceType).toUpperCase().startsWith('HTTP')
 }
 
 function authTypeLabel(authType: AuthType): string {
@@ -309,6 +313,11 @@ function DeployRouteHealthCard({ route }: { route: RouteDeployHealth }) {
           ))}
         </div>
       </div>
+      {(route.warningReasons.length > 0 || route.errorReasons.length > 0) && (
+        <ul className="mt-2 space-y-0.5 text-[11px] text-slate-700 dark:text-slate-300">
+          {[...route.errorReasons, ...route.warningReasons].map((reason) => <li key={reason}>{reason}</li>)}
+        </ul>
+      )}
       {route.intentOnlyConcerns.length > 0 ? (
         <ul
           className="mt-2 space-y-0.5 border-t border-slate-200/80 pt-2 text-[10px] text-amber-800 dark:border-gdc-border dark:text-amber-200"
@@ -528,7 +537,7 @@ function DeployRouteDetailsDisclosure({
           </p>
         </div>
         <ChevronDown
-          className={cn('h-4 w-4 shrink-0 text-slate-500 transition-transform', expanded && 'rotate-180')}
+          className={cn('h-4 w-4 shrink-0 text-slate-500 dark:text-gdc-muted transition-transform', expanded && 'rotate-180')}
           aria-hidden
         />
       </button>
@@ -587,7 +596,7 @@ function DeployConfigurationSummary({
       >
         <span className="text-[12px] font-semibold text-slate-900 dark:text-slate-100">Configuration Summary</span>
         <ChevronDown
-          className={cn('h-4 w-4 shrink-0 text-slate-500 transition-transform', expanded && 'rotate-180')}
+          className={cn('h-4 w-4 shrink-0 text-slate-500 dark:text-gdc-muted transition-transform', expanded && 'rotate-180')}
           aria-hidden
         />
       </button>
@@ -630,7 +639,14 @@ function DeployConfigurationSummary({
           <div className="grid gap-4 lg:grid-cols-2">
             <ConfigBlock title="Connection" edit={<EditLink stepKey="connector" onNavigateToLegacySubstep={onNavigateToLegacySubstep} />}>
               <ConfigRow label={WIZARD_LABEL.sourceConnection} value={state.connector.connectorName.trim() || '—'} />
-              <ConfigRow label="Auth" value={authTypeLabel(state.connector.authType)} />
+              <ConfigRow
+                label="Auth"
+                value={
+                  state.connector.authType === 'NO_AUTH' && usesConnectorCredentials(state.connector.sourceType)
+                    ? 'Saved in the connector'
+                    : authTypeLabel(state.connector.authType)
+                }
+              />
               <ConfigRow
                 label="Last tested"
                 value={state.apiTest.status === 'success' ? formatTimestamp(state.apiTest.finishedAt) : '—'}
@@ -660,6 +676,14 @@ function DeployConfigurationSummary({
                 mono
               />
               <ConfigRow label={WIZARD_LABEL.checkpointType} value={state.stream.checkpointFieldType || '—'} />
+              {state.connector.sourceType === 'HTTP_API_POLLING' && state.stream.checkpointSourcePath.trim() ? (
+                <p className="text-[11px] leading-relaxed text-slate-600 dark:text-gdc-muted" data-testid="deploy-first-run-note">
+                  The first run has no saved position yet, so it sends the same start value as a test without a saved position:
+                  0 where the request asks for a time or cursor. If the API then returns only its newest events, collect the
+                  older ones with Run Backfill on the Stream page after the start, or use {'{{start_ts}}'} in the request to
+                  begin 24 hours back.
+                </p>
+              ) : null}
             </ConfigBlock>
 
             <ConfigBlock title="Delivery" edit={<EditLink stepKey="destinations" onNavigateToLegacySubstep={onNavigateToLegacySubstep} />}>
@@ -704,6 +728,8 @@ function DeployCreatedPanel({
   onNavigateToLegacySubstep,
   runtimeVerificationBlocked = false,
   sharedRunOnce = null,
+  existingStreamSchedulerActive,
+  createdStreamActive = false,
 }: {
   state: WizardState
   isStarting: boolean
@@ -712,7 +738,10 @@ function DeployCreatedPanel({
   onNavigateToLegacySubstep: (key: WizardLegacySubstepKey) => void
   runtimeVerificationBlocked?: boolean
   sharedRunOnce?: StepDeployProps['sharedRunOnce']
+  existingStreamSchedulerActive?: boolean
+  createdStreamActive?: boolean
 }) {
+  const schedulerActive = existingStreamSchedulerActive === true || createdStreamActive
   const outcome = state.outcome
   const streamNumericId = outcome?.streamId ?? null
   const streamSlug = streamNumericId != null ? String(streamNumericId) : 'new'
@@ -742,6 +771,7 @@ function DeployCreatedPanel({
     }
   }, [displayId])
 
+  const pushSource = resolveSourceTypePresentation(state.connector.sourceType).runtime.usesPushIngest
   const displayedRunBusy = sharedRunOnce ? sharedRunOnce.busy : runBusy
   const displayedRunError = sharedRunOnce ? sharedRunOnce.error : runError
   const displayedProof = sharedRunOnce ? sharedRunOnce.proof : deliveryProof
@@ -761,7 +791,7 @@ function DeployCreatedPanel({
       setDeliveryProof(proof)
     } catch (e) {
       setDeliveryProof(null)
-      setRunError(e instanceof Error ? e.message : String(e))
+      setRunError(formatApiErrorMessage(e))
     } finally {
       setRunBusy(false)
     }
@@ -793,7 +823,9 @@ function DeployCreatedPanel({
         <div className="min-w-0 flex-1 space-y-3">
           <div>
             <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-              {createdTone === 'success' ? 'Stream created successfully' : 'Stream created with warnings'}
+              {existingStreamSchedulerActive !== undefined
+                ? existingStreamSchedulerActive ? 'Existing Stream · scheduler active' : 'Existing Stream'
+                : createdTone === 'success' ? 'Stream created successfully' : 'Stream created with warnings'}
             </h4>
             <p className="mt-0.5 text-[12px] text-slate-600 dark:text-gdc-muted">
               {state.startMessage?.trim() || 'Your stream is ready. Use the actions below to verify delivery or open runtime.'}
@@ -871,10 +903,10 @@ function DeployCreatedPanel({
               <button
                 type="button"
                 onClick={() => {
-                  if (displayedRunBusy || isStarting || runtimeVerificationBlocked) return
+                  if (displayedRunBusy || isStarting || runtimeVerificationBlocked || schedulerActive) return
                   onStart()
                 }}
-                disabled={!wizardCreateIsStartEligible(outcome) || isStarting || displayedRunBusy || runtimeVerificationBlocked}
+                disabled={!wizardCreateIsStartEligible(outcome) || isStarting || displayedRunBusy || runtimeVerificationBlocked || schedulerActive}
                 className={buttonClassName({ variant: 'secondary' })}
                 title={
                   wizardCreateIsConfigurationIncomplete(outcome)
@@ -885,12 +917,14 @@ function DeployCreatedPanel({
                 {isStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Zap className="h-3.5 w-3.5" aria-hidden />}
                 {isStarting
                   ? 'Starting…'
-                  : wizardCreateIsConfigurationIncomplete(outcome)
-                    ? 'Start Blocked'
-                    : 'Start Stream'}
+                  : schedulerActive
+                    ? 'Already active'
+                    : wizardCreateIsConfigurationIncomplete(outcome)
+                      ? 'Start Blocked'
+                      : 'Start Stream'}
               </button>
             ) : null}
-            {canRuntimeControl ? (
+            {canRuntimeControl && !pushSource ? (
               <button
                 type="button"
                 onClick={() => void handleRunOnce()}
@@ -951,6 +985,11 @@ function DeployCreatedPanel({
               Gateway status does not confirm receiver ingestion; check Runtime and delivery logs for evidence.
             </p>
           ) : null}
+          {canRuntimeControl && pushSource ? (
+            <p className="text-[11px] leading-5 text-slate-600 dark:text-gdc-mutedStrong" data-testid="deploy-push-source-note">
+              {PUSH_SOURCE_RUN_NOTE}
+            </p>
+          ) : null}
           {displayedRunError ? (
             <p className="text-[11px] font-medium text-red-700 dark:text-red-300">{displayedRunError}</p>
           ) : null}
@@ -970,7 +1009,9 @@ function DeployCreatedPanel({
               </p>
               <p>{displayedProof.reason}</p>
               <p>Run id: {displayedProof.runtimeRunId ?? '—'}</p>
-              <p>Evidence: {displayedProof.evidenceAt ?? 'none'}</p>
+              {displayedProof.status === 'held' || displayedProof.status === 'no_events' ? null : (
+                <p>Evidence: {displayedProof.evidenceAt ?? 'none'}</p>
+              )}
               {displayedProof.routes.map((route) => (
                 <p
                   key={`${route.routeId ?? 'none'}-${route.destinationId ?? 'none'}`}
@@ -1005,6 +1046,8 @@ export function StepDeploy({
   onNavigateToLegacySubstep,
   runtimeVerificationBlocked = false,
   sharedRunOnce = null,
+  existingStreamSchedulerActive,
+  createdStreamActive = false,
 }: StepDeployProps) {
   const created = state.outcome?.streamId != null
   const [destinations, setDestinations] = useState<DestinationListItem[]>([])
@@ -1036,6 +1079,7 @@ export function StepDeploy({
     const destById = new Map(destinations.map((d) => [d.id, d]))
     let failed = false
     let unknown = false
+    let udpReceiptUnconfirmed = false
     for (const route of routeDrafts) {
       const meta = destById.get(route.destinationId)
       if (!meta) {
@@ -1043,9 +1087,12 @@ export function StepDeploy({
         continue
       }
       if (meta.last_connectivity_test_success === false) failed = true
-      else if (!isDestinationConnectivityVerified(meta)) unknown = true
+      else if (!isDestinationConnectivityVerified(meta)) {
+        unknown = true
+        if (meta.destination_type === 'SYSLOG_UDP' && meta.last_connectivity_test_success === true) udpReceiptUnconfirmed = true
+      }
     }
-    return { ok: !failed && !unknown, failed, unknown }
+    return { ok: !failed && !unknown, failed, unknown, udpReceiptUnconfirmed }
   }, [catalogLoadFailed, destinations, state.destinations.routeDrafts])
 
   const readiness = useMemo(
@@ -1097,6 +1144,8 @@ export function StepDeploy({
               onNavigateToLegacySubstep={onNavigateToLegacySubstep}
               runtimeVerificationBlocked={runtimeVerificationBlocked}
               sharedRunOnce={sharedRunOnce}
+              existingStreamSchedulerActive={existingStreamSchedulerActive}
+              createdStreamActive={createdStreamActive}
             />
           )}
 
@@ -1160,7 +1209,14 @@ export function StepDeploy({
                 label={`Enabled ${WIZARD_LABEL.deliveryPaths.toLowerCase()}`}
                 value={String(state.destinations.routeDrafts.filter((r) => r.enabled).length)}
               />
-              <SummaryLine label="Output fields" value={String(wizardEffectiveMappedFieldCount(state))} />
+              <SummaryLine
+                label="Output fields"
+                value={
+                  wizardEffectiveMappedFieldCount(state) === 0 && wizardTransformReady(state)
+                    ? 'All source fields'
+                    : String(wizardEffectiveMappedFieldCount(state))
+                }
+              />
             </ul>
           </section>
 
@@ -1197,7 +1253,7 @@ function SummaryLine({
 function SummaryChip({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 dark:border-gdc-border dark:bg-gdc-elevated">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{label}</p>
       <p className="mt-1 text-[12px] font-semibold text-slate-900 dark:text-slate-100">{value}</p>
     </div>
   )
@@ -1215,7 +1271,7 @@ function ConfigBlock({
   return (
     <div className="rounded-lg border border-slate-200/80 p-3 dark:border-gdc-border">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{title}</p>
         {edit}
       </div>
       <dl className="mt-2 space-y-1.5">{children}</dl>
@@ -1226,7 +1282,7 @@ function ConfigBlock({
 function ConfigRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="grid gap-0.5">
-      <dt className="text-[10px] font-medium text-slate-500">{label}</dt>
+      <dt className="text-[10px] font-medium text-slate-500 dark:text-gdc-muted">{label}</dt>
       <dd className={cn('text-[11px] text-slate-800 dark:text-slate-200', mono && 'break-all font-mono')}>{value}</dd>
     </div>
   )

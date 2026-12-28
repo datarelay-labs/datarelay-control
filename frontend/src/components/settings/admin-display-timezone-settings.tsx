@@ -5,6 +5,7 @@ import { useDisplayTimezone } from '../../contexts/display-timezone-context'
 import { listIanaTimezones, timezoneSelectOptions } from '../../lib/iana-timezones'
 import { cn } from '../../lib/utils'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const IANA_TIMEZONES = listIanaTimezones()
 
@@ -90,7 +91,7 @@ export function AdminDisplayTimezoneSettings({
       await setPlatformDefaultTimezone(platformDraft.trim() || 'UTC')
       setPageMsg('Platform default timezone saved.')
     } catch (err) {
-      setPageErr(err instanceof Error ? err.message : 'Failed to save platform timezone.')
+      setPageErr(formatApiErrorMessage(err, 'Failed to save platform timezone.'))
     } finally {
       setBusy(false)
     }
@@ -105,7 +106,7 @@ export function AdminDisplayTimezoneSettings({
       await setUserTimezone(next)
       setPageMsg(next ? 'Your display timezone was updated.' : 'Your display timezone preference was cleared.')
     } catch (err) {
-      setPageErr(err instanceof Error ? err.message : 'Failed to save your timezone.')
+      setPageErr(formatApiErrorMessage(err, 'Failed to save your timezone.'))
     } finally {
       setBusy(false)
     }
@@ -177,7 +178,9 @@ export function AdminDisplayTimezoneSettings({
             <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">
               Optional personal override. Clear it to fall back to the platform default, then the browser timezone.
             </p>
+            {readOnly && <p className={fieldHint}>Your current role cannot save this preference. Your existing override or the platform default remains in effect.</p>}
           </div>
+          {readOnly && <p role="status" className={fieldHint}>Your current read-only role cannot save a timezone preference.</p>}
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <label className={fieldLabel} htmlFor="user-display-timezone-filter">
@@ -237,8 +240,7 @@ export function AdminDisplayTimezoneSettings({
             <div>
               <p className={sectionStepLabel}>Platform default</p>
               <p className="mt-1 text-sm text-slate-600 dark:text-gdc-muted">
-                Used when a user has no personal override. Administrator only — Operators and Viewers can still set a
-                personal timezone above.
+                Used when a user has no personal override. Only Administrators can change the platform default.
               </p>
             </div>
             {!isAdmin ? (

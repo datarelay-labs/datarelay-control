@@ -37,6 +37,19 @@ describe('Dashboard priority investigations', () => {
     expect(JSON.stringify(result)).not.toContain('Bearer secret')
   })
 
+  it('lists a Route that its failure policy turned off (BFS F-1908)', () => {
+    const route = { route_id: 15, enabled: false, health_status: 'IDLE', destination_name: 'SIEM' }
+    const input = snapshot({
+      routes: [route, { ...route, route_id: 16 }] as OperationalSnapshotResponse['routes'],
+      problems: [{
+        severity: 'critical', scope: 'route', route_id: 15, title: 'Route #15 was turned off by its failure policy',
+      } as OperationalSnapshotResponse['problems'][number]],
+    })
+    expect(dashboardPriorityInvestigations(input)).toMatchObject([
+      { key: 'route-15', severity: 'critical', reason: 'Route #15 was turned off by its failure policy' },
+    ])
+  })
+
   it('avoids fake deep links, idle or disabled warnings, and retains Route identity', () => {
     const input = snapshot({
       streams: [

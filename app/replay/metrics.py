@@ -51,6 +51,7 @@ def persist_replay_observability_log(
     log_status: str = "OK",
     error_code: str | None = None,
     extra: dict[str, Any] | None = None,
+    run_id: str | None = None,
 ) -> None:
     payload = _base_payload(
         stream_id=stream_id,
@@ -75,6 +76,7 @@ def persist_replay_observability_log(
         payload_sample=payload,
         retry_count=max(0, int(retry_count)),
         error_code=error_code,
+        run_id=run_id,
     )
     db.add(row)
     db.flush()
@@ -95,6 +97,7 @@ def log_replay_event_recorded(
     delivery_kind: str,
     event_count: int,
     route_id: int | None = None,
+    run_id: str | None = None,
 ) -> None:
     persist_replay_observability_log(
         db,
@@ -107,6 +110,7 @@ def log_replay_event_recorded(
         route_id=route_id,
         message="replay event recorded",
         extra={"delivery_kind": delivery_kind, "event_count": event_count},
+        run_id=run_id,
     )
 
 
@@ -118,6 +122,7 @@ def log_replay_event_record_failed(
     route_id: int | None,
     delivery_kind: str,
     error_message: str,
+    run_id: str | None = None,
 ) -> None:
     persist_replay_observability_log(
         db,
@@ -133,6 +138,7 @@ def log_replay_event_record_failed(
         log_status="FAILED",
         error_code="REPLAY_RECORD_FAILED",
         extra={"delivery_kind": delivery_kind},
+        run_id=run_id,
     )
 
 

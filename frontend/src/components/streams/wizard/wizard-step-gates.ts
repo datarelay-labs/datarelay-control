@@ -1,8 +1,10 @@
+import { routeRateLimitError } from '../../../lib/route-rate-limit'
 import {
   SUPPORTED_CHECKPOINT_PLACEHOLDER_NAMES,
   findCheckpointPlaceholderNames,
   unsupportedCheckpointPlaceholderNames,
 } from './wizard-incremental-request'
+import { databaseCheckpointIssue } from './wizard-database-sample'
 import { wizardHasLinkedSource, type WizardConfigState, type WizardState, type WizardStepKey } from './wizard-state'
 
 type SampleConfirmationStream = Pick<
@@ -88,12 +90,12 @@ export function wizardApiTestHttpStatusOk(state: Pick<WizardState, 'apiTest'>): 
   return code == null || code < 400
 }
 
-/** HTTP/S3/DATABASE sample still requires record path + checkpoint; SFTP/webhook do not. */
+/** HTTP/S3 need JSON record/checkpoint selection; database, SFTP and webhook use source-specific contracts. */
 export function wizardSourceRequiresHttpRecordSelection(state: {
   connector?: Pick<WizardState['connector'], 'sourceType'>
 }): boolean {
   const sourceType = state.connector?.sourceType
-  return sourceType !== 'REMOTE_FILE_POLLING' && sourceType !== 'WEBHOOK_RECEIVER'
+  return sourceType !== 'REMOTE_FILE_POLLING' && sourceType !== 'WEBHOOK_RECEIVER' && sourceType !== 'DATABASE_QUERY'
 }
 
 /** Latest API test result is authoritative — success + ok + payload + HTTP < 400. */
@@ -251,6 +253,7 @@ export function wizardCustomExtractionReady(state: Pick<WizardState, 'stream' | 
 /** Sample step gate — latest API test + confirmed record path + confirmed sync position. */
 export function wizardSampleStepGateReady(state: WizardState): boolean {
   if (!wizardApiTestReady(state)) return false
+  if (state.connector.sourceType === 'DATABASE_QUERY') return databaseCheckpointIssue(state) == null
   if (!wizardSourceRequiresHttpRecordSelection(state)) {
     if (state.connector.sourceType === 'REMOTE_FILE_POLLING') {
       return state.stream.remoteDirectory.trim().length > 0
@@ -297,14 +300,18 @@ export function wizardSampleStepBlockReason(state: WizardState): string {
     if (state.connector.sourceType === 'WEBHOOK_RECEIVER') {
       return 'Run a successful webhook receiver test on the Run Test tab.'
     }
+    if (state.connector.sourceType === 'HTTP_API_POLLING' && !state.stream.endpoint.trim()) {
+      return 'Enter the Endpoint path in Connect → Request Configuration, then run the test.'
+    }
     return 'Run a successful API Test on the Run Test tab.'
   }
+  if (state.connector.sourceType === 'DATABASE_QUERY') return databaseCheckpointIssue(state) ?? 'Review the SQL sample.'
   if (!wizardSourceRequiresHttpRecordSelection(state)) {
     if (
       state.connector.sourceType === 'REMOTE_FILE_POLLING' &&
       state.stream.remoteDirectory.trim().length === 0
     ) {
-      return 'Set a remote directory on Stream Configuration.'
+      return 'Enter the Remote directory in Connect → Remote files.'
     }
     return 'Complete required fields on this step before continuing.'
   }
@@ -327,15 +334,26 @@ export function wizardSampleStepBlockReason(state: WizardState): string {
 }
 
 /** At least one enabled Route, and all enabled Routes must target a valid destination. */
+/** The first delivery limit that cannot be saved, with the position of its delivery path (BFS F-2402). */
+export function wizardRateLimitBlockReason(state: Pick<WizardState, 'destinations'>): string | null {
+  for (const [index, route] of state.destinations.routeDrafts.entries()) {
+    const error = routeRateLimitError(route.rateLimitJson)
+    if (error) return `Delivery path ${index + 1}: ${error}`
+  }
+  return null
+}
+
 export function wizardDestinationGateReady(state: Pick<WizardState, 'destinations'>): boolean {
   const routes = state.destinations.routeDrafts
   return routes.some((route) => route.enabled) && routes.every(
     (route) => !route.enabled || (Number.isSafeInteger(route.destinationId) && route.destinationId > 0),
-  )
+  ) && wizardRateLimitBlockReason(state) == null
 }
 
 /** Human-readable reason the route-processing Next control stays disabled. */
 export function wizardRouteProcessingStepBlockReason(state: Pick<WizardState, 'destinations'>): string {
+  const limitReason = wizardRateLimitBlockReason(state)
+  if (limitReason) return limitReason
   if (!wizardDestinationGateReady(state)) {
     if (state.destinations.routeDrafts.some((route) => route.enabled)) {
       return 'Select a valid destination for an enabled delivery path before continuing.'

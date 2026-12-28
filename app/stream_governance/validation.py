@@ -106,6 +106,26 @@ def _normalize_override_record(
     delivery_behavior = _normalize_delivery_behavior(raw.get("delivery_behavior"))
     raw_path = str(raw.get("field_path") or field_path or "").strip()
 
+    if enabled and raw_path and delivery_behavior and not has_protection_intent and not has_classification_intent:
+        # Delivery behavior of one field on one Route; the Route's own field rule holds the
+        # protection (BFS F-1904).
+        path = normalize_field_path(raw_path)
+        if (path, route_id) in seen_protection:
+            raise StreamGovernanceValidationError(
+                "INVALID_ROUTE_OVERRIDE_DUPLICATE",
+                f"duplicate route override for field_path={path!r} route_id={route_id}",
+            )
+        seen_protection.add((path, route_id))
+        return {
+            "override_key": str(raw.get("override_key") or "").strip() or f"ovr-{uuid.uuid4().hex[:12]}",
+            "field_path": path,
+            "route_id": route_id,
+            "protection_action": None,
+            "delivery_behavior": delivery_behavior,
+            "classification_level": None,
+            "enabled": enabled,
+        }
+
     if enabled and not has_protection_intent and not has_classification_intent:
         if raw_path or delivery_behavior is None:
             raise StreamGovernanceValidationError(

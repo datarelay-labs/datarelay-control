@@ -64,3 +64,20 @@ Per route and destination, when queues are enabled:
 - No global mandatory persistent queue
 - No requirement to run external Kafka for default deployments
 - Route-based fan-out remains mandatory
+
+## Failure policy effects that stop delivery (BFS F-1806, F-1807)
+
+- `PAUSE_STREAM_ON_FAILURE` sets the Stream to `PAUSED`. Schedulers do not run it and push receivers refuse events with
+  409 `WEBHOOK_RECEIVER_DISABLED` until an operator starts the Stream. Each refused post leaves a `webhook_stream_paused` log row.
+- `DISABLE_ROUTE_ON_FAILURE` turns the Route off and stores the cause in `routes.disable_reason`. Turning the Route on clears it.
+- Both write an audit entry with actor `system` (`STREAM_PAUSED`, `ROUTE_DISABLED`) and stay in the operational problems
+  (Dashboard, Operational alerts) until an operator acts.
+
+## Held checkpoint window with Deduplication (BFS F-2835, F-2822)
+
+- Routes of a Stream deliver one after another. A retrying Route holds the Routes behind it for at most its own retry
+  policy (Max Retry, backoff, Max Delivery Time). The Route editor says so.
+- While a required Route fails, the checkpoint stays and the same window is read again. Each Route skips what it already
+  got. Deduplication does not drop an event of this window because another Route delivered it: the failing Route still
+  owes it. When all required Routes delivered, or the failing Route is turned off or set to `LOG_AND_CONTINUE`, the
+  checkpoint moves on. Events that a Route gave up are in the Replay Center in every case.

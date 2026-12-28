@@ -17,6 +17,7 @@ import { unionSchemaFromStreamConfig } from '../../../utils/unionSchema'
 import {
   parseTransformRulesFromFieldMappings,
   UNMAPPED_FIELDS_POLICY_KEY,
+  isFieldMappingMetaKey,
 } from '../../../utils/advancedTransformConfig'
 import type { MappingMode } from '../../../types/advancedTransform'
 import { DEFAULT_MESSAGE_PREFIX_TEMPLATE, defaultMessagePrefixEnabled } from '../../../utils/messagePrefixDefaults'
@@ -49,6 +50,8 @@ import {
   type WizardRouteClassificationOverride,
   type WizardClassificationLevel,
   type WizardDeliveryBehavior,
+  type WizardProtectionAction,
+  type WizardRouteProtectionOverride,
   type WizardRouteTransformOverride,
   type WizardState,
 } from './wizard-state'
@@ -158,6 +161,7 @@ function sourceSpecificStreamPatch(cfg: Record<string, unknown>): Partial<Wizard
     patch.dbQueryParams = { ...(cfg.query_params as Record<string, string | number | boolean | null>) }
   }
   if (typeof cfg.checkpoint_column === 'string') patch.dbCheckpointColumn = cfg.checkpoint_column
+  if (typeof cfg.checkpoint_order_column === 'string') patch.dbCheckpointOrderColumn = cfg.checkpoint_order_column
   if (typeof cfg.checkpoint_mode === 'string') patch.dbCheckpointMode = cfg.checkpoint_mode
   return patch
 }
@@ -166,9 +170,7 @@ function mappingRowsFromFieldMappings(fieldMappings: Record<string, unknown>): W
   const rows: WizardMappingRow[] = []
   let index = 0
   for (const [outputField, sourcePath] of Object.entries(fieldMappings)) {
-    if (outputField === 'transform_rules' || outputField === 'mapping_mode' || outputField === UNMAPPED_FIELDS_POLICY_KEY) {
-      continue
-    }
+    if (isFieldMappingMetaKey(outputField)) continue
     if (typeof sourcePath !== 'string' || !sourcePath.trim()) continue
     rows.push({
       id: `map-${index++}`,
@@ -726,6 +728,49 @@ export function hydrateStreamClassificationFloors(
   return restored
 }
 
+const HYDRATED_ROUTE_ACTIONS = new Set<WizardProtectionAction>([
+  'mask_partial',
+  'mask_full',
+  'tokenize',
+  'hash',
+  'drop_field',
+])
+
+/**
+ * Field-level Route overrides authored in Data Protection (Tokenize, Hash, Mask, Remove field).
+ * Without them the Route cards said "Shared", the operator could not see or change the stored
+ * overrides, and every later Save failed its own read-back check (BFS F-1302). Audit only rows
+ * are restored on the Route card; rows this editor cannot represent stay untouched on the server.
+ */
+export function hydrateStreamRouteProtectionOverrides(
+  governance: StreamGovernanceResponse | null,
+  routeDrafts: readonly WizardRouteDraft[],
+): WizardRouteProtectionOverride[] {
+  const draftKeys = new Set(routeDrafts.map((draft) => draft.key))
+  const seen = new Set<string>()
+  const restored: WizardRouteProtectionOverride[] = []
+  for (const override of governance?.route_overrides ?? []) {
+    const routeDraftKey = `route-${override.route_id}`
+    const fieldPath = normalizeWizardDetectedField(override.field_path ?? '')
+    const action = (override.protection_action ?? '').trim() as WizardProtectionAction
+    if (override.enabled === false || !fieldPath || !draftKeys.has(routeDraftKey)) continue
+    if (!HYDRATED_ROUTE_ACTIONS.has(action) || (override.classification_level ?? '').trim() !== '') continue
+    const key = `persisted-protection-route-${override.route_id}-${fieldPath}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const behavior = String(override.delivery_behavior ?? '').trim().toLowerCase() as WizardDeliveryBehavior
+    restored.push({
+      key,
+      fieldPath,
+      routeDraftKey,
+      protectionAction: action,
+      deliveryBehavior: PERSISTED_DELIVERY_BEHAVIORS.has(behavior) ? behavior : 'continue',
+      enabled: true,
+    })
+  }
+  return restored
+}
+
 const PERSISTED_DELIVERY_BEHAVIORS = new Set<WizardDeliveryBehavior>(['continue', 'quarantine', 'block'])
 
 /**
@@ -778,6 +823,17 @@ export function governanceOnlyIntents(
     })
   }
   return intents
+}
+
+/** The order in which the operator wrote the rules; the rule tables do not keep it. */
+function inGovernanceOrder(
+  governance: StreamGovernanceResponse | null,
+  intents: WizardState['dataProtection']['intents'],
+): WizardState['dataProtection']['intents'] {
+  const key = (path: string) => normalizeWizardDetectedField(path) || path.trim()
+  const order = new Map((governance?.rules ?? []).map((rule, index) => [key(rule.field_path), index]))
+  const rank = (path: string) => order.get(key(path)) ?? order.size
+  return [...intents].sort((a, b) => rank(a.detectedField) - rank(b.detectedField))
 }
 
 export async function hydrateWizardStateFromStream(streamId: number): Promise<WizardState | null> {
@@ -872,7 +928,8 @@ export async function hydrateWizardStateFromStream(streamId: number): Promise<Wi
       ...base.dataProtection,
       ...(schemaDrift.policy ?? {}),
       routeClassificationOverrides,
-      intents: [
+      routeOverrides: hydrateStreamRouteProtectionOverrides(streamGovernance, hydratedDestinations.routeDrafts),
+      intents: inGovernanceOrder(streamGovernance, [
         ...(protectionRules?.rules ?? []).filter((rule) => rule.enabled).map((rule) => ({
           key: 'persisted-protection-' + rule.id,
           detectedField: rule.field_path,
@@ -887,7 +944,7 @@ export async function hydrateWizardStateFromStream(streamId: number): Promise<Wi
               .map((rule) => normalizeWizardDetectedField(rule.field_path) || rule.field_path.trim()),
           ),
         ),
-      ],
+      ]),
     },
     outcome: {
       streamId: found.id,

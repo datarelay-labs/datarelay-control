@@ -49,24 +49,21 @@ def test_apply_defaults_skipped_in_production(monkeypatch: pytest.MonkeyPatch) -
         JWT_SECRET_KEY="A" * 32,
         SECRET_KEY="B" * 32,
         ENCRYPTION_KEY="C" * 32,
-        GDC_PROXY_RELOAD_TOKEN="D" * 32,
-        DATABASE_URL="postgresql://gdc:strong-production-db-password-ok@postgres:5432/gdc",
+        DATABASE_URL="postgresql://gdc:strong-production-db-password-ok@127.0.0.1:5432/gdc",
     )
     meta = apply_dev_validation_lab_env_defaults(s)
     assert meta["applied"] is False
     assert s.ENABLE_DEV_VALIDATION_S3 is False
 
 
-def test_docker_fixture_endpoints_use_service_hostnames(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "app.dev_validation_lab.env_defaults._in_docker",
-        lambda: True,
-    )
+def test_fixture_endpoints_default_to_native_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("MINIO_ENDPOINT", "DEV_VALIDATION_SFTP_HOST", "DEV_VALIDATION_PG_QUERY_HOST"):
+        monkeypatch.delenv(key, raising=False)
     s = Settings(ENABLE_DEV_VALIDATION_LAB=True, APP_ENV="development")
     apply_dev_validation_lab_env_defaults(s)
-    assert "gdc-platform-wiremock-test" in s.DEV_VALIDATION_WIREMOCK_BASE_URL
-    assert "gdc-webhook-receiver-test" in s.DEV_VALIDATION_WEBHOOK_BASE_URL
-    assert "gdc-minio-test" in s.MINIO_ENDPOINT
+    assert s.MINIO_ENDPOINT == "http://127.0.0.1:59000"
+    assert s.DEV_VALIDATION_SFTP_HOST == "127.0.0.1"
+    assert s.DEV_VALIDATION_PG_QUERY_HOST == "127.0.0.1"
 
 
 def test_explicit_slice_false_respected(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -18,6 +18,9 @@ export function routeFailurePolicyToApi(policy: RouteFailurePolicy): RouteApiFai
   }
 }
 
+/** What the runtime uses for a saved Route without its own Max Retry (route_retry_policy.py). */
+export const ROUTE_RUNTIME_DEFAULT_MAX_RETRY = 2
+
 export const ROUTE_EDIT_DEFAULTS = {
   routeName: 'New Route',
   description: '',

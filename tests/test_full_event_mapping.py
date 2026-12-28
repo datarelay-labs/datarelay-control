@@ -88,12 +88,8 @@ REGEX_CONFIG = {
 }
 
 
-@pytest.fixture
-def jsonata_available() -> None:
-    pytest.importorskip("jsonata")
 
-
-def test_full_event_jsonata_mapping(jsonata_available: None) -> None:
+def test_full_event_jsonata_mapping() -> None:
     field_mappings = {
         "mapping_mode": "full_event_jsonata",
         "jsonata_expression": JSONATA_EXPRESSION,
@@ -152,7 +148,7 @@ def test_transform_preview_full_event_regex() -> None:
     assert res.transformed_result["primary_admin_role"] == "user_admin"
 
 
-def test_transform_preview_full_event_jsonata(jsonata_available: None) -> None:
+def test_transform_preview_full_event_jsonata() -> None:
     res = run_transform_preview(
         TransformPreviewRequest(
             stage="mapping",
@@ -194,7 +190,7 @@ def test_transform_preview_full_event_jsonata_mapping_error_does_not_echo_source
     assert res.transformed_result != SAMPLE_EVENT
 
 
-def test_transform_preview_http_endpoint(jsonata_available: None) -> None:
+def test_transform_preview_http_endpoint() -> None:
     from app.main import app
 
     client = TestClient(app)

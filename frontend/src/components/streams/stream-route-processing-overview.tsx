@@ -21,6 +21,7 @@ import { ROUTE_PROCESSING_COPY } from './route-processing/route-processing-label
 import { ClassificationPanel } from './classification-panel'
 import { ProtectionPanel } from './protection-panel'
 import { PolicyPanel } from './policy-panel'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type ProcessingStatus = 'Inherited' | 'Overridden' | 'Mixed'
 
@@ -285,7 +286,7 @@ export function StreamRouteProcessingOverview({ streamId }: { streamId: number }
       setStatusByRoute(statuses)
     } catch (e) {
       if (!isCurrent() || isRequestAborted(e)) return
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
       setStatusByRoute({})
     } finally {
       if (isCurrent()) {

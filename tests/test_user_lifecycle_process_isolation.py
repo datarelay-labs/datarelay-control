@@ -69,7 +69,8 @@ def test_runner_uses_requirements_hash_keyed_isolated_python_runtime() -> None:
     script = RUNNER.read_text(encoding="utf-8")
     requirements = REQUIREMENTS.read_text(encoding="utf-8")
 
-    assert "jsonata-python>=0.6.0,<1" in requirements
+    assert "./native/crates/drc-py" in requirements
+    assert "jsonata-python" not in requirements
     assert "ensure_python_runtime()" in script
     assert 'readlink -m "${GDC_E2E_PYTHON_CACHE_DIR:-/tmp/datarelay-control-e2e-python}"' in script
     assert "sha256sum \"$ROOT/requirements.txt\"" in script
@@ -80,7 +81,7 @@ def test_runner_uses_requirements_hash_keyed_isolated_python_runtime() -> None:
     assert 'mktemp -d "$run_root/${python_tag}-${requirements_hash:0:16}-gen-XXXXXXXX"' in script
     assert 'python_runtime_${RUN_ID}.freeze.txt' in script
     assert '.requirements-sha256' in script
-    assert "import fastapi, jsonata, psycopg2, sqlalchemy" in script
+    assert "import fastapi, datarelay_dataplane, psycopg2, sqlalchemy" in script
 
     ensure_start = script.index("ensure_python_runtime()")
     stop_scheduler = script.index('terminate_tracked_process_group "$GDC_E2E_PID_DIR/lab-scheduler.pid" "$ROOT"', ensure_start)
@@ -118,27 +119,11 @@ def test_runner_uses_requirements_hash_keyed_isolated_python_runtime() -> None:
     assert "grep -qx 'CLEANUP=PASS'" in script
     assert 'PYTHON_RUNTIME_PRESERVED=$GDC_E2E_PYTHON_RUNTIME_OWNED REASON=cleanup-not-proven' in script
 
-def test_cleanup_only_starts_local_postgres_fixture_without_remote_provisioning() -> None:
-    script = RUNNER.read_text(encoding="utf-8")
-
-    helper_start = script.index("ensure_cleanup_database_fixture()")
-    helper_end = script.index("\nensure_cleanup_python_runtime()", helper_start)
-    helper = script[helper_start:helper_end]
-    assert 'docker inspect "$container"' in helper
-    assert 'docker start "$container"' in helper
-    assert "pg_isready -h 127.0.0.1 -p 55441 -U gdc" in helper
-    assert "docker compose" not in helper
-    cleanup_branch = script.index('if [[ "$MODE" == "cleanup" ]]; then')
-    db_start = script.index("ensure_cleanup_database_fixture", cleanup_branch)
-    runtime_setup = script.index("ensure_cleanup_python_runtime", cleanup_branch)
-    api_start = script.index("start_api", cleanup_branch)
-    assert cleanup_branch < db_start < runtime_setup < api_start
-
 def test_cleanup_only_does_not_require_fresh_dependency_resolution() -> None:
     script = RUNNER.read_text(encoding="utf-8")
 
     helper_start = script.index("ensure_cleanup_python_runtime()")
-    helper_end = script.index("\nensure_fixtures()", helper_start)
+    helper_end = script.index("\nensure_db()", helper_start)
     cleanup_helper = script[helper_start:helper_end]
     assert "pip install" not in cleanup_helper
     lease_before_lookup = cleanup_helper.index('if ! acquire_python_runtime_shared_lease; then')
@@ -174,12 +159,6 @@ def test_cleanup_only_does_not_require_fresh_dependency_resolution() -> None:
     cleanup_probe_end = script.index("\nensure_python_runtime()", cleanup_probe_start)
     cleanup_probe = script[cleanup_probe_start:cleanup_probe_end]
     assert "import uvicorn; import app.main; import app.database; import app.governance_policies.models" in cleanup_probe
-
-    startup = script.index('if [[ "$MODE" == "cleanup" ]]; then')
-    db_start = script.index("ensure_cleanup_database_fixture", startup)
-    runtime_setup = script.index("ensure_cleanup_python_runtime", db_start)
-    api_start = script.index("start_api", runtime_setup)
-    assert startup < db_start < runtime_setup < api_start
 
     service_cleanup_start = script.index("cleanup_owned_services()")
     runtime_cleanup_start = script.index("\ncleanup_python_runtime()", service_cleanup_start)
@@ -275,7 +254,7 @@ def test_runner_fails_closed_on_unowned_api_port(tmp_path: Path) -> None:
             }
         )
         result = subprocess.run(
-            [str(RUNNER), "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-port-guard"],
+            [str(RUNNER), "--skip-up", "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-port-guard"],
             cwd=ROOT,
             env=env,
             text=True,
@@ -289,7 +268,6 @@ def test_runner_fails_closed_on_unowned_api_port(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert f"API port 127.0.0.1:{api_port} is already in use" in result.stdout
     assert "Refusing to reuse or terminate an unowned listener" in result.stdout
-    assert "WARN: missing fixture container" not in result.stdout
 
 
 def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
@@ -312,7 +290,7 @@ def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
             }
         )
         result = subprocess.run(
-            [str(RUNNER), "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-ui-port-guard"],
+            [str(RUNNER), "--skip-up", "--scenario", "00_SMOKE_BROWSER", "--run-id", "pytest-ui-port-guard"],
             cwd=ROOT,
             env=env,
             text=True,
@@ -326,4 +304,17 @@ def test_runner_fails_closed_on_unowned_ui_port(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert f"UI port 127.0.0.1:{ui_port} is already in use" in result.stdout
     assert "Refusing to reuse or terminate an unowned listener" in result.stdout
-    assert "WARN: missing fixture container" not in result.stdout
+
+
+def test_default_lifecycle_start_and_cleanup_require_preadmitted_native_lab(tmp_path):
+    env = os.environ.copy()
+    env.update(GDC_E2E_PID_DIR=str(tmp_path / "pids"),
+               GDC_E2E_LOG_DIR=str(tmp_path / "logs"),
+               ULC_ARTIFACT_DIR=str(tmp_path / "artifacts"))
+    for args in (["--smoke"], ["--cleanup-only", "ulc-refusal-test"]):
+        result = subprocess.run(["bash", str(RUNNER), *args], cwd=ROOT, env=env,
+                                text=True, capture_output=True, timeout=5)
+        assert result.returncode == 3
+        assert "fixture bring-up is not provided" in result.stderr
+        assert "--skip-up" in result.stderr
+        assert not any((tmp_path / name).exists() for name in ("pids", "logs", "artifacts"))

@@ -61,6 +61,7 @@ function mapRunStatus(s: string): RunHistoryRow['status'] {
   const u = s.toUpperCase()
   if (u === 'SUCCESS') return 'Success'
   if (u === 'FAILED') return 'Failed'
+  if (u === 'HELD') return 'Held'
   if (u === 'NO_EVENTS') return 'No events'
   if (u === 'PARTIAL') return 'Partial'
   return 'Unknown'
@@ -82,6 +83,7 @@ export function runHistoryFromMetricsRecentRuns(metrics: StreamRuntimeMetricsRes
       events: safeNonNegInt(r.events),
       delivered: safeNonNegInt(r.delivered),
       failed: safeNonNegInt(r.failed),
+      held: safeNonNegInt(r.held),
     }
   })
 }

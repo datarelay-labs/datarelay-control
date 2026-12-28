@@ -1,3 +1,4 @@
+import { formatMetricsBucketLabel } from '../../api/runtimeMetricsAdapter'
 import type { StreamConsoleRow } from '../../api/streamRows'
 import { metricDescription, metricSnapshotLabel } from '../../api/metricMeta'
 import type { DashboardSummaryNumbers, MetricMetaMap, StreamRuntimeMetricsResponse } from '../../api/types/gdcApi'
@@ -110,14 +111,8 @@ export function mergeEventsOverTime(
   return sorted.map(([t, events]) => ({
     t,
     events,
-    label: formatShortTick(t),
+    label: formatMetricsBucketLabel(t),
   }))
-}
-
-function formatShortTick(iso: string): string {
-  const s = iso.trim()
-  if (s.length >= 16) return s.slice(11, 16)
-  return s
 }
 
 export function topStreamsByMetric(

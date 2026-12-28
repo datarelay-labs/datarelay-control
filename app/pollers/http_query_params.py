@@ -5,9 +5,31 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import httpx
+
 _PAGINATION_QUERY_KEYS = frozenset(
     {"cursor", "limit", "page", "offset", "page_size", "per_page", "since", "next", "next_token"}
 )
+
+
+def merge_url_query_params(url: str, params: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Keep URL query values when HTTPX receives explicit params.
+
+    HTTPX replaces the URL query when params is supplied. Explicit parameters
+    win for matching keys; unrelated repeated and blank URL values survive.
+    With no explicit parameters, leave the original URL untouched.
+    """
+    if not params:
+        return None
+    grouped: dict[str, list[str]] = {}
+    for key, value in httpx.URL(url).params.multi_items():
+        grouped.setdefault(key, []).append(value)
+    merged: dict[str, Any] = {
+        key: values[0] if len(values) == 1 else values
+        for key, values in grouped.items()
+    }
+    merged.update(params)
+    return merged
 
 
 def _get(data: Any, key: str, default: Any = None) -> Any:
@@ -29,10 +51,20 @@ def value_looks_like_checkpoint_placeholder(val: Any) -> bool:
     return "{{" in s and "checkpoint" in s
 
 
-def drop_placeholder_pagination_params(stream_config: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-    """When pagination is None/unset, omit query params used only for checkpoint-driven paging."""
+def drop_placeholder_pagination_params(
+    stream_config: dict[str, Any],
+    params: dict[str, Any],
+    *,
+    checkpoint_available: bool = False,
+) -> dict[str, Any]:
+    """Omit checkpoint-driven paging params while there is no checkpoint to put in them.
 
-    if not pagination_disabled(stream_config):
+    A first request without pagination must not send ``cursor=`` / ``since=`` with an empty value.
+    Once a checkpoint exists the parameter is part of the operator's incremental request: dropping
+    it made every poll re-read the latest page and lose the events in between (FUE F-FUE1-01).
+    """
+
+    if checkpoint_available or not pagination_disabled(stream_config):
         return params
     out = dict(params)
     for key in list(out.keys()):

@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.backup.export_builder import canonical_bundle_json
 from app.backup.export_validation import assert_bundle_json_roundtrip
+from app.backup.name_conflicts import find_name_conflicts
 from app.backup.secret_reentry import collect_secret_reentry
-from app.connectors.models import Connector
+from app.backup.stream_rules import stream_rule_issues
 from app.destinations.models import Destination
 from app.destinations.adapters.registry import DestinationAdapterRegistry
 from app.sources.adapters.registry import SourceAdapterRegistry
@@ -200,9 +201,12 @@ class ValidationOutcome:
     unsupported: list[str] = field(default_factory=list)
     findings: list[dict[str, Any]] = field(default_factory=list)
     classification_summary: dict[str, int] = field(default_factory=dict)
+    name_conflicts: list[dict[str, Any]] = field(default_factory=list)
 
 
-def validate_import_bundle(db: Session, bundle: dict[str, Any], *, mode: str) -> ValidationOutcome:
+def validate_import_bundle(
+    db: Session, bundle: dict[str, Any], *, mode: str, clone_name_suffix: str = " (copy)"
+) -> ValidationOutcome:
     conflicts: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
     unsupported: list[str] = []
@@ -335,6 +339,12 @@ def validate_import_bundle(db: Session, bundle: dict[str, Any], *, mode: str) ->
             continue
         sid = int(st["id"])
         stream_ids_export.add(sid)
+        for issue in stream_rule_issues(st):
+            conflicts.append({
+                "code": "INVALID_STREAM_CHILD_ROW",
+                "message": f"Stream {sid}: {issue}",
+                "details": {"stream_export_id": sid},
+            })
         if int(st.get("connector_id", -1)) not in conn_ids_export:
             conflicts.append(
                 {
@@ -520,7 +530,17 @@ def validate_import_bundle(db: Session, bundle: dict[str, Any], *, mode: str) ->
     route_mapped_stream_ids = {
         sid for sid, rs in routes_by_stream.items() if rs and all(isinstance(r.get("route_mapping"), dict) for r in rs)
     }
-    mapping_exempt = push_stream_ids | route_mapped_stream_ids
+    # A Stream that passes the whole event through maps no field and has no mapping row (F-2815). What
+    # the wizard saves in the Stream itself tells it from a bundle that lost its mappings.
+    pass_through_stream_ids = {
+        int(st["id"])
+        for st in streams
+        if isinstance(st, dict)
+        and st.get("id") is not None
+        and isinstance(st.get("config_json"), dict)
+        and {"event_array_path", "event_root_path", "governance"} & set(st["config_json"])
+    }
+    mapping_exempt = push_stream_ids | route_mapped_stream_ids | pass_through_stream_ids
     streams_needing_mapping = {sid for sid in streams_with_routes if sid not in mapping_exempt}
     if routes and streams and streams_needing_mapping and not mappings:
         conflicts.append(
@@ -543,40 +563,24 @@ def validate_import_bundle(db: Session, bundle: dict[str, Any], *, mode: str) ->
                     }
                 )
 
-    # Connector / destination name collisions with existing DB rows (additive/clone create new PKs).
-    existing_connector_names = {str(c.name) for c in db.query(Connector).all()}
-    for c in connectors:
-        if not isinstance(c, dict):
-            continue
-        name = str(c.get("name") or "").strip()
-        if name and name in existing_connector_names:
-            msg = f"A connector named {name!r} already exists; import will create another connector with the same display name."
-            findings.append(
-                {
-                    "classification": "overwrite_candidate",
-                    "entity_type": "connector",
-                    "code": "CONNECTOR_NAME_EXISTS",
-                    "message": msg,
-                    "details": {"name": name, "export_connector_id": c.get("id")},
-                }
-            )
-
-    existing_dest_names = {str(d.name) for d in db.query(Destination).all()}
-    for d in destinations:
-        if not isinstance(d, dict):
-            continue
-        dn = str(d.get("name") or "").strip()
-        if dn and dn in existing_dest_names:
-            msg = f"A destination named {dn!r} already exists; import may create a second destination with the same name."
-            findings.append(
-                {
-                    "classification": "overwrite_candidate",
-                    "entity_type": "destination",
-                    "code": "DESTINATION_NAME_EXISTS",
-                    "message": msg,
-                    "details": {"name": dn, "export_destination_id": d.get("id")},
-                }
-            )
+    # Connector / stream / destination name collisions with existing DB rows (E-124). Apply never creates a same-name
+    # duplicate silently: it requires an explicit skip / rename choice for every collision listed here.
+    name_conflicts = find_name_conflicts(db, bundle, mode=mode, suffix=clone_name_suffix)
+    for nc in name_conflicts:
+        kind = str(nc["entity_type"])
+        findings.append(
+            {
+                "classification": "overwrite_candidate",
+                "entity_type": nc["entity_type"],
+                "code": f"{kind.upper()}_NAME_EXISTS",
+                "message": nc["message"],
+                "details": {
+                    "name": nc["name"],
+                    "existing_ids": nc["existing_ids"],
+                    f"export_{kind}_id": nc["export_id"],
+                },
+            }
+        )
 
     for item in collect_secret_reentry(bundle):
         if item["entity_type"] == "connector":
@@ -601,8 +605,19 @@ def validate_import_bundle(db: Session, bundle: dict[str, Any], *, mode: str) ->
         "enrichments": len(enrichments),
         "destinations": len(destinations),
         "routes": len(routes),
-        "checkpoints": len(checkpoints),
+        # A clone starts without a checkpoint, so none is announced.
+        "checkpoints": 0 if mode == "clone" else len(checkpoints),
     }
+    if mode == "clone" and checkpoints:
+        warnings.append(
+            {
+                "code": "CLONE_WITHOUT_CHECKPOINTS",
+                "message": (
+                    "Checkpoints are not taken over in Clone mode: the copies start without a saved position. "
+                    "Use Additive mode to continue where the exported Streams stopped."
+                ),
+            }
+        )
 
     ok = not conflicts
     overwrite_n = len([f for f in findings if f.get("classification") == "overwrite_candidate"])
@@ -620,4 +635,5 @@ def validate_import_bundle(db: Session, bundle: dict[str, Any], *, mode: str) ->
         unsupported=unsupported,
         findings=findings,
         classification_summary=classification_summary,
+        name_conflicts=name_conflicts,
     )

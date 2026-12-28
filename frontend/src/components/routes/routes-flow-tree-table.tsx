@@ -287,7 +287,7 @@ export function RoutesFlowTreeTable({ snapshot, consoleRows, loading = false }: 
               <tr className={opTr}>
                 <td
                   data-testid="routes-flow-inventory-state"
-                  className={cn(opTd, 'py-8 text-center text-[12px] text-slate-500')}
+                  className={cn(opTd, 'py-8 text-center text-[12px] text-slate-500 dark:text-gdc-muted')}
                   colSpan={6}
                 >
                   {verifiedEmpty ? (

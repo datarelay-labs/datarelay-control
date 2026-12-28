@@ -20,6 +20,8 @@ export type SensitiveFinding = {
   finding?: Record<string, unknown> | null
   related_drift_finding_id?: number | null
   operator_note?: string | null
+  /** Why a resolved finding was closed; `false_positive` can be taken back with Acknowledge. */
+  resolution?: string | null
 }
 
 export type StreamSensitiveFindingsResponse = {

@@ -102,15 +102,40 @@ def _window_chip(window: str) -> str:
     return "1h"
 
 
-def _stream_primary_issue(stream: Stream, health: StreamHealthRow | None, *, window: str) -> str | None:
+_WINDOW_CHIP_SECONDS = {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400}
+
+
+def _stream_primary_issue(
+    stream: Stream,
+    health: StreamHealthRow | None,
+    *,
+    window: str,
+    last_success: datetime | None = None,
+    source_failing: bool = False,
+    posts_rejected: bool = False,
+    now: datetime | None = None,
+) -> str | None:
     st = str(stream.status or "").strip().upper()
     if st in {"STOPPED", "PAUSED", "IDLE"}:
         return None
+    # Health counts failed runs too, so the cause comes from the newest source outcome (BFS F-2747).
+    if source_failing:
+        return "Source Error"
+    if posts_rejected:
+        return "Posts rejected (HTTP 401)"
     chip = _window_chip(window)
     total = 0
     if health is not None:
         total = int(health.metrics.success_count or 0) + int(health.metrics.failure_count or 0)
     if health is None or total <= 0:
+        # Current-runtime health leaves out a stream with no outcome in the last few
+        # minutes. A push (webhook) stream idles between producer posts, so a delivery
+        # inside the window is not "No Data (window)" (BFS F-302).
+        if last_success is not None:
+            ref = now or datetime.now(UTC)
+            seen = last_success if last_success.tzinfo else last_success.replace(tzinfo=UTC)
+            if (ref - seen).total_seconds() < _WINDOW_CHIP_SECONDS[chip]:
+                return None
         return f"No Data ({chip})"
     if health.level in {"CRITICAL", "UNHEALTHY"}:
         for factor in health.factors:
@@ -271,6 +296,26 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
         scoring_mode="current_runtime",
     )
     health_by_stream = {int(row.stream_id): row for row in health_resp.rows}
+    # Health rows leave out streams with no outcome in the last few minutes. A push
+    # (webhook) stream is idle between deliveries, so its last delivery must come from
+    # the stream snapshot instead of reading as "Never" (BFS F-203).
+    from app.runtime.models import RuntimeStreamSnapshot
+
+    snapshot_last_success = {
+        int(stream_id): last_success_at
+        for stream_id, last_success_at in db.query(
+            RuntimeStreamSnapshot.stream_id, RuntimeStreamSnapshot.last_success_at
+        ).all()
+        if last_success_at is not None
+    }
+    from app.runtime.operational_snapshot_repository import (
+        fetch_rejected_webhook_posts,
+        fetch_stream_source_failures,
+    )
+
+    active_ids = [int(s.id) for s in streams if s.enabled]
+    source_failures = fetch_stream_source_failures(db, group_ids=active_ids)
+    rejected_posts = fetch_rejected_webhook_posts(db, stream_ids=active_ids)
     events_24h_by_stream = _events_24h_by_stream(db, until=now)
     previous_1h_by_stream = _fetch_previous_1h_events_by_stream(db, until=now)
 
@@ -298,9 +343,23 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
         if health is not None:
             events_1h = int(health.metrics.success_count or 0) + int(health.metrics.failure_count or 0)
             last_success = health.metrics.last_success_at
+        if last_success is None:
+            last_success = snapshot_last_success.get(sid)
 
         label = _health_level_to_label(health.level if health is not None else None, str(stream.status or ""))
-        primary_issue = _stream_primary_issue(stream, health, window=w)
+        rejected = rejected_posts.get(sid)
+        posts_rejected = rejected is not None and (last_success is None or last_success < rejected.last_at)
+        primary_issue = _stream_primary_issue(
+            stream,
+            health,
+            window=w,
+            last_success=last_success,
+            source_failing=sid in source_failures,
+            posts_rejected=posts_rejected,
+            now=now,
+        )
+        if label == "healthy" and primary_issue is not None and (sid in source_failures or posts_rejected):
+            label = "warning"
         stream_dests = dests_by_stream.get(sid, set())
         streams_by_connector[cid].append(
             ConnectorStreamOpsSummary(
@@ -332,7 +391,7 @@ def get_connectors_operations_summary(db: Session, *, window: str = "1h") -> Con
         ):
             stale_by_connector[cid] += 1
         dests_by_connector[cid].update(stream_dests)
-        if label in {"warning", "critical"}:
+        if label in {"warning", "critical"} and sid not in source_failures and not posts_rejected:
             affected_dests_by_connector[cid].update(stream_dests)
         events_1h_by_connector[cid] += events_1h
         events_previous_1h_by_connector[cid] += previous_1h_by_stream.get(sid, 0)
@@ -469,6 +528,21 @@ def _resolve_connector_auth_check_path(
     return requested or "/"
 
 
+def _remote_file_auth_check_stream_config(db: Session, connector_id: int) -> dict[str, Any]:
+    """Directory to list for a saved Remote File connector.
+
+    The directory belongs to the Stream, so use the first Stream that has one. Without a Stream, list the
+    directory the account lands in after login: that still proves host key, credentials and SFTP.
+    """
+
+    streams = db.query(Stream).filter(Stream.connector_id == connector_id).order_by(Stream.id.asc()).all()
+    for stream in streams:
+        cfg = stream.config_json if isinstance(stream.config_json, dict) else {}
+        if str(cfg.get("remote_directory") or "").strip():
+            return {key: cfg[key] for key in ("remote_directory", "file_pattern", "recursive") if key in cfg}
+    return {"remote_directory": "."}
+
+
 def run_connector_auth_check_and_persist(
     connector_id: int,
     *,
@@ -502,6 +576,11 @@ def run_connector_auth_check_and_persist(
             source_config=source_config,
             requested_path=test_path,
         )
+        remote_file_config = (
+            _remote_file_auth_check_stream_config(db, connector_id)
+            if str(source.source_type or "").strip().upper() in {"REMOTE_FILE_POLLING", "REMOTE_FILE"}
+            else None
+        )
     finally:
         db.close()
 
@@ -510,6 +589,7 @@ def run_connector_auth_check_and_persist(
         inline_flat_source=source_config,
         method=method,
         test_path=resolved_path,
+        remote_file_stream_config=remote_file_config,
     )
     result = run_connector_auth_test(payload, None)
     finished = datetime.now(UTC)

@@ -206,7 +206,8 @@ def test_violation_detail_replayed_status(governance_client: TestClient, db_sess
             delivery_kind="base_route",
             status=REPLAY_STATUS_REPLAYED,
             protected_payload_json={"events": []},
-            delivery_context_json={},
+            # REPLAYED needs a delivered job of this held event, not of its Stream (BFS F-2759).
+            delivery_context_json={"replay_origin": "quarantine", "quarantine_event_id": q_row.id},
             event_count=1,
             created_at=now - timedelta(hours=1),
             updated_at=now,

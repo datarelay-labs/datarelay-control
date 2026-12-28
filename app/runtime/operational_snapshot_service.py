@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from app.routes.models import Route
+from app.routes.repository import AUTO_DISABLE_REASON_PREFIX
 from app.runtime.operational_snapshot_repository import (
     LastOutcomeRow,
     OperationalSnapshotBulkData,
@@ -14,7 +16,9 @@ from app.runtime.operational_snapshot_repository import (
     SourceFailureRow,
     WindowAggregateRow,
     fetch_connector_names,
+    fetch_rejected_webhook_posts,
     fetch_stream_source_failures,
+    fetch_window_traffic,
     load_operational_snapshot_bulk_data,
     load_physical_operational_rows,
 )
@@ -27,6 +31,7 @@ from app.runtime.operational_snapshot_schemas import (
     OperationalSnapshotResponse,
     OperationalStreamSnapshot,
 )
+from app.streams.runtime_eligibility import is_push_only_stream_type
 
 _CHECKPOINT_LAG_WARNING_SECONDS = 3600
 # "Observed recently" window. Reuses the existing 3600 s checkpoint-stale value
@@ -132,6 +137,8 @@ def classify_stream_health(
     failed_route_count: int = 0,
     healthy_route_count: int = 0,
     route_count: int = 0,
+    failing_route_count: int | None = None,
+    push_ingest: bool = False,
     now: datetime | None = None,
 ) -> OperationalHealthStatus:
     """Classify stream operational health.
@@ -147,7 +154,13 @@ def classify_stream_health(
     IDLE means "no health verdict": disabled, operator-stopped (PAUSED/STOPPED/
     STOPPING), or not observed yet. HEALTHY requires a success inside the
     freshness window when ``now`` is given; an older success with nothing newer
-    is DEGRADED ("no recent ingest/delivery observed").
+    is DEGRADED ("no recent ingest/delivery observed"). A push (webhook) Stream waits for its
+    sender, so the same silence is IDLE there, not a warning (BFS F-2745).
+
+    ``failed_route_count`` also counts Routes that work again but failed or retried in
+    the last minutes. ``failing_route_count`` counts only Routes whose newest outcome is
+    a failure: with none left and a newer success the Stream is DEGRADED, not ERROR
+    (BFS F-2748).
     """
 
     if not enabled:
@@ -165,14 +178,15 @@ def classify_stream_health(
     healthy_routes = max(0, int(healthy_route_count or 0))
     success_is_fresh = not is_observation_stale(last_success_at, now)
 
-    recovered = (
+    success_is_newest = (
         last_success_at is not None
         and success_is_fresh
         and (last_error_at is None or last_success_at >= last_error_at)
-        and failed_routes == 0
     )
-    if recovered:
+    if success_is_newest and failed_routes == 0:
         return "HEALTHY"
+    if success_is_newest and failing_route_count == 0:
+        return "DEGRADED"
 
     if last_error_at is not None and last_success_at is None:
         return "ERROR"
@@ -196,8 +210,28 @@ def classify_stream_health(
     if last_success_at is not None:
         # A success older than the freshness window with nothing newer is no
         # longer evidence of health.
-        return "HEALTHY" if success_is_fresh else "DEGRADED"
+        if success_is_fresh:
+            return "HEALTHY"
+        return "IDLE" if push_ingest else "DEGRADED"
     return "IDLE"
+
+
+# A policy decision is not a delivery failure: nothing was sent, and nothing at the receiver
+# needs repair (FUE F-FUE1-10). The stage name is what the Route's last outcome carries.
+_POLICY_DISPOSITION_PROBLEMS: dict[str, tuple[str, str]] = {
+    "policy_quarantine": (
+        "events held in Quarantine",
+        "A policy held the latest events before delivery. Release or discard them in Governance > Quarantine.",
+    ),
+    "policy_review_required": (
+        "events waiting for review",
+        "A policy asks for a review before delivery. Decide in Governance.",
+    ),
+    "policy_blocked": (
+        "events blocked by policy",
+        "A policy stopped the latest events before delivery. Check the Route's policy if this is not intended.",
+    ),
+}
 
 
 def classify_route_health(
@@ -240,7 +274,10 @@ def classify_destination_health(
     ERROR escalates the destination only when that delivery evidence shows a
     failure, so policy-only route problems never make a destination unhealthy.
     Route DEGRADED is derived from delivery failures/retries only and still
-    escalates. A passing connectivity test without deliveries is not a health
+    escalates. When the last delivery failed and no Route is left to try again (for
+    example turned off by its failure policy), the destination stays ERROR until
+    that failure is old, then IDLE; an older success does not make it HEALTHY
+    (BFS F-2753). A passing connectivity test without deliveries is not a health
     verdict (IDLE); ``last_connectivity_test_success`` is accepted for callers
     but no longer yields HEALTHY.
     """
@@ -258,6 +295,8 @@ def classify_destination_health(
             return "DEGRADED"
     if any(h == "DEGRADED" for h in route_healths):
         return "DEGRADED"
+    if delivery_failing and last_error_at is not None and (last_success_at is None or last_error_at > last_success_at):
+        return "IDLE" if is_observation_stale(last_error_at, now) else "ERROR"
     if last_success_at is not None and not is_observation_stale(last_success_at, now):
         return "HEALTHY"
     return "IDLE"
@@ -321,7 +360,8 @@ def build_operational_snapshot(db: Session) -> OperationalSnapshotResponse:
     else:
         bulk = load_operational_snapshot_bulk_data(db)
         snapshot = _assemble_snapshot(bulk)
-    return _with_source_failure_problems(db, snapshot)
+    snapshot = _with_window_traffic(db, _with_rejected_post_problems(db, snapshot))
+    return _with_failure_policy_problems(db, _with_source_failure_problems(db, snapshot))
 
 
 _SOURCE_HTTP_STATUS_RE = re.compile(r"\bHTTP\s+(\d{3})\b")
@@ -417,6 +457,131 @@ def _with_source_failure_problems(
     if not extra:
         return snapshot
     return snapshot.model_copy(update={"problems": [*extra, *snapshot.problems]})
+
+
+def _with_window_traffic(db: Session, snapshot: OperationalSnapshotResponse) -> OperationalSnapshotResponse:
+    """Additive: incoming and delivered events of the last 5 minutes without repeated reads."""
+
+    traffic = fetch_window_traffic(db)
+    if traffic is None:
+        return snapshot
+    totals = {"incoming_events_5m": traffic[0], "delivered_events_5m": traffic[1]}
+    return snapshot.model_copy(update={"global_": snapshot.global_.model_copy(update=totals)})
+
+
+def _with_rejected_post_problems(
+    db: Session, snapshot: OperationalSnapshotResponse
+) -> OperationalSnapshotResponse:
+    """Additive: a webhook sender uses a wrong secret and no post was delivered since (BFS F-2749)."""
+
+    candidates = {s.stream_id: s for s in snapshot.streams if s.enabled and not is_operator_stopped_status(s.status)}
+    rejected = {
+        sid: row
+        for sid, row in fetch_rejected_webhook_posts(db, stream_ids=sorted(candidates)).items()
+        if candidates[sid].last_success_at is None or candidates[sid].last_success_at < row.last_at
+    }
+    if not rejected:
+        return snapshot
+    names = fetch_connector_names(
+        db, connector_ids=[candidates[sid].connector_id for sid in rejected if candidates[sid].connector_id is not None]
+    )
+    problems = []
+    for sid, row in sorted(rejected.items()):
+        stream = candidates[sid]
+        name = names.get(stream.connector_id) if stream.connector_id is not None else None
+        posts = "1 post was" if row.count == 1 else f"{row.count} posts were"
+        problems.append(
+            OperationalProblem(
+                severity="warning",
+                scope="stream",
+                stream_id=sid,
+                title=f"Stream {stream.stream_name}: posts from the sender are rejected (HTTP 401)",
+                message=(
+                    f"{posts} rejected in the last hour because of a wrong or missing secret. "
+                    f"Compare the sender's secret with {f'Connector {name}' if name else 'the Connector'}."
+                ),
+                last_seen_at=row.last_at,
+                error_code="SOURCE_POSTS_REJECTED",
+                http_status=401,
+                connector_id=stream.connector_id,
+                connector_name=name,
+            )
+        )
+    return snapshot.model_copy(update={"problems": [*problems, *snapshot.problems]})
+
+
+def _with_failure_policy_problems(
+    db: Session, snapshot: OperationalSnapshotResponse
+) -> OperationalSnapshotResponse:
+    """Additive: a failure policy paused a Stream or turned a Route off (BFS F-1806, F-1807).
+
+    Neither state is a health verdict, but events stop until an operator acts.
+    """
+
+    problems: list[OperationalProblem] = []
+    auto_disabled: set[int] = set()
+    paused = {s.stream_id: s for s in snapshot.streams if s.enabled and str(s.status or "").upper() == "PAUSED"}
+    for stream in paused.values():
+        cause = max(
+            (
+                r
+                for r in snapshot.routes
+                if r.stream_id == stream.stream_id
+                and str(r.failure_policy or "").upper() == "PAUSE_STREAM_ON_FAILURE"
+                and r.last_error_at is not None
+            ),
+            key=lambda r: r.last_error_at,
+            default=None,
+        )
+        if cause is None:
+            where = "A Route with the Pause Stream failure policy could not deliver."
+        else:
+            detail = f": {cause.last_error_message}" if cause.last_error_message else ""
+            where = f"Route #{cause.route_id} to {cause.destination_name} could not deliver{detail}".rstrip(".") + "."
+        problems.append(
+            OperationalProblem(
+                severity="critical",
+                scope="stream",
+                stream_id=stream.stream_id,
+                title=f"Stream {stream.stream_name} was paused by a failure policy",
+                message=f"{where} No events are processed until you start the Stream again.",
+                last_seen_at=cause.last_error_at if cause is not None else stream.last_error_at,
+            )
+        )
+    if any(not r.enabled for r in snapshot.routes):
+        by_id = {r.route_id: r for r in snapshot.routes}
+        rows = (
+            db.query(Route.id, Route.disable_reason, Route.updated_at)
+            .filter(Route.enabled.is_(False), Route.disable_reason.like(f"{AUTO_DISABLE_REASON_PREFIX}%"))
+            .order_by(Route.id.asc())
+            .all()
+        )
+        for route_id, reason, updated_at in rows:
+            route = by_id.get(int(route_id))
+            if route is None:
+                continue
+            auto_disabled.add(route.route_id)
+            problems.append(
+                OperationalProblem(
+                    severity="critical",
+                    scope="route",
+                    stream_id=route.stream_id,
+                    route_id=route.route_id,
+                    title=f"Route {route.route_id} to {route.destination_name} was turned off by its failure policy",
+                    message=(
+                        f"{str(reason).rstrip('.')}. New events are not delivered on this Route "
+                        "until you turn it on again."
+                    ),
+                    last_seen_at=route.last_error_at or updated_at,
+                )
+            )
+    if not problems:
+        return snapshot
+    routes = [
+        r.model_copy(update={"turned_off_by_failure_policy": True}) if r.route_id in auto_disabled else r
+        for r in snapshot.routes
+    ]
+    return snapshot.model_copy(update={"routes": routes, "problems": [*problems, *snapshot.problems]})
 
 
 def _assemble_snapshot_from_physical(rows: PhysicalOperationalRows) -> OperationalSnapshotResponse:
@@ -520,6 +685,10 @@ def _assemble_snapshot_from_physical(rows: PhysicalOperationalRows) -> Operation
                 failed_route_count=failed_route_count,
                 healthy_route_count=healthy_route_count,
                 route_count=route_count,
+                failing_route_count=sum(
+                    1 for rid in routes_by_stream.get(stream.id, []) if route_health_by_id[rid] == "ERROR"
+                ),
+                push_ingest=is_push_only_stream_type(stream.stream_type),
                 now=rows.now,
             )
         else:
@@ -744,6 +913,8 @@ def _assemble_snapshot(bulk: OperationalSnapshotBulkData) -> OperationalSnapshot
             failed_route_count=failed_route_count,
             healthy_route_count=healthy_route_count,
             route_count=route_count,
+            failing_route_count=sum(1 for h in route_healths if h == "ERROR"),
+            push_ingest=is_push_only_stream_type(stream.stream_type),
             now=bulk.now,
         )
         cp = bulk.checkpoints.get(stream.id)
@@ -878,6 +1049,19 @@ def _stream_success_stale(stream: OperationalStreamSnapshot, now: datetime | Non
     return stream.last_error_at is None or stream.last_error_at <= stream.last_success_at
 
 
+def _stream_recovery_note(
+    stream: OperationalStreamSnapshot, route_snapshots: list[OperationalRouteSnapshot]
+) -> str | None:
+    """Say that the failures ended when every Route delivers again (BFS F-2748)."""
+
+    if stream.last_success_at is None or stream.last_error_at is None or stream.last_success_at <= stream.last_error_at:
+        return None
+    if any(r.stream_id == stream.stream_id and r.health_status == "ERROR" for r in route_snapshots):
+        return None
+    last_error = stream.last_error_at.astimezone(timezone.utc).strftime("%H:%M:%S UTC")
+    return f"Working again: the last failure was at {last_error} and nothing failed after it."
+
+
 def _build_problems(
     *,
     stream_snapshots: list[OperationalStreamSnapshot],
@@ -903,13 +1087,23 @@ def _build_problems(
                 )
             )
         elif stream.failure_rate_5m is not None and stream.failure_rate_5m > 0.0:
+            recovery = _stream_recovery_note(stream, route_snapshots)
             problems.append(
                 OperationalProblem(
                     severity="warning",
                     scope="stream",
                     stream_id=stream.stream_id,
-                    title=f"Stream {stream.stream_name} has delivery failures",
-                    message=f"Failure rate (5m): {stream.failure_rate_5m:.2f}%",
+                    title=(
+                        f"Stream {stream.stream_name} recovered after failures in the last 5 minutes"
+                        if recovery
+                        else f"Stream {stream.stream_name} had failures in the last 5 minutes"
+                    ),
+                    # Failed source reads count as well as failed deliveries (BFS F-1604).
+                    message=(
+                        (f"{recovery} " if recovery else "")
+                        + f"{stream.failure_rate_5m:.2f}% of runs and deliveries failed."
+                        + (f" Last error: {stream.last_error_message}" if stream.last_error_message else "")
+                    ),
                     last_seen_at=stream.last_error_at,
                 )
             )
@@ -951,7 +1145,20 @@ def _build_problems(
             )
 
     for route in route_snapshots:
-        if route.health_status == "ERROR":
+        held = _POLICY_DISPOSITION_PROBLEMS.get(str(route.last_error_message or "").strip().lower())
+        if route.health_status == "ERROR" and held is not None:
+            problems.append(
+                OperationalProblem(
+                    severity="warning",
+                    scope="route",
+                    stream_id=route.stream_id,
+                    route_id=route.route_id,
+                    title=f"Route {route.route_id} {held[0]}",
+                    message=held[1],
+                    last_seen_at=route.last_error_at,
+                )
+            )
+        elif route.health_status == "ERROR":
             problems.append(
                 OperationalProblem(
                     severity="critical",

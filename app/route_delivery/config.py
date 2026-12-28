@@ -59,6 +59,8 @@ class RouteDeliveryResult:
     adapter_stage: str | None
     quarantine_event_id: int | None
     delivery_log_id: int | None
+    # Adapter-confirmed event count for this route, including an accepted prefix on failure.
+    confirmed_event_count: int = 0
     health_level: RouteHealthLevel = "healthy"
     failure_absorbed: bool = False
     failover_attempted: bool = False

@@ -72,8 +72,7 @@
 
 ## 배포 참고
 
-- 플랫폼 이미지: `gdc-platform-frontend`, `gdc-platform-api` (`docker-compose.platform.yml`)
-- 설치·업그레이드: `scripts/release/install.sh`, `scripts/release/upgrade.sh`
+- 설치·업그레이드: Native Linux 경로만 지원 (`docs/deployment/native-install-guide.md`, `docs/deployment/native-upgrade-rollback.md`)
 - 프로덕션 체크리스트: `docs/release/production-checklist.md`
 
 ---
@@ -82,10 +81,9 @@
 
 | Gate | 명령 |
 |------|------|
-| Backend Full | `scripts/test/run-backend-full.sh` |
+| Backend Full | `bash scripts/test/run-native-backend.sh PYTHON PG_BIN NEW_EVIDENCE full` |
 | Frontend Tests | `cd frontend && npm test` |
 | Frontend Build | `cd frontend && npm run build` |
-| Docker Build | `docker compose -f docker-compose.platform.yml build frontend api` |
 
 ---
 

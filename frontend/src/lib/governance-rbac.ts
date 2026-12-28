@@ -194,7 +194,7 @@ export function governanceReadOnlyReason(): string | null {
     return 'Governance Reviewer can review approvals but cannot edit policies or activate.'
   }
   if (role === 'GOVERNANCE_APPROVER') {
-    return 'Governance Approver can approve and activate policies but cannot edit drafts.'
+    return 'Governance Approver can approve, activate and retire policies but cannot edit drafts.'
   }
   if (role === 'VIEWER') {
     return 'Viewer role has read-only access to the Governance Dashboard.'

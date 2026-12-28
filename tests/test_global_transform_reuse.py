@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import time
 from typing import Any
 from unittest.mock import patch
@@ -213,13 +214,20 @@ def test_performance_scaling_inherited_routes_faster_than_linear() -> None:
     def _run(n_routes: int) -> tuple[float, int]:
         contexts = [_make_route(i + 1, heavy) for i in range(n_routes)]
         shared = _shared_batch(batch_id=f"perf-{n_routes}", events=[dict(e) for e in events])
-        started = time.perf_counter()
-        with patch.object(
-            route_stage, "apply_mappings_with_results", wraps=route_stage.apply_mappings_with_results
-        ) as map_mock:
-            process_routes(contexts, shared)
-            elapsed = time.perf_counter() - started
-            return elapsed, map_mock.call_count
+        # A full garbage collection of the test session's heap takes longer than the whole
+        # measurement and can start at any allocation; time only the pipeline.
+        gc.collect()
+        gc.disable()
+        try:
+            started = time.perf_counter()
+            with patch.object(
+                route_stage, "apply_mappings_with_results", wraps=route_stage.apply_mappings_with_results
+            ) as map_mock:
+                process_routes(contexts, shared)
+                elapsed = time.perf_counter() - started
+                return elapsed, map_mock.call_count
+        finally:
+            gc.enable()
 
     # Warm once to avoid import/path noise dominating the sample.
     _run(1)

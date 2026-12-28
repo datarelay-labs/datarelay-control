@@ -57,6 +57,12 @@ jobs:
         if: needs.detect-paths.outputs.migration == 'true'
         with:
           python-version: "3.12"
+      # requirements.txt builds datarelay-dataplane (Rust) from ./native/crates/drc-py.
+      - uses: ./.github/actions/setup-native-toolchain
+        if: needs.detect-paths.outputs.migration == 'true'
+        with:
+          cache-key: native-wheel
+          save-cache: "false"
       - name: Install dependencies
         if: needs.detect-paths.outputs.migration == 'true'
         run: pip install -r requirements.txt
@@ -73,7 +79,8 @@ jobs:
           echo "OK"
 
   pytest-full:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     needs: detect-paths
     steps:
       - name: No-op when backend full pytest not required
@@ -83,40 +90,28 @@ jobs:
           echo "detect_reason=${{ needs.detect-paths.outputs.reason }}"
       - uses: actions/checkout@v4
         if: needs.detect-paths.outputs.backend == 'true'
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         if: needs.detect-paths.outputs.backend == 'true'
         with:
           python-version: "3.12"
+      # requirements.txt builds datarelay-dataplane (Rust) from ./native/crates/drc-py.
+      - uses: ./.github/actions/setup-native-toolchain
+        if: needs.detect-paths.outputs.backend == 'true'
+        with:
+          cache-key: native-wheel
+          save-cache: "false"
       - name: Install dependencies
         if: needs.detect-paths.outputs.backend == 'true'
         run: pip install -r requirements.txt
-      - name: Full backend pytest (compose + migrate + pytest)
+      - name: Full backend pytest (owned native fixtures)
         id: backend_full
         if: needs.detect-paths.outputs.backend == 'true'
         env:
           CI: "true"
-          GDC_BACKEND_FULL_TEST_RESET_CONFIRM: YES_I_RESET_GDC_PYTEST_CATALOG_ONLY
         run: |
-          set -o pipefail
-          bash scripts/test/run-backend-full.sh --fresh-schema 2>&1 | tee backend-full-ci.log
-      - name: Publish backend failure summary
-        if: failure() && needs.detect-paths.outputs.backend == 'true'
-        run: |
-          {
-            echo "## Backend full pytest failure (tail)"
-            echo ""
-            echo '```'
-            if [[ -f backend-full-ci.log ]]; then
-              tail -n 250 backend-full-ci.log
-            else
-              echo "backend-full-ci.log missing"
-            fi
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload backend CI log
-        if: failure() && needs.detect-paths.outputs.backend == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-full-ci-log
-          path: backend-full-ci.log
-          if-no-files-found: ignore
+          bash scripts/test/run-native-backend.sh "$(command -v python3)" /usr/lib/postgresql/16/bin "$RUNNER_TEMP/native-full-evidence" full
+      - name: Verify real isolated PostgreSQL backup and restore
+        if: needs.detect-paths.outputs.backend == 'true'
+        run: bash scripts/test/run-native-restore-test.sh

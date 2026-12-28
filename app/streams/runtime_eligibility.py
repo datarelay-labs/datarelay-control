@@ -17,6 +17,13 @@ from typing import Any
 PUSH_ONLY_SCHEDULER_STREAM_TYPES = frozenset({"WEBHOOK_RECEIVER", "WEBHOOK", "WEBHOOK_PUSH"})
 
 
+# Same wording as PUSH_SOURCE_RUN_NOTE in the frontend.
+PUSH_SOURCE_RUN_MESSAGE = (
+    "This Stream processes events when the sender posts them to the webhook URL, so there is nothing to run by "
+    "hand or to backfill. To check it, send an event to that URL."
+)
+
+
 def is_push_only_stream_type(stream_type: str | None) -> bool:
     """True for push ingest types the scheduler must never poll."""
 
@@ -27,6 +34,12 @@ def is_stream_scheduler_runnable(*, enabled: bool, status: str | None) -> bool:
     """True only when the Stream is explicitly started for delivery."""
 
     return bool(enabled) and str(status or "") == "RUNNING"
+
+
+def push_ingest_paused(status: str | None) -> bool:
+    """A failure policy paused the Stream: push receivers refuse events until it is started (BFS F-1807)."""
+
+    return str(status or "").strip().upper() == "PAUSED"
 
 
 def stream_row_is_scheduler_runnable(stream: Any) -> bool:

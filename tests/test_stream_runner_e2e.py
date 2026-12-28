@@ -931,3 +931,40 @@ def test_checkpoint_not_advanced_skipped_has_run_complete_retry_hint(db: Session
     assert rps.get("checkpoint_updated") is False
     assert rps.get("retry_pending") is True
     assert rps.get("update_reason") == "skipped_due_to_failure"
+
+def test_exclusive_numeric_cursor_holds_and_recovers_required_routes(db: Session) -> None:
+    """Use the existing failure-injection adapters and real checkpoint store."""
+    seeded=_seed_stream_runtime(db,failure_policies=["LOG_AND_CONTINUE","LOG_AND_CONTINUE"])
+    sid=seeded["stream_id"]
+    stream=db.get(Stream,sid)
+    stream.config_json={"method":"GET","endpoint":"/events","event_array_path":"$.items",
+        "event_root_path":"","incremental_fetch":{"strategy":"cursor","cursor_field":"$.id",
+        "cursor_semantics":"exclusive_numeric"},
+        "pagination":{"type":"Cursor based","cursor_param":"after"},
+        "params":{"after":"{{checkpoint.next_cursor}}"}}
+    mapping=db.query(Mapping).filter(Mapping.stream_id==sid).one()
+    mapping.field_mappings_json={"event_id":"$.public_id","message":"$.message","vendor":"$.vendor"}
+    cp=db.query(Checkpoint).filter(Checkpoint.stream_id==sid).one()
+    cp.checkpoint_value_json={"next_cursor":0}
+    db.commit()
+    poller=_FakePoller(response={"items":[
+        {"id":1,"public_id":"first","message":"a","vendor":"fixture"},
+        {"id":2,"public_id":"second","message":"b","vendor":"fixture"}]})
+    failed_url="https://receiver-1.example.com/events"
+    sender=_FakeWebhookSender(fail_urls={failed_url})
+    runner=_build_runner(poller=poller,webhook_sender=sender)
+    first=runner.run(load_stream_context(db,sid),db=db)
+    assert not first["checkpoint_updated"]
+    db.expire_all()
+    assert strip_route_delivery_state(_checkpoint_value(db,sid))=={"next_cursor":0}
+    assert len(sender.calls)==2
+    sender.fail_urls.clear()
+    second=runner.run(load_stream_context(db,sid),db=db)
+    assert second["checkpoint_updated"]
+    db.expire_all()
+    saved=_checkpoint_value(db,sid)
+    assert saved["next_cursor"]==2 and saved["connector_cursor"]==2
+    assert saved["last_success_event"]["event_id"]=="second"
+    assert [c["config"]["url"] for c in sender.calls].count(failed_url)==2
+    assert len(sender.calls)==3
+    assert [c["checkpoint"]["next_cursor"] for c in poller.calls]==[0,0]

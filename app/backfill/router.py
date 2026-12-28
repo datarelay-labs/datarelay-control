@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.backfill.schemas import (
@@ -18,16 +18,16 @@ router = APIRouter()
 
 
 @router.post("/replay", response_model=BackfillJobRead, status_code=status.HTTP_201_CREATED)
-async def replay_stream_backfill(payload: BackfillReplayRequest, db: Session = Depends(get_db)) -> BackfillJobRead:
+async def replay_stream_backfill(payload: BackfillReplayRequest, request: Request, db: Session = Depends(get_db)) -> BackfillJobRead:
     """Operational replay: historical window through the existing stream pipeline (checkpoint-safe)."""
 
-    row = service.replay_stream_backfill(db, payload)
+    row = service.replay_stream_backfill(db, payload, request=request)
     return BackfillJobRead.model_validate(row)
 
 
 @router.post("/jobs", response_model=BackfillJobRead, status_code=status.HTTP_201_CREATED)
-async def create_backfill_job(payload: BackfillJobCreate, db: Session = Depends(get_db)) -> BackfillJobRead:
-    row = service.create_backfill_job(db, payload)
+async def create_backfill_job(payload: BackfillJobCreate, request: Request, db: Session = Depends(get_db)) -> BackfillJobRead:
+    row = service.create_backfill_job(db, payload, request=request)
     return BackfillJobRead.model_validate(row)
 
 
@@ -49,14 +49,14 @@ async def get_backfill_job(job_id: int, db: Session = Depends(get_db)) -> Backfi
 
 
 @router.post("/jobs/{job_id}/start", response_model=BackfillJobRead)
-async def start_backfill_job(job_id: int, db: Session = Depends(get_db)) -> BackfillJobRead:
-    row = service.start_backfill_job(db, job_id)
+async def start_backfill_job(job_id: int, request: Request, db: Session = Depends(get_db)) -> BackfillJobRead:
+    row = service.start_backfill_job(db, job_id, request=request)
     return BackfillJobRead.model_validate(row)
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=BackfillJobRead)
-async def cancel_backfill_job(job_id: int, db: Session = Depends(get_db)) -> BackfillJobRead:
-    row = service.cancel_backfill_job(db, job_id)
+async def cancel_backfill_job(job_id: int, request: Request, db: Session = Depends(get_db)) -> BackfillJobRead:
+    row = service.cancel_backfill_job(db, job_id, request=request)
     return BackfillJobRead.model_validate(row)
 
 

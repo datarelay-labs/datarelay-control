@@ -17,8 +17,10 @@ import {
   logsExplorerPath,
   routeEditPath,
   streamRuntimePath,
+  schemaChangesPath,
 } from '../../config/nav-paths'
 import { extractCapacityConfig } from '../destinations/destination-mini-charts'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 type CapacityAlert = {
   destinationId: number
   destinationName: string
@@ -63,10 +65,7 @@ function operationalProblemTarget(problem: OperationalProblem): string {
 }
 
 function fmtTime(value: string | null | undefined): string {
-  if (!value) return '—'
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return value
-  return parsed.toLocaleString()
+  return formatTimestampWithResolvedTimezone(value)
 }
 function severityRank(value: 'critical' | 'warning'): number {
   return value === 'critical' ? 0 : 1
@@ -203,7 +202,7 @@ export function OperationalAlertsPage() {
       >
         <SummaryCard label="No data streams" value={noDataCount} href="/streams?filter=no-data" />
         <SummaryCard label="Degraded streams" value={degradedStreamCount} href={NAV_PATH.streams} />
-        <SummaryCard label="Schema drift" value={schemaDriftCount} href={NAV_PATH.governance} unknownLabel="—" />
+        <SummaryCard label="Schema drift" value={schemaDriftCount} href={schemaChangesPath(bundle.dashboard?.open_schema_field_drift_streams)} unknownLabel="—" />
         <SummaryCard label="Capacity warnings" value={capacity.length} href="/destinations?filter=warning" />
       </section>
       {empty ? (

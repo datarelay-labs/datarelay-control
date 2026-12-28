@@ -116,7 +116,11 @@ def _seed(
         source_id=source.id,
         name=f"pytest-r2-stream-{suffix}",
         stream_type="HTTP_API_POLLING",
-        config_json={"endpoint": "/events", "event_array_path": "$.items"},
+        config_json={
+            "endpoint": "/events",
+            "event_array_path": "$.items",
+            "params": {"since": "{{checkpoint.last_timestamp}}"},
+        },
         polling_interval=60,
         enabled=True,
         status="RUNNING",
@@ -535,3 +539,105 @@ def test_dynamic_route_failure_never_holds_the_checkpoint(harness: Any) -> None:
     after = _checkpoint(db, sid)
     assert after["last_success_event"]["event_id"] == "e2"
     assert ROUTE_DELIVERY_STATE_KEY not in after
+
+
+class _PagedPoller:
+    """An API with a page limit: oldest events after the saved position first."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.items: list[dict[str, Any]] = []
+        self.volatile = False
+        self._calls = 0
+
+    def fetch(self, source_config: dict[str, Any], stream_config: dict[str, Any], checkpoint: Any) -> Any:
+        self._calls += 1
+        last = str(((checkpoint or {}).get("last_success_event") or {}).get("event_id") or "")
+        items = [dict(item) for item in self.items if item["id"] > last][: self.limit]
+        if self.volatile:
+            items = [{**item, "read_no": self._calls} for item in items]
+        return {"items": items}
+
+
+def _dedup_harness(db: Session, sender: _ReceiverSender, *, policies: list[str]) -> tuple[StreamRunner, _PagedPoller, int]:
+    poller = _PagedPoller(limit=2)
+    runner = StreamRunner(
+        poller=poller,  # type: ignore[arg-type]
+        source_limiter=_AllowAllLimiter(),  # type: ignore[arg-type]
+        destination_limiter=_AllowAllLimiter(),  # type: ignore[arg-type]
+        webhook_sender=sender,  # type: ignore[arg-type]
+        syslog_sender=_NoSyslog(),  # type: ignore[arg-type]
+    )
+    seeded = _seed(db, failure_policies=policies, checkpoint_value={"last_success_event": {"event_id": "a0"}})
+    stream = db.get(Stream, seeded["stream_id"])
+    stream.config_json = {
+        **stream.config_json,
+        "deduplication": {
+            "enabled": True,
+            "key_field": "custom_jsonpath",
+            "custom_jsonpath": "$.id",
+            "scope": "last_n_hours",
+            "window_hours": 24,
+        },
+    }
+    db.commit()
+    poller.items = _events("e1", "e2", "e3", "e4", "e5")
+    return runner, poller, seeded["stream_id"]
+
+
+@pytest.mark.parametrize("volatile", [False, True], ids=["same_content", "content_changes_per_read"])
+def test_dedup_does_not_drop_events_another_route_still_owes(db_session: Session, volatile: bool) -> None:
+    """F-2835: Deduplication dropped the held page, so neither Route ever got anything again."""
+
+    sender = _ReceiverSender()
+    runner, poller, sid = _dedup_harness(db_session, sender, policies=["RETRY_AND_BACKOFF", "RETRY_AND_BACKOFF"])
+    poller.volatile = volatile
+    sender.fail_urls = {_url(1)}
+    for _ in range(3):
+        _poll(db_session, runner, sid)
+    assert sender.accepted == {_url(0): ["e1", "e2"]}
+    assert sender.attempts[_url(1)] == [["e1", "e2"]] * 3
+    assert _checkpoint(db_session, sid)["last_success_event"]["event_id"] == "a0"
+
+    sender.fail_urls = set()
+    for _ in range(4):
+        _poll(db_session, runner, sid)
+    assert sender.accepted[_url(0)] == ["e1", "e2", "e3", "e4", "e5"]
+    assert sender.accepted[_url(1)] == ["e1", "e2", "e3", "e4", "e5"]
+    assert _checkpoint(db_session, sid)["last_success_event"]["event_id"] == "e5"
+
+
+def test_dedup_window_moves_on_when_the_failing_route_is_turned_off_or_set_to_continue(db_session: Session) -> None:
+    """F-2835: the operator can let the healthy Route go on while the other destination stays down."""
+
+    sender = _ReceiverSender()
+    runner, _poller, sid = _dedup_harness(db_session, sender, policies=["RETRY_AND_BACKOFF", "RETRY_AND_BACKOFF"])
+    sender.fail_urls = {_url(1)}
+    _poll(db_session, runner, sid)
+    _poll(db_session, runner, sid)
+    route = db_session.query(Route).filter(Route.stream_id == sid).order_by(Route.id.desc()).first()
+    route.failure_policy = "LOG_AND_CONTINUE"
+    db_session.commit()
+    for _ in range(3):
+        _poll(db_session, runner, sid)
+    assert sender.accepted == {_url(0): ["e1", "e2", "e3", "e4", "e5"]}
+    # Every event the failing Route did not get waits in the Replay Center.
+    from app.replay.models import StreamReplayEvent
+
+    held = [
+        event["event_id"]
+        for job in db_session.query(StreamReplayEvent).filter(StreamReplayEvent.stream_id == sid)
+        for event in job.protected_payload_json["events"]
+    ]
+    assert set(held) == {"e1", "e2", "e3", "e4", "e5"}
+
+
+def test_dedup_still_drops_a_settled_event_the_source_returns_again(db_session: Session) -> None:
+    sender = _ReceiverSender()
+    runner, poller, sid = _dedup_harness(db_session, sender, policies=["RETRY_AND_BACKOFF", "RETRY_AND_BACKOFF"])
+    for _ in range(3):
+        _poll(db_session, runner, sid)
+    poller.items = [{"id": "e6", "message": "new"}]
+    poller.fetch = lambda *_a: {"items": _events("e5", "e6")}  # type: ignore[method-assign]
+    _poll(db_session, runner, sid)
+    assert sender.accepted[_url(0)] == sender.accepted[_url(1)] == ["e1", "e2", "e3", "e4", "e5", "e6"]

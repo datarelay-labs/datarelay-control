@@ -5,8 +5,8 @@ Implements the Frappe login + resource contract used by Data Relay session_login
   POST /api/method/login  (form usr/pwd or JSON) → Set-Cookie: sid=...
   GET  /api/resource/<Doctype> with sid cookie → business records
 
-Not a full ERPNext Docker stack. Prefer this when host memory cannot host
-full frappe_docker. Still exercises real Data Relay session_login (no bypass).
+Not a full ERPNext deployment. Prefer this when host memory cannot host
+full ERPNext. Still exercises real Data Relay session_login (no bypass).
 """
 
 from __future__ import annotations

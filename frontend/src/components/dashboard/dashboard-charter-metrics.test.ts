@@ -543,3 +543,11 @@ describe('dashboard-charter-metrics', () => {
     expect(breakdown.destinations).toEqual([{ label: 'API', count: 1 }])
   })
 })
+
+describe('traffic overview counts (F-2744)', () => {
+  it('uses the counted events, not the rate times the success rate', () => {
+    const base = snapshot()
+    const counted = { ...base, global: { ...base.global, incoming_events_5m: 9, delivered_events_5m: 9 } }
+    expect(deriveTrafficOverviewFromSnapshot(counted)).toMatchObject({ incomingEvents: 9, outgoingEvents: 9 })
+  })
+})

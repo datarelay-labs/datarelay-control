@@ -104,7 +104,8 @@ def test_quarantine_detail_reports_replay_available_with_pending_job(
             delivery_kind="base_route",
             status=REPLAY_STATUS_PENDING,
             protected_payload_json={"events": [{"id": 1}]},
-            delivery_context_json={"destination_type": "WEBHOOK"},
+            # The job of this held event, not of its Stream (BFS F-2758).
+            delivery_context_json={"replay_origin": "quarantine", "quarantine_event_id": held.id},
             event_count=1,
             created_at=now,
             updated_at=now,

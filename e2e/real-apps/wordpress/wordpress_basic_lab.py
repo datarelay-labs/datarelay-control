@@ -5,7 +5,7 @@ Implements WP REST shapes used by Data Relay Basic Auth validation:
   GET /wp-json/wp/v2/posts|pages|users|comments|categories
   Authorization: Basic ...
 
-Full WordPress+MySQL Docker is deferred when host memory is constrained.
+A full WordPress+MySQL deployment is deferred when host memory is constrained.
 This is real-application-shaped Basic Auth validation (not WireMock protocol stubs).
 """
 

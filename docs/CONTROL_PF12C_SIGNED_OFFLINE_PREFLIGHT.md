@@ -114,7 +114,7 @@ tampered archive/manifest/signature, wrong trust fingerprint, mismatched
 product/publisher/filename, duplicated JSON, invalid metadata, trust-key
 placement/symlink (including parent-directory links) and CLI output without
 leaking payload bytes. The tests
-do not install Docker, execute an installer, access a real release,
+do not execute an installer, access a real release,
 write an operator trust store or touch a production DB.
 
 **Still not implemented/approved:** real owner-pinned publisher trust

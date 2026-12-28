@@ -76,7 +76,7 @@ export function RemoteFileConnectorFields({
         />
       </label>
       <label className={cn('text-[12px] font-medium', gdcUi.textTitle)} htmlFor="remote-file-password">
-        Password {passwordConfigured ? <span className="text-gdc-muted">(leave mask to keep)</span> : null}
+        Password {passwordConfigured ? <span className="text-gdc-muted">(leave the mask to keep it, empty the field to remove it)</span> : null}
         <input
           id="remote-file-password"
           type="password"
@@ -84,21 +84,28 @@ export function RemoteFileConnectorFields({
           autoComplete="new-password"
           value={form.remote_password ?? ''}
           onChange={(e) => set('remote_password', e.target.value)}
-          placeholder={passwordConfigured ? '********' : ''}
         />
       </label>
+      {passwordConfigured && !(form.remote_password ?? '').trim() ? (
+        <p role="status" className={cn('text-[11px]', gdcUi.textMuted)}>The saved password is removed when you save.</p>
+      ) : null}
       <p className={cn('text-[11px]', gdcUi.textMuted)}>Provide password or private key (PEM), not both empty.</p>
       <label className={cn('text-[12px] font-medium', gdcUi.textTitle)} htmlFor="remote-file-private-key">
-        Private key (PEM) {privateKeyConfigured ? <span className="text-gdc-muted">(masked when saved)</span> : null}
+        Private key (PEM) {privateKeyConfigured ? <span className="text-gdc-muted">(leave the mask to keep it, empty the field to remove it)</span> : null}
         <textarea
           id="remote-file-private-key"
           className={cn('mt-1 min-h-[120px] w-full font-mono text-[11px]', inputCls)}
           spellCheck={false}
           value={form.remote_private_key ?? ''}
           onChange={(e) => set('remote_private_key', e.target.value)}
-          placeholder={privateKeyConfigured ? '********' : '-----BEGIN OPENSSH PRIVATE KEY-----'}
+          placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
         />
       </label>
+      {privateKeyConfigured && !(form.remote_private_key ?? '').trim() ? (
+        <p role="status" className={cn('text-[11px]', gdcUi.textMuted)}>
+          The saved private key is removed when you save. The test below already ignores it.
+        </p>
+      ) : null}
       <label className={cn('text-[12px] font-medium', gdcUi.textTitle)} htmlFor="remote-file-passphrase">
         Private key passphrase {passphraseConfigured ? <span className="text-gdc-muted">(optional)</span> : null}
         <input
@@ -128,7 +135,7 @@ export function RemoteFileConnectorFields({
         <div className="rounded border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-800 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-200">
           <p className="font-semibold">Strict mode</p>
           <p className="mt-1">
-            The server host key must be present in <span className="font-mono">known_hosts_text</span> below and/or the
+            The server host key must be present in Known hosts text below and/or the
             system OpenSSH <span className="font-mono">known_hosts</span> file. To capture a key safely out-of-band, run on a
             trusted admin workstation (replace host/port/key type as needed):
           </p>

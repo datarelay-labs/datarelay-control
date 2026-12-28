@@ -4,6 +4,7 @@ import { fetchRetentionPreview, fetchRetentionStatus, postRetentionRun } from '.
 import type { RetentionPreviewResponse, RetentionRunResponse, RetentionStatusResponse } from '../../api/types/gdcApi'
 import { useSessionCapabilities } from '../../lib/rbac'
 import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function formatShortTs(iso: string | null | undefined): string {
   return formatTimestampWithResolvedTimezone(iso)
@@ -27,7 +28,7 @@ export function RuntimeRetentionSection() {
       setStatus(s)
     } catch (e) {
       if (signal?.cancelled) return
-      setErr(e instanceof Error ? e.message : 'Failed to load retention.')
+      setErr(formatApiErrorMessage(e, 'Failed to load retention.'))
     }
   }, [])
 
@@ -47,7 +48,7 @@ export function RuntimeRetentionSection() {
       const r = await postRetentionRun({ dry_run: true })
       setLastRun(r)
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -63,7 +64,7 @@ export function RuntimeRetentionSection() {
       setLastRun(r)
       await load()
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -79,7 +80,7 @@ export function RuntimeRetentionSection() {
         (delivery logs, validation metrics, backfill history). Dry-run only counts eligible rows.
       </div>
       <div className="mt-3 flex items-center gap-2">
-        <Database className="h-4 w-4 text-slate-500" aria-hidden />
+        <Database className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
         <h2 className="text-[12px] font-semibold text-slate-900 dark:text-slate-100">Data retention</h2>
       </div>
       <p className="mt-1 text-[10px] leading-snug text-slate-500 dark:text-gdc-muted">
@@ -171,7 +172,7 @@ export function RuntimeRetentionSection() {
           </table>
         </div>
       ) : (
-        <p className="mt-2 text-[11px] text-slate-500">No preview loaded.</p>
+        <p className="mt-2 text-[11px] text-slate-500 dark:text-gdc-muted">No preview loaded.</p>
       )}
       {lastRun ? (
         <div className="mt-3 rounded-lg border border-violet-200/90 bg-violet-50/50 p-2.5 text-[11px] dark:border-violet-900/45 dark:bg-violet-950/25">

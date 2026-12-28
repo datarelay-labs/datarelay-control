@@ -319,7 +319,7 @@ export function FinalEventPreviewPanel({
                 {w.message}
               </li>
             ))}
-            {allWarnings.length > 8 ? <li className="text-slate-500">+{allWarnings.length - 8} more</li> : null}
+            {allWarnings.length > 8 ? <li className="text-slate-500 dark:text-gdc-muted">+{allWarnings.length - 8} more</li> : null}
           </ul>
         ) : null}
 
@@ -334,7 +334,7 @@ export function FinalEventPreviewPanel({
               onClick={() => setView('json')}
               className={cn(
                 'flex flex-1 items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-semibold',
-                view === 'json' ? 'bg-white dark:bg-gdc-card' : 'text-slate-500',
+                view === 'json' ? 'bg-white dark:bg-gdc-card' : 'text-slate-500 dark:text-gdc-muted',
               )}
             >
               <Code2 className="h-3.5 w-3.5" aria-hidden />
@@ -345,7 +345,7 @@ export function FinalEventPreviewPanel({
               onClick={() => setView('table')}
               className={cn(
                 'flex flex-1 items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-semibold',
-                view === 'table' ? 'bg-white dark:bg-gdc-card' : 'text-slate-500',
+                view === 'table' ? 'bg-white dark:bg-gdc-card' : 'text-slate-500 dark:text-gdc-muted',
               )}
             >
               <LayoutGrid className="h-3.5 w-3.5" aria-hidden />
@@ -488,7 +488,7 @@ export function FinalEventPreviewPanel({
                     ))
                   : (
                       <tr className={opTr}>
-                        <td colSpan={2} className={cn(opTd, 'text-slate-500')}>
+                        <td colSpan={2} className={cn(opTd, 'text-slate-500 dark:text-gdc-muted')}>
                           No preview data for this stage yet.
                         </td>
                       </tr>

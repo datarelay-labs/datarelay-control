@@ -20,6 +20,7 @@ class SensitiveFindingEntry(BaseModel):
     finding: dict[str, Any] | None = None
     related_drift_finding_id: int | None = None
     operator_note: str | None = None
+    resolution: str | None = None
 
 
 class StreamSensitiveFindingsResponse(BaseModel):

@@ -7,6 +7,7 @@ import {
 } from '../../../api/gdcRuntimePreview'
 import { cn } from '../../../lib/utils'
 import { enrichmentDictFromRules, type WizardEnrichmentRule } from './enrichment-rules-model'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 type OverridePolicy = 'KEEP_EXISTING' | 'OVERRIDE' | 'ERROR_ON_CONFLICT'
 
@@ -98,7 +99,7 @@ export function TransformRuleDebugger({
       if (generation !== requestGenerationRef.current) return
       setResult(null)
       setMappedEvents([])
-      setError(err instanceof Error ? err.message : 'Rule preview failed')
+      setError(formatApiErrorMessage(err, 'Rule preview failed'))
     } finally {
       if (generation === requestGenerationRef.current) setLoading(false)
     }
@@ -124,7 +125,7 @@ export function TransformRuleDebugger({
       } catch (err) {
         if (generation !== requestGenerationRef.current) return
         setThroughResult(null)
-        setError(err instanceof Error ? err.message : 'Rule preview failed')
+        setError(formatApiErrorMessage(err, 'Rule preview failed'))
       } finally {
         if (generation === requestGenerationRef.current) setThroughLoading(false)
       }

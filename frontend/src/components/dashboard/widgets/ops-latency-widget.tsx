@@ -79,7 +79,7 @@ export function OpsLatencyWidget({ health, loading }: OpsLatencyWidgetProps) {
                 <>
                   {OP_LABEL.deliveryPath} #{top.row.route_id}
                   {top.row.stream_id != null ? (
-                    <span className="text-slate-500"> · stream #{top.row.stream_id}</span>
+                    <span className="text-slate-500 dark:text-gdc-muted"> · stream #{top.row.stream_id}</span>
                   ) : null}
                 </>
               )}

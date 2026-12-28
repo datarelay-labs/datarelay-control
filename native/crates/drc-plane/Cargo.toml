@@ -1,0 +1,21 @@
+[package]
+name = "drc-plane"
+description = "Data Relay Control Runtime data plane: extraction, mapping, pass-through and per-route processing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+drc-core.workspace = true
+drc-jsonata.workspace = true
+drc-jsonpath.workspace = true
+drc-regex.workspace = true
+indexmap.workspace = true
+num-bigint.workspace = true
+num-integer.workspace = true
+num-traits.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.logs.models import DeliveryLog
+from app.routes.models import Route
 
 
 def _apply_partial_success_filter(q, partial_success: bool):
@@ -18,6 +20,39 @@ def _apply_partial_success_filter(q, partial_success: bool):
     if partial_success:
         return q.filter(txt == "true")
     return q.filter(or_(txt == "false", txt.is_(None)))
+
+
+# These rows name their Route only; its Destination is known from the Route (F-2837).
+_ROUTE_ONLY_STAGES = ("route_retry_success", "route_retry_failed")
+
+
+def log_row_destination_is(destination_id: int):
+    """Filter: rows of a Destination, retry outcomes of its Routes included."""
+
+    return or_(
+        DeliveryLog.destination_id == destination_id,
+        and_(
+            DeliveryLog.destination_id.is_(None),
+            DeliveryLog.stage.in_(_ROUTE_ONLY_STAGES),
+            DeliveryLog.route_id.in_(select(Route.id).where(Route.destination_id == destination_id)),
+        ),
+    )
+
+
+def _name_route_destination(db: Session, rows: list[DeliveryLog]) -> list[DeliveryLog]:
+    """Show the Destination of the Route on rows stored without one; nothing is written back."""
+
+    missing = [
+        row
+        for row in rows
+        if row.destination_id is None and row.route_id is not None and row.stage in _ROUTE_ONLY_STAGES
+    ]
+    if missing:
+        ids = {int(row.route_id) for row in missing}
+        destinations = dict(db.query(Route.id, Route.destination_id).filter(Route.id.in_(ids)).all())
+        for row in missing:
+            set_committed_value(row, "destination_id", destinations.get(row.route_id))
+    return rows
 
 
 def list_checkpoint_update_logs_for_stream(
@@ -145,7 +180,7 @@ def search_delivery_logs(
     if route_id is not None:
         q = q.filter(DeliveryLog.route_id == route_id)
     if destination_id is not None:
-        q = q.filter(DeliveryLog.destination_id == destination_id)
+        q = q.filter(log_row_destination_is(destination_id))
     if stage is not None:
         q = q.filter(DeliveryLog.stage == stage)
     if level is not None:
@@ -157,8 +192,9 @@ def search_delivery_logs(
     if partial_success is not None:
         q = _apply_partial_success_filter(q, partial_success)
 
-    return (
-        q.order_by(DeliveryLog.created_at.desc(), DeliveryLog.id.desc()).limit(limit).all()
+    return _name_route_destination(
+        db,
+        q.order_by(DeliveryLog.created_at.desc(), DeliveryLog.id.desc()).limit(limit).all(),
     )
 
 
@@ -194,7 +230,7 @@ def page_delivery_logs(
     if route_id is not None:
         q = q.filter(DeliveryLog.route_id == route_id)
     if destination_id is not None:
-        q = q.filter(DeliveryLog.destination_id == destination_id)
+        q = q.filter(log_row_destination_is(destination_id))
     if stage is not None:
         q = q.filter(DeliveryLog.stage == stage)
     if level is not None:
@@ -214,8 +250,9 @@ def page_delivery_logs(
             )
         )
 
-    return (
-        q.order_by(DeliveryLog.created_at.desc(), DeliveryLog.id.desc()).limit(limit + 1).all()
+    return _name_route_destination(
+        db,
+        q.order_by(DeliveryLog.created_at.desc(), DeliveryLog.id.desc()).limit(limit + 1).all(),
     )
 
 
@@ -236,7 +273,7 @@ def list_timeline_delivery_logs_for_stream(
     if route_id is not None:
         q = q.filter(DeliveryLog.route_id == route_id)
     if destination_id is not None:
-        q = q.filter(DeliveryLog.destination_id == destination_id)
+        q = q.filter(log_row_destination_is(destination_id))
     if stage is not None:
         q = q.filter(DeliveryLog.stage == stage)
     if level is not None:

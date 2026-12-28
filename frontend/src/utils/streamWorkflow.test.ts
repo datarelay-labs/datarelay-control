@@ -47,7 +47,7 @@ describe('computeStreamWorkflow', () => {
     expect(wf.isRunning).toBe(false)
     expect(wf.nextStepKey).toBe('apiTest')
     expect(wf.nextStepLabel).toBe('Run API Test')
-    expect(wf.nextStepPath).toContain('/streams/malop-api/api-test')
+    expect(wf.nextStepPath).toContain('/streams/malop-api/edit?step=sample')
     expect(wf.isNumericStreamId).toBe(false)
   })
 

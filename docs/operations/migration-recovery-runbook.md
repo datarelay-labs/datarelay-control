@@ -5,12 +5,10 @@ Operational guide for PostgreSQL-only Alembic state. Does not change StreamRunne
 ## Quick validation
 
 ```bash
-# Platform stack (default)
 ./scripts/ops/validate-migrations.sh --pre-upgrade
 
-# Inside a running api container
-docker compose -f docker-compose.platform.yml run --rm --no-deps api \
-  python -m app.db.validate_migrations --json
+# JSON report with the product environment loaded
+python -m app.db.validate_migrations --json
 
 # Static DATABASE_URL reference audit
 ./scripts/ops/audit-database-urls.sh
@@ -18,14 +16,9 @@ docker compose -f docker-compose.platform.yml run --rm --no-deps api \
 
 Exit codes for `validate_migrations`: `0` ok, `1` error, `2` warnings only.
 
-## Expected catalog names
+## Running Alembic on a native install
 
-| Compose file | `POSTGRES_DB` | Typical host tools URL |
-|--------------|---------------|-------------------------|
-| `docker-compose.platform.yml` | `gdc` | `postgresql://gdc:…@127.0.0.1:55432/gdc` |
-| `deploy/docker-compose.https.yml` | `gdc` | internal only (`@postgres:5432/gdc`) |
-
-The **api** service `DATABASE_URL` is set by Compose. Host `.env` must match when you run Alembic or scripts on the host against the same volume.
+Native Linux (Ubuntu 24.04, PostgreSQL 16, systemd) is the only deployment path. The default catalog is `datarelay_control` in the dedicated `16/drcontrol` cluster; the `DATABASE_URL` comes from `/etc/datarelay-control/datarelay-control.env`. Run the `alembic` and `python -m app.db...` commands in this runbook from the active release (`/opt/datarelay-control/current`), with its venv and that env file loaded, so they target the same catalog as the running API.
 
 ## Repository head (current)
 
@@ -62,17 +55,13 @@ A single unpartitioned `delivery_logs` heap table is therefore a **historical / 
 
 **Meaning:** `alembic_version.version_num` references a migration that is not in `alembic/versions/` (never committed, removed, or applied from another branch). This orphan is still a known recovery case; it is unrelated to the current repository head above.
 
-**Do not:** `docker compose down -v`, truncate `delivery_logs`, delete migration files, or `git reset`.
+**Do not:** delete the PostgreSQL data directory, truncate `delivery_logs`, delete migration files, or `git reset`.
 
 ### Recovery procedure
 
 1. **Backup**
 
-   ```bash
-   ./scripts/release/backup-before-upgrade.sh
-   # Targets POSTGRES_DB from GDC_RELEASE_COMPOSE_FILE (default docker-compose.platform.yml → gdc).
-   # or pg_dump against the target catalog
-   ```
+   Take a backup as described in [Native backup and restore](../deployment/native-backup-restore.md), or `pg_dump -Fc` the target catalog with `scripts/ops/backup-postgres.sh`.
 
 2. **Inspect**
 
@@ -107,10 +96,8 @@ A single unpartitioned `delivery_logs` heap table is therefore a **historical / 
 
      ```bash
      # After proving schema + data effects ≡ a specific committed revision ID (not "looks close")
-     docker compose -f docker-compose.platform.yml run --rm --no-deps api \
-       alembic stamp --purge <proven_ancestor_revision>
-     docker compose -f docker-compose.platform.yml run --rm --no-deps api \
-       alembic upgrade head
+     alembic stamp --purge <proven_ancestor_revision>
+     alembic upgrade head
      ```
 
      Graph facts (not a stamp recipe by themselves):
@@ -128,8 +115,7 @@ A single unpartitioned `delivery_logs` heap table is therefore a **historical / 
 
      ```bash
      # Only when complete current-schema + data-effect equivalence is already proven
-     docker compose -f docker-compose.platform.yml run --rm --no-deps api \
-       alembic stamp --purge head
+     alembic stamp --purge head
      ```
 
    - If DDL already matches head but data effects remain unproven, do **not** stamp head and do **not** stamp an earlier ancestor to “replay” those migrations. Intervening revisions also perform non-idempotent DDL (for example `add_column` in `20260606_0042_gov_lifecycle` / `20260609_0053_product_group`), so rewinding the version table and running `upgrade head` fails on already-present objects without repairing the data. **Fail closed**: restore from backup, re-introduce the real applied history, or use a separately verified data-repair procedure with operator sign-off.
@@ -144,16 +130,12 @@ A single unpartitioned `delivery_logs` heap table is therefore a **historical / 
 
    ```bash
    ./scripts/ops/validate-migrations.sh --strict
-   docker compose -f docker-compose.platform.yml run --rm --no-deps api alembic upgrade head
+   alembic upgrade head
    ```
 
-## Upgrade path (`scripts/release/upgrade.sh`)
+## Upgrade path
 
-1. Mandatory backup  
-2. Image build  
-3. **Pre-upgrade** `validate_migrations --pre-upgrade` (fails on orphan; allows “behind head”)  
-4. `alembic upgrade head`  
-5. Rolling service refresh  
+The native upgrade ([Native upgrade, rollback and removal](../deployment/native-upgrade-rollback.md)) takes a backup, runs **pre-upgrade** `validate_migrations --pre-upgrade` (fails on orphan; allows “behind head”), runs the migrate unit (`alembic upgrade head`) and restarts the systemd target.
 
 ## Startup diagnostics
 
@@ -163,10 +145,9 @@ A single unpartitioned `delivery_logs` heap table is therefore a **historical / 
 
 ## Safe rollback
 
-1. `docker compose -f <compose> down` (no `-v`)  
-2. Restore Postgres from `deploy/backups/` per `docs/deployment/backup-restore.md`  
-3. Checkout previous release image/git tag  
-4. `alembic upgrade head` only after `validate-migrations` passes on restored DB  
+1. Follow the native rollback admission in [Native upgrade, rollback and removal](../deployment/native-upgrade-rollback.md) (data is kept).  
+2. Restore PostgreSQL only per [Native backup and restore](../deployment/native-backup-restore.md).  
+3. `alembic upgrade head` only after `validate-migrations` passes on the restored DB.  
 
 ## Related
 

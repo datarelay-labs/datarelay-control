@@ -143,15 +143,6 @@ export const LazyStreamsConsole = suspend(
 export const LazyStreamEditPage = suspend(
   lazyNamed(() => import('../components/streams/stream-edit-wizard-page'), 'StreamEditWizardPage'),
 )
-export const LazyStreamMappingPage = suspend(
-  lazyNamed(() => import('../components/streams/stream-mapping-page'), 'StreamMappingPage'),
-)
-export const LazyStreamApiTestPage = suspend(
-  lazyNamed(() => import('../components/streams/stream-api-test-page'), 'StreamApiTestPage'),
-)
-export const LazyStreamEnrichmentPage = suspend(
-  lazyNamed(() => import('../components/streams/stream-enrichment-page'), 'StreamEnrichmentPage'),
-)
 
 // Connectors (eager → lazy)
 export const LazyConnectorsOverviewPage = suspend(
@@ -165,12 +156,6 @@ export const LazyNewConnectorWizardPage = suspend(
 )
 
 // Mappings (eager → lazy)
-export const LazyMappingsOverviewPage = suspend(
-  lazyNamed(() => import('../components/mappings/mappings-overview-page'), 'MappingsOverviewPage'),
-)
-export const LazyMappingEditPage = suspend(
-  lazyNamed(() => import('../components/mappings/mapping-edit-page'), 'MappingEditPage'),
-)
 
 // Templates (eager → lazy)
 export const LazyTemplatesOverviewPage = suspend(

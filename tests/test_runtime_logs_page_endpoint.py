@@ -627,3 +627,26 @@ def test_logs_page_limit_validation_422(logs_page_client: TestClient, db_session
     db_session.commit()
     assert logs_page_client.get("/api/v1/runtime/logs/page", params={"limit": 0}).status_code == 422
     assert logs_page_client.get("/api/v1/runtime/logs/page", params={"limit": 501}).status_code == 422
+
+
+def test_logs_page_carries_governance_decision_facts(logs_page_client: TestClient, db_session: Session) -> None:
+    """BFS F-502: list rows keep payload_sample out, but a governance-stage row carries the
+    decision values it recorded so the browser can show an Audit only decision."""
+
+    h = _seed_stream_two_routes(db_session)
+    _log(
+        db_session,
+        connector_id=h["connector_id"],
+        stream_id=h["stream_id"],
+        route_id=h["route_a_id"],
+        destination_id=h["dest_a_id"],
+        stage="policy_evaluation_complete",
+        payload_sample={"matched_policy_count": 1, "audit_event_count": 1, "secret": "x"},
+    )
+    db_session.commit()
+
+    r = logs_page_client.get("/api/v1/runtime/logs/page", params=_stream_scope(h))
+    assert r.status_code == 200
+    item = r.json()["items"][0]
+    assert item["governance_facts"] == {"matched_policy_count": 1, "audit_event_count": 1}
+    assert "payload_sample" not in item

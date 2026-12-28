@@ -23,6 +23,7 @@ export type StreamHealthCounts = {
 const REASON_PRIORITY = {
   authenticationFailed: 1,
   connectionFailed: 2,
+  postsRejected: 2.5,
   noData: 3,
   sourceError: 4,
   destinationError: 5,
@@ -80,8 +81,15 @@ export function formatStreamOpsEps(events1h: number): string {
   return formatThroughputEps(eps)
 }
 
-function isConnectorStopped(connector: ConnectorRead): boolean {
-  return String(connector.status ?? '').trim().toUpperCase() === 'STOPPED'
+function isConnectorStopped(connector: ConnectorRead, ops: ConnectorOperationsRow | undefined): boolean {
+  if (String(connector.status ?? '').trim().toUpperCase() !== 'STOPPED') return false
+  // The stored connector status is not driven by Stream lifecycle. A connector whose
+  // Streams are running is delivering, so its runtime evidence wins over that field.
+  return !(ops?.streams ?? []).some((s) => String(s.status ?? '').trim().toUpperCase() === 'RUNNING')
+}
+
+function isPushReceiverConnector(connector: ConnectorRead): boolean {
+  return String(connector.connector_type ?? '').trim().toLowerCase() === 'webhook_receiver'
 }
 
 function authFailed(connector: ConnectorRead): boolean {
@@ -226,19 +234,22 @@ function countIssueTypes(streams: readonly ConnectorStreamOpsSummary[]): {
   sourceError: number
   destinationError: number
   connectionError: number
+  postsRejected: number
 } {
   let noData = 0
   let sourceError = 0
   let destinationError = 0
   let connectionError = 0
+  let postsRejected = 0
   for (const s of streams) {
     const issue = s.primary_issue ?? ''
     if (issue.startsWith('No Data')) noData += 1
     else if (/connection|timeout|unreachable|refused/i.test(issue)) connectionError += 1
     else if (issue === 'Source Error') sourceError += 1
+    else if (issue.startsWith('Posts rejected')) postsRejected += 1
     else if (issue === 'Destination Error') destinationError += 1
   }
-  return { noData, sourceError, destinationError, connectionError }
+  return { noData, sourceError, destinationError, connectionError, postsRejected }
 }
 
 /** Critical stream count → connector health tier (small-connector aware). */
@@ -265,7 +276,7 @@ export function computeConnectorHealth(
   ops: ConnectorOperationsRow | undefined,
   nowMs = Date.now(),
 ): ConnectorHealthResult {
-  if (isConnectorStopped(connector)) {
+  if (isConnectorStopped(connector, ops)) {
     return { health: 'Stopped', reason: 'Disabled' }
   }
 
@@ -291,14 +302,16 @@ export function computeConnectorHealth(
     candidates.push({ rank: REASON_PRIORITY.connectionFailed, reason: 'Connection Failed', health: 'Critical' })
   }
 
+  // A push receiver waits for producers; silence is a reason to look, not a failure (BFS F-302).
+  const pushReceiver = isPushReceiverConnector(connector)
   if (total > 0 && issues.noData === total) {
     candidates.push({
       rank: REASON_PRIORITY.noData,
       reason: freshness ?? 'No Data (all streams)',
-      health: 'Critical',
+      health: pushReceiver ? 'Warning' : 'Critical',
     })
   } else if (freshness === 'No Data (24h)' || freshness === 'Never') {
-    candidates.push({ rank: REASON_PRIORITY.noData, reason: freshness, health: 'Critical' })
+    candidates.push({ rank: REASON_PRIORITY.noData, reason: freshness, health: pushReceiver ? 'Warning' : 'Critical' })
   } else if (freshness === 'No Data (6h)' || freshness === 'No Data (1h)') {
     candidates.push({ rank: REASON_PRIORITY.noData, reason: freshness, health: 'Warning' })
   }
@@ -307,6 +320,10 @@ export function computeConnectorHealth(
     candidates.push({ rank: REASON_PRIORITY.sourceError, reason: 'Source Error', health: 'Warning' })
   } else if (issues.sourceError > 0 && issues.sourceError >= issues.destinationError) {
     candidates.push({ rank: REASON_PRIORITY.sourceError, reason: 'Source Error', health: 'Warning' })
+  }
+
+  if (issues.postsRejected > 0) {
+    candidates.push({ rank: REASON_PRIORITY.postsRejected, reason: 'Posts rejected (HTTP 401)', health: 'Warning' })
   }
 
   if (issues.destinationError > 0) {

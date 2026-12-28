@@ -89,9 +89,9 @@ export function PagePurposeHeader({
       >
         <div className="space-y-2">
           {showTitle ? (
-            <h1 id={titleId} className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+            <h2 id={titleId} className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
               {title}
-            </h1>
+            </h2>
           ) : null}
           <p className="max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-gdc-muted">{purpose}</p>
         </div>

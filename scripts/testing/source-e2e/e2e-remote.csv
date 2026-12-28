@@ -1,0 +1,3 @@
+event_id,message,severity
+e2e-csv-1,csv row one,info
+e2e-csv-2,csv row two,low

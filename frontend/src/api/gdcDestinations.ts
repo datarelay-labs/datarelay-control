@@ -256,13 +256,16 @@ export async function testDestination(destinationId: number): Promise<Destinatio
 }
 
 /** Connectivity probe using unsaved form values (does not write destination test columns until saved row test). */
-export async function previewTestDestination(payload: DestinationWritePayload & { name: string }): Promise<DestinationTestResult> {
+export async function previewTestDestination(
+  payload: DestinationWritePayload & { name: string; destination_id?: number },
+): Promise<DestinationTestResult> {
   return requestJson<DestinationTestResult>(`${GDC_API_PREFIX}/destinations/preview-test`, {
     method: 'POST',
     body: JSON.stringify({
       name: payload.name,
       destination_type: payload.destination_type,
       config_json: payload.config_json,
+      ...(payload.destination_id != null ? { destination_id: payload.destination_id } : {}),
     }),
   })
 }

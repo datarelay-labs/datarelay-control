@@ -34,6 +34,7 @@ import {
   type ExtractionValidateResponse,
   type HttpApiTestResponse,
 } from '../../api/gdcRuntimePreview'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const WIZARD_STEPS = [
   { key: 'connector', title: 'Select Connector', subtitle: 'Choose a connector' },
@@ -142,7 +143,7 @@ function JsonTree({ value, path, depth, search, expanded, selectedPath, onToggle
 
   if (value === null || value === undefined) {
     return (
-      <div className="pl-2 font-mono text-[11px] text-slate-500">
+      <div className="pl-2 font-mono text-[11px] text-slate-500 dark:text-gdc-muted">
         <span className="text-violet-600 dark:text-violet-400">null</span>
       </div>
     )
@@ -293,7 +294,7 @@ function JsonTree({ value, path, depth, search, expanded, selectedPath, onToggle
         return (
           <div key={childPath} className="flex flex-wrap items-center gap-2 py-0.5 pl-6 font-mono text-[11px]">
             <span className="font-semibold text-slate-700 dark:text-slate-200">{key}</span>
-            <span className="text-slate-500">{String(val)}</span>
+            <span className="text-slate-500 dark:text-gdc-muted">{String(val)}</span>
             <span className="rounded bg-slate-100 px-1 text-[9px] font-bold uppercase text-slate-500 dark:bg-gdc-elevated">{typeof val}</span>
           </div>
         )
@@ -361,7 +362,7 @@ export function StreamApiTestPage() {
 
   useEffect(() => {
     if (numericId == null) {
-      setLoadError('Streams 목록에서 스트림을 선택하면 숫자 stream id로 이 페이지가 열립니다.')
+      setLoadError('Select a Stream in the Streams list to open this page for it.')
       setWorkflowSourceType(null)
       return
     }
@@ -377,7 +378,7 @@ export function StreamApiTestPage() {
         ])
         if (cancelled) return
         if (!stream || !cfg) {
-          setLoadError('스트림 또는 매핑 설정을 불러오지 못했습니다.')
+          setLoadError('The Stream or mapping settings could not be loaded.')
           setWorkflowSourceType(null)
           return
         }
@@ -447,7 +448,7 @@ export function StreamApiTestPage() {
         setHttpResult(null)
         setSendError(null)
       } catch (e) {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : '로드 실패')
+        if (!cancelled) setLoadError(formatApiErrorMessage(e, 'Loading failed'))
       } finally {
         if (!cancelled) setConfigLoading(false)
       }
@@ -471,7 +472,7 @@ export function StreamApiTestPage() {
 
   const headersText = useMemo(() => {
     const h = httpResult?.response?.headers
-    if (!h || typeof h !== 'object') return '// (응답 헤더 없음)'
+    if (!h || typeof h !== 'object') return '// (no response headers)'
     const lines = Object.entries(h).map(([k, v]) => `${k}: ${v}`)
     const statusLine = httpResult?.response
       ? `HTTP ${httpResult.response.status_code} (${httpResult.response.latency_ms} ms)`
@@ -483,7 +484,7 @@ export function StreamApiTestPage() {
   const arrayEvents = Array.isArray(resolvedEvents) ? resolvedEvents : []
   const firstEvent = arrayEvents[0]
   const eventJsonText = useMemo(
-    () => (firstEvent !== undefined ? JSON.stringify(firstEvent, null, 2) : '// 경로에 이벤트가 없습니다'),
+    () => (firstEvent !== undefined ? JSON.stringify(firstEvent, null, 2) : '// no event at this path'),
     [firstEvent],
   )
 
@@ -563,7 +564,7 @@ export function StreamApiTestPage() {
       })
       .catch((err) => {
         setPathValidated(false)
-        setExtractionValidationMessage(`Validation request failed: ${err instanceof Error ? err.message : String(err)}`)
+        setExtractionValidationMessage(`Validation request failed: ${formatApiErrorMessage(err)}`)
       })
       .finally(() => setValidatingExtraction(false))
   }, [checkpointPathInput, eventPath, eventRootPathInput, extractionMode, httpResult?.response?.parsed_json, previewRoot])
@@ -597,7 +598,7 @@ export function StreamApiTestPage() {
       try {
         await persistDedup()
       } catch (e) {
-        setSendError(e instanceof Error ? e.message : 'Could not save the deduplication setting.')
+        setSendError(formatApiErrorMessage(e, 'Could not save the deduplication setting.'))
         return
       } finally {
         setContinueBusy(false)
@@ -609,11 +610,11 @@ export function StreamApiTestPage() {
   const sendRequest = useCallback(async () => {
     if (numericId == null || requestBusy) return
     if (!endpointPath.trim()) {
-      setSendError('endpoint 경로가 필요합니다.')
+      setSendError('An endpoint path is required.')
       return
     }
     if (connectorId == null && !baseUrl.trim()) {
-      setSendError('connector가 없을 때는 Base URL이 필요합니다.')
+      setSendError('A Base URL is required when no Connector is set.')
       return
     }
     setRequestBusy(true)
@@ -657,10 +658,10 @@ export function StreamApiTestPage() {
       })
       setHttpResult(res)
       if (!res.ok) {
-        setSendError(res.message ?? res.error_type ?? '요청 실패')
+        setSendError(res.message ?? res.error_type ?? 'Request failed')
       }
     } catch (e) {
-      setSendError(e instanceof Error ? e.message : '요청 실패')
+      setSendError(formatApiErrorMessage(e, 'Request failed'))
     } finally {
       setRequestBusy(false)
     }
@@ -725,18 +726,18 @@ export function StreamApiTestPage() {
           {configLoading ? (
             <p className="inline-flex items-center gap-2 text-[12px] text-slate-600">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-              스트림 설정 로드 중…
+              Loading the Stream settings…
             </p>
           ) : null}
           {loadError ? <p className="text-[12px] font-medium text-amber-800 dark:text-amber-200">{loadError}</p> : null}
           {numericId != null ? (
             <p className="text-[11px] text-slate-600 dark:text-gdc-muted">
               <span className="font-semibold text-slate-800 dark:text-slate-200">{streamTitle}</span>{' '}
-              <span className="font-mono text-slate-500">stream_id={numericId}</span>
+              <span className="font-mono text-slate-500 dark:text-gdc-muted">stream_id={numericId}</span>
               {connectorLabel ? (
                 <>
                   {' '}
-                  · 커넥터 <span className="font-semibold">{connectorLabel}</span>
+                  · Connector <span className="font-semibold">{connectorLabel}</span>
                 </>
               ) : null}
             </p>
@@ -816,7 +817,7 @@ export function StreamApiTestPage() {
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-medium text-slate-500 dark:text-gdc-muted">Authentication</span>
               <span className="text-[11px] text-slate-600 dark:text-gdc-muted">
-                커넥터 자격 증명은 서버 측에서 로드됩니다 (마스킹된 설정).
+                Connector credentials are loaded on the server (shown masked).
               </span>
             </div>
 
@@ -824,7 +825,7 @@ export function StreamApiTestPage() {
               <p className="text-[11px] font-semibold text-slate-600 dark:text-gdc-muted">Headers</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {headerChips.length === 0 ? (
-                  <span className="text-[11px] text-slate-500 dark:text-gdc-muted">(설정된 헤더 없음)</span>
+                  <span className="text-[11px] text-slate-500 dark:text-gdc-muted">(no headers set)</span>
                 ) : (
                   headerChips.map((h) => (
                     <span
@@ -844,7 +845,7 @@ export function StreamApiTestPage() {
               <p className="text-[11px] font-semibold text-slate-600 dark:text-gdc-muted">Query Parameters</p>
               <div className="mt-2 space-y-2">
                 {queryRows.length === 0 ? (
-                  <p className="text-[11px] text-slate-500 dark:text-gdc-muted">(비어 있음)</p>
+                  <p className="text-[11px] text-slate-500 dark:text-gdc-muted">(empty)</p>
                 ) : (
                   queryRows.map((row, idx) => (
                     <div key={`${row.key}-${idx}`} className="flex flex-wrap gap-2">
@@ -904,7 +905,7 @@ export function StreamApiTestPage() {
                 />
               </label>
               <div className="text-[11px] text-slate-600 dark:text-gdc-muted">
-                <p className="font-semibold text-slate-700 dark:text-gdc-mutedStrong">Mapping (저장된 값)</p>
+                <p className="font-semibold text-slate-700 dark:text-gdc-mutedStrong">Mapping (saved values)</p>
                 <p className="mt-1 font-mono text-[10px]">event_array_path: {mappingEventArrayPath || '—'}</p>
                 <p className="font-mono text-[10px]">event_root_path: {mappingEventRootPath || '—'}</p>
               </div>
@@ -993,19 +994,19 @@ export function StreamApiTestPage() {
             </div>
             <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="flex justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-2 py-1.5 text-[11px] dark:border-gdc-border dark:bg-gdc-card">
-                <dt className="text-slate-500">Events in response</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Events in response</dt>
                 <dd className="font-semibold text-slate-800 dark:text-slate-100">{arrayEvents.length}</dd>
               </div>
               <div className="flex justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-2 py-1.5 text-[11px] dark:border-gdc-border dark:bg-gdc-card">
-                <dt className="text-slate-500">Currently selected path</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Currently selected path</dt>
                 <dd className="truncate font-mono font-semibold text-violet-700 dark:text-violet-300">{eventPath}</dd>
               </div>
               <div className="flex justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-2 py-1.5 text-[11px] dark:border-gdc-border dark:bg-gdc-card">
-                <dt className="text-slate-500">Event fields</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Event fields</dt>
                 <dd className="font-semibold text-slate-800 dark:text-slate-100">{leafCount}</dd>
               </div>
               <div className="flex justify-between gap-2 rounded-md border border-slate-100 bg-slate-50/80 px-2 py-1.5 text-[11px] dark:border-gdc-border dark:bg-gdc-card">
-                <dt className="text-slate-500">Sample size</dt>
+                <dt className="text-slate-500 dark:text-gdc-muted">Sample size</dt>
                 <dd className="font-semibold text-slate-800 dark:text-slate-100">1</dd>
               </div>
             </dl>
@@ -1107,7 +1108,7 @@ export function StreamApiTestPage() {
               </p>
             ) : (
               <p className="mt-2 text-[12px] text-amber-700 dark:text-amber-400">
-                Send Request 후 경로가 배열을 가리키는지 확인하세요.
+                After Send Request, check that the path points to an array.
               </p>
             )}
             {extractionValidationMessage ? (
@@ -1121,21 +1122,21 @@ export function StreamApiTestPage() {
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Status Summary</h3>
             <ul className="mt-3 space-y-2 text-[12px]">
               <li className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">HTTP status</span>
+                <span className="text-slate-500 dark:text-gdc-muted">HTTP status</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-100">{statsStatus ?? '—'}</span>
               </li>
               <li className="flex justify-between gap-2">
-                <span className="text-slate-500">Response Time</span>
+                <span className="text-slate-500 dark:text-gdc-muted">Response Time</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-100">
                   {statsLatency != null ? `${statsLatency} ms` : '—'}
                 </span>
               </li>
               <li className="flex justify-between gap-2">
-                <span className="text-slate-500">Approx size</span>
+                <span className="text-slate-500 dark:text-gdc-muted">Approx size</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-100">{formatBytes(statsSize)}</span>
               </li>
               <li className="flex justify-between gap-2">
-                <span className="text-slate-500">API ok</span>
+                <span className="text-slate-500 dark:text-gdc-muted">API ok</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-100">{httpResult?.ok === true ? 'yes' : 'no'}</span>
               </li>
             </ul>
@@ -1234,12 +1235,12 @@ export function StreamApiTestPage() {
               </li>
             </ol>
             <p className="mt-2 text-[10px] text-slate-500 dark:text-gdc-muted">
-              이 페이지는 저장된 스트림/소스 설정과 런타임 HTTP 테스트 API를 사용합니다.
+              This page uses the saved Stream and Source settings and the runtime HTTP test API.
             </p>
           </section>
 
           <section className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-gdc-border dark:bg-gdc-card">
-            <p className="text-[12px] text-slate-600 dark:text-gdc-muted">문서</p>
+            <p className="text-[12px] text-slate-600 dark:text-gdc-muted">Documentation</p>
             <a
               href="https://example.com/docs"
               target="_blank"

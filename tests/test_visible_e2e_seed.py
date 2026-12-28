@@ -1,4 +1,4 @@
-"""Safety and compose-awareness checks for visible [DEV E2E] fixture seed."""
+"""Loopback-only safety checks for the visible [DEV E2E] fixture seed."""
 
 from __future__ import annotations
 
@@ -13,19 +13,28 @@ from app.dev_validation_lab.visible_e2e_seed import (
 )
 
 
-def test_assert_safe_database_url_allows_compose_postgres_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DATABASE_URL", "postgresql://gdc:gdc@postgres:5432/gdc")
+def test_assert_safe_database_url_allows_loopback_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://gdc:gdc@127.0.0.1:5432/gdc")
     monkeypatch.setenv("APP_ENV", "development")
-    assert_safe_database_url(local_dev_mode=False, allow_compose_catalog_host=True)
+    assert_safe_database_url(local_dev_mode=False)
 
 
-def test_assert_safe_database_url_rejects_compose_postgres_without_flag(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("host", ["postgres", "gdc-platform-postgres", "10.0.0.5"])
+def test_assert_safe_database_url_rejects_non_loopback_host(
+    monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
-    monkeypatch.setenv("DATABASE_URL", "postgresql://gdc:gdc@postgres:5432/gdc")
+    monkeypatch.setenv("DATABASE_URL", f"postgresql://gdc:gdc@{host}:5432/gdc")
     monkeypatch.setenv("APP_ENV", "development")
     with pytest.raises(SystemExit, match="loopback"):
-        assert_safe_database_url(local_dev_mode=False, allow_compose_catalog_host=False)
+        assert_safe_database_url(local_dev_mode=False)
+
+
+def test_assert_safe_database_url_has_no_host_alias_opt_in() -> None:
+    import inspect
+
+    params = inspect.signature(assert_safe_database_url).parameters
+    assert set(params) == {"local_dev_mode", "preview_database"}
+    assert set(inspect.signature(seed_visible_e2e_fixtures).parameters) == {"db", "local_dev_mode", "preview_database"}
 
 
 def test_seed_visible_e2e_fixtures_idempotent(db_session, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,12 +106,12 @@ def test_preview_catalog_rejects_non_isolated_names(monkeypatch, name):
         assert_safe_database_url(local_dev_mode=True, preview_database=name)
 
 
-def test_preview_catalog_rejects_compose_alias_even_when_legacy_flag_enabled(monkeypatch):
+def test_preview_catalog_rejects_host_alias(monkeypatch):
     name = "datarelay_rue2e_preview_bdd69c53"
     monkeypatch.setenv("DATABASE_URL", f"postgresql://gdc:gdc@postgres:55441/{name}")
     monkeypatch.setenv("APP_ENV", "development")
     with pytest.raises(SystemExit):
-        assert_safe_database_url(local_dev_mode=True, allow_compose_catalog_host=True, preview_database=name)
+        assert_safe_database_url(local_dev_mode=True, preview_database=name)
 
 
 def test_visible_s3_uses_dedicated_bounded_prefix(db_session, monkeypatch):

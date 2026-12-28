@@ -6,6 +6,7 @@
 > `docs/architecture/OSS-v1-ARCHITECTURE.md` for the current architecture overview, and
 > the task-relevant file under `specs/` for implementation contracts.
 > The historical body is retained below only so old section references remain resolvable.
+> 2026-12-23 owner decision: the former container deployment sections were removed; Native Linux is the only supported deployment (`docs/architecture/native-linux-install.md`).
 
 # Generic Data Connector Platform Master Design
 
@@ -72,7 +73,7 @@ Syslog 또는 Webhook으로 안정적으로 전달하는
 ```text
 ✔ 비전문가도 사용할 수 있는 UI
 ✔ 쉬운 배포
-✔ Docker 기반 경량 운영
+✔ Native Linux 경량 운영
 ✔ 단일 관리자 구조
 ✔ API → Syslog/Webhook 빠른 연동
 ✔ 수집 데이터 유실 방지
@@ -1590,18 +1591,9 @@ AES 또는 Fernet 기반 대칭키 암호화
 
 # 22. 배포 설계
 
-## 22.1 Docker Compose
+## 22.1 Native Linux
 
-```text
-docker-compose
-  ├─ frontend: React
-  ├─ backend: FastAPI
-  └─ db: SQLite 또는 PostgreSQL
-```
-
-초기 개발은 SQLite로 가능하다.
-
-운영 확장 시 PostgreSQL을 권장한다.
+Native Linux 설치만 지원한다(`docs/architecture/native-linux-install.md`).
 
 ---
 
@@ -1613,12 +1605,6 @@ docker-compose
 ✔ log rotation
 ✔ persistent volume
 ✔ environment variable 기반 설정
-```
-
-실행:
-
-```bash
-docker compose up -d
 ```
 
 ---
@@ -1820,13 +1806,10 @@ Destination/Route UI
 Logs UI
 ```
 
-## Phase 8: Docker
+## Phase 8: Native packaging
 
 ```text
-Dockerfile
-Docker Compose
-healthcheck
-persistent volume
+Native Linux installer (docs/architecture/native-linux-install.md)
 ```
 
 ---
@@ -1852,7 +1835,7 @@ Cursor에게는 이 설계서를 한 번에 구현하라고 시키지 않는다.
 10. Syslog/Webhook Sender 구현
 11. Checkpoint/Logs 구현
 12. React UI 구현
-13. Docker Compose 구성
+13. Native 설치 구성
 14. End-to-End 테스트
 ```
 

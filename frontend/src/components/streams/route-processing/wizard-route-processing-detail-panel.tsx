@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { routeRateLimitError } from '../../../lib/route-rate-limit'
 import { cn } from '../../../lib/utils'
 import type { DestinationListItem } from '../../../api/gdcDestinations'
 import { StepDataProtection } from '../wizard/step-data-protection'
@@ -11,6 +12,7 @@ import {
   buildRouteProtectionOverrideFromGlobal,
   buildRouteTransformOverrideFromGlobal,
   computeWizardRouteProcessingStatuses,
+  newWizardRouteClassificationOverrideKey,
   type WizardDataProtectionState,
   type WizardDestinationsState,
   type WizardMappingRow,
@@ -81,6 +83,10 @@ function buildRouteProtectionState(global: WizardState, draft: WizardRouteDraft)
   }
 }
 
+
+/** Destination types whose runtime paces each event by the Route EPS/Burst (BFS F-702). */
+const EVENT_RATE_PACED_DESTINATION_TYPES = new Set(['SYSLOG_UDP', 'SYSLOG_TCP'])
+
 export function WizardRouteProcessingDetailPanel({
   state,
   draft,
@@ -121,12 +127,31 @@ export function WizardRouteProcessingDetailPanel({
   // "Override for this Route" only reveals the per-section override toggles; each concern is
   // overridden independently. Keyed by route so the choice does not leak to another Route.
   const [overrideRequestedKey, setOverrideRequestedKey] = useState<string | null>(null)
-  const usesShared = routeDraftUsesSharedProcessing(draft) && overrideRequestedKey !== draft.key
+  // A Classification floor is stored without Route rules, so `inherit` alone does not show it.
+  const routeFloors = state.dataProtection.routeClassificationOverrides.filter((o) => o.routeDraftKey === draft.key)
+  const isOverridden = (concern: RouteProcessingConcernKey) =>
+    draft.inherit[concern] === false || (concern === 'classification' && routeFloors.length > 0)
+  const usesShared =
+    routeDraftUsesSharedProcessing(draft) && routeFloors.length === 0 && overrideRequestedKey !== draft.key
   const routeMode: RouteProcessingMode = usesShared ? 'shared' : 'override'
+
+  const patchRouteFloors = (floors: WizardDataProtectionState['routeClassificationOverrides']) => {
+    onChangeDataProtection({
+      routeClassificationOverrides: [
+        ...state.dataProtection.routeClassificationOverrides.filter((o) => o.routeDraftKey !== draft.key),
+        ...floors,
+      ],
+    })
+    // Without a floor nothing is left of an override that has no Route rules.
+    if (floors.length === 0 && draft.inherit.protection !== false && draft.inherit.classification === false) {
+      patchRoute({ inherit: { ...draft.inherit, classification: draft.governanceLoad?.classification !== 'hydrated' } })
+    }
+  }
 
   const patchRouteMode = (mode: RouteProcessingMode) => {
     if (mode === 'shared') {
       setOverrideRequestedKey(null)
+      if (routeFloors.length > 0) patchRouteFloors([])
       patchRoute({
         inherit: { transform: true, protection: true, classification: true, policy: true },
       })
@@ -138,6 +163,8 @@ export function WizardRouteProcessingDetailPanel({
   const setConcernOverride = (concern: RouteProcessingConcernKey, override: boolean) => {
     const inherit = { ...draft.inherit, [concern]: !override }
     if (!override) {
+      setOverrideRequestedKey(draft.key) // stay in this mode until the operator picks the shared one
+      if (concern === 'classification' && routeFloors.length > 0) patchRouteFloors([])
       patchRoute({ inherit })
       return
     }
@@ -145,9 +172,19 @@ export function WizardRouteProcessingDetailPanel({
     if (concern === 'transform' && !nextOverrides.transform) {
       nextOverrides.transform = buildRouteTransformOverrideFromGlobal(state)
     }
-    // Route Classification rules are derived from the Route protection intents.
-    if ((concern === 'protection' || concern === 'classification') && !nextOverrides.protection) {
-      nextOverrides.protection = buildRouteProtectionOverrideFromGlobal(state.dataProtection)
+    // With shared Protection the Classification override is a floor for this Route.
+    if (concern === 'classification' && draft.inherit.protection !== false && routeFloors.length === 0) {
+      patchRouteFloors([
+        {
+          key: newWizardRouteClassificationOverrideKey(),
+          routeDraftKey: draft.key,
+          classificationLevel: 'CONFIDENTIAL',
+          enabled: true,
+        },
+      ])
+    }
+    if (concern === 'protection' && !nextOverrides.protection) {
+      nextOverrides.protection = buildRouteProtectionOverrideFromGlobal(state.dataProtection, draft.key)
     }
     if (concern === 'policy' && !nextOverrides.policy) nextOverrides.policy = { deliveryBehavior: 'continue' }
     patchRoute({ inherit, overrides: nextOverrides })
@@ -167,7 +204,7 @@ export function WizardRouteProcessingDetailPanel({
     >
       <input
         type="checkbox"
-        checked={draft.inherit[concern] === false}
+        checked={isOverridden(concern)}
         onChange={(e) => setConcernOverride(concern, e.target.checked)}
         className="accent-violet-600"
         data-testid={`route-override-toggle-${concern}`}
@@ -193,13 +230,14 @@ export function WizardRouteProcessingDetailPanel({
       transformRules: patch.transformRules ?? current.transformRules,
       enrichment: patch.enrichment ?? current.enrichment,
       enrichmentEnabled: patch.enrichmentEnabled ?? current.enrichmentEnabled,
+      enrichmentOverridePolicy: patch.enrichmentOverridePolicy ?? current.enrichmentOverridePolicy,
       unmappedFieldsPolicy: patch.unmappedFieldsPolicy ?? current.unmappedFieldsPolicy,
     }
     patchRoute({ overrides: { ...draft.overrides, transform: next } })
   }
 
   const patchRouteProtection = (patch: Partial<WizardDataProtectionState>) => {
-    const current = draft.overrides?.protection ?? buildRouteProtectionOverrideFromGlobal(state.dataProtection)
+    const current = draft.overrides?.protection ?? buildRouteProtectionOverrideFromGlobal(state.dataProtection, draft.key)
     patchRoute({
       overrides: {
         ...draft.overrides,
@@ -221,6 +259,7 @@ export function WizardRouteProcessingDetailPanel({
 
   const epsVal = typeof draft.rateLimitJson.per_second === 'number' ? String(draft.rateLimitJson.per_second) : ''
   const burstVal = typeof draft.rateLimitJson.burst_size === 'number' ? String(draft.rateLimitJson.burst_size) : ''
+  const rateLimitError = routeRateLimitError(draft.rateLimitJson)
 
   return (
     <section
@@ -241,6 +280,9 @@ export function WizardRouteProcessingDetailPanel({
         {usesShared ? (
           <p className="text-[11px] text-slate-600 dark:text-gdc-muted" data-testid="route-shared-mode-summary">
             {ROUTE_PROCESSING_COPY.routeUsesShared} {ROUTE_PROCESSING_COPY.routeUsesSharedHint}
+            {processingStatuses.protection !== 'Inherited'
+              ? ' The shared Data Protection step has Route overrides for this Route.'
+              : ''}
           </p>
         ) : null}
       </div>
@@ -280,6 +322,7 @@ export function WizardRouteProcessingDetailPanel({
               onChangeTransformRules={(rules) => patchRouteTransform({ transformRules: rules })}
               onChangeEnrichment={(rules) => patchRouteTransform({ enrichment: rules })}
               onEnableEnrichment={() => patchRouteTransform({ enrichmentEnabled: true })}
+              onChangeEnrichmentOverridePolicy={(policy) => patchRouteTransform({ enrichmentOverridePolicy: policy })}
               onChangeUnmappedFieldsPolicy={(policy) => patchRouteTransform({ unmappedFieldsPolicy: policy })}
               onChangeDataProtection={() => {}}
               showOutputAside={showOutputAside}
@@ -298,17 +341,27 @@ export function WizardRouteProcessingDetailPanel({
                 state={routeProtectionState}
                 onChange={(patch) => patchRouteProtection(patch)}
                 sharedIntents={state.dataProtection.intents}
+                showSchemaDriftPolicy={false}
               />
             )}
             {overrideToggle('classification')}
-            {draft.inherit.classification !== false ? (
+            {!isOverridden('classification') ? (
               inheritedNote('classification')
             ) : (
+              <>
+              {routeFloors.length === 0 && draft.inherit.protection !== false ? (
+                <p className="text-[11px] text-amber-700 dark:text-amber-200" data-testid="route-classification-own-rules">
+                  This Route has classification rules of its own from an earlier save. Turn the override off to follow
+                  the Stream again.
+                </p>
+              ) : null}
               <RouteClassificationOverridesSection
-                state={state.dataProtection}
+                state={{ routeClassificationOverrides: routeFloors }}
                 routeDrafts={[draft]}
-                onChange={onChangeDataProtection}
+                allRouteDrafts={state.destinations.routeDrafts}
+                onChange={(patch) => patchRouteFloors(patch.routeClassificationOverrides ?? [])}
               />
+              </>
             )}
             {overrideToggle('policy')}
             {draft.inherit.policy !== false ? inheritedNote('policy') : (
@@ -369,7 +422,7 @@ export function WizardRouteProcessingDetailPanel({
               Enabled
             </label>
             <div className="space-y-1">
-              <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Failure policy</label>
+              <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Failure policy</label>
               <div className="relative max-w-md">
                 <select
                   value={draft.failurePolicy}
@@ -384,14 +437,29 @@ export function WizardRouteProcessingDetailPanel({
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
               </div>
-              <p className="text-[10px] text-slate-500">{failurePolicyBehaviorLabel(draft.failurePolicy)}</p>
+              <p className="text-[10px] text-slate-500 dark:text-gdc-muted">{failurePolicyBehaviorLabel(draft.failurePolicy)}</p>
+              {draft.failurePolicy === 'RETRY_AND_BACKOFF' ? (
+                <p className="max-w-xl text-[11px] text-slate-600 dark:text-gdc-muted" data-testid={`route-processing-retry-note-${draft.key}`}>
+                  Routes of a Stream deliver one after another. While this Route retries, the Routes behind it wait. If the retries
+                  fail, the events are kept in Replay, and a Stream that polls its source reads the same events again until this Route
+                  delivers.
+                </p>
+              ) : null}
             </div>
             <div className="space-y-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Rate limit</p>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Rate limit</p>
               <p className="text-[11px] text-slate-600 dark:text-gdc-muted">{formatWizardRateLimitDraft(draft.rateLimitJson)}</p>
+              {destination && !EVENT_RATE_PACED_DESTINATION_TYPES.has(String(destination.destination_type ?? '').toUpperCase()) ? (
+                <p
+                  className="text-[11px] text-amber-700 dark:text-amber-200"
+                  data-testid={`route-processing-rate-not-enforced-${draft.key}`}
+                >
+                  The EPS and Burst values are saved, but only Syslog UDP and Syslog TCP routes are paced by them at runtime.
+                </p>
+              ) : null}
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-slate-500">EPS (optional)</label>
+                  <label className="text-[10px] font-semibold text-slate-500 dark:text-gdc-muted">EPS (optional)</label>
                   <input
                     type="number"
                     min={0}
@@ -403,13 +471,15 @@ export function WizardRouteProcessingDetailPanel({
                       const next = { ...draft.rateLimitJson }
                       if (v === '') delete next.per_second
                       else next.per_second = Number(v)
+                      // The Route editor keeps a switch beside the values: a limit entered here is on (F-2830).
+                      if ('enabled' in next) next.enabled = v !== ''
                       patchRoute({ rateLimitJson: next })
                     }}
                     data-testid={`route-processing-eps-${draft.key}`}
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-slate-500">Burst (optional)</label>
+                  <label className="text-[10px] font-semibold text-slate-500 dark:text-gdc-muted">Burst (optional)</label>
                   <input
                     type="number"
                     min={0}
@@ -421,12 +491,18 @@ export function WizardRouteProcessingDetailPanel({
                       const next = { ...draft.rateLimitJson }
                       if (v === '') delete next.burst_size
                       else next.burst_size = Number(v)
+                      if (v !== '' && next.enabled === false && typeof next.per_second === 'number') next.enabled = true
                       patchRoute({ rateLimitJson: next })
                     }}
                     data-testid={`route-processing-burst-${draft.key}`}
                   />
                 </div>
               </div>
+              {rateLimitError ? (
+                <p role="alert" className="text-[11px] text-red-700 dark:text-red-300">
+                  {rateLimitError}
+                </p>
+              ) : null}
             </div>
           </div>
         ) : null}

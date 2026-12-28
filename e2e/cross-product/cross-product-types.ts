@@ -231,7 +231,7 @@ export type ShardPlanEntry = {
   fault_count: number
   route_off_count: number
   route_on_count: number
-  isolated_compose: boolean
+  isolated_fixtures: boolean
 }
 
 export type CrossProductScenario = {

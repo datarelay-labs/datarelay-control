@@ -1,8 +1,4 @@
-"""Isolated candidate: RFC 9535 concrete node identity and lossless pass-through.
-
-This lives in the independent scratch copy; it is NOT an accepted product test
-until a later authorized implementation lane adopts it and runs normal gates.
-"""
+"""Concrete node identity and lossless pass-through (native Rust data plane)."""
 
 from __future__ import annotations
 
@@ -10,14 +6,17 @@ from copy import deepcopy
 
 import pytest
 
-from app.mappers.pass_through import (
+from app.runtime.dataplane import (
+    BasicMapping,
     build_residual_after_mapping,
-    mapped_top_level_keys,
+    extract_all,
+    extract_one,
     merge_unknown_field_pass_through,
-    parse_jsonpath_segments,
-    remove_at_jsonpath,
 )
-from app.mappers.mapper import apply_compiled_mapping, compile_mappings
+
+
+def _apply(event: dict, rules: dict[str, str]) -> dict:
+    return BasicMapping(rules, pass_through=True).apply(event)
 
 
 @pytest.mark.parametrize(
@@ -60,32 +59,16 @@ def test_single_selection_preserves_unmapped_fields(
     assert event == before
 
 
-def test_empty_member_key_not_mistaken_for_entire_document() -> None:
-    root = {"": "private", "keep": "public"}
-    remove_at_jsonpath(root, "$['']")
-    assert root == {"keep": "public"}
 
 
-def test_invalid_path_raises_without_erasing_input() -> None:
-    root = {"keep": 1, "a": 2}
-    with pytest.raises(Exception):
-        remove_at_jsonpath(root, "$[")
-    assert root == {"keep": 1, "a": 2}
 
 
-def test_definite_segment_parser_is_quote_aware() -> None:
-    assert parse_jsonpath_segments("$['user.email']") == ["user.email"]
-    assert parse_jsonpath_segments("$['user']['email']") == ["user", "email"]
-    assert parse_jsonpath_segments("$.arr[0].tag") == ["arr", 0, "tag"]
-    assert parse_jsonpath_segments("$['']") == [""]
 
 
-def test_wildcards_not_pretended_to_be_concrete_paths() -> None:
-    with pytest.raises(ValueError, match="unambiguous concrete"):
-        parse_jsonpath_segments("$.items[*].tag")
-    assert mapped_top_level_keys(["$.items[*].tag", "$['a.b']"]) == {
-        "items", "a.b",
-    }
+
+
+
+
 
 
 def test_selected_array_indexes_do_not_shift() -> None:
@@ -104,10 +87,7 @@ def test_root_path_intentionally_consumes_whole_event() -> None:
 
 def test_mapping_output_integration_preserves_sibling() -> None:
     event = {"a.b": "sensitive", "a": {"b": "nested"}, "keep": "remain"}
-    mappings = compile_mappings({"target": "$['a.b']"})
-    result = apply_compiled_mapping(
-        event, mappings, source_json_paths=("$['a.b']",),
-    )
+    result = _apply(event, {"target": "$['a.b']"})
     assert result == {"target": "sensitive", "a": {"b": "nested"}, "keep": "remain"}
     assert event["a.b"] == "sensitive"
 
@@ -126,11 +106,7 @@ def test_unknown_mapped_field_does_not_drop_others() -> None:
 
 def test_basic_mapping_wildcard_consumes_first_match_only() -> None:
     source = {"arr": [{"id": "one", "remain": 1}, {"id": "two", "remain": 2}]}
-    mapped = apply_compiled_mapping(
-        source,
-        compile_mappings({"first": "$.arr[*].id"}),
-        source_json_paths=("$.arr[*].id",),
-    )
+    mapped = _apply(source, {"first": "$.arr[*].id"})
     assert mapped == {
         "first": "one",
         "arr": [{"remain": 1}, {"id": "two", "remain": 2}],
@@ -204,11 +180,7 @@ def test_same_nested_array_node_alternate_aliases() -> None:
 
 def test_mapping_first_match_negative_index_is_consistent() -> None:
     source = {"arr": ["a", "b", "c", "d"], "keep": True}
-    result = apply_compiled_mapping(
-        source,
-        compile_mappings({"last": "$.arr[-1]", "also_last": "$.arr[3]"}),
-        source_json_paths=("$.arr[-1]", "$.arr[3]"),
-    )
+    result = _apply(source, {"last": "$.arr[-1]", "also_last": "$.arr[3]"})
     assert result == {"last": "d", "also_last": "d", "arr": ["a", "b", "c"], "keep": True}
 
 
@@ -221,16 +193,8 @@ def test_out_of_range_positive_index_preserves_source() -> None:
     assert build_residual_after_mapping(source, ("$.arr[99]",)) == source
 
 
-def test_negative_index_query_returns_concrete_nonnegative_selection() -> None:
-    source = {"arr": [10, 20, 30, 40]}
-    from app.mappers.pass_through import _selected_concrete_paths
-    assert _selected_concrete_paths(source, ("$.arr[-1]",)) == {("arr", 3)}
-    assert _selected_concrete_paths(source, ("$.arr[-3]", "$.arr[1]")) == {
-        ("arr", 1),
-    }
 
 def test_negative_out_of_bounds_is_no_match_through_public_extractor() -> None:
-    from app.parsers.jsonpath_parser import extract_one, extract_all
     source = {"arr": ["first", "second"]}
     missing = object()
     assert extract_one(source, "$.arr[-9]", default=missing) is missing
@@ -239,12 +203,21 @@ def test_negative_out_of_bounds_is_no_match_through_public_extractor() -> None:
 
 def test_negative_out_of_bounds_is_no_match_through_basic_mapping() -> None:
     event = {"arr": ["first", "second"], "keep": "retained"}
-    mappings = compile_mappings({"selected": "$.arr[-9]"})
-    result = apply_compiled_mapping(
-        event, mappings, source_json_paths=("$.arr[-9]",),
-    )
+    result = _apply(event, {"selected": "$.arr[-9]"})
     assert result == {
         "selected": None,
         "arr": ["first", "second"],
         "keep": "retained",
     }
+
+
+def test_empty_member_key_not_mistaken_for_entire_document() -> None:
+    root = {"": "private", "keep": "public"}
+    assert build_residual_after_mapping(root, ["$['']"]) == {"keep": "public"}
+
+
+def test_invalid_path_raises_without_erasing_input() -> None:
+    root = {"keep": 1, "a": 2}
+    with pytest.raises(Exception):
+        build_residual_after_mapping(root, ["$["])
+    assert root == {"keep": 1, "a": 2}

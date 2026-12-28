@@ -43,7 +43,7 @@ export function RemoteFileProbeSummary({ res }: { res: ConnectorAuthTestResponse
           {res.message}
         </p>
       ) : null}
-      {res.error_type ? (
+      {res.error_type && !res.message ? (
         <p className="mt-1 text-red-700 dark:text-red-300">
           <span className="font-semibold">Error type: </span>
           {res.error_type}

@@ -20,12 +20,16 @@ export type StreamDeleteImpactState =
     }
 
 type StreamDeleteConfirmDialogProps = {
+  streamId: string
   streamName: string
+  /** Two Streams can have the same name: the number and the Connector say which one it is. */
+  connectorName?: string | null
   confirmValue: string
   onConfirmValueChange: (value: string) => void
   busy: boolean
   error: string | null
   running: boolean
+  runtimeBlockReason?: string | null
   /** Omit only where held data is known to be irrelevant; the edit page always passes it. */
   impact?: StreamDeleteImpactState
   onOpenChange: (open: boolean) => void
@@ -105,12 +109,15 @@ function impactBlockReason(impact: StreamDeleteImpactState | undefined): string 
 }
 
 export function StreamDeleteConfirmDialog({
+  streamId,
+  connectorName,
   streamName,
   confirmValue,
   onConfirmValueChange,
   busy,
   error,
   running,
+  runtimeBlockReason,
   impact,
   onOpenChange,
   onConfirm,
@@ -120,7 +127,7 @@ export function StreamDeleteConfirmDialog({
       open
       onOpenChange={onOpenChange}
       title="Delete stream permanently?"
-      targetName={streamName}
+      targetName={`${streamName} (Stream #${streamId}${connectorName ? `, Connector ${connectorName}` : ''})`}
       impactBullets={[...STREAM_DELETE_IMPACT_BULLETS, ...streamDeleteHeldDataBullets(impact)]}
       dependencies={heldDataDependencies(impact)}
       reversibility={STREAM_DELETE_REVERSIBILITY}
@@ -131,7 +138,7 @@ export function StreamDeleteConfirmDialog({
       primaryLabel="Delete stream"
       busy={busy}
       error={error}
-      blockReason={running ? 'Stop the stream before deleting.' : impactBlockReason(impact)}
+      blockReason={runtimeBlockReason ?? (running ? 'Stop the stream before deleting.' : impactBlockReason(impact))}
       onConfirm={onConfirm}
       dataTestId="stream-delete-dialog"
     />

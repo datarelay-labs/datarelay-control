@@ -861,3 +861,10 @@ Many Destinations
 Destination별 처리 차이는
 
 Route를 통해 구성한다.
+
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Native MCP uses existing declarative transform/protection contracts, processing order and unknown-field behavior. AI may recommend or explicitly configure within authority; preview and validate before apply, preserve required fields and existing policy. No arbitrary executable code or silent field loss. Planned only; docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md.

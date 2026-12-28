@@ -92,7 +92,7 @@ export function S3ConnectorFields({ form, set, secretConfigured }: S3ConnectorFi
             />
           </label>
           <label className={cn('block text-[12px] font-medium', gdcUi.textTitle)}>
-            Secret key * {secretConfigured ? <span className="text-[10px] font-normal text-slate-500">(saved)</span> : null}
+            Secret key * {secretConfigured ? <span className="text-[10px] font-normal text-slate-500 dark:text-gdc-muted">(saved)</span> : null}
             <input
               aria-label="S3 Secret key"
               type="password"

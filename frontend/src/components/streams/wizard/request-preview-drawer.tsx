@@ -69,7 +69,7 @@ function RequestTemplatePane({
 function RequestResultsPane({ children, footer }: { children?: ReactNode; footer?: ReactNode }) {
   return (
     <div
-      className="gdc-thin-scroll flex h-full min-h-0 flex-col gap-2 overflow-y-auto px-4 py-3"
+      className="gdc-thin-scroll flex h-full min-h-0 flex-col gap-2 overflow-y-auto px-4 py-3 [&>*]:!flex-none"
       data-testid="request-preview-drawer-results"
     >
       {children}

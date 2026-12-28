@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.runtime.dataplane import copy_json_value
 from app.checkpoints.route_delivery_state import (
     ROUTE_DELIVERY_STATE_KEY,
     strip_route_delivery_state,
@@ -36,16 +37,6 @@ def _locator_preview(event: dict[str, Any]) -> dict[str, Any]:
     return {key: event[key] for key in _EVENT_LOCATOR_PREVIEW_KEYS if isinstance(event.get(key), str)}
 
 
-def copy_json_value(value: Any) -> Any:
-    """Deep-copy nested dict/list only; pass through immutable JSON scalars."""
-
-    if isinstance(value, dict):
-        return {key: copy_json_value(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [copy_json_value(item) for item in value]
-    return value
-
-
 def copy_event_dict(event: dict[str, Any]) -> dict[str, Any]:
     """Return an isolated event dict safe from downstream in-place mutation."""
 
@@ -56,7 +47,7 @@ def copy_events(events: list[dict[str, Any]], *, limit: int | None = None) -> li
     """Copy a bounded list of event dicts for replay/checkpoint snapshots."""
 
     bounded = events[:limit] if limit is not None else events
-    return [copy_event_dict(item) for item in bounded if isinstance(item, dict)]
+    return copy_json_value([item for item in bounded if isinstance(item, dict)])
 
 
 def slim_checkpoint_for_log(checkpoint: dict[str, Any] | None) -> dict[str, Any] | None:

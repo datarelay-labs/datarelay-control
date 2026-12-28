@@ -7,14 +7,19 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
+from app.event_metadata import without_runtime_metadata
 from app.route_delivery.config import DeliveryDisposition, RouteDeliveryResult, RouteSendOutcome
 from app.route_delivery.health import classify_route_delivery_health
-from app.route_policy.config import PolicyDecision, RoutePolicyResult
+from app.route_policy.config import QUARANTINE_DISCARDED_REASON, PolicyDecision, RoutePolicyResult
 from app.runners.route_context import RouteRuntimeContext, SharedBatchContext
 
 
 LogFn = Callable[[dict[str, Any]], None]
 SendFn = Callable[[RouteRuntimeContext, list[dict[str, Any]]], RouteSendOutcome]
+
+# Preserve the original batch for post-send checkpoint and dedup registration.
+def _destination_safe_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [without_runtime_metadata(event) for event in events]
 
 
 def _skip_reason_for_decision(decision: PolicyDecision) -> str | None:
@@ -111,13 +116,17 @@ def route_delivery_stage(
     elif event_count == 0:
         disposition = "delivered"
         delivery_success = True
-        skip_reason = "no_events"
+        skip_reason = (
+            QUARANTINE_DISCARDED_REASON
+            if policy_result.decision_reason == QUARANTINE_DISCARDED_REASON
+            else "no_events"
+        )
     elif send_fn is None:
         disposition = "delivered"
         delivery_success = True
         skip_reason = "no_send_fn"
     else:
-        send_outcome = send_fn(route_ctx, events)
+        send_outcome = send_fn(route_ctx, _destination_safe_events(events))
         disposition = "delivered"
         if send_outcome.rate_limited:
             skip_reason = "rate_limited"
@@ -169,6 +178,11 @@ def route_delivery_stage(
         adapter_stage=adapter_stage,
         quarantine_event_id=quarantine_event_id,
         delivery_log_id=None,
+        confirmed_event_count=(
+            0 if send_outcome is None or send_outcome.adapter_stage == "route_send_already_delivered"
+            else event_count if send_outcome.success
+            else max(0, min(event_count, send_outcome.delivered_event_count))
+        ),
         health_level=health_level,
         failure_absorbed=failure_absorbed,
         failover_attempted=failover_attempted,

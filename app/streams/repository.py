@@ -88,4 +88,9 @@ def get_enabled_stream_ids(db: Session) -> list[int]:
 def list_streams(db: Session) -> list[Stream]:
     """All streams ordered by id (read-only list for UI)."""
 
-    return db.query(Stream).options(joinedload(Stream.source)).order_by(Stream.id.asc()).all()
+    return stream_list_query(db).all()
+
+
+def stream_list_query(db: Session):
+    """Stable ordering shared by the legacy and paged catalog reads."""
+    return db.query(Stream).options(joinedload(Stream.source)).order_by(Stream.id.asc())

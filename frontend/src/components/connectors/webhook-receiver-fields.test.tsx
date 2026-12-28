@@ -53,6 +53,13 @@ describe('WebhookReceiverFields readability and accessible labels', () => {
     expect(screen.queryByLabelText('Shared secret')).not.toBeInTheDocument()
   })
 
+  it('never represents a stale mask as a configured credential and explains mode replacement', () => {
+    render(<WebhookReceiverFields form={{ ...baseForm, webhook_shared_secret: '********' }} set={set} />)
+    expect(screen.getByLabelText('Shared secret')).toHaveValue('')
+    expect(screen.getByPlaceholderText('Shared secret *')).toBeInTheDocument()
+    expect(screen.getByText(/replaces the previous mode and its stored credential/)).toBeInTheDocument()
+  })
+
   it('does not advertise a receiver URL before the key is saved', () => {
     render(<WebhookReceiverFields form={{ ...baseForm, receiver_key: '' }} set={set} />)
     expect(screen.getByLabelText('Receiver URL')).toHaveValue('Generated after save')

@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.classification.levels import max_level
 from app.classification.models import StreamClassificationRule
 from app.route_classification.models import RouteClassificationRule
 from app.route_classification.operator_workflow import _load_route
@@ -61,6 +62,7 @@ def build_route_classification_effective(
         rule_count=len(config.rules),
         processing_status=processing_status,  # type: ignore[arg-type]
         latest_rule_updated_at=latest_rule_updated_at,
+        override_level=max_level(list(config.override_levels)) if config.override_levels else None,
         message="Route classification effective config resolved successfully",
     )
 

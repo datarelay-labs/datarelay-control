@@ -5,13 +5,12 @@ default in the current sender and is *not* changed by this helper.
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from typing import Any
 
 from app.formatters.syslog_formatter import FACILITY_MAP, SEVERITY_MAP
+from app.runtime.dataplane import rfc5424_messages as _native_rfc5424_messages
 
-_UTF8_BOM = b"\xef\xbb\xbf"
 _HEADER_MAX = {"hostname":255, "app_name":48, "procid":128, "msgid":32}
 _MAX_FRAME = 1024 * 1024
 
@@ -44,29 +43,35 @@ def _priority(config: dict[str,Any]) -> int:
     return facility*8+severity
 
 
-def _timestamp(iso: str | None) -> str:
-    if iso is None:
-        dt = datetime.now(timezone.utc)
-    elif iso == "-":
+def _timestamp(iso: str) -> str:
+    if iso == "-":
         return "-"
-    else:
-        try:
-            dt = datetime.fromisoformat(iso.replace("Z","+00:00"))
-        except ValueError as exc:
-            raise ValueError("RFC 5424 timestamp is not valid ISO 8601") from exc
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z","+00:00"))
+    except ValueError as exc:
+        raise ValueError("RFC 5424 timestamp is not valid ISO 8601") from exc
     if dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueError("RFC 5424 timestamp must specify a timezone")
     return dt.astimezone(timezone.utc).isoformat().replace("+00:00","Z")
 
 
-def rfc5424_json(
-    event: dict[str,Any],
+def rfc5424_messages(
+    events: list[Any],
     formatter_config: dict[str,Any],
     *,
     timestamp_iso: str | None = None,
-) -> bytes:
-    """Emit VERSION 1, NIL structured-data, BOM-prefixed UTF-8 JSON MSG."""
-    if not isinstance(event,dict):
+) -> list[bytes]:
+    """One VERSION 1, NIL structured-data, BOM-prefixed UTF-8 JSON message per event.
+
+    Header fields are validated once per batch here (control plane); the JSON
+    body, the per-event current timestamp (when ``timestamp_iso`` is None) and the
+    frame-size check run in the Rust data plane. Error precedence matches
+    per-event formatting: a non-object first event is reported before
+    configuration errors.
+    """
+    if not events:
+        return []
+    if not isinstance(events[0],dict):
         raise ValueError("Syslog RFC event must be a JSON object")
     nested=formatter_config.get("syslog") or {}
     if not isinstance(nested,dict):
@@ -78,13 +83,23 @@ def rfc5424_json(
     app_name=_head_ascii(options.get("app_name","generic-connector"),"app_name")
     procid=_head_ascii(options.get("procid","-"),"procid")
     msgid=_head_ascii(options.get("tag","event"),"msgid")
-    stamp=_timestamp(timestamp_iso)
-    header=f"<{pri}>1 {stamp} {hostname} {app_name} {procid} {msgid} - ".encode("ascii")
-    msg=json.dumps(event,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8")
-    wire=header+_UTF8_BOM+msg
-    if len(wire)>_MAX_FRAME:
-        raise ValueError("RFC 5425 Syslog message exceeds standard-mode size limit")
-    return wire
+    stamp=None if timestamp_iso is None else _timestamp(timestamp_iso)
+    return _native_rfc5424_messages(
+        events,
+        f"<{pri}>1 ",
+        f" {hostname} {app_name} {procid} {msgid} - ",
+        stamp,
+    )
+
+
+def rfc5424_json(
+    event: dict[str,Any],
+    formatter_config: dict[str,Any],
+    *,
+    timestamp_iso: str | None = None,
+) -> bytes:
+    """Emit VERSION 1, NIL structured-data, BOM-prefixed UTF-8 JSON MSG."""
+    return rfc5424_messages([event],formatter_config,timestamp_iso=timestamp_iso)[0]
 
 
 def rfc5425_frame(message: bytes) -> bytes:

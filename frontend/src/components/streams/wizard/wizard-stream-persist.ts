@@ -26,17 +26,21 @@ import {
   expectedRouteTransformProcessingStatus,
   routeTransformOverridePersistPayload,
   wizardFieldMappingsReady,
+  wizardTransformReady,
   type WizardRouteDraft,
   type WizardState,
 } from './wizard-state'
-import { persistWizardDataProtectionIntents } from './wizard-data-protection-persist'
+import { persistWizardDataProtectionIntents, resolveWizardProtectionIntents, unusableProtectionRowsError } from './wizard-data-protection-persist'
 import { precheckWizardProtectionPaths } from './wizard-data-protection-path-resolve'
 import { mergeSchemaDriftPolicyIntoConfigJson } from './wizard-schema-drift-policy-persist'
 import { persistWizardStreamGovernance } from './wizard-governance-persist'
+import { normalizeWizardDetectedField } from './wizard-data-protection-fields'
 import {
   persistWizardRouteGovernanceBundles,
   verifyWizardRouteGovernanceEffective,
 } from './wizard-route-governance-bundle'
+import { formatApiErrorMessage, parseApiError } from '../../../lib/api-error-message'
+import { UNMAPPED_FIELDS_POLICY_KEY } from '../../../utils/advancedTransformConfig'
 
 export type WizardStreamPersistResult = {
   ok: boolean
@@ -107,7 +111,7 @@ export async function preflightWizardReviewedRevision(
     errors.push(`stream ${streamId}: reviewed revision token is missing; reviewed configuration was not applied.`)
   } else if (normalizedRevision(stream.updated_at) !== reviewedStreamToken) {
     errors.push(
-      `stream ${streamId}: STREAM_STALE_WRITE — reviewed revision ${reviewedStreamToken} no longer matches the current server revision. Refresh before applying.`,
+      `Someone else saved this Stream after you opened it, so nothing was saved. Your changes are still in this browser: choose Discard local changes to load the saved version, then make your change again. (stream ${streamId}: STREAM_STALE_WRITE)`,
     )
   }
 
@@ -143,7 +147,7 @@ export async function preflightWizardReviewedRevision(
     }
     if (normalizedRevision(current.updated_at) !== reviewedToken) {
       errors.push(
-        `route ${routeId}: ROUTE_STALE_WRITE — reviewed revision ${reviewedToken} no longer matches the current server revision. Refresh before applying.`,
+        `Route ${routeId} was also changed after you opened this page. (route ${routeId}: ROUTE_STALE_WRITE)`,
       )
     }
   }
@@ -197,7 +201,7 @@ export async function syncRoutes(
         persistedObjects.push(`Route #${created.id}`)
       }
     } catch (err) {
-      errors.push(`route ${draft.destinationId}: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(`route ${draft.destinationId}: ${formatApiErrorMessage(err)}`)
       notPersistedObjects.push(routeId == null ? `Route for Destination #${draft.destinationId}` : `Route #${routeId}`)
     }
   }
@@ -238,7 +242,7 @@ export async function syncRoutes(
         })
       }
     } catch (err) {
-      errors.push(`disable route ${priorId}: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(`disable route ${priorId}: ${formatApiErrorMessage(err)}`)
       notPersistedObjects.push(`Route #${priorId} removal`)
       continue
     }
@@ -246,7 +250,7 @@ export async function syncRoutes(
       await deleteRoute(priorId)
       persistedObjects.push(`Route #${priorId} removal`)
     } catch (err) {
-      errors.push(`delete route ${priorId}: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(`delete route ${priorId}: ${formatApiErrorMessage(err)}`)
       notPersistedObjects.push(`Route #${priorId} removal`)
     }
   }
@@ -341,7 +345,7 @@ export async function persistWizardRouteTransformOverrides(
       }
     } catch (err) {
       errors.push(
-        `route ${plan.routeId} mapping: ${err instanceof Error ? err.message : String(err)}`,
+        `route ${plan.routeId} mapping: ${formatApiErrorMessage(err)}`,
       )
     }
     try {
@@ -360,7 +364,7 @@ export async function persistWizardRouteTransformOverrides(
       }
     } catch (err) {
       errors.push(
-        `route ${plan.routeId} enrichment: ${err instanceof Error ? err.message : String(err)}`,
+        `route ${plan.routeId} enrichment: ${formatApiErrorMessage(err)}`,
       )
     }
   }
@@ -402,7 +406,7 @@ export async function verifyWizardRouteTransformEffective(
       effective = await fetchRouteTransformEffective(routeId)
     } catch (err) {
       errors.push(
-        `route ${routeId} transform effective: ${err instanceof Error ? err.message : String(err)}`,
+        `route ${routeId} transform effective: ${formatApiErrorMessage(err)}`,
       )
       continue
     }
@@ -468,7 +472,9 @@ export async function persistWizardStreamEdits(
   // Atomic start: a Data Protection path that cannot be resolved must fail the whole save before the
   // first write, otherwise the stream/mapping/governance are persisted while the banner says the
   // save failed (F-149).
-  const protectionPrecheck = await precheckEditDataProtectionPaths(state, confirmed)
+  const unusableRows = unusableProtectionRows(state, confirmed)
+  const protectionPrecheck =
+    unusableRows.length > 0 ? unusableRows : await precheckEditDataProtectionPaths(state, confirmed)
   if (protectionPrecheck.length > 0) {
     return {
       ok: false,
@@ -481,6 +487,11 @@ export async function persistWizardStreamEdits(
       notPersistedObjects: ['Data Protection', 'Nothing was written: fix the Data Protection rows and save again'],
     }
   }
+
+  // Check the changed Data Protection paths before anything of that tab is written: a refused
+  // change leaves every protection rule (BFS F-503) and the saved Schema Drift Policy, which
+  // travels in the Stream config, as they were (BFS F-1405).
+  const preflightError = await preflightEditDataProtection(state, confirmed)
 
   let streamUpdatedAt: string | null = null
   try {
@@ -499,14 +510,21 @@ export async function persistWizardStreamEdits(
       const mergedConfig = mergeStreamConfigJson(
         existingConfig,
         sourcePayload,
-        applyExplicitCheckpointClear(
+        state.connector.sourceType === 'DATABASE_QUERY' ? {} : applyExplicitCheckpointClear(
           buildAdvancedStreamConfigJsonPatch(state.stream),
           confirmed?.stream,
           state.stream,
         ),
       )
+      if (state.connector.sourceType === 'DATABASE_QUERY') {
+        if (state.stream.dbCheckpointMode === 'NONE') delete mergedConfig.checkpoint_column
+        if (state.stream.dbCheckpointMode !== 'COMPOSITE_ORDER') delete mergedConfig.checkpoint_order_column
+      }
       const eventPaths = applyExplicitEventPathClear(mergedConfig, confirmed?.stream, state.stream)
-      const config_json = mergeSchemaDriftPolicyIntoConfigJson(eventPaths.config, state.dataProtection)
+      const config_json = mergeSchemaDriftPolicyIntoConfigJson(
+        eventPaths.config,
+        (preflightError == null ? state : (confirmed ?? state)).dataProtection,
+      )
       if (
         (eventPaths.clearArray || eventPaths.clearRoot) &&
         !wizardFieldMappingsReady(state) &&
@@ -529,7 +547,7 @@ export async function persistWizardStreamEdits(
       persistedObjects.push(`Stream #${streamId}`)
     }
   } catch (err) {
-    errors.push(`stream: ${err instanceof Error ? err.message : String(err)}`)
+    errors.push(`stream: ${formatApiErrorMessage(err)}`)
     notPersistedObjects.push(`Stream #${streamId}`)
   }
 
@@ -560,7 +578,11 @@ export async function persistWizardStreamEdits(
   const priorHadEnrichment = confirmed != null && Object.keys(enrichmentDictFromRows(confirmed.enrichment, {
     advancedPassthrough: confirmed.enrichmentPassthrough,
   })).length > 0
-  const clearMapping = confirmed != null && !hasMapping && priorHadMapping
+  // Without mapped fields only pass-through still delivers something, so only that can be saved.
+  const clearsMapping = confirmed != null && !hasMapping && priorHadMapping
+  const canClearMapping = wizardTransformReady(state)
+  const clearMapping = clearsMapping && canClearMapping
+  const mappingToSave = clearMapping ? { [UNMAPPED_FIELDS_POLICY_KEY]: 'pass_through' } : fieldMappings
   const clearEnrichment = confirmed != null && !hasEnrichment && priorHadEnrichment
   const enrichmentSignature = (candidate: WizardState) =>
     JSON.stringify({
@@ -570,19 +592,20 @@ export async function persistWizardStreamEdits(
       passthrough: candidate.enrichmentPassthrough ?? {},
     })
   const enrichmentUnchanged = confirmed != null && enrichmentSignature(confirmed) === enrichmentSignature(state)
-  if (clearMapping || clearEnrichment) {
+  if (clearsMapping && !canClearMapping) {
     errors.push(
-      'mapping-ui: clearing saved stream mapping or enrichment is not supported. Existing server values were not changed and this draft is not confirmed.',
+      'Transform not saved: nothing would be delivered, because no field is mapped and unmapped fields are dropped. The saved mapping is still in use. Map at least one field or set Unmapped fields to Pass Through.',
     )
   }
-  const sendEnrichment = !clearEnrichment && hasEnrichment && !enrichmentUnchanged
-  if ((!clearMapping && hasMapping) || sendEnrichment) {
+  // An empty rule list is a valid choice and has to reach the server (BFS F-2741).
+  const sendEnrichment = clearEnrichment || (hasEnrichment && !enrichmentUnchanged)
+  if (hasMapping || clearMapping || sendEnrichment) {
     try {
       await saveStreamMappingUiConfigStrict(streamId, {
         mapping:
-          !clearMapping && hasMapping
+          hasMapping || clearMapping
             ? {
-                field_mappings: fieldMappings,
+                field_mappings: mappingToSave,
                 raw_payload_mode: state.mappingRawPayloadMode ?? null,
                 event_array_path:
                   state.stream.useWholeResponseAsEvent || !state.stream.eventArrayPath.trim()
@@ -610,7 +633,13 @@ export async function persistWizardStreamEdits(
       })
       persistedObjects.push(`Stream #${streamId} Mapping/Enrichment`)
     } catch (err) {
-      errors.push(`mapping-ui: ${err instanceof Error ? err.message : String(err)}`)
+      // A rule the server refuses stays in the draft, so that it can be corrected (BFS F-2727).
+      const refused = parseApiError(err)
+      errors.push(
+        refused.code === 'TRANSFORM_CONFIG_INVALID'
+          ? `Transform not saved: ${refused.message}`
+          : `mapping-ui: ${formatApiErrorMessage(err)}`,
+      )
       notPersistedObjects.push(`Stream #${streamId} Mapping/Enrichment`)
     }
   }
@@ -636,32 +665,56 @@ export async function persistWizardStreamEdits(
   errors.push(
     ...(await verifyWizardRouteTransformEffective(persistedRouteDrafts, routeIdsByDraftKey)),
   )
-  errors.push(
-    ...(await persistWizardRouteGovernanceBundles(persistedRouteDrafts, routeIdsByDraftKey)),
-  )
-
-  const protection = await persistEditDataProtection(streamId, state, confirmed)
-  if (protection.error) errors.push(protection.error)
-
-  try {
-    const governanceResult = await persistWizardStreamGovernance(streamId, routeSafeState, routeIdsByDraftKey)
-    if (!governanceResult.saved) errors.push(...governanceResult.errors)
-    else if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
-  } catch (err) {
-    errors.push(`governance: ${err instanceof Error ? err.message : String(err)}`)
+  if (preflightError == null) {
+    errors.push(
+      ...(await persistWizardRouteGovernanceBundles(persistedRouteDrafts, routeIdsByDraftKey)),
+    )
   }
-  errors.push(
-    ...(await verifyWizardRouteGovernanceEffective(
-      persistedRouteDrafts,
-      routeIdsByDraftKey,
-      state.dataProtection,
-    )),
-  )
+
+  const protection =
+    preflightError != null
+      ? { error: preflightError, persisted: false }
+      : await persistEditDataProtection(streamId, state, confirmed)
+  if (protection.error) {
+    // The Stream governance document is derived from the same Data Protection intents.
+    // Writing it after the rules were refused would store an intent (for example a new
+    // delivery behaviour) that the enforced rules do not have, and Discard could not
+    // undo it. Keep the saved document on the rules that are actually in force.
+    errors.push(protection.error)
+  } else {
+    try {
+      const governanceResult = await persistWizardStreamGovernance(streamId, routeSafeState, routeIdsByDraftKey, {
+        removedRuleFieldPaths: removedDataProtectionFieldPaths(confirmed, state),
+        removedRouteOverrides: removedDataProtectionRouteOverrides(confirmed, state),
+      })
+      if (!governanceResult.saved) errors.push(...governanceResult.errors)
+      if (governanceResult.streamUpdatedAt) streamUpdatedAt = governanceResult.streamUpdatedAt
+    } catch (err) {
+      errors.push(`governance: ${formatApiErrorMessage(err)}`)
+    }
+    errors.push(
+      ...(await verifyWizardRouteGovernanceEffective(
+        persistedRouteDrafts,
+        routeIdsByDraftKey,
+        state.dataProtection,
+      )),
+    )
+  }
 
   if (errors.length > 0) {
     for (const error of errors) {
       const label = error.split(':', 1)[0]?.trim()
       if (label && !notPersistedObjects.includes(label)) notPersistedObjects.push(label)
+    }
+    // This save already wrote the Stream (and possibly governance), which moved the Stream
+    // revision. Adopt the server's current revision so retrying the save, or discarding
+    // the draft, is not refused as STREAM_STALE_WRITE (BFS F-903).
+    try {
+      const fresh = await fetchStreamByIdFresh(streamId)
+      const freshToken = typeof fresh?.updated_at === 'string' ? fresh.updated_at.trim() : ''
+      if (freshToken) streamUpdatedAt = freshToken
+    } catch {
+      // Keep the last acknowledged revision; the next preflight reports a real conflict.
     }
   }
   return {
@@ -680,6 +733,24 @@ function dataProtectionIntentKey(state: WizardState | null): string {
   return JSON.stringify(state?.dataProtection.intents ?? [])
 }
 
+/** Changed protection rows, shared or of one Route, that could not be stored as a rule (BFS F-2910). */
+function unusableProtectionRows(state: WizardState, confirmed: WizardState | null): string[] {
+  const errors: string[] = []
+  if (confirmed == null || dataProtectionIntentKey(state) !== dataProtectionIntentKey(confirmed)) {
+    const shared = unusableProtectionRowsError(state.dataProtection.intents)
+    if (shared) errors.push(`data-protection: ${shared}`)
+  }
+  for (const draft of state.destinations.routeDrafts) {
+    if (draft.inherit?.protection !== false) continue
+    const intents = draft.overrides?.protection?.intents ?? []
+    const before = confirmed?.destinations.routeDrafts.find((saved) => saved.key === draft.key)
+    if (before && JSON.stringify(before.overrides?.protection?.intents ?? []) === JSON.stringify(intents)) continue
+    const own = unusableProtectionRowsError(intents)
+    if (own) errors.push(`Route protection: ${own}`)
+  }
+  return errors
+}
+
 /** Path errors for a Data Protection create that would run in this save (empty when nothing to create). */
 async function precheckEditDataProtectionPaths(state: WizardState, confirmed: WizardState | null): Promise<string[]> {
   if (state.dataProtection.intents.length === 0) return []
@@ -695,8 +766,8 @@ async function precheckEditDataProtectionPaths(state: WizardState, confirmed: Wi
 
 /**
  * Edit-mode Data Protection must not blindly create rules.
- * Unchanged intent is skipped. A real change or clear stays unconfirmed unless there is
- * no prior intent to replace, because policy/classification rows have no durable wizard owner.
+ * Unchanged intent is skipped. A first-time create refuses when the Stream already has rules;
+ * a change or clear of saved intents is an owned replace (see persistEditDataProtection).
  */
 async function existingDataProtectionBlocksCreate(streamId: number): Promise<string | null> {
   let policy: Awaited<ReturnType<typeof fetchStreamPolicyRules>>
@@ -732,6 +803,72 @@ async function existingDataProtectionBlocksCreate(streamId: number): Promise<str
   return null
 }
 
+/**
+ * Every Data Protection failure carries the "data-protection:" prefix, which is how the Edit
+ * page knows to offer "Discard Data Protection changes". Path-check errors are prefixed by the
+ * field path instead, so without this the page named a control it did not show (BFS F-202).
+ */
+function dataProtectionErrors(errors: readonly string[]): string {
+  return errors
+    .map((error) => (/^\s*data-protection\b/i.test(error) ? error : `data-protection: ${error}`))
+    .join(' · ')
+}
+
+/** Field paths of saved Data Protection intents that the draft no longer has. */
+export function removedDataProtectionFieldPaths(
+  confirmed: WizardState | null,
+  state: WizardState,
+): string[] {
+  if (confirmed == null) return []
+  const normalize = (path: string) => normalizeWizardDetectedField(path) || path.trim()
+  const kept = new Set(state.dataProtection.intents.map((intent) => normalize(intent.detectedField)))
+  const removed = new Set<string>()
+  for (const intent of confirmed.dataProtection.intents) {
+    const path = normalize(intent.detectedField)
+    if (path && !kept.has(path)) removed.add(path)
+  }
+  return [...removed]
+}
+
+/**
+ * Route overrides shown in this editor that the operator removed or moved to another Route.
+ * A removed Classification floor has an empty field path (BFS F-1907).
+ */
+export function removedDataProtectionRouteOverrides(
+  confirmed: WizardState | null,
+  state: WizardState,
+): Array<{ routeDraftKey: string; fieldPath: string }> {
+  if (confirmed == null) return []
+  const identity = (o: { routeDraftKey: string; fieldPath: string }) =>
+    `${o.routeDraftKey}:${normalizeWizardDetectedField(o.fieldPath) || o.fieldPath.trim()}`
+  const kept = new Set(state.dataProtection.routeOverrides.filter((o) => o.enabled).map(identity))
+  const keptFloors = new Set(
+    state.dataProtection.routeClassificationOverrides.filter((o) => o.enabled).map((o) => o.routeDraftKey),
+  )
+  return [
+    ...confirmed.dataProtection.routeOverrides
+      .filter((o) => o.enabled && !kept.has(identity(o)))
+      .map(({ routeDraftKey, fieldPath }) => ({ routeDraftKey, fieldPath })),
+    ...confirmed.dataProtection.routeClassificationOverrides
+      .filter((o) => o.enabled && !keptFloors.has(o.routeDraftKey))
+      .map(({ routeDraftKey }) => ({ routeDraftKey, fieldPath: '' })),
+  ]
+}
+
+async function preflightEditDataProtection(
+  state: WizardState,
+  confirmed: WizardState | null,
+): Promise<string | null> {
+  if (confirmed != null && dataProtectionIntentKey(state) === dataProtectionIntentKey(confirmed)) return null
+  if (state.dataProtection.intents.length === 0) return null
+  const resolution = await resolveWizardProtectionIntents(state, confirmed)
+  if (resolution.errors.length === 0) return null
+  return (
+    dataProtectionErrors(resolution.errors) +
+    ' Nothing in Data Protection was saved, route protection included. Use "Discard Data Protection changes" to keep the saved rules and save the rest of this draft.'
+  )
+}
+
 async function persistEditDataProtection(
   streamId: number,
   state: WizardState,
@@ -740,27 +877,28 @@ async function persistEditDataProtection(
   const currentKey = dataProtectionIntentKey(state)
   const confirmedKey = dataProtectionIntentKey(confirmed)
   if (confirmed != null && currentKey === confirmedKey) return { error: null, persisted: false }
-  const clearing = confirmed != null && confirmed.dataProtection.intents.length > 0 && state.dataProtection.intents.length === 0
-  if (clearing) {
-    return {
-      error: 'data-protection: clearing persisted Data Protection intents is not confirmed. Existing rules were not changed.',
-      persisted: false,
+  // A change or clear of saved intents replaces the rules the wizard wrote, in one server
+  // transaction. The server refuses (and changes nothing) when the Stream has rules the
+  // wizard did not write (BFS F-003).
+  const hadSavedIntents = confirmed != null && confirmed.dataProtection.intents.length > 0
+  if (hadSavedIntents) {
+    const replaced = await persistWizardDataProtectionIntents(streamId, state, { replaceExisting: true, saved: confirmed })
+    if (!replaced.saved) {
+      return {
+        error:
+          (dataProtectionErrors(replaced.errors) || 'data-protection: save failed.') +
+          ' The saved Data Protection rules were left as they are; a changed Schema Drift Policy was saved. Use "Discard Data Protection changes" to keep them and save the rest of this draft.',
+        persisted: false,
+      }
     }
-  }
-  const replacing = confirmed != null && confirmed.dataProtection.intents.length > 0 && currentKey !== confirmedKey
-  if (replacing) {
-    return {
-      error:
-        'data-protection: changing Data Protection is not confirmed because existing rules cannot be replaced without durable wizard ownership. No rules were created or deleted.',
-      persisted: false,
-    }
+    return { error: null, persisted: true }
   }
   if (state.dataProtection.intents.length === 0) return { error: null, persisted: false }
   const blocked = await existingDataProtectionBlocksCreate(streamId)
   if (blocked) return { error: blocked, persisted: false }
   const protectionResult = await persistWizardDataProtectionIntents(streamId, state)
   if (!protectionResult.saved) {
-    return { error: protectionResult.errors.join(' · ') || 'data-protection: save failed.', persisted: false }
+    return { error: dataProtectionErrors(protectionResult.errors) || 'data-protection: save failed.', persisted: false }
   }
   return { error: null, persisted: true }
 }

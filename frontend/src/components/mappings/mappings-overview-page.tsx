@@ -182,7 +182,7 @@ export function MappingsOverviewPage() {
               <tbody>
                 {pageRows.length === 0 ? (
                   <tr className={opTr}>
-                    <td colSpan={7} className={cn(opTd, 'py-8 text-center text-[12px] text-slate-500')}>
+                    <td colSpan={7} className={cn(opTd, 'py-8 text-center text-[12px] text-slate-500 dark:text-gdc-muted')}>
                       No streams match the current filters.
                     </td>
                   </tr>

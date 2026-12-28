@@ -108,9 +108,9 @@ export function deriveGovernanceIssues(gov: StreamGovernanceSnapshot | null | un
   if (driftOpen > 0) {
     const cats = gov.schemaDrift?.by_category
     const parts: string[] = []
-    if (cats?.field_added) parts.push(`${cats.field_added} field added`)
-    if (cats?.field_removed) parts.push(`${cats.field_removed} field removed`)
-    if (cats?.field_type_changed) parts.push(`${cats.field_type_changed} type changed`)
+    if (cats?.field_added) parts.push(`${cats.field_added} field${cats.field_added === 1 ? '' : 's'} added`)
+    if (cats?.field_removed) parts.push(`${cats.field_removed} field${cats.field_removed === 1 ? '' : 's'} removed`)
+    if (cats?.field_type_changed) parts.push(`${cats.field_type_changed} type${cats.field_type_changed === 1 ? '' : 's'} changed`)
     out.push({
       key: 'schema-drift',
       label: 'Schema drift detected',

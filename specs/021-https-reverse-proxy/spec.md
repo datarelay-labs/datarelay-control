@@ -18,12 +18,9 @@ Deliver real browser HTTP/HTTPS behavior controlled from **Admin Settings → HT
 
 ## Runtime
 
-- `PUT /api/v1/admin/https-settings` updates DB, writes TLS files (with PEM backup), writes `GDC_NGINX_CONF_PATH`, and optionally `POST`s `GDC_PROXY_RELOAD_URL` with `GDC_PROXY_RELOAD_TOKEN`.
-- When `GDC_PROXY_RELOAD_URL` is unset, the API still writes nginx config; operators reload nginx manually.
+- `PUT /api/v1/admin/https-settings` updates DB, writes TLS files (with PEM backup) and requests the nginx change through the native nginx apply protocol (`docs/architecture/native-linux-install.md`, section 9.4): a privileged systemd helper renders the product drop-in, runs `nginx -t` and reloads the host nginx only when safe.
 - `GDC_TRUST_PROXY_HEADERS` enables `ProxyHeadersMiddleware` so `X-Forwarded-Proto` reflects browser scheme.
 
 ## Deployment
 
-See `docker-compose.platform.yml` and `docker/reverse-proxy/`.
-
-Operator bind-mounted TLS and no public DB/API ports: `deploy/docker-compose.https.yml` and `docs/deployment/https-reverse-proxy.md`.
+Host nginx on a native Linux install manages only `/etc/nginx/conf.d/datarelay-control.conf`; the API listens on loopback. Operator guide: `docs/deployment/native-nginx.md`. 2026-12-23 owner decision: Docker is removed from the product, deployment, development, test and CI. Native Linux is the only supported path.

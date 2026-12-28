@@ -244,7 +244,7 @@ def build_maintenance_health(db: Session) -> dict[str, Any]:
         error.append(
             {
                 "code": "STREAM_SCHEDULER_NOT_RUNNING",
-                "message": "Stream scheduler supervisor has not started in this process despite a ready database.",
+                "message": "The stream scheduler is not running although the database is ready. Check the datarelay-control-scheduler service.",
                 "panel": "scheduler",
             }
         )
@@ -313,7 +313,7 @@ def build_maintenance_health(db: Session) -> dict[str, Any]:
         warn.append(
             {
                 "code": "RETENTION_CLEANUP_THREAD_DOWN",
-                "message": "Retention cleanup is enabled but the background thread is not running in this process.",
+                "message": "Retention cleanup is enabled but its background thread is not running. Check the datarelay-control-scheduler service.",
                 "panel": "retention",
             }
         )

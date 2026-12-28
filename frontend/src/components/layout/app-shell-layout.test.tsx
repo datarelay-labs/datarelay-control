@@ -89,7 +89,9 @@ describe('AppShellLayout responsive accessibility', () => {
     expect(documentRoot).toHaveAttribute('data-dr-theme', 'dark')
     expect(portalProbe.closest('[data-dr-theme]')).toBe(documentRoot)
     expect(shell).toHaveAttribute('data-dr-theme', 'dark')
-    expect(shell).toHaveClass('dark')
+    // Text without its own colour inherits this one; `dark:` variants do not apply to the element carrying `.dark`.
+    expect(shell).toHaveClass('dark', 'text-slate-100')
+    expect(shell).not.toHaveClass('text-slate-950')
 
     await user.click(screen.getByRole('button', { name: 'Toggle color theme' }))
 
@@ -97,6 +99,7 @@ describe('AppShellLayout responsive accessibility', () => {
     expect(portalProbe.closest('[data-dr-theme]')).toBe(documentRoot)
     expect(shell).toHaveAttribute('data-dr-theme', 'light')
     expect(shell).not.toHaveClass('dark')
+    expect(shell).toHaveClass('text-slate-950')
     portalProbe.remove()
   })
 
@@ -252,6 +255,20 @@ describe('AppShellLayout responsive accessibility', () => {
     expect(screen.getByTestId('shell-runtime-evidence')).toHaveAttribute('role', 'status')
     expect(screen.getByTestId('shell-runtime-evidence')).toHaveAttribute('aria-live', 'polite')
     expect(screen.getByTestId('shell-runtime-evidence')).toHaveAttribute('aria-atomic', 'true')
+    expect(getOperationalSnapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['gdc-runtime-control-updated', 'gdc-runtime-run-once'])('refreshes shell counters after %s without manual refresh', async (event) => {
+    const makeSnapshot = (count: number) => ({
+      updated_at: new Date().toISOString(),
+      global: { health_status: 'HEALTHY', running_streams: count, enabled_streams: count, total_routes: 3 },
+    } as Awaited<ReturnType<typeof getOperationalSnapshot>> & object)
+    vi.mocked(getOperationalSnapshot).mockResolvedValueOnce(makeSnapshot(2))
+    vi.mocked(getOperationalSnapshot).mockResolvedValue(makeSnapshot(1))
+    renderShell('/streams')
+    await waitFor(() => expect(screen.getByTestId('shell-runtime-evidence')).toHaveTextContent('2 running / 2 enabled'))
+    window.dispatchEvent(new CustomEvent(event))
+    await waitFor(() => expect(screen.getByTestId('shell-runtime-evidence')).toHaveTextContent('1 running / 1 enabled'))
     expect(getOperationalSnapshot).toHaveBeenCalledTimes(2)
   })
 

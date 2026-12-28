@@ -4,7 +4,7 @@ Automated validation that core product behavior works end-to-end without manual 
 
 **Entry point:** `./scripts/testing/run-functional-regression.sh`
 
-**Requirements:** dedicated PostgreSQL test catalog (`TEST_DATABASE_URL`) and WireMock for runtime E2E cases (`./scripts/testing/start-test-stack.sh`).
+**Requirements:** dedicated PostgreSQL test catalog (`TEST_DATABASE_URL`) and WireMock for runtime E2E cases (`WIREMOCK_BASE_URL`; the Native runner `scripts/test/run-native-backend.sh` starts one).
 
 ---
 
@@ -13,7 +13,7 @@ Automated validation that core product behavior works end-to-end without manual 
 | Layer | Scope | Primary artifacts | Marker / command |
 | --- | --- | --- | --- |
 | **Unit — path normalization** | Persisted vs preview vs runtime extraction paths; checkpoint path from click | `app/parsers/extraction_paths.py`, `frontend/src/utils/eventExtractionPaths.ts`, `tests/test_extraction_path_contract.py`, `frontend/src/utils/eventExtractionPaths.test.ts` | `functional_regression` |
-| **Unit — event extraction** | `extract_events` with `event_array_path` + `event_root_path` | `app/parsers/event_extractor.py`, `tests/test_event_extraction_event_root.py` | `functional_regression` |
+| **Unit — event extraction** | `extract_events` with `event_array_path` + `event_root_path` | `native/crates/drc-plane/src/extract.rs`, `tests/test_event_extraction_event_root.py` | `functional_regression` |
 | **Service — preview / mapping contract** | Mapping draft preview uses extracted event shape; paths relative to extracted event | `app/runtime/preview_service.py`, `tests/test_functional_regression_extraction_e2e.py` (unit cases), `tests/test_runtime_mapping_draft_preview_endpoint.py` | `functional_regression` (focused subset in regression script) |
 | **Runtime E2E — StreamRunner → receiver** | Full pipeline via `POST /runtime/streams/{id}/run-once` | `tests/test_functional_regression_extraction_e2e.py`, `tests/functional_regression_helpers.py` | `functional_regression`, `wiremock_integration` |
 | **API E2E — entities + logs + checkpoints** | CRUD stack creation, mapping/enrichment save, delivery_logs stages, checkpoint advance rules | Same as runtime E2E; helpers query `delivery_logs` / `checkpoints` | `functional_regression` |
@@ -50,7 +50,7 @@ Minimal browser smoke for the Record Selection → Mapping wizard path (not a pi
 - API at `PLAYWRIGHT_API_BASE_URL` (default `http://127.0.0.1:8000`) reachable on `GET /health`
 - API enforces auth: `GET /api/v1/runtime/status` returns `401` for unauthenticated requests (`REQUIRE_AUTH=true`)
 - Frontend at `PLAYWRIGHT_BASE_URL` (default `http://127.0.0.1:4173`); `playwright.config.smoke.ts` auto-starts vite when needed
-- `./scripts/dev/bootstrap-dev-platform.sh` ensures the platform stack, seeds, and prints the exact env vars to export
+- The API is started with migrations applied and the platform `admin` seeded (`python -m app.db.seed --platform-admin-only`)
 
 ### Required environment variables
 
@@ -89,13 +89,13 @@ When a precondition is missing, the smoke spec skips with the exact condition. E
 ```
 Test ignored
  - Playwright smoke skipped: API unreachable (TypeError: fetch failed).
-   Start the dev platform (./scripts/dev/bootstrap-dev-platform.sh) before retrying.
+   Start the API (systemctl start datarelay-control.target, or a local uvicorn app.main:app dev server) before retrying.
 
 Test ignored
  - Playwright smoke skipped: API rejected login for username "admin"
    (password source: PLAYWRIGHT_E2E_PASSWORD; HTTP 400).
    Set PLAYWRIGHT_E2E_USERNAME / PLAYWRIGHT_E2E_PASSWORD to operator credentials,
-   or run scripts/admin/reset-admin-password.sh to align the admin password.
+   or run python -m app.db.seed --reset-platform-admin-password to align the admin password.
 
 Test ignored
  - Playwright smoke skipped: bootstrap login succeeded but must_change_password=true
@@ -108,10 +108,10 @@ Test ignored
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `API unreachable` in preflight | API container is not running | `./scripts/dev/bootstrap-dev-platform.sh` |
+| `API unreachable` in preflight | API process is not running | Start the API (for example `uvicorn app.main:app`) or point the preflight at the running instance |
 | `API does not require auth (… → 200)` | API started with `REQUIRE_AUTH=false` | Restart with `REQUIRE_AUTH=true` |
 | `login OK … but must_change_password=true` | Fresh install, bootstrap password not yet changed | Export `PLAYWRIGHT_E2E_PASSWORD=<steady>`; smoke spec will perform the change |
-| `API rejected login for username "admin" (HTTP 400)` | Admin password was changed and `PLAYWRIGHT_E2E_PASSWORD` does not match | `./scripts/admin/reset-admin-password.sh --username admin --password '<current>'` or export the correct password |
+| `API rejected login for username "admin" (HTTP 400)` | Admin password was changed and `PLAYWRIGHT_E2E_PASSWORD` does not match | Reset it as in `docs/operations/admin-password-reset.md`, or export the correct password |
 | `no usable credentials` | `PLAYWRIGHT_E2E_PASSWORD` unset and `PLAYWRIGHT_E2E_ALLOW_BOOTSTRAP_FALLBACK=false` | Export `PLAYWRIGHT_E2E_PASSWORD`, or set the fallback to `true` |
 | Browser hangs at login screen | Frontend at `PLAYWRIGHT_BASE_URL` is on a different port than the smoke config (4173) | Either align the env or restart smoke; `playwright.config.smoke.ts` auto-starts vite on 4173 |
 
@@ -182,7 +182,7 @@ WireMock fixtures for this suite:
 
 - Uses **isolated** `TEST_DATABASE_URL` only (`tests/conftest.py` truncates per test).
 - Does **not** drop/truncate production or developer platform catalogs.
-- Does **not** run `docker compose down -v` or destroy named volumes.
+- Does **not** delete database clusters or data directories.
 - StreamRunner remains the runtime transaction owner; tests call existing control APIs only.
 
 ---

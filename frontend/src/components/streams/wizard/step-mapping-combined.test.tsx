@@ -283,6 +283,21 @@ describe('StepMappingCombined v3 Transform (206f0f7 mapping UI)', () => {
     expect(onEnableEnrichment).toHaveBeenCalledTimes(1)
   })
 
+  it('lets the operator choose what happens when a rule meets an existing field (F-2773)', async () => {
+    const user = userEvent.setup()
+    const state = readyTransformState()
+    state.enrichment = [defaultRuleForType('static', 0)]
+    state.enrichmentOverridePolicy = 'KEEP_EXISTING'
+    const onChangeEnrichmentOverridePolicy = vi.fn()
+
+    render(<StepMappingCombined {...combinedProps(state)} onChangeEnrichmentOverridePolicy={onChangeEnrichmentOverridePolicy} />)
+
+    const select = screen.getByLabelText('When a rule writes a field that already exists')
+    expect(select).toHaveValue('KEEP_EXISTING')
+    await user.selectOptions(select, 'Replace it')
+    expect(onChangeEnrichmentOverridePolicy).toHaveBeenCalledWith('OVERRIDE')
+  })
+
   it('JSONata and Regex tasks create persisted per-field transform rules', async () => {
     const user = userEvent.setup()
     const jsonataProps = combinedProps(readyTransformState())

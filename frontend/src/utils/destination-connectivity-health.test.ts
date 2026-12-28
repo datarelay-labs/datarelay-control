@@ -45,6 +45,13 @@ describe('destination-connectivity-health', () => {
       ...overrides,
     }) as Parameters<typeof resolveDestinationListUiHealth>[1]
 
+  it('does not verify receiver reachability from a successful UDP send', () => {
+    const udp = { ...PROBE_OK, destination_type: 'SYSLOG_UDP' }
+    expect(isDestinationConnectivityVerified(udp)).toBe(false)
+    expect(resolveDestinationListUiHealth(udp, null, undefined)).toBe('UDP sent · Receipt unconfirmed')
+    expect(resolveDestinationListUiHealth(udp, snapshot(), 'Critical')).toBe('Critical')
+  })
+
   it('never masks a snapshot ERROR with a passing probe (Unknown/Healthy must not hide Critical)', () => {
     expect(resolveDestinationListUiHealth(PROBE_OK, snapshot(), 'Critical')).toBe('Critical')
     expect(resolveDestinationListUiHealth(PROBE_OK, snapshot({ health_status: 'ERROR' }), undefined)).toBe('Critical')

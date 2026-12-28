@@ -345,3 +345,66 @@ def test_route_transform_metrics_emitted(db_session: Session, monkeypatch: pytes
     assert summary.get("route_transform_count") == 1
     assert summary.get("route_transform_duration_ms") is not None
     assert summary.get("route_transform_fallback_count") == 1
+
+
+def test_disabled_enrichment_stage_applies_no_rules() -> None:
+    """BFS F-101: a disabled Enrichment stage keeps its rules but changes no delivered event."""
+
+    disabled_stream = resolve_route_transform_config(
+        route_mapping=None,
+        route_enrichment=None,
+        stream_mapping={"field_mappings_json": {"a": "$.a"}},
+        stream_enrichment={"enrichment_json": {"vendor": "v"}, "override_policy": "KEEP_EXISTING", "enabled": False},
+        stream_field_mappings={"a": "$.a"},
+        stream_enrichment_json={},
+    )
+    assert disabled_stream.enrichment == {}
+
+    disabled_route = resolve_route_transform_config(
+        route_mapping=None,
+        route_enrichment={"route_id": 1, "enrichment_json": {"vendor": "r"}, "enabled": False},
+        stream_mapping=None,
+        stream_enrichment={"enrichment_json": {"vendor": "v"}, "enabled": True},
+        stream_field_mappings={},
+        stream_enrichment_json={"vendor": "v"},
+    )
+    assert disabled_route.enrichment_source == "route"
+    assert disabled_route.enrichment == {}
+
+    enabled = resolve_route_transform_config(
+        route_mapping=None,
+        route_enrichment=None,
+        stream_mapping=None,
+        stream_enrichment={"enrichment_json": {"vendor": "v"}, "enabled": True},
+        stream_field_mappings={},
+        stream_enrichment_json={"vendor": "v"},
+    )
+    assert enabled.enrichment == {"vendor": "v"}
+
+    # BFS F-501: the Stream switch also covers a Route whose override keeps its own copy.
+    overridden = resolve_route_transform_config(
+        route_mapping=None,
+        route_enrichment={"route_id": 2, "enrichment_json": {"vendor": "v", "route_tag": "x"}, "enabled": True},
+        stream_mapping=None,
+        stream_enrichment={"enrichment_json": {"vendor": "v"}, "enabled": False},
+        stream_field_mappings={},
+        stream_enrichment_json={},
+    )
+    assert overridden.enrichment_source == "route"
+    assert overridden.enrichment == {}
+
+
+def test_loaded_stream_context_drops_rules_of_a_disabled_enrichment(db_session: Session) -> None:
+    fixture = _seed_stream_runtime(db_session)
+    stream_id = fixture["stream_id"]
+    row = db_session.query(Enrichment).filter(Enrichment.stream_id == stream_id).first()
+    if row is None:
+        row = Enrichment(stream_id=stream_id, enrichment_json={}, override_policy="KEEP_EXISTING", enabled=True)
+        db_session.add(row)
+    row.enrichment_json = {"vendor": "bfs"}
+    row.enabled = False
+    db_session.commit()
+    ctx = load_stream_context(db_session, stream_id)
+    stream = ctx.stream if hasattr(ctx, "stream") else ctx
+    enrichment = stream["enrichment"] if isinstance(stream, dict) else getattr(stream, "enrichment")
+    assert enrichment == {}

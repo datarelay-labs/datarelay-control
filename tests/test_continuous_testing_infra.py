@@ -98,9 +98,6 @@ def test_e2e_watch_stats_cli(tmp_path: Path, e2e_watch_stats) -> None:
 
 def test_bootstrap_scripts_exist_and_bash_syntax() -> None:
     names = [
-        "start-test-stack.sh",
-        "stop-test-stack.sh",
-        "reset-test-stack.sh",
         "watch-e2e.sh",
         "run-focused-tests.sh",
         "run-smoke-tests.sh",

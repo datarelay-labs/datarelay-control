@@ -143,6 +143,17 @@ def test_refuse_custom_legacy_prefix_with_standard_mode(tls):
     assert tls.frames==[]
 
 
+def test_switched_off_prefix_does_not_block_standard_mode(tls):
+    # The Stream wizard always stores the prefix template next to the switch (BFS F-1409).
+    SyslogSender().send(
+        [{"id":1}],cfg(),destination_type="SYSLOG_TLS",
+        formatter_override={"syslog_wire_mode":"rfc5425",
+                            "message_prefix_enabled":False,
+                            "message_prefix_template":"<13> default"},
+    )
+    assert len(tls.frames)==1
+
+
 def test_refuse_unknown_wire_mode(tls):
     with pytest.raises(DestinationSendError,match="Unsupported Syslog wire mode"):
         SyslogSender().send(

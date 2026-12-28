@@ -687,3 +687,10 @@ No product PASS from plan completion, test count, static screenshot or HTTP200.
 Final full Browser reconciliation and independent two-user Full User E2E stay on
 the same candidate. Merge, production, credentials and release still require
 separately necessary owner approval. All generated source/UI/docs remain English.
+
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+MCP may execute the five logical Wizard stages for an authorized user with identical persisted intent, source discovery, explicit record/checkpoint selection, Destination First, Route Processing and deploy readiness. Credential flow, effective preview and bounded test send distinct from live apply. No required UI clicks when an authorized explicit tool operation suffices. No silent activation or duplicated Stream. UI save/reload and tool readback must agree. Planned only; docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md.

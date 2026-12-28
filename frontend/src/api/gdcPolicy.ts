@@ -13,7 +13,7 @@ export type PolicyRule = {
   stream_id: number
   name: string
   enabled: boolean
-  condition_json: { sensitivity_class: string }
+  condition_json: { sensitivity_class: string; field_paths?: string[] | null }
   action_type: PolicyActionType
   created_at: string
   updated_at: string

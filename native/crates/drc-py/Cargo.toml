@@ -1,0 +1,24 @@
+[package]
+name = "drc-py"
+description = "PyO3 bindings exposing the Data Relay Control Rust data plane to the Python control plane"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+drc-core.workspace = true
+drc-jsonpath.workspace = true
+drc-plane.workspace = true
+indexmap.workspace = true
+drc-protect.workspace = true
+drc-regex.workspace = true
+pyo3.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

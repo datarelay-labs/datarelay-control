@@ -15,6 +15,8 @@ import type { AdvancedTransformRuleDraft } from '../../types/advancedTransform'
 import { StatusBadge } from '../shell/status-badge'
 import type { MappingRowModel } from '../streams/stream-mapping-model'
 import { MappingWorkspace } from './mapping-workspace'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 type MappingMeta = {
   connector: string
@@ -91,12 +93,12 @@ export function MappingEditPage() {
           stream: cfg.stream_name || stream.name || `Stream ${streamNum}`,
           sourceType: cfg.source_type ?? stream.stream_type ?? '—',
           status: stream.enabled === false ? 'INACTIVE' : 'ACTIVE',
-          updatedAt: stream.updated_at?.slice(0, 19).replace('T', ' ') ?? '—',
+          updatedAt: formatTimestampWithResolvedTimezone(stream.updated_at, { precision: 'second' }),
         })
         setRunStatus(String(cfg.stream_status || stream.status || 'RUNNING'))
       })
       .catch((e) => {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Load failed')
+        if (!cancelled) setLoadError(formatApiErrorMessage(e, 'Load failed'))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -147,7 +149,7 @@ export function MappingEditPage() {
       })
       setSaveMessage(res.message)
     } catch (e) {
-      setSaveMessage(e instanceof Error ? e.message : 'Save failed')
+      setSaveMessage(formatApiErrorMessage(e, 'Save failed'))
     } finally {
       setIsSaving(false)
     }
@@ -207,7 +209,7 @@ export function MappingEditPage() {
           ['Last updated', meta.updatedAt],
         ].map(([label, value]) => (
           <div key={label} className="min-w-0">
-            <p className="text-[10px] uppercase tracking-wide text-slate-500">{label}</p>
+            <p className="text-[10px] uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{label}</p>
             <p className="truncate pt-0.5 font-medium text-slate-800 dark:text-slate-100">{value}</p>
           </div>
         ))}

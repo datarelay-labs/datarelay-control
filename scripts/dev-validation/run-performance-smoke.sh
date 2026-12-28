@@ -40,7 +40,8 @@ Options:
   --skip-explain  Skip EXPLAIN ANALYZE delegation to profile_query_plan.py.
   --json          Emit JSON instead of the fixed-width table.
 
-Pre-requisites: start-full-e2e-lab.sh has been run successfully.
+Pre-requisites: the dev-validation PostgreSQL database is reachable at DATABASE_URL
+and migrated to Alembic head.
 EOF
 }
 

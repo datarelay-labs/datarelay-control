@@ -60,8 +60,8 @@ def _pin_pytest_database_url_before_engine() -> str:
 
     StreamRunner protection/policy paths use ``run_with_db`` → ``SessionLocal``.
     Fixtures use ``db_engine`` from ``TEST_DATABASE_URL``. If only a developer
-    ``.env`` ``DATABASE_URL`` (e.g. compose ``postgres:5432/gdc`` → host
-    ``127.0.0.1:55432/gdc``) is visible at import time, SessionLocal binds to the
+    ``.env`` ``DATABASE_URL`` (e.g. ``127.0.0.1:5432/gdc``) is visible at
+    import time, SessionLocal binds to the
     platform catalog while fixtures truncate ``gdc_pytest`` — legacy protection
     OFF-path then loads zero rules and silently passthroughs.
     """

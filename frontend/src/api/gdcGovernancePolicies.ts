@@ -124,9 +124,14 @@ export async function updateGovernancePolicy(
   })
 }
 
+/**
+ * Deletes a retired policy. Goes through the shared request helper so the session's
+ * authorization is sent (a bare fetch got 401, BFS F-305); a refusal throws with the
+ * server's reason instead of reading as a lifecycle problem.
+ */
 export async function deleteGovernancePolicy(policyId: number): Promise<boolean> {
-  const res = await fetch(`${GOV}/policies/${policyId}`, { method: 'DELETE', credentials: 'include' })
-  return res.status === 204
+  await requestJson<unknown>(`${GOV}/policies/${policyId}`, { method: 'DELETE' })
+  return true
 }
 
 export async function submitPolicyForReview(

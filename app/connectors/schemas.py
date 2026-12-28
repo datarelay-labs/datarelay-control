@@ -121,6 +121,7 @@ class ConnectorBase(BaseModel):
     db_username: str | None = None
     db_password: str | None = None
     ssl_mode: str | None = Field(default=None, description="SSL mode for DATABASE_QUERY (e.g. DISABLE, PREFER, REQUIRE).")
+    ssl_ca_pem: str | None = Field(default=None, max_length=131072, description="Optional public CA certificate bundle in PEM format.")
     connection_timeout_seconds: int | None = Field(default=None, ge=1, le=600)
 
     # REMOTE_FILE_POLLING (SFTP or SFTP-compatible SCP mode; stored on Source.config_json).
@@ -132,6 +133,14 @@ class ConnectorBase(BaseModel):
     )
     remote_private_key: str | None = Field(default=None, description="PEM private key material (write-only).")
     remote_private_key_passphrase: str | None = Field(default=None, description="Passphrase for encrypted private keys (write-only).")
+    remote_private_key_clear: bool = Field(
+        default=False,
+        description="Remove the saved private key and its passphrase (a blank remote_private_key keeps them).",
+    )
+    remote_password_clear: bool = Field(
+        default=False,
+        description="Remove the saved password (a blank remote_password keeps it).",
+    )
     known_hosts_policy: str | None = Field(
         default="strict",
         description="strict | accept_new_for_dev_only | insecure_skip_verify (legacy STRICT_FILE / INSECURE_* accepted).",
@@ -294,6 +303,7 @@ class ConnectorRead(BaseModel):
     db_username: str | None = None
     db_password_configured: bool | None = None
     ssl_mode: str | None = None
+    ssl_ca_pem: str | None = None
     connection_timeout_seconds: int | None = None
     remote_username: str | None = None
     remote_password_configured: bool | None = None
@@ -302,6 +312,7 @@ class ConnectorRead(BaseModel):
     remote_private_key_configured: bool | None = None
     remote_private_key_passphrase_configured: bool | None = None
     known_hosts_configured: bool | None = None
+    known_hosts_text: str | None = None
     receiver_key: str | None = None
     receiver_path: str | None = None
     webhook_auth_mode: str | None = None

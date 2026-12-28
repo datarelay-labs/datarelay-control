@@ -36,6 +36,16 @@ def _allowed_hostname(host: str) -> bool:
     return False
 
 
+def is_https_webhook_url(raw: str) -> bool:
+    """True when the sender could use this address, allowlist aside (checked when saving)."""
+
+    try:
+        host = urlsplit(raw).hostname or ""
+    except ValueError:
+        return False
+    return _validated_target(raw, frozenset({host})) is not None
+
+
 def _validated_target(raw: str, allowed_hosts: frozenset[str]) -> tuple[str, str] | None:
     # Reject control characters *before* urlsplit silently strips tabs/newlines.
     if (not isinstance(raw, str) or len(raw) > 2048 or

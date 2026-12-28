@@ -123,7 +123,8 @@ assert.match(runner, /candidate_head="\$\(git -C "\$ROOT" rev-parse HEAD\)"/)
 assert.match(runner, /ui-build-head\.txt/)
 assert.match(runner, /ULC_REUSE_UI_DIST/)
 assert.match(runner, /npm run build/)
-assert.match(runner, /trap cleanup_owned_services EXIT/)
+// The runner starts no services of its own any more (native installs only); it must refuse instead.
+assert.match(runner, /fixture bring-up is not provided; use --skip-up only/)
 assert.match(runner, /terminate_tracked_process_group \"\$GDC_E2E_PID_DIR\/api\.pid\" \"\$ROOT\"/)
 
 console.log('browser-authority contract PASS')

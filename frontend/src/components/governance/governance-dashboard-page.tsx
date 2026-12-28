@@ -21,13 +21,14 @@ import {
   type ViolationWindow,
 } from '../../api/gdcGovernanceViolations'
 import { clearOperationalSnapshotCache, getOperationalSnapshot } from '../../api/operationalSnapshot'
-import { NAV_PATH } from '../../config/nav-paths'
+import { fetchRuntimeDashboardSummary } from '../../api/gdcRuntime'
+import { NAV_PATH, streamSchemaPath } from '../../config/nav-paths'
 import { cn } from '../../lib/utils'
 import { buttonClassName } from '../ui/button-classes'
 import { MetricTile } from '../ui/metric-tile'
 import { SectionHeader } from '../ui/section-header'
 import { StatusChip, type StatusChipStatus } from '../ui/status-chip'
-import { deriveGovernanceOperationalIssues } from './governance-operational-issues'
+import { deriveGovernanceOperationalIssues, type GovernanceOperationalIssueCounts } from './governance-operational-issues'
 import { formatPlatformRelative } from '../../lib/platform-timestamps'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import {
@@ -35,6 +36,7 @@ import {
   GovernanceDashboardPostureOverview,
 } from './governance-dashboard-posture-overview'
 import { PagePurposeHeader, type PageHelpContent } from '../ui/page-purpose-header'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const governanceCardClass = 'rounded-lg border border-default bg-surface-card px-4 py-3'
 
@@ -137,15 +139,11 @@ function OperationalSignalCard({
 export function GovernanceDashboardPage() {
   const [summary, setSummary] = useState<GovernanceDashboardSummaryResponse | null>(null)
   const [violations, setViolations] = useState<GovernanceViolationEntry[]>([])
-  const [operationalIssues, setOperationalIssues] = useState<{
-    noDataStreams: number | null
-    lowVolumeStreams: number | null
-    schemaDriftCount: number | null
-    destinationCapacityWarnings: number | null
-  }>({
+  const [operationalIssues, setOperationalIssues] = useState<GovernanceOperationalIssueCounts>({
     noDataStreams: null,
     lowVolumeStreams: null,
     schemaDriftCount: null,
+    schemaDriftStreams: [],
     destinationCapacityWarnings: null,
   })
   const [window, setWindow] = useState<ViolationWindow>('24h')
@@ -162,7 +160,7 @@ export function GovernanceDashboardPage() {
       setSummary(summaryResp)
     } catch (e) {
       setSummary(null)
-      setSummaryError(e instanceof Error ? e.message : 'Failed to load governance dashboard summary')
+      setSummaryError(formatApiErrorMessage(e, 'Failed to load governance dashboard summary'))
     } finally {
       setSummaryLoading(false)
     }
@@ -175,19 +173,21 @@ export function GovernanceDashboardPage() {
       const violationsResp = await fetchGovernanceViolations({ window, limit: 5, status: 'QUARANTINED' })
       setViolations(violationsResp?.violations ?? [])
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load governance dashboard')
+      setError(formatApiErrorMessage(e, 'Failed to load governance dashboard'))
     } finally {
       setLoading(false)
     }
   }, [window])
 
   const loadOperationalIssues = useCallback(async () => {
-    try {
-      const snapshot = await getOperationalSnapshot()
-      setOperationalIssues(deriveGovernanceOperationalIssues(snapshot, null))
-    } catch {
-      setOperationalIssues(deriveGovernanceOperationalIssues(null, null))
-    }
+    const [snapshot, dashboard] = await Promise.allSettled([
+      getOperationalSnapshot(),
+      fetchRuntimeDashboardSummary(),
+    ])
+    setOperationalIssues(deriveGovernanceOperationalIssues(
+      snapshot.status === 'fulfilled' ? snapshot.value : null,
+      dashboard.status === 'fulfilled' ? dashboard.value : null,
+    ))
   }, [])
 
   const refreshAll = useCallback(async () => {
@@ -205,7 +205,9 @@ export function GovernanceDashboardPage() {
   }, [loadSummary, loadOperationalIssues])
 
   const recommendedActions = useMemo(() => {
-    const critical = summary?.risk.critical ?? 0
+    const high = summary?.risk.high ?? 0
+    const failedReplays = summary?.failed_replays ?? 0
+    const failedNotifications = summary?.notification_failures ?? 0
     const pending = summary?.pending_approvals ?? 0
     const quarantined = summary?.quarantined_events ?? 0
     const schemaChanges = operationalIssues.schemaDriftCount
@@ -213,13 +215,33 @@ export function GovernanceDashboardPage() {
     const actions = [
       {
         label: summaryUnverified
-          ? 'Critical violations: governance summary unavailable - counts not verified'
-          : `Review ${formatCount(critical)} critical violation${critical === 1 ? '' : 's'}`,
+          ? 'High-severity violations: governance summary unavailable - counts not verified'
+          : `Review ${formatCount(high)} high-severity violation${high === 1 ? '' : 's'}`,
         to: NAV_PATH.governanceViolations,
         tone: 'red' as const,
         testId: 'gov-action-critical-violations',
-        priority: critical > 0 ? 0 : 40,
-        count: critical,
+        priority: high > 0 ? 0 : 40,
+        count: high,
+      },
+      {
+        label: summaryUnverified
+          ? 'Failed replays: governance summary unavailable - counts not verified'
+          : `Review ${formatCount(failedReplays)} failed replay job${failedReplays === 1 ? '' : 's'}`,
+        to: `${NAV_PATH.governanceReplay}?status=FAILED`,
+        tone: 'red' as const,
+        testId: 'gov-action-failed-replays',
+        priority: failedReplays > 0 ? 0 : 44,
+        count: failedReplays,
+      },
+      {
+        label: summaryUnverified
+          ? 'Failed notifications: governance summary unavailable - counts not verified'
+          : `Review ${formatCount(failedNotifications)} failed notification deliver${failedNotifications === 1 ? 'y' : 'ies'}`,
+        to: NAV_PATH.governanceNotifications,
+        tone: 'red' as const,
+        testId: 'gov-action-notification-failures',
+        priority: failedNotifications > 0 ? 0 : 45,
+        count: failedNotifications,
       },
       {
         label: summaryUnverified
@@ -241,7 +263,15 @@ export function GovernanceDashboardPage() {
         priority: quarantined > 0 ? 2 : 42,
         count: quarantined,
       },
-      {
+      ...operationalIssues.schemaDriftStreams.map((stream, index) => ({
+        label: `Check ${formatCount(stream.open_count)} schema change${stream.open_count === 1 ? '' : 's'} on ${stream.stream_name} (Stream #${stream.stream_id})`,
+        to: streamSchemaPath(stream.stream_id),
+        tone: 'green' as const,
+        testId: `gov-action-schema-drift-${stream.stream_id}`,
+        priority: 3 + index / 100,
+        count: stream.open_count,
+      })),
+      ...(operationalIssues.schemaDriftStreams.length > 0 ? [] : [{
         label:
           schemaChanges != null
             ? `Check ${formatCount(schemaChanges)} schema change${schemaChanges === 1 ? '' : 's'}`
@@ -251,10 +281,10 @@ export function GovernanceDashboardPage() {
         testId: 'gov-action-schema-drift',
         priority: schemaChanges != null && schemaChanges > 0 ? 3 : 43,
         count: schemaChanges ?? 0,
-      },
+      }]),
     ]
     return actions.sort((a, b) => a.priority - b.priority)
-  }, [summary, operationalIssues.schemaDriftCount])
+  }, [summary, operationalIssues.schemaDriftCount, operationalIssues.schemaDriftStreams])
 
   const quickActions = [
     {

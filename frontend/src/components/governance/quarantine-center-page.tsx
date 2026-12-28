@@ -1,5 +1,5 @@
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   discardGovernanceQuarantineEvents,
@@ -7,6 +7,7 @@ import {
   fetchGovernanceQuarantineEvents,
   releaseGovernanceQuarantineEvents,
   replayGovernanceQuarantineEvents,
+  type GovernanceQuarantineBulkResponse,
   type GovernanceQuarantineDetailResponse,
   type GovernanceQuarantineEntry,
   type QuarantineDisplayStatus,
@@ -27,9 +28,11 @@ import {
 import { humanizeQuarantineReason } from '../../lib/humanize-quarantine-reason'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { GovernanceInvestigationDrawer } from './governance-investigation-drawer'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type PendingQuarantineCenterAction = {
   kind: 'release' | 'discard' | 'replay'
@@ -41,12 +44,20 @@ const STATUSES: readonly QuarantineDisplayStatus[] = ['QUARANTINED', 'RELEASED',
 const SEVERITIES: readonly QuarantineSeverity[] = ['HIGH', 'MEDIUM', 'LOW'] as const
 const CLASSIFICATIONS = ['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED'] as const
 
-function formatTime(iso: string) {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
+/** Says how many records were left out of a bulk action and why (BFS F-1603). */
+function bulkFailureMessage(result: GovernanceQuarantineBulkResponse, done: string): string {
+  const reasons = new Map<string, number>()
+  for (const item of result.results) {
+    if (item.outcome === done) continue
+    const reason = item.message?.trim() || 'No reason was given.'
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1)
   }
+  const details = [...reasons].map(([reason, count]) => (reasons.size > 1 ? `${reason} (${count})` : reason))
+  return `${result.failed} of ${result.total} records were not ${done}. ${details.join(' ')}`.trim()
+}
+
+function formatTime(iso: string) {
+  return formatTimestampWithResolvedTimezone(iso, { withTimezoneLabel: true })
 }
 
 function formatCount(value: number): string {
@@ -205,8 +216,23 @@ function InvestigationDrawer({
               </p>
             </div>
             <p className="text-xs text-slate-500 dark:text-gdc-muted">
-              {entry.stream_name} · {formatTime(entry.quarantined_at)}
+              {entry.stream_name} · {quarantineRouteLabel(entry)} · {formatTime(entry.quarantined_at)}
             </p>
+            {Object.keys(detail.event_preview ?? {}).length > 0 ? (
+              <div data-testid="quarantine-event-preview">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
+                  {(entry.event_count ?? 1) > 1 ? 'First held event' : 'Held event'}
+                </p>
+                <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+                  {Object.entries(detail.event_preview ?? {}).map(([key, value]) => (
+                    <Fragment key={key}>
+                      <dt className="font-mono text-slate-500 dark:text-gdc-muted">{key}</dt>
+                      <dd className="break-words text-slate-800 dark:text-slate-200">{value}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+              </div>
+            ) : null}
           </div>
         ) : null
       }
@@ -240,6 +266,27 @@ function InvestigationDrawer({
                 </span>
               ) : null}
             </div>
+            {detail.quarantine_metadata.held_fields?.length ? (
+              <div data-testid="quarantine-held-fields">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
+                  New fields waiting for your decision
+                </p>
+                <ul className="mt-1 space-y-1 text-sm text-slate-700 dark:text-slate-200">
+                  {detail.quarantine_metadata.held_fields.map((f) => (
+                    <li key={f.field_path}>
+                      {f.field_path}
+                      {f.sensitive ? ' · looks sensitive' : ''}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1.5 text-xs text-slate-600 dark:text-gdc-muted" data-testid="quarantine-held-fields-how">
+                  Releasing sends these events only. To decide for later events: add a normal field to the mapping in Edit
+                  Stream or, when it was held for review, acknowledge it in Stream monitoring &gt; Schema. For a field that
+                  looks sensitive, open Stream monitoring &gt; Violations and apply protection or mark it as a false
+                  positive.
+                </p>
+              </div>
+            ) : null}
             {detail.sensitive_findings.length > 0 ? (
               <div data-testid="quarantine-sensitive-findings">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">
@@ -334,7 +381,7 @@ function InvestigationDrawer({
                 events
               </p>
               <Link
-                to={logsExplorerPath({ stream_id: entry.stream_id, stage: 'quarantine_event_created' })}
+                to={logsExplorerPath({ stream_id: entry.stream_id, stage: 'quarantine_event_created', time_range: '24h' })}
                 className="mt-2 inline-flex text-xs font-semibold text-violet-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/40 dark:text-violet-300"
                 data-testid="quarantine-view-logs"
               >
@@ -390,6 +437,17 @@ function InvestigationDrawer({
   )
 }
 
+/** Names the held delivery path, so rows of one Stream with several Routes can be told apart. */
+function quarantineRouteLabel(row: {
+  route_id?: number | null
+  route_name?: string | null
+  destination_name?: string | null
+}): string {
+  if (row.route_id == null) return 'All Routes'
+  const route = row.route_name?.trim() || `Route #${row.route_id}`
+  return row.destination_name ? `${route} → ${row.destination_name}` : route
+}
+
 export function QuarantineCenterPage() {
   const canAct = canReleaseQuarantine() || canDiscardQuarantine() || canExecuteReplay()
   const readOnly = !canAct
@@ -400,6 +458,9 @@ export function QuarantineCenterPage() {
   const [loading, setLoading] = useState(false)
   const [actionLoading, setActionLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const invalidIdNotice = urlId == null && (searchParams.get('id') ?? '') !== ''
+    ? 'The quarantine id in this address is not valid. The list below shows all events.'
+    : null
   const [events, setEvents] = useState<GovernanceQuarantineEntry[]>([])
   const [total, setTotal] = useState(0)
   const [policies, setPolicies] = useState<GovernancePolicyEntry[]>([])
@@ -418,6 +479,10 @@ export function QuarantineCenterPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmTypeValue, setConfirmTypeValue] = useState('')
   const openedFromUrlRef = useRef<number | null>(null)
+  // "Select all" also ticks rows that were already released or discarded; only held ones can be acted on.
+  const heldSelectedIds = events
+    .filter((row) => row.status === 'QUARANTINED' && selectedIds.has(row.id))
+    .map((row) => row.id)
 
   const filtersActive =
     policyId !== '' || streamId !== '' || status !== '' || severity !== '' || classification !== ''
@@ -438,7 +503,7 @@ export function QuarantineCenterPage() {
       setTotal(data?.total ?? data?.quarantine_events?.length ?? 0)
       if (data == null) setError(governanceAccessDeniedMessage('Governance quarantine') ?? 'Quarantine APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -474,7 +539,7 @@ export function QuarantineCenterPage() {
         setDetail(d)
         if (d == null) setError('Quarantine detail unavailable.')
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(formatApiErrorMessage(e))
       } finally {
         setDetailLoading(false)
       }
@@ -524,8 +589,15 @@ export function QuarantineCenterPage() {
   }
 
   const runBulk = (action: 'release' | 'discard') => {
-    if (readOnly || selectedIds.size === 0) return
-    requestAction(action, Array.from(selectedIds))
+    if (readOnly || heldSelectedIds.length === 0) return
+    requestAction(action, heldSelectedIds)
+  }
+
+  /** Some of the rows may have changed although the request failed for others: show their new state. */
+  const showPartialFailure = async (msg: string) => {
+    setActionError(msg)
+    await load()
+    setError(msg)
   }
 
   const executePendingAction = async () => {
@@ -540,10 +612,9 @@ export function QuarantineCenterPage() {
         if (result.failed > 0) {
           const msg =
             ids.length > 1
-              ? `${result.failed} of ${result.total} operations failed.`
+              ? bulkFailureMessage(result, 'released')
               : (result.results.find((r) => r.outcome !== 'released')?.message ?? 'Release failed.')
-          setActionError(msg)
-          setError(msg)
+          await showPartialFailure(msg)
           return
         }
       } else if (kind === 'discard') {
@@ -551,18 +622,16 @@ export function QuarantineCenterPage() {
         if (result.failed > 0) {
           const msg =
             ids.length > 1
-              ? `${result.failed} of ${result.total} operations failed.`
+              ? bulkFailureMessage(result, 'discarded')
               : (result.results.find((r) => r.outcome !== 'discarded')?.message ?? 'Discard failed.')
-          setActionError(msg)
-          setError(msg)
+          await showPartialFailure(msg)
           return
         }
       } else {
         const result = await replayGovernanceQuarantineEvents(ids)
         if (result.failed > 0) {
           const msg = result.results.find((r) => r.outcome !== 'replayed')?.message ?? 'Replay failed.'
-          setActionError(msg)
-          setError(msg)
+          await showPartialFailure(msg)
           return
         }
       }
@@ -571,7 +640,7 @@ export function QuarantineCenterPage() {
       closeDetail()
       await load()
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const msg = formatApiErrorMessage(e)
       setActionError(msg)
       setError(msg)
     } finally {
@@ -610,6 +679,13 @@ export function QuarantineCenterPage() {
   }
 
   const pendingCount = pendingAction?.ids.length ?? 0
+  const pendingEventCounts = (pendingAction?.ids ?? []).map((id) =>
+    events.find((row) => row.id === id)?.event_count ??
+      (detail?.entry.id === id ? detail.quarantine_metadata.event_count : null),
+  )
+  const pendingPayloadCount = pendingEventCounts.every((count) => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)
+    ? pendingEventCounts.reduce<number>((sum, count) => sum + (count ?? 0), 0)
+    : null
   const pendingTitle =
     pendingAction?.kind === 'release'
       ? pendingCount > 1
@@ -622,9 +698,17 @@ export function QuarantineCenterPage() {
         : pendingCount > 1
           ? `Replay ${pendingCount} quarantine-linked events?`
           : 'Replay quarantine-linked event?'
+  const pendingHeldFields = (pendingAction?.ids ?? []).flatMap((id) =>
+    detail?.entry.id === id ? (detail.quarantine_metadata.held_fields ?? []).map((f) => f.field_path) : [],
+  )
   const pendingImpact =
     pendingAction?.kind === 'release'
       ? [
+          ...(pendingHeldFields.length
+            ? [`Sends the new field(s) ${pendingHeldFields.join(', ')} with the value they were received with.`]
+            : pendingCount > 1
+              ? ['New fields that were waiting for a decision, sensitive ones included, are sent with the value they were received with.']
+              : []),
           'Delivers held quarantine payload(s) to configured destinations.',
           'Release may advance stream checkpoint(s).',
           'Duplicate downstream delivery is possible; platform deduplication is not assumed.',
@@ -645,10 +729,10 @@ export function QuarantineCenterPage() {
     <div className="flex w-full min-w-0 flex-col gap-5 pb-4" data-testid="quarantine-center-page">
       <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-2">
-          <h1 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          <h2 className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden />
             Quarantine Center
-          </h1>
+          </h2>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-gdc-muted">
             Prioritize held events, open an investigation, then Release, Discard, or Replay with the
             same confirmation safeguards and policy evidence as before.
@@ -681,13 +765,13 @@ export function QuarantineCenterPage() {
         </div>
       ) : null}
 
-      {error ? (
+      {error ?? invalidIdNotice ? (
         <div
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
           role="alert"
           data-testid="quarantine-error"
         >
-          {error}
+          {error ?? invalidIdNotice}
         </div>
       ) : null}
 
@@ -877,7 +961,7 @@ export function QuarantineCenterPage() {
           ) : null}
         </div>
 
-        {!readOnly && selectedIds.size > 0 ? (
+        {!readOnly && heldSelectedIds.length > 0 ? (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-200/80 pt-3 dark:border-gdc-divider" data-testid="quarantine-bulk-actions">
             <button
               type="button"
@@ -886,7 +970,7 @@ export function QuarantineCenterPage() {
               className={actionButtonClass('primary')}
               data-testid="quarantine-bulk-release"
             >
-              Release Selected ({selectedIds.size})
+              Release Selected ({heldSelectedIds.length})
             </button>
             <button
               type="button"
@@ -895,7 +979,7 @@ export function QuarantineCenterPage() {
               className={actionButtonClass('danger')}
               data-testid="quarantine-bulk-discard"
             >
-              Discard Selected ({selectedIds.size})
+              Discard Selected ({heldSelectedIds.length})
             </button>
           </div>
         ) : null}
@@ -967,6 +1051,9 @@ export function QuarantineCenterPage() {
                     Stream
                   </th>
                   <th className={opTh} scope="col">
+                    Route
+                  </th>
+                  <th className={opTh} scope="col">
                     Classification
                   </th>
                   <th className={opTh} scope="col">
@@ -983,7 +1070,7 @@ export function QuarantineCenterPage() {
               <tbody>
                 {loading && events.length === 0 ? (
                   <tr className={opTr}>
-                    <td colSpan={readOnly ? 7 : 8} className={cn(opTd, 'py-8 text-center text-slate-500')}>
+                    <td colSpan={readOnly ? 8 : 9} className={cn(opTd, 'py-8 text-center text-slate-500 dark:text-gdc-muted')}>
                       <span className="inline-flex items-center gap-2" data-testid="quarantine-loading">
                         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
                         Loading quarantine events…
@@ -1010,7 +1097,7 @@ export function QuarantineCenterPage() {
                         }}
                         tabIndex={0}
                         role="button"
-                        aria-label={`Investigate ${row.policy_name} quarantine on ${row.stream_name}`}
+                        aria-label={`Investigate quarantine #${row.id}: ${row.policy_name} on ${row.stream_name}, ${quarantineRouteLabel(row)}`}
                         aria-pressed={selected}
                         data-testid={`quarantine-row-${row.id}`}
                       >
@@ -1041,9 +1128,21 @@ export function QuarantineCenterPage() {
                           </span>
                         </td>
                         <td className={opTd}>{row.stream_name}</td>
+                        <td className={opTd} data-testid={`quarantine-route-${row.id}`}>
+                          {quarantineRouteLabel(row)}
+                        </td>
                         <td className={opTd}>{row.classification ?? '—'}</td>
                         <td className={cn(opTd, 'max-w-xs truncate')} title={row.reason}>
                           {humanizeQuarantineReason(row.reason)}
+                          {(row.poll_occurrences ?? 1) > 1 ? (
+                            <span
+                              className="ml-1.5 text-xs text-slate-600 dark:text-gdc-muted"
+                              title="The same held source batch was quarantined again; no additional event record was created."
+                              data-testid={`quarantine-occurrences-${row.id}`}
+                            >
+                              · {row.poll_occurrences} polls
+                            </span>
+                          ) : null}
                         </td>
                         <td className={opTd}>
                           <span
@@ -1055,7 +1154,7 @@ export function QuarantineCenterPage() {
                             {statusLabel(row.status)}
                           </span>
                         </td>
-                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500')}>
+                        <td className={cn(opTd, 'whitespace-nowrap text-slate-500 dark:text-gdc-muted')}>
                           {formatTime(row.quarantined_at)}
                         </td>
                       </tr>
@@ -1103,7 +1202,12 @@ export function QuarantineCenterPage() {
           typeNameValue={confirmTypeValue}
           onTypeNameChange={setConfirmTypeValue}
           impactBullets={pendingImpact}
-          dependencies={[{ label: 'Selected items', count: pendingCount }]}
+          dependencies={[
+            { label: 'Selected quarantine records', count: pendingCount },
+            pendingPayloadCount == null
+              ? { label: 'Original payload events', detail: 'Count unavailable' }
+              : { label: 'Original payload events', count: pendingPayloadCount },
+          ]}
           reversibility={
             pendingAction.kind === 'discard'
               ? 'Discard is irreversible.'

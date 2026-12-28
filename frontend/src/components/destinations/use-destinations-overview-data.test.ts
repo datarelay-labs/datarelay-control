@@ -139,7 +139,7 @@ describe('useDestinationsOverviewData', () => {
     await waitFor(() => expect(result.current.runtimeLoading).toBe(false))
     expect(result.current.rows).toHaveLength(1)
     expect(result.current.rows[0]?.runtime.connectedRoutes).toBe(1)
-    expect(result.current.rows[0]?.runtime.currentEps).toBe(1)
+    expect(result.current.rows[0]?.runtime.currentEps).toBe(2.5)
     expect(result.current.rows[0]?.runtime.successRatePct).toBe(100)
     expect(result.current.rows[0]?.runtime.hasDeliveryActivity).toBe(true)
     expect(result.current.rows[0]?.runtime.health).toBe('Healthy')

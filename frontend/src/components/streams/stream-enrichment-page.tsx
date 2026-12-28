@@ -42,6 +42,7 @@ import {
 } from '../../utils/advancedTransformConfig'
 import { loadMappingWorkspaceContext } from '../../utils/mappingSourceSample'
 import { HelpTooltip } from '../ui/help-tooltip'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 const WIZARD_STEPS = [
   { key: 'connector', title: 'Select Connector', subtitle: 'Choose a connector' },
   { key: 'endpoint', title: 'Configure Endpoint', subtitle: 'Define API endpoint' },
@@ -370,7 +371,7 @@ export function StreamEnrichmentPage() {
           if (cancelled || requestId !== runtimePreviewRequestRef.current) return
           setRuntimePreviewRecord(null)
           setRuntimeMappedEvents([])
-          setRuntimePreviewError(error instanceof Error ? error.message : 'Runtime Mapping → Enrichment preview failed')
+          setRuntimePreviewError(formatApiErrorMessage(error, 'Runtime Mapping → Enrichment preview failed'))
         })
         .finally(() => {
           if (cancelled || requestId !== runtimePreviewRequestRef.current) return
@@ -531,7 +532,7 @@ export function StreamEnrichmentPage() {
       setSaveSuccess(`Saved · ${result.message}`)
       return true
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to save transform rules.'
+      const message = formatApiErrorMessage(err, 'Unable to save transform rules.')
       setSaveError(`Unable to save changes: ${message}`)
       return false
     } finally {
@@ -708,7 +709,7 @@ export function StreamEnrichmentPage() {
 
           <div className="p-4">
             {configLoading ? (
-              <p className="py-8 text-center text-[12px] text-slate-500">Loading enrichment config…</p>
+              <p className="py-8 text-center text-[12px] text-slate-500 dark:text-gdc-muted">Loading enrichment config…</p>
             ) : rulesTab === 'static' ? (
               <div className="space-y-3">
                 <p className="text-[12px] text-slate-600 dark:text-gdc-muted">Add fixed values to every final event, such as environment or tenant metadata.</p>
@@ -806,7 +807,7 @@ export function StreamEnrichmentPage() {
                               <button
                                 type="button"
                                 onClick={() => removeStatic(row.id)}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-red-500/10 hover:text-red-700 dark:hover:text-red-400"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 dark:text-gdc-muted hover:bg-red-500/10 hover:text-red-700 dark:hover:text-red-400"
                                 aria-label={`Delete ${row.fieldName}`}
                               >
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -888,7 +889,7 @@ export function StreamEnrichmentPage() {
                               <button
                                 type="button"
                                 onClick={() => removeComputed(row.id)}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-red-500/10 hover:text-red-700"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 dark:text-gdc-muted hover:bg-red-500/10 hover:text-red-700"
                                 aria-label={`Delete ${row.fieldName}`}
                               >
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -978,7 +979,7 @@ export function StreamEnrichmentPage() {
                 onClick={() => setPreviewTab('table')}
                 className={cn(
                   'text-[12px] font-semibold',
-                  previewTab === 'table' ? 'text-violet-700 dark:text-violet-300' : 'text-slate-500 hover:text-slate-700',
+                  previewTab === 'table' ? 'text-violet-700 dark:text-violet-300' : 'text-slate-500 dark:text-gdc-muted hover:text-slate-700',
                 )}
               >
                 Table View
@@ -988,7 +989,7 @@ export function StreamEnrichmentPage() {
                 onClick={() => setPreviewTab('json')}
                 className={cn(
                   'text-[12px] font-semibold',
-                  previewTab === 'json' ? 'text-violet-700 dark:text-violet-300' : 'text-slate-500 hover:text-slate-700',
+                  previewTab === 'json' ? 'text-violet-700 dark:text-violet-300' : 'text-slate-500 dark:text-gdc-muted hover:text-slate-700',
                 )}
               >
                 JSON View

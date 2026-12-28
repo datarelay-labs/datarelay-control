@@ -176,7 +176,7 @@ def test_list_replay_events(governance_read_client: TestClient, db_session: Sess
     seeded = _seed_stream_runtime(db_session)
     stream_id = int(seeded["stream_id"])
     destination_id = int(seeded["destination_ids"][0])
-    policy = _create_policy(db_session, name="Customer PII Policy", stream_id=stream_id)
+    _create_policy(db_session, name="Customer PII Policy", stream_id=stream_id)
     replay_row = _create_replay_event(db_session, stream_id=stream_id, destination_id=destination_id)
 
     resp = governance_read_client.get("/api/v1/governance/replay?window=24h")
@@ -185,8 +185,8 @@ def test_list_replay_events(governance_read_client: TestClient, db_session: Sess
     assert body["total"] == 1
     row = body["replay_events"][0]
     assert row["id"] == replay_row.id
-    assert row["policy_name"] == "Customer PII Policy"
-    assert row["policy_id"] == policy.id
+    # A failed delivery was not caused by a policy that is only assigned to the Stream (BFS F-2762).
+    assert (row["policy_id"], row["policy_name"]) == (None, "Response policy")
     assert row["status"] == "PENDING"
     assert row["correlation_id"] == f"r-{replay_row.id}"
     assert body["queue_count"] == 1

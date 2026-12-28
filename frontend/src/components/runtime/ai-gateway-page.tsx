@@ -8,6 +8,7 @@ import {
 } from '../../api/gdcAiGateway'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function DecisionBadge({ decision }: { decision: string }) {
   const tone =
@@ -36,7 +37,7 @@ export function AiGatewayPage() {
         setError('AI Gateway APIs unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }

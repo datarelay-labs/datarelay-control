@@ -14,7 +14,11 @@ from typing import Any, Literal, cast
 from sqlalchemy.orm import Session, joinedload
 
 from app.checkpoints.models import Checkpoint
-from app.logs.aggregates import dense_route_trend_series, dense_stream_delivery_buckets
+from app.logs.aggregates import (
+    dense_route_trend_series,
+    dense_stream_delivery_buckets,
+    latest_route_outcome_times,
+)
 from app.logs.models import DeliveryLog
 from app.routes.models import Route
 from app.runtime.health_repository import clamp_health_aggregate_window
@@ -48,6 +52,7 @@ from app.runtime.runtime_snapshot_analytics_repository import (
     _operational_scale,
 )
 from app.runtime.copy_utils import checkpoint_read_view
+from app.runtime.run_outcome import run_outcome
 from app.runtime.schemas import (
     CheckpointStatsPayload,
     RecentRouteErrorItem,
@@ -494,27 +499,17 @@ def _append_forensic_panels(
     for row in completes:
         ps = _obs_row_payload(row.payload_sample)
         inp = _payload_int(ps, "input_events")
-        succ = _payload_int(ps, "success_events")
-        if succ <= 0:
-            succ = _payload_int(ps, "delivered_event_count")
-        failed = max(0, inp - succ) if inp > 0 else 0
-        if inp <= 0:
-            run_status: Literal["SUCCESS", "PARTIAL", "FAILED", "NO_EVENTS"] = "NO_EVENTS"
-        elif succ >= inp:
-            run_status = "SUCCESS"
-        elif succ > 0:
-            run_status = "PARTIAL"
-        else:
-            run_status = "FAILED"
+        outcome = run_outcome(ps, input_events=inp)
         recent_runs.append(
             StreamMetricsRecentRun(
                 run_id=f"run-{row.id}",
                 started_at=row.created_at,
-                duration_ms=0,
-                status=run_status,
-                events=int(inp),
-                delivered=int(succ),
-                failed=int(failed),
+                duration_ms=outcome.duration_ms,
+                status=outcome.status,
+                events=outcome.events,
+                delivered=outcome.delivered,
+                failed=outcome.failed,
+                held=outcome.held,
             )
         )
     return response.model_copy(
@@ -658,6 +653,14 @@ def _build_metrics_from_buckets(
         window_seconds=window_seconds,
     )
     mb_trend = min(_TREND_BUCKETS, max_buckets_for_window(clamped_td, trend_bucket_sec))
+    # The counts follow each run at once, the Route snapshots later: without the newest outcomes a Route that
+    # just failed would still show an earlier success as its latest delivery (F-2819).
+    newest = latest_route_outcome_times(
+        db,
+        stream_id=int(stream.id),
+        route_ids=[rid for rid, stats in route_bucket_stats.items() if int(stats.failure_count) > 0],
+        since=max(since, until - timedelta(hours=1)),
+    )
 
     route_health_rows: list[StreamMetricsRouteHealthRow] = []
     route_runtime_rows: list[RouteRuntimeMetricsRow] = []
@@ -675,6 +678,9 @@ def _build_metrics_from_buckets(
         success_rate = None if events_total <= 0 else round(100.0 * delivered_ev / events_total, 1)
         lsucc = route_snap.last_success_at if route_snap is not None else None
         lfail = route_snap.last_error_at if route_snap is not None else None
+        if rid in newest:
+            lsucc = max((at for at in (lsucc, newest[rid][0]) if at is not None), default=None)
+            lfail = max((at for at in (lfail, newest[rid][1]) if at is not None), default=None)
         r_avg_lat = round(float(rs.avg_latency_ms), 1) if rs and rs.avg_latency_ms is not None else 0.0
         r_max_lat = float(rs.max_latency_ms or 0.0) if rs else 0.0
         retry_count = int(rs.retry_count) if rs else 0

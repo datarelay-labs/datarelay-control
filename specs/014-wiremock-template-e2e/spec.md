@@ -8,12 +8,12 @@ Extend opt-in WireMock-backed pytest coverage so **template instantiation** mate
 
 - Templates remain **configuration generators only** (see `specs/013-template-connector-system/spec.md`); tests call `POST /api/v1/templates/{id}/instantiate` then standard runtime APIs.
 - No StreamRunner transaction ownership changes; checkpoint semantics follow `specs/002-runtime-pipeline/spec.md`.
-- Tests require Docker WireMock (`docker compose --profile test up -d wiremock`) and optional `WIREMOCK_BASE_URL`; they skip when WireMock is unreachable.
+- Tests require a running WireMock (the Native runner starts one and sets `WIREMOCK_BASE_URL`); they skip when WireMock is unreachable.
 - `TEST_DATABASE_URL` / `tests/conftest.py` isolated DB patterns apply; tests must not target operator production databases.
 
 ## Mappings
 
-Additional stubs under `tests/wiremock/mappings/` complement `specs/005-wiremock-integration/spec.md`. Each `template-*.json` file carries a stable WireMock mapping `id` (UUID string) so pytest can **upsert** stubs at runtime via `POST /__admin/mappings` (Docker containers otherwise only load JSON from disk at process start).
+Additional stubs under `tests/wiremock/mappings/` complement `specs/005-wiremock-integration/spec.md`. Each `template-*.json` file carries a stable WireMock mapping `id` (UUID string) so pytest can **upsert** stubs at runtime via `POST /__admin/mappings` (WireMock otherwise only loads JSON from disk at process start).
 
 - Generic REST template paths (`/api/v1/events`, optional `/generic/events`).
 - Stellar Malop `POST` search path used by the Malop template.

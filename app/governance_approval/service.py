@@ -144,6 +144,20 @@ def _load_events_for_policy(db: Session, policy_id: int) -> list[GovernancePolic
     )
 
 
+def approval_history_for_audit(db: Session, policy_id: int) -> list[dict[str, Any]]:
+    """The approval trail as plain values, for the audit row written when the policy is deleted."""
+
+    return [
+        {
+            "event_type": ev.event_type,
+            "actor": ev.actor,
+            "comment": ev.comment,
+            "created_at": ev.created_at.isoformat(),
+        }
+        for ev in _load_events_for_policy(db, policy_id)
+    ]
+
+
 def _latest_submit_index(events: list[GovernancePolicyApprovalEvent]) -> int | None:
     for idx in range(len(events) - 1, -1, -1):
         if events[idx].event_type == APPROVAL_EVENT_SUBMITTED:
@@ -448,7 +462,7 @@ def _queue_entry_from_policy(
     policy_entry: dict[str, Any] | None = None,
 ) -> GovernanceApprovalQueueEntry | None:
     submit_idx = _latest_submit_index(events)
-    if submit_idx is None and policy.status not in {POLICY_STATUS_REVIEW, POLICY_STATUS_ACTIVE}:
+    if submit_idx is None and policy.status not in {POLICY_STATUS_DRAFT, POLICY_STATUS_REVIEW, POLICY_STATUS_ACTIVE}:
         return None
 
     entry = policy_entry or get_governance_policy_entry(db, int(policy.id))
@@ -511,9 +525,13 @@ def list_governance_approvals(
     for ev in event_rows:
         policy_ids.add(int(ev.policy_id))
 
+    # Drafts are listed too, so an operator can select a saved draft and submit it
+    # for review from the queue (BFS F-106). Review items are always listed.
     review_policies = list(
         db.execute(
-            select(GovernancePolicy).where(GovernancePolicy.status == POLICY_STATUS_REVIEW)
+            select(GovernancePolicy).where(
+                GovernancePolicy.status.in_((POLICY_STATUS_DRAFT, POLICY_STATUS_REVIEW))
+            )
         ).scalars()
     )
     for row in review_policies:
@@ -534,10 +552,8 @@ def list_governance_approvals(
         if policy is None:
             continue
         events = _load_events_for_policy(db, pid)
-        if not events and policy.status == POLICY_STATUS_DRAFT:
-            continue
         has_window_activity = any(since <= ev.created_at < until for ev in events)
-        if not has_window_activity and policy.status not in {POLICY_STATUS_REVIEW}:
+        if not has_window_activity and policy.status not in {POLICY_STATUS_DRAFT, POLICY_STATUS_REVIEW}:
             if policy_id is None:
                 continue
         queue_item = _queue_entry_from_policy(db, policy, events)

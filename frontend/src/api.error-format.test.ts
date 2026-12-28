@@ -35,6 +35,13 @@ describe('requestJson failure messages (F-010)', () => {
     expect(message).not.toMatch(/Request failed/)
   })
 
+  it('shows the sentence of our own validators without the framework words', async () => {
+    stubErrorResponse(422, {
+      detail: [{ type: 'value_error', loc: ['body', 'webhook_url'], msg: 'Value error, webhook URL must be a full https:// address' }],
+    })
+    expect(await failureMessage()).toBe('422: webhook URL must be a full https:// address')
+  })
+
   it('keeps the code and reason for a structured 422 detail without a message', async () => {
     stubErrorResponse(422, { detail: { error_code: 'CURL_PARSE_FAILED', reason: 'No URL found in curl command.' } })
     expect(await failureMessage()).toBe('422: [CURL_PARSE_FAILED] No URL found in curl command.')

@@ -10,7 +10,8 @@ import json
 import re
 from typing import Any, Literal, TypedDict
 
-from app.parsers.event_extractor import MappingError, extract_events
+from app.runtime.dataplane import extract_events
+from app.runtime.errors import MappingError
 from app.runtime.errors import ParserError
 
 CheckpointKind = Literal["TIMESTAMP", "EVENT_ID", "CURSOR", "OFFSET"]

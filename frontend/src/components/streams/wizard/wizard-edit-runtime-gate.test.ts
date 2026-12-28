@@ -161,4 +161,24 @@ describe('delivery panel refresh confirmation', () => {
     visible.destinations.routeDrafts = merged
     expect(persistedWizardConfigSnapshot(visible)).not.toBe(persistedWizardConfigSnapshot(nextConfirmed))
   })
+
+  it('forgets a saved Route that was removed on the server (F-FUE1-17)', () => {
+    const route = (key: string) => ({ ...buildInitialState().destinations.routeDrafts[0], key, enabled: true }) as never
+    const merged = mergeDeliveryPanelRouteDrafts(
+      [route('route-1'), route('route-9'), route('wr-new')],
+      [route('route-1')],
+      [route('route-1'), route('route-9')],
+    )
+    expect(merged.map((draft) => draft.key)).toEqual(['route-1', 'wr-new'])
+
+    const confirmed = buildInitialState()
+    confirmed.destinations.routeDrafts = [route('route-1'), route('route-9')]
+    confirmed.dataProtection.routeClassificationOverrides = [
+      { key: 'f1', routeDraftKey: 'route-9', enabled: true } as never,
+      { key: 'f2', routeDraftKey: 'route-1', enabled: true } as never,
+    ]
+    const next = confirmDeliveryPanelServerFields(confirmed, [route('route-1')])
+    expect(next.destinations.routeDrafts.map((draft) => draft.key)).toEqual(['route-1'])
+    expect(next.dataProtection.routeClassificationOverrides.map((row) => row.key)).toEqual(['f2'])
+  })
 })

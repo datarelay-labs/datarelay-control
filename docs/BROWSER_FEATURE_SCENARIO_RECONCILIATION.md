@@ -311,7 +311,7 @@ e2e/user-lifecycle/run-user-lifecycle-e2e.sh
 e2e/user-lifecycle/pages/**
 e2e/user-lifecycle/helpers/**
 e2e/framework/**
-scripts/testing/start-test-stack.sh
+scripts/test/run-native-backend.sh
 ~~~
 
 The active exact audit-HEAD repository MUST remain clean for the entire evidence-producing run.

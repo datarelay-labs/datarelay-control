@@ -9,10 +9,28 @@ paths:
     domains: [backend, release]
   "requirements.txt":
     domains: [backend, release]
-  "docker/Dockerfile.api":
+  "requirements-mcp.txt":
+    domains: [backend, release, e2e]
+  "requirements/mcp-native.lock.txt":
+    domains: [backend, release]
+  "scripts/native-install/build/*mcp-lock*":
+    domains: [backend, release]
+  "packaging/native/mcp/**":
+    domains: [backend, release, e2e]
+  "native/**":
+    domains: [backend, runtime, release]
+  "scripts/native/**":
+    domains: [backend, release]
+  "scripts/native-install/**":
+    domains: [release]
+  "packaging/native/**":
+    domains: [release]
+  "requirements/runtime.*":
     domains: [backend, release]
   "tests/**":
     domains: [backend]
+  "tools/native_mcp_probe/**":
+    domains: [backend, e2e]
   "alembic/**":
     domains: [persistence]
   "e2e/**":
@@ -29,10 +47,828 @@ paths:
     domains: [documentation]
   "README.md":
     domains: [documentation]
+  "README.ko.md":
+    domains: [documentation]
   "scripts/docs/**":
     domains: [documentation]
 
 scenarios:
+  - id: NATIVE-MCP-PACKAGING-LOCK
+    name: Optional native MCP dependency pin and base-lock parity
+    level: unit
+    cost: cheap
+    domains: [backend, release]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_packaging_lock.py"
+    invariants:
+      - "Optional lock is pinned and hashed; shared native runtime versions and hash sets cannot drift."
+      - "Actual base-lock SHA-256 and shared pins are verified by the native build verifier before bundle assembly."
+      - "No SDK installation, service activation or production mutation is implied by static tests."
+    origin: "docs/architecture/control-native-mcp-install-packaging.md"
+    release_gate: false
+  - id: NATIVE-MCP-INSTALLED-ROUTING
+    name: Native MCP optional same-origin installed routing
+    level: integration
+    cost: cheap
+    domains: [backend, frontend, e2e]
+    triggers: [manual]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tools/native_mcp_probe/test_installed_read_host.py"
+    invariants:
+      - "The optional pinned MCP dependency is required; ordinary product startup is unchanged."
+      - "Only fixed protocol routes and build-owned public frontend paths are served outside the existing product API; the API retains its original authorization and lifespan."
+      - "Optional systemd drop-in changes only the existing API entry point, without a second API or scheduler service."
+      - "Disabled, missing-build and unknown-registration routes fail closed; no write or public deployment authority is added."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+  - id: NATIVE-MCP-OPTIONAL-SCHEMA
+    name: Explicit optional PostgreSQL MCP schema installation
+    level: integration
+    cost: medium
+    domains: [backend, persistence, release]
+    triggers: [manual]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_optional_schema.py"
+    invariants:
+      - "Explicit matching catalog and current product migration head; ordinary product startup never provisions optional MCP tables."
+      - "Six v1 tables installed transactionally; an exact existing schema preserves revocations; partial or structurally inconsistent schema refuses automatic repair."
+      - "No client enrollment, permission grants, destructive migration or production activation."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+  - id: NATIVE-MCP-INSTALLED-LISTENER
+    name: Native MCP installed HTTP listener and built frontend artifact
+    level: integration
+    cost: medium
+    domains: [backend, frontend, persistence, e2e]
+    triggers: [manual]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_installed_listener.py"
+    invariants:
+      - "Requires CONTROL_MCP_E2E_FRONTEND_DIST pointing at the candidate build and an isolated gdc_pytest catalog; skipped does not qualify."
+      - "Actual loopback HTTP serves the same built product and consent assets, enforces existing API RBAC, and supports official SDK read calls after consent and token exchange."
+      - "Registration remains unavailable, wrong host and wrong consent origin are rejected, revoked grants cannot be used; not browser or external-client acceptance."
+      - "Reopen the same private TCP authority with ordinary product entry point and fresh MCP factories; product REST remains available, grants persist through disable/re-enable and revocations survive restart. Not systemd qualification."
+      - "Native TLS variant requires the reconciled native renderer and real nginx, with certificate validation enabled; the same lifecycle is exercised through a stable HTTPS authority."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+  - id: NATIVE-MCP-EXACT-PRODUCT-JOURNEY
+    name: Exact native MCP runtime, listener and product journeys
+    level: integration
+    cost: high
+    domains: [backend, frontend, runtime, persistence, e2e]
+    triggers: [manual]
+    platforms: [linux]
+    command: "bash e2e/native-install/qualify-mcp-product.sh $RUNNER_TEMP/native-qualification"
+    invariants:
+      - "Hosted mcp-product scenario uses the exact source frontend, rebuilt Rust wheel and hash-locked MCP runtime; private PostgreSQL cluster with restricted test owner only."
+      - "All thirteen named listener, SDK, OAuth and product-effect scenarios must pass; missing, skipped, failed, duplicate or unexpected results cannot qualify. Explicit fixed public handoff observation requires a fourteenth named case; default remains offline with no public fixture request."
+      - "Grant fingerprint is unchanged across private listener disable/re-enable; revocation changes the fingerprint and survives restart."
+      - "Actual cursor rejection sends no records and preserves the complete checkpoint; corrected upstream resumes without replay. Signed-login scalar rollback preserves checkpoint identity, timestamp and value and rejects stale revision."
+      - "Both private OAuth wire variants (normal login and MFA) exercise actual SDK resource catalog, read-only diagnostics, refresh and revocation; no real external AI client qualification."
+      - "Credential TCP journey injects HTTP 503 and a refused connection on the same private receiver port; authenticated MCP log projections diagnose both, checkpoint stays unchanged, and independent receiver verifies recovery without changing egress policy or credential."
+      - "No signed optional installer, real external AI client, public write authority or formal browser/user acceptance is inferred."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+  - id: NATIVE-MCP-INVENTORY-PROJECTION
+    name: Native MCP bounded connector inventory projection
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_inventory_projection.py"
+    invariants:
+      - "Only typed identifier/count/type fields are returned; raw names, descriptions, URLs, auth, headers and samples never cross the projection."
+      - "Page size and offset are bounded; no production authentication or mount is implied."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-READ-CATALOG
+    name: Native MCP explicit read operation and schema catalog
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_catalog.py"
+    invariants:
+      - "Six inventory families use positive typed projections over explicitly paged backend responses."
+      - "Operation targets are fixed; current capabilities are descriptive, not MCP mutation grants."
+      - "Supported type vocabulary is derived from existing product schema enums."
+      - "Actual Control API and SDK integration requires the isolated probe environment."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+
+  - id: CATALOG-PAGINATION
+    name: Backward-compatible product catalog pagination
+    level: integration
+    cost: cheap
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_catalog_pagination.py"
+    invariants:
+      - "Existing unpaged GET routes retain list shape and order; paged GET routes expose X-Total-Count."
+      - "Primary SQL queries for connectors, sources, streams, destinations and routes use LIMIT/OFFSET; templates slice their existing static registry."
+      - "Page concatenation matches legacy responses in a stable database, invalid parameters fail and unauthenticated requests remain denied."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CIMD-RESOLVER
+    name: Unmounted CIMD HTTPS retrieval contract
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_cimd_resolver.py"
+    invariants:
+      - "Only an explicitly authenticated caller can request metadata retrieval."
+      - "DNS answers are checked before a single pinned-address HTTPS request with original TLS hostname."
+      - "No ambient proxy, redirects, compressed body, or oversized metadata."
+      - "Validation grants no client registration or Control authority."
+      - "Actual OS DNS worker slots remain occupied until the underlying future completes, even if the async caller cancels."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CIMD-TLS
+    name: CIMD real TLS hostname and certificate qualification
+    level: integration
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_cimd_tls.py"
+    invariants:
+      - "Real loopback TLS and HTTP exchange; DNS and TCP routing are test-controlled."
+      - "The numeric address is selected before transport; original SNI and Host are preserved."
+      - "Untrusted and wrong-host certificates fail before HTTP with verification enabled."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CLIENT-REGISTRY
+    name: Unmounted public client registry and CIMD document contract
+    level: integration
+    cost: cheap
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_client_registry.py"
+    invariants:
+      - "Registry insertion requires an explicit provisioning decision; stored identifiers and exact redirect URIs are issuer/resource scoped."
+      - "CIMD import validates explicitly obtained metadata; isolated discovery checks current caller authority before and after fetching, and registration still requires explicit approval."
+      - "Unsupported grant/auth profiles, malformed metadata and conflicting registration fail closed."
+      - "Registration grants no Control authority; no public product route, implicit enrollment or production schema change."
+      - "Client revocation persists a scoped tombstone and denies all grant operations including concurrent issuance; revoked identifiers cannot be re-enrolled."
+      - "CIMD refresh requires explicit review of changed approved metadata; a new revision atomically revokes earlier grants and rejects stale consent/redirect bindings."
+      - "Scope-wide admission attempts, capacity and retrieval leases persist across registry instances and serialize concurrent admission. Lock waits are bounded."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CONSENT
+    name: Unmounted persistent MCP consent binding
+    level: integration
+    cost: cheap
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_consent_store.py"
+    invariants:
+      - "Explicit trusted consent is bound to the full request, current product identity and verified session proof."
+      - "Only receipt, request and session digests are stored; consumption is single-use and rejects stale authority."
+      - "No product login, permission, browser session, public route or production schema change is implied."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CONNECTOR-PLAN
+    name: Declarative HTTP connector planning without persistence
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_connector_plan.py"
+    invariants:
+      - "Pure planner reuses the existing REST primary-source builder; no network or persistence."
+      - "Restricted input rejects unsupported configuration and never echoes arbitrary inputs or validation exceptions."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CONNECTOR-REFERENCE
+    name: Saved HTTP Connector metadata and revision binding
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_connector_reference.py"
+    invariants:
+      - "An exact single owned HTTP Source and both current revision tokens are required; ambiguous or stale references fail closed."
+      - "Only identifier, type and timestamp metadata is queried; no credential/configuration output or network execution."
+      - "Internal request construction reuses existing preview schemas with GET and a restricted relative path; no authorization or execution implied."
+      - "Bound existing preview services load both revisions and configuration in one statement, reject modified request shapes before transport, and preserve the legacy unbound paths."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-BOUNDED-PROBE
+    name: Bounded HTTP transport and saved Connector preview integration
+    level: integration
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_bounded_probe.py tests/test_native_mcp_connector_reference.py tests/test_native_mcp_discovery_analysis.py tests/test_runtime_http_api_test.py"
+    invariants:
+      - "Exact trusted URL and pinned numeric destination; verified TLS original hostname, no ambient proxy or redirects, one GET."
+      - "Bound response bytes and total I/O deadline before preview buffering; reject compressed, ambiguous, malformed or over-budget sample structures."
+      - "Existing auth executor is reused for supported single-request auth; no unapproved external route, public MCP mount or permission change."
+      - "Real loopback HTTP/TLS and legacy preview regression; fixed bound-path connection failures."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-BOUND-DISCOVERY-SESSION
+    name: One-sample discovery revision and checkpoint planning
+    level: integration
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_connector_reference.py"
+    invariants:
+      - "Use only the bounded product API Test path; bind sample to the exact saved reference and recheck after I/O and before/after analysis."
+      - "Transient sample expires; no global sample store, client token, grant or persistent changes."
+      - "Explicit event-relative candidate and declared vendor ordering; reject ambiguous or incomparable values and validate shared API Test/runtime request template parity."
+      - "No envelope cursor promotion, vendor second-page claim, live checkpoint change or execution authority."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-TOPOLOGY-PLAN
+    name: Revision-bound disabled topology planning
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_topology_plan.py"
+    invariants:
+      - "One Stream and multiple Destination-specific disabled Route requests; existing Stream and Destination reuse requires exact revision."
+      - "Reject observed duplicate or ambiguous source collection and duplicate route/destination identities; no network, persistence or activation."
+      - "New HTTP Stream uses current complete Discovery evidence and product schema; no unverified vendor checkpoint configuration."
+    origin: "docs/architecture/control-native-mcp-04-topology-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-FIXTURE-TEST-DELIVERY
+    name: Reviewed synthetic delivery to owned loopback fixtures
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_test_delivery.py"
+    invariants:
+      - "Existing bounded product sender, exact saved enabled Destination and reviewed fixture binding, no arbitrary sample payload."
+      - "Actual private TCP and UDP receiver event IDs and sequence; adapter completion does not attest ingestion."
+      - "Stale or changed configuration, disabled destination and changed count/receiver rejected; committed audit reservation prevents same-ID replay across separate factories and concurrent requests, including uncertain failure."
+      - "No external destination, runtime activation, checkpoint advance, permanent replay guarantee or public authority; protection is bounded by audit retention."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-DEPLOYMENT-ACTION-REVIEW
+    name: Read-only revision-bound deployment action review
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_deployment_action_review.py"
+    invariants:
+      - "Exact sample, checkpoint, selection and actor bound to existing review; no raw sample or checkpoint in impact."
+      - "Selected Route and Stream effects only; disabled Destination requires explicit review and Run Now remains separate."
+      - "No activation, execution, external I/O, checkpoint mutation or authorization."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-DEPLOYMENT-PLAN
+    name: Revision-bound Deploy and stopped Stream Run Now review
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_deployment_plan.py"
+    invariants:
+      - "Selected-only activation diff; Run Now must match all enabled Routes on a stopped Stream."
+      - "Explicit checkpoint presence and revision, current bound sample and complete preflight in one read-only snapshot."
+      - "No shared Destination enablement, activation, execution, checkpoint mutation or inferred approval."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: HTTP-SAVED-SOURCE-PARITY
+    name: Shared saved HTTP request header and timeout semantics
+    level: unit
+    cost: cheap
+    domains: [backend, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_shared_http_request_builder.py tests/test_http_query_params_and_poller.py"
+    invariants:
+      - "Saved explicit headers take precedence over common headers; Stream timeout overrides Source; canonical seconds wins over alias."
+      - "Preview projection remains narrow and existing source/auth merge is shared; no network or catalog mutation in parity check."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: RUNTIME-RUN-NOW-ADMISSION
+    name: Manual run loads current context under existing runtime ownership
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: 'python3 -m pytest -q tests/test_run_once_silent_noop_guard.py -k "lock_failure or context_rejection"'
+    invariants:
+      - "Contended run does not load context; rejected context releases both locks before lifecycle entry."
+      - "Uses the existing process and same-host cross-process run locks; no alternate execution engine."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-REVIEWED-RUN-CONTEXT
+    name: Reviewed manual-run context captured inside existing runtime admission
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_reviewed_run_context.py"
+    invariants:
+      - "The actual admitted loader rechecks the exact review and current catalog under locks, binds any supplied manual attempt to the review fingerprint and actor, then captures the selected runtime snapshot and explicit checkpoint position."
+      - "A reviewed absent checkpoint does not trigger a second read; stale revisions and separate worker ownership reject before runtime entry."
+      - "No approval or evidence blocker is cleared and no delivery or activation is authorized."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-MANUAL-RUN-ATTEMPT
+    name: Internal manual Run Now reservation and crash recovery
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_manual_run_attempt.py"
+    invariants:
+      - "Existing StreamRunner admission commits a stable attempt ID before source I/O; the same ID correlates Runtime lifecycle, route and Replay recording logs."
+      - "A recreated runner or separate abruptly terminated process cannot dispatch the same reserved attempt again; a missing terminal record remains uncertain."
+      - "Committed completion reports checkpoint and delivery evidence without asserting independent receiver ingestion; no public mutation authorization is granted."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-RUNTIME-RECEIPT
+    name: Product Run Now HTTP receipt and checkpoint isolation
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_runtime_receipt.py"
+    invariants:
+      - "Actual fixture-owned loopback HTTP source is fetched once; both selected enabled routes receive the same event IDs."
+      - "Checkpoint advances only on full successful delivery; logical cursor is held on a receiver failure."
+      - "Stopped Stream remains disabled; both existing REST and internal reserved runner paths retain checkpoint semantics; duplicate reserved ID makes no additional source or receiver request. No Native MCP authority or external destination is qualified."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-STATIC-SOURCE-REQUEST-EVIDENCE
+    name: Static HTTP source and checkpoint-dependent request comparison
+    level: unit
+    cost: low
+    domains: [backend, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_source_request_evidence.py"
+    invariants:
+      - "Compare the existing preview and runtime builders at the saved checkpoint; no source request or returned secret values."
+      - "Static request equality and masked sample metadata agreement are distinct; missing metadata cannot establish actual request evidence."
+      - "Unsupported authentication, proxy, templates, incremental settings and transport options remain unverified."
+      - "No vendor sync-position, receiver, authorization or deployment claim."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-PRODUCT-EFFECT-PROVIDER
+    name: Host-owned exact reviewed effects through existing Control services
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_product_effects.py"
+    invariants:
+      - "Current signed human login, existing RBAC, exact draft/session JTI, independent host approval, one pending review and single consumption."
+      - "Reuse existing stopped Connector/topology, bounded owned source sample, transform/governance, revision rollback and SDK tool adapters; no public write scope or new grant."
+      - "Explicit exclusive Destination enable is revision reviewed, cannot start a Stream/Route or change Checkpoint, and rejects shared/held-work contexts."
+      - "Actual bounded Runtime poller request and exact static sync snapshot plus independently observed owned UDP/TCP test sequence are bound to current revisions and review; no implied ongoing egress grant."
+      - "Separately host-approved one-shot Run Now uses the exact bounded route, live owned receivers, existing capacity/reservation/Runtime path and independent receiver inspection; scheduled deployment remains distinct."
+      - "Restricted scheduled Deploy binds a server-owner configured profile atomically to the Stream; existing scheduler revalidates each cycle and send after MCP closes; removed policy fails closed."
+      - "Signed-login numeric cursor qualification: reject ignored query, exact suffix, disabled persistence, scheduler after=0/12, actual receiver 24 events, stale response rejected and cursor held."
+      - "Existing saved credential reference, authenticated discovery/runtime and TCP actual receiver; 24 runtime events after MCP closes, Source revision drift rejects further I/O without credential rotation."
+      - "Deploy and Run Now retain independent source/sync/receiver gates; only exact host-approved operation UUID and actual runtime admission can reach existing effect services."
+      - "Actual local SDK ClientSession reviews, independent human host decisions, cursor probe, mapping, destination Test Send, runtime probe and Deploy receipt; after host closes Scheduler receives 12 events and cursor 12; stale review instance, other login and replay rejected."
+      - "One existing stopped Stream, preserved original Raw Route, added Normalized Route, explicit unmapped policy and per-Route protection; one scheduler fetch, two independent 12-event receivers, one committed checkpoint and measured wire bytes."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CROSS-PRODUCT-HANDOFF
+    name: Optional typed client-side Reach and Link observations matched to Control request
+    level: unit
+    cost: low
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_cross_product.py"
+    invariants:
+      - "Exact shared product URL; documentation mismatch requires correction; Link status advisory; no raw instructions, credentials, external proof or authority."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-PUBLIC-HANDOFF-LIVE
+    name: Opt-in actual public fake-data client handoff and one-shot Runtime
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [manual]
+    platforms: [linux]
+    command: "GDC_MCP_LIVE_HANDOFF_RECEIPT=<actual-observation-receipt> python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_cross_product_live.py"
+    invariants:
+      - "Explicit fixed public fixture, independently observed Reach/Link metadata; actual signed-login SDK, source probe, private receiver 100 distinct events, checkpoint and stopped Stream; no recurring policy."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-EXCLUSIVE-NUMERIC-CURSOR
+    name: Verified exclusive numeric incremental request and checkpoint contract
+    level: unit
+    cost: low
+    domains: [backend, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_numeric_cursor.py tests/test_bounded_probe.py"
+    invariants:
+      - "Exact authorized numeric query; positive ordered raw values; no opaque cursor inference or unverified configuration."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-NUMERIC-CURSOR-RECOVERY
+    name: Raw cursor holds through required-route failure and resumes only missing delivery
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_stream_runner_e2e.py -k exclusive_numeric_cursor"
+    invariants:
+      - "Two Routes, failed delivery keeps cursor, existing source fingerprint prevents duplicate healthy delivery, successful retry advances raw numeric cursor despite mapped event ID."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-SCHEDULED-NETWORK-PROFILE
+    name: Restricted scheduler profile validation and drift rejection
+    level: unit
+    cost: low
+    domains: [backend, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_scheduled_network_profile.py"
+    invariants:
+      - "No implicit target or production enablement; exact static request, route/destination, policy digest and current settings."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-LIFECYCLE-TOOL-CONTRACT
+    name: Explicit reviewed lifecycle and optional cross-product handoff contracts
+    level: unit
+    cost: low
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tools/native_mcp_probe/test_lifecycle_registration.py"
+    invariants:
+      - "Only explicit trusted providers can register reviewed lifecycle tools; no default mutation provider or new grant."
+      - "Optional Reach/Link client workflow validates through existing Control connector and relative path contracts; no external calls, approval or delivery claim."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-REVISION-SCALAR-ROLLBACK
+    name: Revision-safe internal scalar configuration rollback
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_revision_rollback.py"
+    invariants:
+      - "Use existing Stream/Route configuration stage services and monotonic history, with one explicitly supported scalar change; preserve stopped Stream, other configuration and checkpoint identity/value/revision."
+      - "Bind historical row, side, exact live revision, history tip, actor and snapshot digests; reject stale or changed review, runtime ownership, disallowed product role and repeated/concurrent same review."
+      - "Commit new configuration version and receipt together; receipt failure rolls back both; historical receipt is read-only and a fresh factory can recover exact actor/draft/fingerprint evidence. No public mutation grant or full snapshot restoration."
+    origin: "docs/architecture/control-native-mcp-08-revision-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-ATOMIC-SELECTED-START
+    name: Atomic product Route and Stream start primitive
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_atomic_deploy.py"
+    invariants:
+      - "Explicit selected Routes, Stream start and optional exact operation commit receipt share the caller-owned transaction; unselected Routes remain disabled."
+      - "Stale inventory, changed reviewed selection, failed Start or failed receipt rejects or rolls back all staged effects; checkpoint unchanged. Historical receipt is readable only after commit and same operation ID cannot reapply after later stop."
+      - "Private catalog qualification only; does not grant authorization, resolve readiness blockers, dispatch or mount a public endpoint."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-DEPLOYMENT-LOCKED-RECHECK
+    name: Deployment action revalidation inside caller-owned catalog transaction
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_deployment_locked_recheck.py"
+    invariants:
+      - "Existing deployment review is rechecked against locked catalog dependencies and current checkpoint."
+      - "Concurrent row locks are excluded and stale Route or checkpoint revisions reject; rollback releases locks."
+      - "No activation, dispatch, network I/O, or inferred approval."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-DEPLOYMENT-EVIDENCE
+    name: Existing bound sample and saved pipeline evidence
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_deployment_evidence.py"
+    invariants:
+      - "Existing preflight, complete revision inventory and current bound Discovery sample in one read-only PostgreSQL snapshot; no source re-fetch."
+      - "Exact record extraction and selected Route preview only; actual native pipeline and formatter evidence with no sample values in the result."
+      - "Reject stale/expired/short/mismatched evidence and unsupported request settings; no activation, delivery or checkpoint change."
+      - "Observed sample and no-send pipeline do not establish runtime source parity, sync position, receiver evidence or approval."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-DEPLOYMENT-PREFLIGHT
+    name: Saved configuration deployment preflight
+    level: integration
+    cost: medium
+    domains: [backend, persistence, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_deployment_preflight.py"
+    invariants:
+      - "Complete selected and unselected direct Route inventory; exact topology, transform and rule revision checks in a read-only snapshot."
+      - "Existing destination validators and effective processing resolvers; invalid configuration, active sibling or local runtime owner reported."
+      - "Configuration checks do not establish external connectivity, receiver evidence, approval or deployment readiness; no writes or activation."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CONFIGURATION-REVIEW
+    name: Exact dry-run review and revision-bound configuration apply
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_configuration_review.py"
+    invariants:
+      - "Read-only consistent snapshot and actual restricted topology field diff; structural create/transform/governance impacts."
+      - "Same trusted caller context, canonical typed draft, prepared payload and impact must match inside the existing locked transaction."
+      - "Changed discovery projection, stale revision, changed before value, changed actor/context/draft/impact and competing applies rejected."
+      - "Post-commit receipt correlates reviewed configuration; no authorization, activation, delivery or durable replay guarantee."
+    origin: "docs/architecture/control-native-mcp-06-review-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-GOVERNANCE-PLAN
+    name: Revision-bound Global and Route governance rule creation
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_governance_plan.py"
+    invariants:
+      - "Existing product operator and Wizard configuration services create rules; no direct rule inserts, overwrite, finding resolution or new authority."
+      - "Complete rule and transform revisions, Route inventory, stopped and disabled state, explicit inherited bundle replacement review."
+      - "One transaction and audit; late failure rollback, concurrent single commit, current effective readback and native no-send pipeline proof."
+    origin: "docs/architecture/control-native-mcp-05-transform-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-SAVED-PIPELINE-PREVIEW
+    name: Disabled saved Route native pipeline preview
+    level: integration
+    cost: medium
+    domains: [backend, runtime, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_pipeline_preview.py"
+    invariants:
+      - "Read-only coherent PostgreSQL snapshot, exact stopped Stream and disabled Route references, one selected Route and bounded sample."
+      - "Existing native transform/protection/classification/policy stages and formatter; inherited and overridden decisions; no sender or persistence."
+      - "Tokenization requiring persistence rejected; existing runtime and public formatter gates unchanged."
+    origin: "docs/architecture/control-native-mcp-05-transform-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-TRANSFORM-PLAN
+    name: Revision-bound Global and Route transform authoring
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_transform_plan.py"
+    invariants:
+      - "Existing product mapping/enrichment save stages and runtime resolver are reused; no parallel engine."
+      - "Complete bounded Route inventory, actual transform row revisions including absence, stopped Stream and disabled Routes required."
+      - "Explicit inherit versus empty override, no-op rejection, extraction preservation, advanced configuration fail closed."
+      - "Atomic persistence/rollback, existing REST effective readback, distinct native transform outputs; unchanged checkpoint and no delivery."
+      - "Existing unmapped policy retained or explicitly replaced; empty raw pass-through distinguished from zero-field drop, advanced metadata and accidental empty mapping."
+    origin: "docs/architecture/control-native-mcp-05-transform-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-TOPOLOGY-UPDATE
+    name: Revision-safe shared product configuration updates
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_topology_update.py"
+    invariants:
+      - "Stopped Stream, disabled Routes, exclusive disabled Destination rename only; no source/target address, credential or activation edits."
+      - "Exact revision and association validation under locks; no-op, stale, active, shared and malformed requests rejected."
+      - "All changed entities and product journals commit once; late failure rolls back and existing checkpoint/configuration remain intact."
+      - "Existing product REST readback and competing identical revision updates; no public mutation grant or runtime E2E."
+    origin: "docs/architecture/control-native-mcp-04-topology-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-TOPOLOGY-TRANSACTION
+    name: Shared product atomic disabled topology persistence
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_topology_transaction.py"
+    invariants:
+      - "Shared Stream/Destination/Route staging and existing journals; one PostgreSQL transaction and post-commit receipt only."
+      - "Late failure rolls back all configuration and journal writes; stale locked dependencies fail before mutation."
+      - "Competing internal creation and concurrent endpoint changes revalidate the bounded collection; product create/rename uses serialized destination-name validation."
+      - "No public MCP write, activation, checkpoint advance, permission change or idempotency receipt."
+    origin: "docs/architecture/control-native-mcp-04-topology-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-TOPOLOGY-PRODUCT
+    name: Existing product REST persistence and scheduler eligibility readback
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_topology_product_integration.py"
+    invariants:
+      - "Isolated PostgreSQL product create/get APIs persist one disabled Stream and two disabled Routes; existing Destination preserved."
+      - "Existing running Stream reuse preserves schedule, original enabled Route and checkpoint state; no second Stream or actual delivery."
+      - "Product configuration version receipts present; not a public MCP write, transactional apply or browser E2E gate."
+    origin: "docs/architecture/control-native-mcp-04-topology-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-DISCOVERY-ANALYSIS
+    name: Bounded sample discovery and explicit record selection
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_discovery_analysis.py tests/test_native_mcp_connector_reference.py tests/test_response_analysis.py"
+    invariants:
+      - "Existing product response heuristics, native extraction and occurrence counting are reused; no automatic record or checkpoint selection."
+      - "Metadata-only projection excludes sample values, raw body, URLs, headers and free-text diagnostics; paths are customer data and still require authorization."
+      - "Bounded parsed sample and result sizes; ambiguous selections fail closed and incomplete counting is explicit."
+      - "Real HTTP loopback fixture verifies saved reference, authentication, preview and discovery; no external MCP, production request, persistence or delivery."
+    origin: "docs/architecture/control-native-mcp-03-connector-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-WIRE-CONTRACT
+    name: SDK-independent bounded OAuth wire parsing
+    level: unit
+    cost: cheap
+    domains: [backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_wire_contract.py"
+    invariants:
+      - "Duplicate, malformed and oversized form values fail closed."
+      - "Browser HTTP module does not import the optional MCP SDK."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-BROWSER-CONSENT
+    name: Unmounted browser authorization and atomic consent completion
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_browser_consent.py"
+    invariants:
+      - "Bounded short-lived request, browser-proof and actual product access-JTI binding; explicit review precedes completion."
+      - "Consent consumption and code issuance commit atomically; rejection, concurrent completion and transaction rollback cannot duplicate grants."
+      - "Exact same-origin authenticated POST, approved redirect and no product JWT in cookies or redirect; no public mounting."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-COMPOSED-READ-HOST
+    name: Optional SDK composed read-only OAuth host and browser consent
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_read_host.py"
+    invariants:
+      - "One canonical issuer, persistent approved client, browser consent, actual code exchange and authenticated SDK catalog; control.read only."
+      - "Exact configured Host/Origin, disabled grant rejection, no mutation tools or default registration/activation."
+      - "Installed factory and explicit service launcher share existing product login and API, require a ready grant schema, and retain existing read-only scope."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-PRODUCT-AUTHORITY
+    name: Unmounted native MCP product identity and OAuth integration
+    level: integration
+    cost: medium
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_oauth_wire.py"
+    invariants:
+      - "Disposable actual Control login/MFA JWTs, no developer-role fallback, consent bound to current registry revision and the signed access-session JTI."
+      - "Current account status, role, password-change requirement and token epoch deny access to previously issued MCP grants."
+      - "Existing target GET RBAC is checked; no public route, product session issuance, or production permission change."
+      - "Every product catalog operation revalidates the exact MCP access proof and reuses the REST read implementation without a product JWT; compare all six nonempty inventory pages against REST and guard effective route dependencies."
+      - "The product-bound MCP client can validate and correct a declarative HTTP Connector, obtain saved Connector/Source revision metadata, and validate discovery; stale or absent references reject without network access or writes."
+      - "Authenticated MCP runtime health, metrics/EPS and bounded structured logs reuse product GET authority and read services; exclude checkpoint values, free-text errors and payloads."
+      - "Authenticated read-only MCP revision inventory and scalar rollback preview, exact selected deployment reference and preflight, and client-side optional cross-product onboarding; no configuration mutation registered, no payloads or implicit authorization."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-CONFIGURATION-WIRE
+    name: Isolated SDK configuration journey through existing product services
+    level: integration
+    cost: medium
+    domains: [backend, persistence, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q -c /dev/null tools/native_mcp_probe/test_configuration_wire.py"
+    invariants:
+      - "Explicit fixture-only provider uses existing signed operator login and role guard; no write tools mounted on read grants."
+      - "Create stopped Connector, actual bounded loopback sample, atomic one Stream/two Route and Destination creation, persisted REST readback, duplicate rejection, unchanged Checkpoint."
+      - "JSON arrays are accepted for the typed Route inventory; scalar validation remains strict."
+      - "Persist Global and per-Route transform and governance, preserve the authenticated audit actor, and compare actual saved no-send preview outcomes across both routes."
+      - "Explicit fixture-only Destination and Route enablement, three correlated synthetic UDP receipts, twelve actual runtime receipts on the allowed Route, zero on the quarantined Route, persisted quarantine and checkpoint, repeated effect rejection; Stream scheduling stays disabled."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-GRANT-LIFECYCLE
+    name: Unmounted persistent MCP grant lifecycle
+    level: integration
+    cost: cheap
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest -q tests/test_native_mcp_grant_store.py"
+    invariants:
+      - "Only high-entropy proof digests are persisted; the resource, client, approved subject and token epoch are bound."
+      - "Authorization codes are one-use with S256 verification and exact registered redirect binding."
+      - "Concurrent proof consumption serializes on the grant row; refresh replay commits family revocation."
+      - "Expiry, disable and current-authority failure deny admission; no product auth route or production schema is changed."
+      - "Maintenance removes only grants beyond absolute expiry and explicit retention, in bounded batches, preserving replay history while valid."
+    origin: "docs/architecture/control-native-mcp-identity-design.md"
+    release_gate: false
+
+  - id: NATIVE-MCP-KNOWLEDGE
+    name: Native MCP static template schema and knowledge reference
+    level: unit
+    cost: cheap
+    domains: [backend, documentation]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_mcp_knowledge.py"
+    invariants:
+      - "Static template inventory exposes only validated template identifiers and product types."
+      - "Twenty-three explicitly registered authoring model schemas match product Pydantic source and fit the 16 KiB reference output budget."
+      - "Knowledge preserves the current charter; references do not authorize writes or claim complete runtime validation."
+    origin: "docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md"
+    release_gate: false
+
   - id: FRONTEND-BUILD-AFFECTED
     name: Frontend affected build
     level: static
@@ -57,6 +893,59 @@ scenarios:
     invariants:
       - "Affected backend behavior passes before broader qualification."
     origin: "docs/testing/cursor-development-workflow.md"
+    release_gate: true
+
+  - id: BACKEND-NATIVE-FOCUSED-CI
+    name: Native focused backend CI and fixture isolation
+    level: integration
+    # This command runs bounded contracts and a private loopback SFTP probe,
+    # not the full hosted backend qualification.
+    cost: cheap
+    domains: [backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_backend_ci_contract.py"
+    invariants:
+      - "Hosted focused CI uses its own clean, exact-commit native PostgreSQL 16 cluster, SCRAM, private socket and fixed pytest-only catalog; refuses occupied ports or non-hosted execution."
+      - "Test-only superuser supports existing schema reset and extension tests without changing product restricted-role requirements."
+      - "Preserves the existing non-WireMock focused selection, records actual passes/skips/failures/errors; no full external fixture or user acceptance inferred."
+      - "Native smoke and WireMock regression use the existing pinned 3.9.1 standalone distribution verified by committed SHA-256, private copied mappings and loopback JVM; retain existing case selection and reject any skipped selected case."
+      - "Native source/runtime/full lanes use the existing pinned MinIO binary, independent owned PostgreSQL query cluster, real read-only SFTP protocol with private seed tree, and shared byte-identical fixture data; full reporting requires positive external source/runtime/WireMock outcomes without skips."
+      - "Legacy container validation is explicit owner-approved manual-only; automatic shellcheck and secret scan and the existing required native backend/migration/frontend/release-unit checks are preserved."
+    origin: ".github/workflows/backend-focused.yml"
+    release_gate: true
+
+  - id: RUST-NATIVE-WORKSPACE
+    name: Rust data-plane workspace fmt, clippy and tests
+    level: unit
+    cost: medium
+    agent_default: true
+    domains: [runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "bash scripts/native/check-workspace.sh fmt clippy test"
+    invariants:
+      - "Every native/ workspace crate is rustfmt-clean with the toolchain pinned in native/rust-toolchain.toml."
+      - "cargo clippy --workspace --all-targets reports no warnings (-D warnings)."
+      - "cargo test --workspace passes for every crate, including the drc-py PyO3 bindings."
+    origin: ".github/workflows/native-dataplane.yml"
+    release_gate: true
+
+  - id: RUST-NATIVE-DATAPLANE-PACKAGING
+    name: datarelay-dataplane wheel builds, imports and ships through every install path
+    level: integration
+    cost: medium
+    domains: [runtime, release]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "bash scripts/native/build-wheel.sh --out native/dist --smoke && python3 scripts/native/license-inventory.py --check --output native/dist/THIRD_PARTY_RUST_CRATES.json && python3 -m pytest -q tests/test_native_dataplane_build_contract.py"
+    invariants:
+      - "requirements.txt installs datarelay-dataplane from ./native/crates/drc-py; the control plane imports the Rust data plane with no Python fallback."
+      - "The abi3 wheel installs into a clean CPython 3.12 virtualenv and imports outside the source tree."
+      - "The native candidate uses the explicit manylinux_2_34_x86_64 compatibility tag, auditwheel inspection and SHA-256 verification."
+      - "The native release ships the prebuilt wheel; installed hosts carry no Rust toolchain."
+      - "Every third-party crate linked into the wheel declares a license that is not copyleft-only."
+    origin: ".github/workflows/native-dataplane.yml"
     release_gate: true
 
   - id: BACKEND-PF9-COMMON-SECURITY-WHEEL
@@ -172,8 +1061,8 @@ scenarios:
     level: e2e
     domains: [runtime, e2e]
     triggers: [rc, release]
-    platforms: [linux, docker]
-    command: "./scripts/testing/start-test-stack.sh && ./scripts/testing/run-smoke-tests.sh"
+    platforms: [linux]
+    command: "bash scripts/test/run-native-release-validation.sh smoke"
     invariants:
       - "Runtime/auth/mapping/delivery/checkpoint changes pass isolated smoke E2E."
       - "TEST_DATABASE_URL never targets production or shared operator databases."
@@ -186,7 +1075,7 @@ scenarios:
     domains: [backend, persistence]
     triggers: [rc, release]
     platforms: [linux]
-    command: "./scripts/test/run-backend-full.sh"
+    command: "bash scripts/test/run-native-release-validation.sh full"
     invariants:
       - "Backend and migration behavior passes on the exact candidate source."
     origin: "README.md"
@@ -209,11 +1098,375 @@ scenarios:
     level: e2e
     domains: [runtime, e2e]
     triggers: [rc, release]
-    platforms: [linux, docker]
-    command: "./scripts/testing/run-full-regression.sh"
+    platforms: [linux]
+    command: "bash scripts/test/run-native-release-validation.sh regression"
     invariants:
       - "Full regression runs only after cheaper blocking checks pass."
     origin: "docs/testing/cursor-development-workflow.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-PLATFORM-PREFLIGHT
+    name: Native Linux installer platform preflight
+    level: unit
+    cost: cheap
+    domains: [release]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_install_preflight_contract.py"
+    invariants:
+      - "Ubuntu 24.04 x86_64, systemd PID 1 and version >= 255, and Python 3.12 are required."
+      - "Unsupported, missing, or malformed observations fail closed with exit 3; the public entrypoint accepts no fixture override."
+      - "The platform preflight is read-only and cannot qualify package, PostgreSQL, nginx, disk or lifecycle readiness."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-RUNTIME-LOCK
+    name: Native runtime dependency lock consistency
+    level: unit
+    cost: cheap
+    domains: [release]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_requirements_lock_drift.py"
+    invariants:
+      - "The native third-party runtime inputs match the product dependency contract, excluding pytest and first-party artifacts."
+      - "Every locked dependency has an exact version and SHA-256 hashes; no test-only or first-party wheel is resolved from an index."
+      - "Offline wheelhouse installation and pip check are separate packaging evidence."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-FRONTEND-ARTIFACT
+    name: Native frontend distribution contract
+    level: unit
+    cost: cheap
+    domains: [release, frontend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_bundle_contract.py"
+    invariants:
+      - "The native build uses the existing production feature flags and a locked Node dependency install."
+      - "The distribution includes index.html and assets with an integrity checksum; customer hosts do not need npm."
+      - "Native runtime staging deduplicates identical shared pins, verifies wheel hashes, and includes MCP artifacts only when selected."
+      - "Optional MCP selection is packaging only; no service activation, schema migration, or new permissions."
+      - "Unsigned native archive composition requires an exact-commit frontend receipt, both first-party wheel receipts, qualified component inventory, and complete indexed deb bytes; nested SHA256SUMS and archive bytes are reproducible."
+      - "Archive composition does not qualify package dependency closure, signing, publication or installation."
+      - "Noble OS packages come from one authenticated immutable Ubuntu snapshot, with isolated APT state, indexed package hashes, copyright paths and an independent exact-version local solver receipt."
+      - "Pre-venv verification uses independently pinned Ed25519 SPKI and existing PF-12C manifest fields, rejects unsafe archives and verifies complete root/release checksum inventories before private staging; never authorizes installation."
+      - "Host APT planning copies installed status into the same isolated local-only solver, rejects removals/downgrades, preserves newer packages, and exposes no package application interface."
+      - "The native release includes committed builtin connector and template assets and the existing PostgreSQL backup helper; it preserves the canonical backend identity digest."
+      - "Release preparation verifies signed inputs, creates a venv at its stable private path, installs only hashed named wheels, checks exact installed distributions and reuses the canonical PF-12C verifier. Failed preparation cleans only the new inactive candidate; no activation authority."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-SOAK-FIXTURE-CONTRACT
+    name: Native-only synthetic workload and observation contract
+    level: unit
+    cost: cheap
+    domains: [runtime, release, e2e]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_soak_contract.py"
+    invariants:
+      - "Local synthetic HTTP fixture offers unique event IDs and records actual receiver payload and route observations without suppressing duplicates."
+      - "Thirty-minute continuous source offer schedule, complete per-route receipt set, bounded observation gaps, stable service identities, monotonic counters, CPU/event, peak memory, latency percentiles and RSS growth at most 10 percent are required."
+      - "Virtual-clock evidence and isolated loopback fixture tests are not installed-host performance qualification; installed measurement requires the admitted native runtime, actual systemd accounting and read-only database evidence."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: false
+  - id: NATIVE-OPERATIONS-PROFILE-CONTRACT
+    name: Native operations profile and isolated restore admission
+    level: unit
+    cost: cheap
+    domains: [release, backend, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_operations_profile_contract.py"
+    invariants:
+      - "Native health uses existing authenticated status admission; no implicit privilege elevation, guessed database endpoint or historical HTTP probe."
+      - "Public backup, upgrade and rollback return explicit unqualified refusal; no legacy fallback or internal effect dispatcher."
+      - "Real restore regression is exact-head, unprivileged hosted-only, uses the existing private PG16 fixture and requires its sole named test to actually pass; skip, failure and mismatched evidence cannot qualify."
+      - "Private PostgreSQL restore is not installed-host lifecycle or release qualification."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+  - id: NATIVE-RELEASE-VALIDATION-CONTRACT
+    name: Native release profile and signed installed public smoke admission
+    level: unit
+    cost: cheap
+    domains: [release, e2e, backend]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_release_validation_contract.py"
+    invariants:
+      - "The canonical hosted release profile uses native full, smoke and two regression passes without legacy container startup; the separately checked out EXPECTED_SHA is admitted only in the exact reusable release context."
+      - "Ordinary PR and workflow-dispatch backend runners still bind GITHUB_SHA; dirty, non-hosted or mismatched checkouts fail closed."
+      - "Native public smoke requires independently pinned strict signed BASE artifact, actual installed status and pinned loopback TLS identity readback; test-only artifacts, missing metadata, dirty or mismatched live source and unhealthy status fail closed."
+      - "No implicit privilege escalation, installation, release authorization or substitution of formal user acceptance; the generic post-release job without independently authorized installed-host inputs fails rather than starting containers."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+  - id: NATIVE-OPERATOR-DOCS-CONTRACT
+    name: Native operator documentation and public CLI admission
+    level: unit
+    cost: cheap
+    domains: [documentation, release, e2e]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_operator_docs_contract.py"
+    invariants:
+      - "Candidate operator guides cover current public read-only operations, dry-run and signed verification; no internal effect enablement or unqualified released commands."
+      - "Documented arguments are validated using the real public parser and fail-closed missing-bundle admission; actual installed-host command execution remains separately required."
+      - "Native documentation navigation, links and scope agree with the owner-corrected Master WBS."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+  - id: NATIVE-INSTALL-QUALIFICATION-CONTRACT
+    name: Native disposable host qualification pipeline contract
+    level: unit
+    cost: cheap
+    domains: [release, e2e]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_qualification_contract.py"
+    invariants:
+      - "CI test-only signing uses an ephemeral Ed25519 key, two versioned exact-commit artifacts, separate build-step output key pin and proof digest, exact run/attempt identity, and no production signer or release upload."
+      - "Actual initial qualification builds and installs in one dedicated GitHub-hosted Ubuntu 24.04 VM without uploaded bundles or private package caches, verifies both signed payloads and embedded commit, exercises internal installer only, and compares independent cluster, configuration and unrelated nginx site evidence."
+      - "Same-version admission, HTTPS and restricted database role, online backup and unchanged alongside fixture are independently recorded; this initial batch does not qualify the complete lifecycle or open public effects."
+      - "Hosted dry run and read-only lifecycle observations use the documented public shell wrappers, validate exit and exact JSON status, bind original signed identity and plan digest, and verify unchanged ownership and initial history. Raw command output stays private; only the existing sanitized evidence is duplicated to CI logs for reproducibility."
+      - "Dedicated alongside lifecycle harness independently checks probe contents at backup, staging, upgrade, rollback, restore and retained reinstall boundaries; purge checks canonical product absence, preserved shared packages, unchanged pre-existing database/proxy snapshot and protected historical evidence."
+      - "Control wheel license remains exact; strict release inventory remains fail-closed. Only the exact pinned first-party missing metadata set is admitted by the separate private hosted test-only policy, retaining the missing entries and non-release verdict."
+      - "Fresh hosted fixture admits only the exact empty preinstalled runner cluster and an allowlisted APT removal simulation; fresh install must actually install nginx/PostgreSQL server packages, produce only 16/drcontrol and pass HTTPS and same-version admission."
+      - "External hosted scenario uses a fixture-only restricted database role, compares database/role identity and contents around keep-data uninstall and purge, and requires DBA-only handoff without executing it."
+      - "Offline hosted scope counts and drops non-loopback installer socket output with a dedicated nftables table and named counter, verifies positive control and zero post-reset packets, refuses rule drift and records PASS only after install/upgrade/uninstall readbacks."
+      - "Independent pg-nonsuperuser hosted job needs contracts but not the full signed bundle or SBOM gate; it verifies real private PostgreSQL 16 migration and extension/reuse refusal controls."
+      - "Separate signed test-only migration-failure candidate is derived from a fully qualified unsigned bundle by adding one failing revision, regenerating both inventories and using variant-bound test trust; normal scenarios reject it."
+      - "Hosted pre-migration switch fault requires independently verified exit 5 reversal and unchanged physical DB identity; actual failing migration must retain exit 6 uncertainty, not replay, and verify explicit safety capture, DB restore and resource completion."
+      - "Control wheel uses the existing exact license text and explicit PEP 639 LicenseRef; installed metadata and bundled license bytes must match without weakening the strict release inventory verdict."
+      - "Installed Chromium machine preflight uses the admitted public TLS certificate in private runner trust, observes the rendered login form and live exact-head readiness, and never records BFS/FUE persona PASS."
+      - "Hosted lifecycle failure observation exposes only fixed stage, exception category and allowlisted implementation source locations; public CLI output remains redacted and original exit and compensation semantics are unchanged."
+      - "Fresh dry run checks the same protected canonical install parent as execution. Only the signed-artifact-bound disposable hosted fixture may remove group/other write bits from a root-owned /opt, with no ownership change or recursion; linked or foreign-owned parents are refused."
+      - "Fixture and workflow contracts do not count as execution of any installed host scenario."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+  - id: NATIVE-INSTALL-TRANSACTION
+    name: Native installer admission and durable transaction contract
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_installer_contract.py tests/test_native_mcp_unit_ownership.py tests/test_native_mcp_install_admission.py tests/test_native_mcp_resources.py tests/test_native_mcp_transition.py tests/test_native_mcp_host.py tests/test_native_mcp_release.py"
+    invariants:
+      - "The signed-bundle dry run checks platform, disk, product state, port and local APT admission without applying host effects."
+      - "A protected lifecycle journal binds release, artifact and immutable install plan digests; durable intent precedes each ordered effect."
+      - "All begun phases, including a partially failed phase, require verified reverse compensation; unknown or failed restoration stops with recovery required."
+      - "An interrupted or completed transaction cannot be implicitly replayed. Recovery must match the original plan and use resource-specific idempotent compensation."
+      - "Verified retained resources are explicitly distinguished from restored or unknown effects; safe earlier cleanup can continue but retained effects always require exit 6. Dedicated cluster stop is intent-recorded and inventory-verified; internal recovery binds both resource and transaction receipts under the lifecycle lock."
+      - "Current switches atomically only between expected product version paths; release preparation uses the final absolute venv path."
+      - "The verified candidate is normalized to immutable runtime file modes without following links; only standard Python venv symlinks are allowed, and unexpected hardlinks or owners fail closed."
+      - "Fresh native configuration reuses canonical secret bootstrap and refuses replacing existing files or following configuration symlinks."
+      - "Dedicated database provisioning binds the exact new local PostgreSQL 16 cluster and creates only the restricted application role and database with the required extension; external admission is read-only."
+      - "External mode plans client-only PostgreSQL packages, reserves no local database listener, omits dedicated service dependencies and binds the protected configuration before read-only admission and migration. External recovery never stops or drops a database server; retained external migration effects require exit 6."
+      - "Fresh migration preflight uses the canonical --pre-upgrade contract; pg_stat_statements-owned objects do not count as partially initialized application schema, while ordinary public views still do."
+      - "Exact verified local deb files are re-solved with no download or removal; temporary package guards never overwrite operator files, and ambiguous package effects require recovery."
+      - "APT rejects unrelated configure operations, stages verified archives in a private cache, checks the v3 action protocol and host fingerprints under the frontend lock, and restores only owned guards under package locks; private-state fixtures substitute a failing dpkg executable."
+      - "APT mutates only a verified private extended-state copy; existing host auto/manual marks remain byte-identical or absent. External mark drift requires recovery without rewriting operator state; new package marks are not published. A real APT success fixture with private fake dpkg verifies selection bookkeeping, not maintainer scripts."
+      - "Product units, tmpfiles and current are staged before migration; activation follows exact candidate head verification. Compensation binds created file inodes and digests."
+      - "Initial HTTPS uses the canonical renderer and certificate generator, rejects nginx conflict warnings, verifies TLS and health/login, and preserves unknown existing sites."
+      - "The concrete fresh-host backend binds all eleven package, directory, release, config, DB, unit, migration, activation, HTTPS, health and state callbacks to the single durable transaction; it remains internal until actual host qualification."
+      - "Fresh host admission refuses existing product identities, cluster paths and target units. New cluster configuration is written by its postgres owner, and service-writable destinations require pinned inode checks."
+      - "Rollback must retain databases and uncertain service-writable state; recovery-required is not a successful rollback. The final state receipt is verified against its original inode and the protected transaction journal remains authoritative."
+      - "Final install evidence verifies owned resources and binds the exact schema-2 projection and protected resource receipts before commit. The committed-install reader rejects partial journal, modified projection, receipt, inode or mode; historical evidence never substitutes for live repair admission."
+      - "Same-version internal reinstall admission binds the original bundle and plan, sealed release including venv content/modes/links, live resources, package closure, DB revision and HTTPS GET health. Healthy admission is a no-op; drift requires reconciliation and never replays fresh install or logs in with the seed password."
+      - "Bounded current repair publishes only an absent exact committed pointer after other resource/DB/package checks; no-replace creation preserves racing operator files. Durable intent, HTTPS health and pointer readback distinguish verified repair from interruption; pending repair cannot count as normal committed admission. Exact original non-secret plan recovery is digest-bound."
+      - "Bounded unit repair restores only missing original bytes in existing owned directories, preserves original receipt and records replacement inodes before publication; foreign files, interrupted intent and incomplete postconditions cannot count as normal committed admission."
+      - "Explicit MCP unit-file profile extends the same inode/digest receipts and same-profile upgrade projection; base receipts remain unchanged, foreign files are refused, and unit-file tests do not authorize host activation."
+      - "Optional MCP pre-effect admission binds authenticated artifact, sealed candidate, exact operator configuration, canonical HTTPS authority and read-only PostgreSQL 16 catalog/role/revision/schema evidence; it cannot authorize activation."
+      - "Optional MCP configuration publication and compensation require exact admission, directory, inode, digest and group ownership; loaded unit profile and scheduler process continuity are checked independently, without granting activation."
+      - "API-only profile transitions bind committed release history and fresh admission, record intent before effects, preserve scheduler identity and reject uncertain replay; private drop-in transitions preserve original base receipt and configuration."
+      - "Concrete profile host adapter derives exact owned resource projections, validates public TLS metadata, and explicitly completes only an independently observed interrupted prefix; isolated file/service models are not live systemd qualification."
+      - "Private MCP-capable first installation independently reauthenticates the signed strict artifact and exact fresh plan, installs base service units only and binds original preparation evidence to the immutable initial projection. Public optional effects remain closed."
+      - "First MCP cross-release preparation records the confirmed source and target request before staging; both strict candidates must admit the same disabled profile catalog, schema, revision, configuration, base units and package closure. Read-back revalidates the sealed candidate. Legacy execution and database restore are not authorized."
+      - "Same-revision MCP switch uses the existing upgrade journal and owned current pointer, quiesces both product services, preserves config and exact six-table grant fingerprint, and permits explicit observed-prefix recovery without database restore."
+      - "First terminal MCP release bridge separates effective admission from original owned configuration, binds the exact preceding profile chain to the canonical upgrade receipt, and requires identical optional unit bytes without rewriting historical ownership."
+      - "Bounded runtime repair admits only cleanly inactive API/scheduler with active enabled target, inactive migration, exact loaded fragments/drop-ins, no pending jobs or manager reload requirement; direct dependencies already active and no unexpected conflict/hook; durable intent precedes start and health verification. Never restart active units or replay fresh installation."
+      - "Fixture transaction results and dry-run plans do not qualify actual OS installation, systemd service activation, repair or rollback."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-BACKUP-RESTORE
+    name: Native backup receipt and empty database restore contract
+    level: unit
+    cost: cheap
+    domains: [release, persistence, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_backup_contract.py -k 'not real_postgres'"
+    invariants:
+      - "Native backup reuses the canonical helper with a sanitized connection URI and separate password environment, private directory descriptor, no-replace publication, digest sidecar and receipt last."
+      - "Optional configuration archive contains only exact env and TLS bytes, restrictive modes and fixed regular members; no path extraction."
+      - "Native restore requires complete receipt, matching digest, valid custom archive, explicit confirmation, same-connection PostgreSQL 16 empty-target admission, single transaction, and exact restored revision. The pre-created pg_stat_statements entries are filtered."
+      - "The opt-in isolated PostgreSQL test uses a nonroot private SCRAM loopback cluster, verifies actual pg_dump/pg_restore, schema/data/owner readback, nonempty denial and rollback of conflicting writes; no live host database or systemd effects. Supply NATIVE_TEST_PG16_ROOT with an extracted PostgreSQL 16 distribution."
+      - "Installed restore binds source, compatible revision, immutable installation and explicit confirmation; durable phases protect quiescence, verified pre-restore backup, restoration, migration, activation and health. Pending restore blocks ordinary lifecycle operations; ambiguous database effects are never replayed. Mocked service lifecycle and external restore cover ordered effects and interruption; actual isolated dedicated database recreation and archive restore verified; actual systemd host lifecycle remains unqualified."
+      - "An empty external-target safety backup has null revision and cannot be selected for application restore. Actual isolated PG coverage validates empty safety capture and refusal as restore source."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-UPGRADE-PREPARATION
+    name: Native upgrade preparation, durable execution and rollback file binding
+    level: unit
+    cost: cheap
+    domains: [release, persistence, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_upgrade_contract.py"
+    invariants:
+      - "Stage strictly newer authenticated release at its final version path, leave current/runtime/live configuration untouched; interrupted staging cannot be implicitly replayed."
+      - "Exact original/candidate artifact and plan identities, sealed tree, source revision/candidate head, additive configuration hashes, changed unit digests and private APT actions are bound in the prepared receipt; revalidation refuses drift."
+      - "Preserve existing configuration assignments and secrets, use only missing signed defaults and canonical legacy salt, validate the candidate against a private proposed environment."
+      - "Pre-upgrade backup receipt requires verified full native backup, exact source revision/artifact/env digest and candidate preparation; receipt publication never replaces existing evidence."
+      - "Retention planning uses committed history; no filesystem deletion or actual version activation. Pinned configuration/TLS reads refuse symlink, FIFO and changed bytes."
+      - "Retention evidence preparation binds the exact terminal history and active resource admission to committed cleanup candidates; archives canonical tree-seal records with protected no-replace publication, digest readback and inode checks. Private filesystem fixtures cover missing/tampered evidence, foreign identity, unsafe archive links/mode, racing publication, stale history and active-plus-two preservation. Archive presence never authorizes missing live trees or deletion."
+      - "Explicit PRUNE retention records REMOVING before no-replace quarantine and descriptor-relative removal; exact pending receipt and verified subset of original seal are required for interrupted cleanup. Verified retirement alone permits historical hash projection, never missing active or rollback trees. Private fixtures cover removal, partial recovery, foreign content, archive-only evidence, reappearance and continued active/successor admission; no installed-host cleanup qualification."
+      - "Ordered upgrade engine persists intent and exact failed phase, binds verified pre-upgrade backup before any file effect, requires verified candidate commit evidence or independently confirmed rollback. No implicit data-destructive rollback after possible candidate activation."
+      - "Quiesced backup, env.d copy, additive configuration and canonical changed unit replacement use exact protected old/new inode/hash/parent bindings. Original and repair receipts remain historical; complete candidate unit inventory is verified. Interrupted or foreign files are not blindly overwritten; reverse file replacement has separate lineage. Actual filesystem and controlled service/DB adapter coverage; full host execution/active authority integration remains pending."
+      - "Concrete first-upgrade dispatch refuses package mutations, unconfirmed execution or candidate drift; checks backup, config/unit evidence, current switch, migration, activation and active receipt commit in order. Pre-migration reversal checks exact original configuration and unit lineage and original runtime health; unknown post-migration/activation effects are not automatically replayed. Ordinary post-upgrade lifecycle and actual host qualification remain pending."
+      - "Effective-release backup uses committed candidate or verified pre-migration reversal under the lifecycle lock, binds candidate payload inventory and live resource/DB/health evidence, and refuses pending transitions, foreign reverse receipts and inventory drift. Original receipts remain unchanged; no actual host effect qualification."
+      - "Linked transition receipts retain terminal predecessors by exact content address before atomically publishing the successor; full-chain identity/revision/configuration continuity, archive collision, interrupted publication, missing/tampered links and rollback version resolution are verified. Retention is planning only. Effective reinstall shares active backup admission and is a no-op. Actual multi-version host effects remain disabled."
+      - "Linked host resource projection folds committed configuration/unit inode and digest changes and verified reversals into current ownership. Live effective backup/reinstall, successor preparation/revalidation, historical seal drift, foreign inodes, missing archives and pending effects are tested against private real files. Linked internal dispatch reuses ordered effects with exact predecessor source projection, both package closures, receipt-bound backup and pre-migration reversal to the last committed source; no implicit recovery after uncertain DB effects. Actual installed-host qualification remains pending."
+      - "Actual committed install reader validates linked history with original state inode and resource receipt digest evidence; original-only admission refuses linked transitions. Stale predecessor bindings refuse reads/writes even after reversal retains the same source version."
+      - "Effective release maintenance uses preparation-bound terminal evidence, rejects pending operation conflicts, preserves original receipts, and projects repaired unit identities through successor history. Controlled external/dedicated restore tests verify non-replay, exact active release, safety backup and dedicated DB identity drift; actual host qualification remains pending. Maintenance schema rejects invalid identities/phases and concurrent pending effects; first committed/reversed pointer repair is covered."
+      - "Read-only rollback planning selects an exact committed pre-upgrade backup receipt, validates active/target inventory, history, archive, TLS/configuration and offline target graph, and binds plan digest without persistent host effects. Explicit destructive rollback execution remains pending."
+      - "Explicit rollback event uses the same immutable predecessor chain and active ancestry. Ordered adapter execution binds the exact plan, confirmation, safety backup, completed file publication and restore/activation intent; uncertainty blocks successors and replay. Isolated file/controlled-effect tests cover named ancestors, prior repair and reconciliation; concrete host dispatch and live DB/systemd qualification remain pending."
+      - "Concrete dedicated rollback dispatch recomputes the approved plan under the lifecycle lock, binds source/target payloads, backup directory and database identity, verifies safety/target archives, exact file publication and restored revision, and reconciles only proven effects. External execution fails before service effects; controlled service/DB fixtures do not qualify installed-host execution."
+      - "Interrupted upgrade reconciliation requires exact receipt digest, durable migration completion/activation intent, complete original and candidate resource lineage, verified backup, both package closures, endpoint/DB identity, head and HTTPS; only commits verified postconditions and never replays effects. Automatic reversal is forbidden once migration may have started. First and linked isolated host fixtures cover interruption and drift."
+      - "External rollback requires explicit DBA handoff at BACKED_UP after quiescence and verified safety backup, exact receipt digest, stable read-only PostgreSQL identity, empty same target and writer exclusion. No external database deletion or permission changes by the installer; uncertain restore is never replayed. Controlled host and query fixtures do not qualify live DBA execution."
+      - "Uncertain upgrade recovery assessment binds an unresolved migration-effect journal and verified pre-upgrade archive under the lifecycle lock; exact receipt digest and original/linked history are required. It distinguishes recorded from live DB identity and does not authorize, replay or perform recovery or mutate the journal. The separate explicit recovery paths require their own admission."
+      - "Explicit uncertain recovery preparation binds RECOVER confirmation, exclusive writers, exact original receipt and assessment digest, recorded/live physical identity and known revision. Persist BACKING_UP before safety capture and BACKED_UP only after distinct archive, receipt and configuration/TLS verification; retain uncertain effects, deny repeated capture and ordinary reconciliation. Controlled journal/archive tests cover first and linked transitions, capture failure and drift. Controlled first and linked host preparation scenarios cover identity/writer rejection and verified capture; external identity opt-in needs additional coverage."
+      - "Explicit uncertain recovery DB restore requires exact BACKED_UP receipt, RESTORE confirmation, writer exclusion, both archive bindings and stopped candidate resource admission. Durable RESTORING intent precedes canonical restore, rejects replay after uncertainty; dedicated recreation changes only the admitted DB identity, external requires DBA-empty same target. Verified source revision and identity persist RESTORED without terminal authority; first, linked and dedicated controlled host fixtures and failure/drift tests cover the contract. Resource reversal uses the separate explicit completion path; actual live validation remains pending."
+      - "Explicit uncertain recovery resource completion requires exact RESTORED receipt, RECOVER confirmation, writer exclusion, both archives and restored DB identity/revision. Persist REVERSING before owned-file/pointer reversal and ACTIVATING before source start; independent source resource, revision, identity and HTTPS verification bind terminal recovery proof without clearing original migration/activation flags. Read-only reconciliation admits only already-verified ACTIVATING source; interruption cannot replay reversal or start. Controlled host fixtures cover first/linked/dedicated completion, tamper, failure and successor lineage; actual live qualification remains pending."
+      - "Explicit local package upgrade requires exact prepared actions, independent scope confirmation, verified backup and stopped source DB identity. Persist APPLYING before canonical APT in preparation-addressed protected journal; APPLIED requires exact receipt, lock/guard/marks proof, live package state and both package closures. Preserve historical install receipt; reject automatic reversal/replay on uncertain effects. Controlled journal and linked host fixtures cover success, interruption, incompatibility and tamper. Verified interrupted package reconciliation uses the separate recovery path; real APT qualification remains pending."
+      - "Retained-package recovery before migration admits only exact interrupted receipt and independently APPLIED canonical APT proof, unchanged live package state, lock/guard checks, compatible source/target closures, backup and source DB identity/revision. Records REVERSING and ACTIVATING before effects and verified terminal evidence; read-only reconciliation never restarts services. Controlled linked host fixtures cover outer APPLYING with completed inner receipt, configuration failure, health reconciliation, unknown inner outcome and incompatible closure; real APT qualification remains pending."
+      - "Combined post-package DB recovery uses the same linked upgrade engine and canonical APPLIED package receipt, including interrupted migration and failed post-migration verification. Controlled host fixtures verify explicit safety backup, source DB restore, file and pointer reversal, source activation, unchanged package proof and one package application only; changed live package state and incompatible source closure refuse recovery before backup. Actual APT/PostgreSQL/systemd qualification remains pending."
+      - "Operator CLI read-only dispatch uses canonical verified original/active/target bundle inputs, exact committed plan binding and existing status/history/rollback/recovery planning. Contract fixtures verify argument routing, fail-closed identity and verification errors, canonical exit codes, external private URL file admission and no secret error output. Public effectful commands remain gated."
+      - "Internal operator effect contract covers 24 existing lifecycle entrypoints with operation-specific confirmation, writer exclusion, exact bundle roles and canonical result/exit mapping. Install plan digest and interrupted original-plan binding are verified; controlled adapter tests validate actual backend method signatures and public effect refusal. No public effect override or host-effect qualification."
+      - "Keep-data uninstall planning uses settled linked lifecycle and exact effective unit/site identities, all remaining sealed release trees, retired archive evidence and canonical protected root inventory. Unknown root/release/drop-in content and file drift refuse planning. Private fixtures verify stable plan digest, no changes and post-retention planning; removal and purge execution remain pending."
+      - "Keep-data uninstall internal execution binds exact plan, protected sibling receipt and per-path removal intent; verifies stopped/disabled and unloaded units, owned nginx/unit files, original root relocation, sealed release cleanup, and immutable preserved receipts. Private fixtures cover normal removal, stale/unconfirmed refusal, interruption after unlink/root rename/release removal, foreign replacement, exact receipt resume, original plan recovery and no data effects. Public uninstall-status is historical; public mutations, purge and real host qualification remain pending."
+      - "Explicit purge after completed keep-data uninstall binds exact hostname, plan and writer exclusion, canonical owned directory metadata, local account identity and dedicated cluster inventory. External DBA-only SQL handoff never executes a database effect; OS packages and protected evidence are retained. Controlled private fixtures cover refusal, interrupted effects, no replay of unknown cluster outcomes and final verification marker; public effects and real host qualification remain pending."
+      - "Completed purge archival revalidates verified terminal absence and exact protected evidence, then atomically moves it without replacement or deletion. Retained reinstall planning binds exact original/active artifact, archived history, retained configuration/state/TLS/account/directory evidence, package closure and read-only DB revision/writer checks. Private fixtures verify stale/foreign/collision/reappearance refusal and preserved archive bytes, plus linked retained admission/refusal. Reinstall execution and public host effects remain pending."
+      - "Retained reinstall release staging binds the uninstall DB instance identity, exact authenticated active payload and plan, root/lock/release inodes and seal; canonical graph and retained config/TLS/data identity checks are read-only. Explicit receipt-bound reconciliation never replays unverified preparation. Linked fixtures verify preparation, graph failure/recovery, changed seal, and no activation or retained-state changes. New lifecycle activation uses a separate journaled contract."
+      - "Retained reinstall activation admits exact STAGED or pending activation receipts, no-op package closure, canonical nginx bytes and retained TLS/config/DB identities, reconstructs units without migration or seed, verifies HTTPS health and publishes a distinct new lifecycle epoch. Old projection and lifecycle receipts are archived by exact digest before normal admission. Linked fixtures cover dedicated/external, interruption, unknown effects, drift, archive integrity and next uninstall planning; actual host effects remain gated."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-LAYOUT
+    name: Native filesystem and shared runtime path contract
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_install_layout_contract.py"
+    invariants:
+      - "Native path settings are absolute and do not depend on the process working directory."
+      - "API and scheduler share provisioned runtime paths; the epoch publisher preserves their directory mode."
+      - "Secrets and unit-owned environment keys are absent from the path template; the shared parser rejects overrides."
+      - "API and standalone scheduler are separate services; migration is explicit, and the local health wait is bounded."
+      - "Partition archive metadata follows the configured directory without creating an export or detaching a partition."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-PROTECTION-SALT-PLAN
+    name: Protection salt lifecycle planning
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_protection_salt_plan.py"
+    invariants:
+      - "Fresh installations generate unique salts and may not inherit the legacy exception."
+      - "Existing salts are never rotated; absent historical salts preserve HMAC and vault lookup outputs."
+      - "Existing env updates are backup-first and atomic; ambiguous or unsafe input is refused without rewriting existing secrets."
+      - "Native lifecycle integration and common production startup enforcement remain separate acceptance criteria."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-POSTGRES-CONTRACT
+    name: Native PostgreSQL provisioning and external admission
+    level: unit
+    cost: cheap
+    domains: [release, persistence]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_pg_provision_contract.py"
+    invariants:
+      - "Dedicated configuration restricts the listener, uses SCRAM and creates a non-superuser database owner."
+      - "External admission is read-only; PostgreSQL 16, pg_stat_statements and empty schema or exact reuse revision are required."
+      - "Fresh admission also requires public schema USAGE/CREATE, UTF8, a primary server, and no ordinary public views/sequences/materialized views; required extension-owned relations are excluded."
+      - "Actual restricted-role migration and negative missing-extension control require a fresh isolated native PostgreSQL 16 fixture."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-NGINX-RENDER
+    name: Native nginx renderer compatibility
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_nginx_runtime.py"
+    invariants:
+      - "Native nginx uses configured distinct listeners, a literal loopback upstream and product-prefixed variables without default_server or a DNS resolver."
+      - "Invalid port, server name or TLS path inputs fail closed; isolated nginx -t qualifies HTTP, TLS and redirect configurations when nginx is installed."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-INSTALL-NGINX-PROTOCOL
+    name: Native nginx apply request and transaction contract
+    level: unit
+    cost: cheap
+    domains: [release, runtime]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_nginx_apply_protocol.py"
+    invariants:
+      - "Requests have canonical UUIDs, exact fields, strict types, bounded size and distinct nonreserved listener ports."
+      - "Publication is atomic and no-clobber; pinned-directory reads reject symlinks, hardlinks, nonregular files, wrong owners or unsafe modes."
+      - "Only certificate-specific failures allow HTTP fallback; other apply failures restore previous configuration and environment."
+      - "Unverified rollback raises RecoveryRequired; privileged host adapter, durable journal and installed lifecycle are separate acceptance criteria."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: NATIVE-RUNTIME-ATTACH-CONTRACT
+    name: Native runtime installed HTTPS attach boundary
+    level: unit
+    cost: cheap
+    domains: [release, runtime, e2e]
+    triggers: [affected, pr]
+    platforms: [linux]
+    command: "python3 -m pytest --noconftest -q tests/test_native_runtime_attach_contract.py"
+    invariants:
+      - "Attach is restricted to an admitted disposable hosted dedicated native candidate with exact commit, original committed receipt, release seal, configuration/TLS binding and empty fixture catalog."
+      - "The existing independent five-route oracle is reused through pinned HTTPS with no proxy/redirect, read-only DB checks and private evidence; only fixture listeners are started and stopped."
+      - "Native API/scheduler PID and invocation identity and install receipts remain unchanged; an attach contract pass is not installed-host functional PASS."
+    origin: "docs/architecture/native-linux-install.md"
+    release_gate: true
+
+  - id: E2E-NATIVE-RUNTIME
+    name: Native Linux runtime E2E (venv + datarelay-dataplane wheel + native PostgreSQL)
+    level: e2e
+    cost: medium
+    domains: [runtime, e2e]
+    triggers: [rc, release]
+    platforms: [linux]
+    command: "bash e2e/native-runtime/run-native-runtime-e2e.sh"
+    invariants:
+      - "Runs the customer install shape: a virtualenv with the product requirements and the datarelay-dataplane wheel, a throwaway native PostgreSQL cluster, uvicorn API and the standalone scheduler on loopback."
+      - "One Stream -> five Routes -> five Destinations (webhook single/batch, syslog TCP/UDP, syslog TLS RFC 5425) configured through the public API deliver every message byte-identical to the independent expected model (only the RFC 5424 TIMESTAMP is excluded)."
+      - "Every event is delivered exactly once per Route; big integers, float text forms, non-ASCII text and escapes keep their exact JSON text; protected Routes never carry raw sensitive values."
+      - "Internal dedup and source cursor metadata are absent from all destination payloads (E-118), checked independently of the complete byte comparison."
+      - "The checkpoint drives source paging to the last event and delivery_logs record route_send_success for every Route with no failure stage."
+      - "Optional --compare-with mode compares every delivered message with a run of another product tree (e.g. the pre-migration implementation)."
+      - "Hosted --attach-url/--attach-env mode executes the same oracle against the verified installed native HTTPS service instead of starting any product process."
+      - "Needs --venv/--pg-bin (or NRE_VENV/VIRTUAL_ENV and NRE_PG_BIN/pg_config); uses only loopback ports NRE_* and stops every process it started."
+    origin: "e2e/native-runtime/README.md"
     release_gate: true
 
   - id: DEV-VALIDATION-EPS-GUARDRAIL
@@ -347,19 +1600,6 @@ scenarios:
       - "Unverified operator version, revision and schema hints never confer installer or rollback authorization."
       - "Malformed, stale, wrong-direction, incomplete or missing facts fail closed without key/payload leakage."
       - "No package, DB, host, signing key, service or operator configuration is mutated."
-    release_gate: true
-
-  - id: BACKEND-MACRO-C-BACKUP-ROOT-ISOLATION
-    name: Offline pre-upgrade backup root canonicalization and fake-tool safety
-    level: unit
-    domains: [backend, release]
-    triggers: [affected, pr]
-    platforms: [linux]
-    command: "PYTHONPATH=vendor/onprem-security/datarelay_onprem_security-0.10.0.dev0-py3-none-any.whl:. python3 -m pytest -q tests/test_macro_c_offline_release_safety.py tests/test_macro_c_offline_package_contract.py"
-    invariants:
-      - "A repository-internal symlink to an external backup directory cannot bypass physical containment checks."
-      - "Pre-upgrade private archives and SHA256 receipts keep normal fake-tool behavior and no-overwrite guards."
-      - "No real Docker, PostgreSQL, customer backup, host operation, migration or restore is used."
     release_gate: true
 
   - id: DOC-SOT-INTEGRITY

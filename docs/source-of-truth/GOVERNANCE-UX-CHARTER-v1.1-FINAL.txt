@@ -748,3 +748,10 @@ Destination First
 Route Processing Second
 
 원칙을 따른다.
+
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Native MCP may configure and inspect existing optional Governance on behalf of an authorized operator. Existing permissions, protected data intent, policy precedence, audit, quarantine/replay and route semantics remain authoritative. No mandatory new governance step or AI bypass. Planned only; docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md.

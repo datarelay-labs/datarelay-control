@@ -61,6 +61,7 @@ def build_route_policy_effective(
         rule_count=len(config.rules),
         processing_status=processing_status,  # type: ignore[arg-type]
         latest_rule_updated_at=latest_rule_updated_at,
+        override_delivery_behavior=config.override_delivery_behavior,
     )
 
 

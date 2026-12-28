@@ -2,6 +2,7 @@ import { AlertTriangle } from 'lucide-react'
 import { deriveStreamHeroHeadline, issueWhySummary, type StreamIssueContext } from '../../lib/stream-issue-context'
 import type { IssueWhyStep, OperationalIssue } from '../../lib/stream-governance-snapshot'
 import { cn } from '../../lib/utils'
+import type { DiagnosisCause } from './stream-runtime-diagnosis'
 
 type WhyVerdict = 'critical' | 'warning' | 'healthy' | 'stopped' | 'not-verified'
 
@@ -84,13 +85,18 @@ export function StreamWhyPanel({
   ctx,
   issues,
   whyChain,
+  causes = [],
 }: {
   ctx: StreamIssueContext
   issues: OperationalIssue[]
   whyChain: IssueWhyStep[]
+  /** The diagnosis of the same page: this panel must not call a Stream healthy that it finds fault with (F-2819). */
+  causes?: readonly DiagnosisCause[]
 }) {
-  const verdict = whyVerdict(ctx, issues)
-  const summary = buildSummary(ctx, verdict, issues, whyChain)
+  const ownVerdict = whyVerdict(ctx, issues)
+  const found = ownVerdict === 'healthy' ? causes.filter((item) => item.tone === 'critical' || item.tone === 'attention') : []
+  const verdict = found.length === 0 ? ownVerdict : found.some((item) => item.tone === 'critical') ? 'critical' : 'warning'
+  const summary = found.length > 0 ? found.map((item) => item.detail).join(' ') : buildSummary(ctx, verdict, issues, whyChain)
   const actions = recommendedActions(issues)
 
   return (

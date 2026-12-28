@@ -24,6 +24,7 @@ import {
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
 import { GovernanceActionQueuePanel } from './governance-action-queue-panel'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function formatCount(value: number): string {
   if (!Number.isFinite(value) || value < 0) return '0'
@@ -241,7 +242,7 @@ export function OperationsCenterPage() {
       setSummary(summaryResp)
       setQueue(queueResp)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load operations data')
+      setError(formatApiErrorMessage(err, 'Failed to load operations data'))
     } finally {
       setLoading(false)
     }
@@ -261,7 +262,7 @@ export function OperationsCenterPage() {
         role="alert"
       >
         <h2 className="text-base font-semibold">Governance Operations unavailable</h2>
-        <p className="mt-2">Governance Operations requires Governance Operator role or higher. Use the Executive Dashboard for read-only visibility.</p>
+        <p className="mt-2">Governance Operations is available to Administrators, Governance Operators, Governance Reviewers and Governance Approvers. Use the Executive Dashboard for read-only visibility.</p>
         <Link
           to={NAV_PATH.governance}
           className="mt-3 inline-block text-sm font-medium text-slate-800 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/40 dark:text-slate-100"
@@ -276,9 +277,9 @@ export function OperationsCenterPage() {
     <div className="flex w-full min-w-0 flex-col gap-5 pb-4" data-testid="operations-center-page">
       <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 dark:border-gdc-divider sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-2">
-          <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             Operational Governance Center
-          </h1>
+          </h2>
           <p className="max-w-2xl text-sm text-slate-600 dark:text-gdc-muted">
             What should I act on first? Scan queue posture, work the prioritized action queue, then open the matching
             investigation target with existing deep links preserved.

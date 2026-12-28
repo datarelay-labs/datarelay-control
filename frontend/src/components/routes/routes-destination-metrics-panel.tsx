@@ -46,7 +46,7 @@ export function RoutesDestinationMetricsPanel({ snapshot, consoleRows, evidenceS
           <tbody>
             {rows.length === 0 ? (
               <tr className={opTr}>
-                <td className={cn(opTd, 'py-6 text-center text-[12px] text-slate-500')} colSpan={4}>
+                <td className={cn(opTd, 'py-6 text-center text-[12px] text-slate-500 dark:text-gdc-muted')} colSpan={4}>
                   {evidenceState === 'unavailable' ? 'Destination delivery not verified · runtime snapshot unavailable.'
                     : evidenceState === 'stale' ? 'No activity in last reported snapshot · current delivery unverified.'
                       : 'No destination delivery activity yet.'}

@@ -58,6 +58,7 @@ import { RuntimeFixtureModeBanner } from '../runtime/runtime-fixture-mode-banner
 import { ROUTES_TABLE_ROW_HEIGHT, ROUTES_VIRTUAL_SCROLL_THRESHOLD, RoutesTableRow } from './routes-table-row'
 import { PagePurposeHeader, type PageHelpContent } from '../ui/page-purpose-header'
 import { RoutesArchitectureWorkspace } from './routes-architecture-workspace'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const ROUTES_HELP: PageHelpContent = {
   docsHref: '/help/delivery',
@@ -156,15 +157,16 @@ function SelectField({
 }
 
 function safePositiveId(raw: string | null): number | null {
-  if (raw == null || raw.trim() === '') return null
+  if (raw == null || !/^[1-9]\d*$/.test(raw)) return null
   const value = Number(raw)
   return Number.isSafeInteger(value) && value > 0 ? value : null
 }
 
 export function RoutesOverviewPage() {
   const canCreateRoute = useSessionCapabilities().workspace_mutations === true
-  const [searchParams] = useSearchParams()
-  const initialStreamId = safePositiveId(searchParams.get('stream_id'))
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawStreamId = searchParams.get('stream_id')
+  const initialStreamId = safePositiveId(rawStreamId)
   const initialRouteId = safePositiveId(searchParams.get('route_id'))
   const [refreshTick, setRefreshTick] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -176,6 +178,19 @@ export function RoutesOverviewPage() {
   const [operationalSnapshot, setOperationalSnapshot] = useState<StabilizedOperationalSnapshot | null>(null)
   const [search, setSearch] = useState('')
   const [streamFilter, setStreamFilter] = useState(initialStreamId == null ? '__all__' : String(initialStreamId))
+  useEffect(() => {
+    setStreamFilter(initialStreamId == null ? '__all__' : String(initialStreamId))
+  }, [initialStreamId])
+  const invalidStreamQuery = rawStreamId !== null && initialStreamId === null
+  const missingStreamFilter = streamFilter !== '__all__' && !loading && operationalSnapshot !== null &&
+    !operationalSnapshot.streams.some((stream) => String(stream.stream_id) === streamFilter)
+  const clearStreamFilter = () => {
+    setStreamFilter('__all__')
+    const next = new URLSearchParams(searchParams)
+    next.delete('stream_id')
+    next.delete('route_id')
+    setSearchParams(next, { replace: true })
+  }
   const [destinationFilter, setDestinationFilter] = useState('__all__')
   const [statusFilter, setStatusFilter] = useState('__all__')
   const [policyFilter, setPolicyFilter] = useState('__all__')
@@ -258,7 +273,7 @@ export function RoutesOverviewPage() {
         logOperationalSnapshotRefresh(reason, snapshot.updated_at)
       } catch (e) {
         if (!isCurrent()) return
-        setLoadError(e instanceof Error ? e.message : 'Failed to load routes console.')
+        setLoadError(formatApiErrorMessage(e, 'Failed to load routes console.'))
       } finally {
         if (isCurrent()) setLoading(false)
         loadInFlightRef.current = false
@@ -455,7 +470,7 @@ export function RoutesOverviewPage() {
     } catch (e) {
       setToast({
         tone: 'err',
-        message: e instanceof Error ? e.message : 'Destination test failed.',
+        message: formatApiErrorMessage(e, 'Destination test failed.'),
       })
     } finally {
       setTestBusyId(null)
@@ -543,7 +558,17 @@ export function RoutesOverviewPage() {
         </button>
       </div>
 
-      <RoutesArchitectureWorkspace
+      {(invalidStreamQuery || missingStreamFilter) && (
+        <div role="status" aria-label="Invalid stream filter" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+          <p>{invalidStreamQuery
+            ? 'Invalid Stream ID ignored. Use positive whole-number IDs.'
+            : `Stream #${streamFilter} is not present in the loaded runtime snapshot.`}</p>
+          <button type="button" className="mt-2 font-semibold underline" onClick={clearStreamFilter}>
+            Show all streams
+          </button>
+        </div>
+      )}
+      {!missingStreamFilter && <RoutesArchitectureWorkspace
         snapshot={operationalSnapshot}
         consoleRows={consoleRows}
         loading={loading}
@@ -555,7 +580,7 @@ export function RoutesOverviewPage() {
           clearOperationalSnapshotCache()
           setRefreshTick((x) => x + 1)
         }}
-      />
+      />}
 
       <section aria-label="Route KPI summary" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6 xl:gap-3">
         {evidenceState !== 'current' ? (
@@ -640,9 +665,9 @@ export function RoutesOverviewPage() {
         >
           <div className="flex items-center gap-2">
             {allRoutesExpanded ? (
-              <ChevronDown className="h-4 w-4 text-slate-500" aria-hidden />
+              <ChevronDown className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
             ) : (
-              <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden />
+              <ChevronRight className="h-4 w-4 text-slate-500 dark:text-gdc-muted" aria-hidden />
             )}
             <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">All Routes ({operationalSnapshot ? consoleRows.length : '—'})</h3>
           </div>
@@ -723,7 +748,7 @@ export function RoutesOverviewPage() {
                   className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200/90 bg-white px-2.5 text-[12px] font-medium text-slate-700 hover:bg-slate-50 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-200 dark:hover:bg-gdc-rowHover"
                   aria-expanded={columnsMenuOpen}
                 >
-                  <Columns3 className="h-3.5 w-3.5 text-slate-500" aria-hidden />
+                  <Columns3 className="h-3.5 w-3.5 text-slate-500 dark:text-gdc-muted" aria-hidden />
                   Columns
                 </button>
                 {columnsMenuOpen ? (

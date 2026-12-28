@@ -32,7 +32,7 @@ function issueReason(health: OperationalHealthStatus, problemTitle?: string): st
 
 function isSourceProblem(problem: OperationalProblem | undefined): problem is OperationalProblem {
   const code = problem?.error_code
-  return code === 'SOURCE_AUTH_FAILED' || code === 'SOURCE_FETCH_FAILED'
+  return code === 'SOURCE_AUTH_FAILED' || code === 'SOURCE_FETCH_FAILED' || code === 'SOURCE_POSTS_REJECTED'
 }
 
 function sourceReason(problem: OperationalProblem): string {
@@ -42,6 +42,7 @@ function sourceReason(problem: OperationalProblem): string {
       ? `Source access denied${status}`
       : `Source authentication failed${status}`
   }
+  if (problem.error_code === 'SOURCE_POSTS_REJECTED') return `Posts from the sender are rejected${status}`
   return `Source fetch failing${status}`
 }
 
@@ -90,8 +91,10 @@ export function dashboardPriorityInvestigations(
   }
 
   for (const route of snapshot.routes ?? []) {
-    if (!isValidId(route.route_id) || !route.enabled) continue
+    if (!isValidId(route.route_id)) continue
     const problem = problems.find((p) => p.scope === 'route' && p.route_id === route.route_id)
+    // A Route that its failure policy turned off still needs the operator (BFS F-1908).
+    if (!route.enabled && problem == null) continue
     if (!needsAttention(route.health_status, problem != null)) continue
     const target = route.destination_name?.trim() || (
       isValidId(route.destination_id) ? `Destination #${route.destination_id}` : 'destination unknown'

@@ -649,6 +649,36 @@ class RouteWindowStatsRow:
     last_failure_at: datetime | None
 
 
+def latest_route_outcome_times(
+    db: Session,
+    *,
+    stream_id: int,
+    route_ids: list[int],
+    since: datetime,
+) -> dict[int, tuple[datetime | None, datetime | None]]:
+    """Newest (success, failure) log time per Route."""
+
+    if not route_ids:
+        return {}
+    rows = db.execute(
+        text(
+            """
+            SELECT route_id,
+                   MAX(created_at) FILTER (WHERE stage IN ('route_send_success', 'route_retry_success')),
+                   MAX(created_at) FILTER (WHERE stage IN (
+                       'route_send_failed', 'route_retry_failed', 'route_unknown_failure_policy'))
+            FROM delivery_logs
+            WHERE stream_id = :stream_id
+              AND route_id = ANY(:route_ids)
+              AND created_at >= :since
+            GROUP BY route_id
+            """
+        ),
+        {"stream_id": int(stream_id), "route_ids": [int(rid) for rid in route_ids], "since": since},
+    ).fetchall()
+    return {int(r[0]): (r[1], r[2]) for r in rows}
+
+
 def aggregate_route_window_stats(
     db: Session,
     *,

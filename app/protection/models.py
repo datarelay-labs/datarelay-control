@@ -115,3 +115,31 @@ class StreamPolicyRule(Base):
         default=utcnow,
         onupdate=utcnow,
     )
+
+
+WIZARD_RULE_KIND_PROTECTION = "protection"
+WIZARD_RULE_KIND_POLICY = "policy"
+WIZARD_RULE_KIND_CLASSIFICATION = "classification"
+WIZARD_RULE_KINDS = (WIZARD_RULE_KIND_PROTECTION, WIZARD_RULE_KIND_POLICY, WIZARD_RULE_KIND_CLASSIFICATION)
+
+
+class StreamWizardRuleOwner(Base):
+    """Marks a Stream protection / policy / classification rule as written by the Stream Wizard.
+
+    Edit Stream may replace or clear only rules recorded here, so rules an operator
+    created elsewhere are never removed by a wizard save.
+    """
+
+    __tablename__ = "stream_wizard_rule_owners"
+    __table_args__ = (UniqueConstraint("rule_kind", "rule_id", name="uq_stream_wizard_rule_owners_kind_rule"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    stream_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("streams.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    rule_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    rule_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

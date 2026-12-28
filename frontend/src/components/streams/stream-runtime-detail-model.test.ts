@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { latestEventTimestamp, runHistoryRowKeys } from './stream-runtime-detail-model'
+import { latestEventTimestamp, newestRunTimelineLine, runHistoryRowKeys } from './stream-runtime-detail-model'
 
 // C9: /streams/:id/runtime keyed run rows by `runId`, which repeats when metrics completion
 // records share a run id, so React warned "two children with the same key". On the old code
@@ -37,5 +37,22 @@ describe('latestEventTimestamp (F-163)', () => {
     expect(latestEventTimestamp('2026-10-31T16:00:00Z', '2026-10-31T16:05:00Z')).toBe('2026-10-31T16:05:00Z')
     expect(latestEventTimestamp('2026-10-31T16:10:00Z', '2026-10-31T16:05:00Z')).toBe('2026-10-31T16:10:00Z')
     expect(latestEventTimestamp('2026-10-31T16:10:00Z', null)).toBe('2026-10-31T16:10:00Z')
+  })
+})
+
+describe('newestRunTimelineLine (BFS F-504)', () => {
+  const line = (stage: string, level: 'INFO' | 'ERROR') => ({ at: '', level, message: stage, stage, duration: '' })
+
+  it('skips a newer quarantine or replay action so the failed run stays visible', () => {
+    const newest = newestRunTimelineLine([
+      line('quarantine_event_discarded', 'INFO'),
+      line('replay_event_recorded', 'INFO'),
+      line('source_fetch', 'ERROR'),
+    ])
+    expect(newest?.stage).toBe('source_fetch')
+  })
+
+  it('returns null when only operator actions are listed', () => {
+    expect(newestRunTimelineLine([line('quarantine_event_released', 'INFO')])).toBeNull()
   })
 })

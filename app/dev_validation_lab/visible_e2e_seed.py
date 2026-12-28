@@ -48,23 +48,10 @@ VISIBLE_E2E_S3_PREFIX = "e2e-s3-live/"
 VISIBLE_E2E_WEBHOOK_RECEIVER_KEY = "dev-visible-e2e"
 VISIBLE_E2E_WEBHOOK_SHARED_SECRET = "visible-dev-e2e-secret"
 
-_COMPOSE_CATALOG_HOSTS = frozenset({"postgres", "gdc-platform-postgres"})
-_COMPOSE_SERVICE_HOSTS = frozenset(
-    {
-        "gdc-wiremock-test",
-        "gdc-platform-wiremock-test",
-        "gdc-webhook-receiver-test",
-        "gdc-syslog-test",
-        "gdc-minio-test",
-        "gdc-postgres-query-test",
-        "gdc-sftp-test",
-        "gdc-ssh-scp-test",
-    }
-)
 
 DESCRIPTION = (
     "Local dev UI-visible E2E fixture (WireMock, MinIO, fixture PostgreSQL, SFTP, webhook/syslog). "
-    "Seeded by scripts/dev-validation/seed-visible-e2e-fixtures.sh — not for production."
+    "Seeded by python -m app.dev_validation_lab.visible_e2e_seed — not for production."
 )
 
 DEFAULT_FIELD_MAPPINGS: dict[str, str] = {
@@ -121,7 +108,7 @@ def _env_int(name: str, default: int) -> int:
 
 
 def apply_visible_e2e_env_from_settings(settings_obj: Any) -> None:
-    """Populate SOURCE_E2E / GDC_VISIBLE_E2E env vars from app settings (Docker-aware)."""
+    """Populate SOURCE_E2E / GDC_VISIBLE_E2E env vars from app settings."""
 
     wiremock = str(getattr(settings_obj, "DEV_VALIDATION_WIREMOCK_BASE_URL", "") or "").strip()
     if wiremock:
@@ -170,7 +157,6 @@ def apply_visible_e2e_env_from_settings(settings_obj: Any) -> None:
 def assert_safe_database_url(
     *,
     local_dev_mode: bool,
-    allow_compose_catalog_host: bool = False,
     preview_database: str | None = None,
 ) -> None:
     """Abort unless DATABASE_URL targets an allow-listed local PostgreSQL catalog."""
@@ -200,14 +186,13 @@ def assert_safe_database_url(
 
     loopback_hosts = ("127.0.0.1", "localhost", "::1")
     if host not in loopback_hosts:
-        if not (allow_compose_catalog_host and host in _COMPOSE_CATALOG_HOSTS):
-            raise SystemExit(f"DATABASE_URL host must be loopback (got {host!r}).")
+        raise SystemExit(f"DATABASE_URL host must be loopback (got {host!r}).")
 
     if user != "gdc":
         raise SystemExit(f"DATABASE_URL user must be 'gdc' for this seed (got {user!r}).")
 
     # Explicit preview opt-in is narrower than the legacy catalog allowlist.
-    # Never let compose aliases, URI options or a name prefix choose another DB.
+    # Never let host aliases, URI options or a name prefix choose another DB.
     if preview_database is not None:
         if (
             not local_dev_mode
@@ -279,16 +264,12 @@ def _load_env() -> VisibleSeedEnv:
     )
 
 
-def _host_allowed_for_seed(host: str, *, allow_compose_service_hosts: bool) -> bool:
+def _host_allowed_for_seed(host: str) -> bool:
     h = (host or "").strip().lower()
-    if not h:
-        return True
-    if h in ("127.0.0.1", "localhost", "::1"):
-        return True
-    return bool(allow_compose_service_hosts and h in _COMPOSE_SERVICE_HOSTS)
+    return not h or h in ("127.0.0.1", "localhost", "::1")
 
 
-def _assert_local_service_urls(env: VisibleSeedEnv, *, allow_compose_service_hosts: bool = False) -> None:
+def _assert_local_service_urls(env: VisibleSeedEnv) -> None:
     """Refuse hostnames that could leave the machine (belt-and-suspenders)."""
 
     for label, url in (
@@ -297,17 +278,17 @@ def _assert_local_service_urls(env: VisibleSeedEnv, *, allow_compose_service_hos
         ("MINIO", env.minio_endpoint),
     ):
         h = urlparse(url).hostname or ""
-        if h and not _host_allowed_for_seed(h, allow_compose_service_hosts=allow_compose_service_hosts):
-            raise SystemExit(f"{label} must use loopback or compose fixture host for this seed (got {url!r}).")
+        if h and not _host_allowed_for_seed(h):
+            raise SystemExit(f"{label} must use a loopback fixture host for this seed (got {url!r}).")
 
-    if not _host_allowed_for_seed(env.syslog_host, allow_compose_service_hosts=allow_compose_service_hosts):
-        raise SystemExit(f"Syslog host must be loopback or compose fixture host (got {env.syslog_host!r}).")
+    if not _host_allowed_for_seed(env.syslog_host):
+        raise SystemExit(f"Syslog host must be a loopback fixture host (got {env.syslog_host!r}).")
 
-    if not _host_allowed_for_seed(env.pg_fixture_host, allow_compose_service_hosts=allow_compose_service_hosts):
-        raise SystemExit(f"Fixture PostgreSQL host must be loopback or compose fixture host (got {env.pg_fixture_host!r}).")
+    if not _host_allowed_for_seed(env.pg_fixture_host):
+        raise SystemExit(f"Fixture PostgreSQL host must be a loopback fixture host (got {env.pg_fixture_host!r}).")
 
-    if not _host_allowed_for_seed(env.sftp_host, allow_compose_service_hosts=allow_compose_service_hosts):
-        raise SystemExit(f"SFTP host must be loopback or compose fixture host (got {env.sftp_host!r}).")
+    if not _host_allowed_for_seed(env.sftp_host):
+        raise SystemExit(f"SFTP host must be a loopback fixture host (got {env.sftp_host!r}).")
 
 
 def _upsert_destination(
@@ -823,17 +804,14 @@ def seed_visible_e2e_fixtures(
     db: Session,
     *,
     local_dev_mode: bool,
-    allow_compose_catalog_host: bool = False,
-    allow_compose_service_hosts: bool = False,
     preview_database: str | None = None,
 ) -> dict[str, Any]:
     assert_safe_database_url(
         local_dev_mode=local_dev_mode,
-        allow_compose_catalog_host=allow_compose_catalog_host,
         preview_database=preview_database,
     )
     env = _load_env()
-    _assert_local_service_urls(env, allow_compose_service_hosts=allow_compose_service_hosts)
+    _assert_local_service_urls(env)
 
     rl = {"max_events": 2000, "per_seconds": 1}
 

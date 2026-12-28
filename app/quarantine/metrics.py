@@ -46,6 +46,8 @@ def persist_quarantine_observability_log(
     log_status: str = "OK",
     error_code: str | None = None,
     extra: dict[str, Any] | None = None,
+    backfill_job_id: int | None = None,
+    run_id: str | None = None,
 ) -> None:
     payload = _base_payload(
         stream_id=stream_id,
@@ -55,6 +57,23 @@ def persist_quarantine_observability_log(
     )
     if extra:
         payload.update(extra)
+
+    if backfill_job_id is not None:
+        from app.backfill.repository import stage_progress_event
+
+        progress = {
+            key: payload[key]
+            for key in ("quarantine_event_id", "status", "event_count", "quarantine_source", "route_id")
+            if key in payload
+        }
+        progress["run_id"] = run_id
+        stage_progress_event(
+            db, backfill_job_id=backfill_job_id, stream_id=stream_id,
+            event_type=stage, level=level, message=message or stage,
+            progress_json=progress, error_code=error_code,
+        )
+        db.flush()
+        return
 
     row = DeliveryLog(
         stream_id=stream_id,

@@ -16,7 +16,7 @@ import {
   ROUTE_DELIVERY_PREVIEW_SAMPLE_EVENT,
   runRouteDeliveryPreview,
 } from '../../api/gdcRuntimePreview'
-import { ROUTE_EDIT_DEFAULTS, routeFailurePolicyToApi, type RouteDeliveryMode, type RouteFailurePolicy, type RouteRetryBackoff } from './route-edit-defaults'
+import { ROUTE_EDIT_DEFAULTS, ROUTE_RUNTIME_DEFAULT_MAX_RETRY, routeFailurePolicyToApi, type RouteDeliveryMode, type RouteFailurePolicy, type RouteRetryBackoff } from './route-edit-defaults'
 import {
   defaultsRouteDeliveryFormState,
   isRouteDeliveryDirty,
@@ -26,6 +26,7 @@ import { governanceWorkspacePath, streamRuntimePath } from '../../config/nav-pat
 import { RouteDetailHealthPanel } from './route-detail-health-panel'
 import { useGovernanceCapabilities } from '../../lib/governance-rbac'
 import { useSessionCapabilities } from '../../lib/rbac'
+import { routeRateLimitError } from '../../lib/route-rate-limit'
 import { RouteEditTransformPanel } from './route-edit-transform-panel'
 import { ProtectionPanel } from '../streams/protection-panel'
 import { ClassificationPanel } from '../streams/classification-panel'
@@ -36,6 +37,8 @@ import { HelpTooltip } from '../ui/help-tooltip'
 import { HELP_COPY } from '../ui/help-tooltip-copy'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { WizardRouteLeaveGuard, type WizardBlockedNavigation } from '../streams/wizard/wizard-route-leave-guard'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type DeliveryPreviewStatus = 'idle' | 'pending' | 'success' | 'failure'
 
@@ -105,7 +108,7 @@ function applyRouteDeliveryFields(found: {
     rateLimitEnabled: rateEnabled,
     perSecond: typeof rate.per_second === 'number' ? rate.per_second : d.perSecond,
     burstSize: typeof rate.burst_size === 'number' ? rate.burst_size : d.burstSize,
-    maxRetry: typeof rate.max_retry === 'number' ? rate.max_retry : d.maxRetry,
+    maxRetry: typeof rate.max_retry === 'number' ? rate.max_retry : ROUTE_RUNTIME_DEFAULT_MAX_RETRY,
     retryBackoff: retryBackoffRaw.toLowerCase() === 'linear' ? 'Linear' : 'Exponential',
     initialBackoffSec: typeof rate.initial_backoff_sec === 'number' ? rate.initial_backoff_sec : d.initialBackoffSec,
     maxBackoffSec: typeof rate.max_backoff_sec === 'number' ? rate.max_backoff_sec : d.maxBackoffSec,
@@ -138,7 +141,7 @@ function Field({
         ) : null}
       </span>
       {children}
-      {hint ? <span className="text-[10px] text-slate-500">{hint}</span> : null}
+      {hint ? <span className="text-[10px] text-slate-500 dark:text-gdc-muted">{hint}</span> : null}
     </label>
   )
 }
@@ -214,6 +217,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null)
   const [staleConflict, setStaleConflict] = useState(false)
   const [routeUpdatedAt, setRouteUpdatedAt] = useState<string | null>(null)
+  const [disableReason, setDisableReason] = useState<string | null>(null)
   const [streamLastStartedAt, setStreamLastStartedAt] = useState<string | null>(null)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [refreshConfirmOpen, setRefreshConfirmOpen] = useState(false)
@@ -317,10 +321,10 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     setBatchSize(form.batchSize)
   }, [])
 
-  const navigateAfterConfirmedAction = useCallback((path: string) => {
+  const navigateAfterConfirmedAction = useCallback((path: string, operationNotice?: string) => {
     // The explicit save/discard must navigate despite the still-dirty render snapshot.
     allowedNextPathRef.current = path
-    navigate(path)
+    navigate(path, operationNotice ? { state: { operationNotice } } : undefined)
     // Do not retain an exemption if the destination navigation was cancelled.
     window.setTimeout(() => {
       if (allowedNextPathRef.current === path) allowedNextPathRef.current = null
@@ -402,10 +406,12 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
       formatter_config_json?: Record<string, unknown> | null
       rate_limit_json?: Record<string, unknown> | null
       updated_at?: string | null
+      disable_reason?: string | null
     }) => {
       const delivery = applyRouteDeliveryFields(found)
       const form: RouteDeliveryFormState = {
-        routeName: found.name?.trim() || d.routeName,
+        // An unnamed Route must not be renamed to the create-form default by an unrelated save.
+        routeName: found.name?.trim() || (backendRouteId != null ? `Route #${backendRouteId}` : d.routeName),
         description: typeof found.description === 'string' ? found.description : '',
         enabled: typeof found.enabled === 'boolean' ? found.enabled : d.status === 'ENABLED',
         destinationId: typeof found.destination_id === 'number' ? found.destination_id : null,
@@ -427,12 +433,13 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
       applyDeliveryForm(form)
       setDeliveryBaseline(form)
       setRouteUpdatedAt(typeof found.updated_at === 'string' ? found.updated_at : null)
+      setDisableReason(found.enabled === false ? found.disable_reason?.trim() || null : null)
       setTransformDirty(false)
       setStaleConflict(false)
       setSaveError(null)
       setSaveSuccess(null)
     },
-    [applyDeliveryForm, d.routeName, d.status],
+    [applyDeliveryForm, backendRouteId, d.routeName, d.status],
   )
 
   const reloadLatestFromServer = useCallback(async () => {
@@ -635,7 +642,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     } catch (err) {
       if (requestToken !== previewRequestToken.current) return
       setSafeFormattedPreview(null)
-      const message = err instanceof Error ? err.message : 'Delivery preview failed.'
+      const message = formatApiErrorMessage(err, 'Delivery preview failed.')
       setDeliveryPreviewStatus('failure')
       setDeliveryPreviewMessage(`Delivery preview failed: ${message}`)
     }
@@ -643,6 +650,14 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
 
   async function handleSaveRoute() {
     if (!canMutateWorkspace || isSaving || (!isCreateMode && !deliveryDirty)) return
+    // E-058: Delivery save navigates away on success. Never abandon a separate
+    // unsaved Transform draft without an explicit decision by the operator.
+    if (transformDirty) {
+      setSaveError('Transform has unsaved changes. Save Transform on the Transform tab before saving Route. Nothing was saved.')
+      setSaveSuccess(null)
+      setActiveTab('transform')
+      return
+    }
     if (isCreateMode && (backendStreamId == null || !streamOptions.some((option) => option.id === backendStreamId))) {
       setSaveError(streamCatalogError ?? 'Select an existing Stream before creating this Route.')
       setSaveSuccess(null)
@@ -658,6 +673,24 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
       setSaveSuccess(null)
       return
     }
+    // Retry, backoff and batch settings apply whether or not the event rate is limited
+    // (BFS F-1306); only the rate itself belongs to the Rate Limit switch.
+    const rateLimitJson = {
+      enabled: rateLimitEnabled,
+      ...(rateLimitEnabled ? { per_second: perSecond, burst_size: burstSize } : {}),
+      max_retry: maxRetry,
+      retry_backoff: retryBackoff,
+      initial_backoff_sec: initialBackoffSec,
+      max_backoff_sec: maxBackoffSec,
+      max_delivery_time_sec: maxDeliveryTimeSec,
+      batch_size: batchSize,
+    }
+    const limitError = routeRateLimitError(rateLimitJson)
+    if (limitError) {
+      setSaveError(rateLimitEnabled ? limitError.replace('Leave it empty for no rate limit.', 'Switch Rate Limit off for no limit.') : limitError)
+      setSaveSuccess(null)
+      return
+    }
     if (syslogWireMode === 'rfc5425' && selectedDestinationType !== 'SYSLOG_TLS') {
       setSaveError('RFC 5425 octet-counting is supported only for a Syslog TLS Destination.')
       setSaveSuccess(null)
@@ -665,8 +698,11 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     }
     if (syslogWireMode === 'rfc5425' &&
       (savedFormatterConfig.message_prefix_enabled === true ||
-       typeof savedFormatterConfig.message_prefix_template === 'string')) {
-      setSaveError('RFC 5425 cannot use a legacy custom Message Prefix. Disable and clear the custom prefix before changing the wire format.')
+       (savedFormatterConfig.message_prefix_enabled === undefined &&
+        typeof savedFormatterConfig.message_prefix_template === 'string'))) {
+      setSaveError(
+        'RFC 5425 messages have their own header and cannot carry a Message Prefix. Switch off the Message Prefix of this Route in Edit Stream > Destinations, then change the wire format.',
+      )
       setSaveSuccess(null)
       return
     }
@@ -677,7 +713,8 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
     try {
       const policy = routeFailurePolicyToApi(failurePolicy)
       const routePayload = {
-        name: routeName,
+        // The editor shows "Route #6" for a Route without a name; that label is not a name.
+        name: !isCreateMode && routeName.trim() === `Route #${backendRouteId}` ? null : routeName,
         description,
         enabled,
         stream_id: backendStreamId,
@@ -689,19 +726,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           delivery_mode: deliveryMode,
           syslog_wire_mode: selectedDestinationType === 'SYSLOG_TLS' ? syslogWireMode : 'legacy',
         },
-        rate_limit_json: rateLimitEnabled
-          ? {
-              enabled: true,
-              per_second: perSecond,
-              burst_size: burstSize,
-              max_retry: maxRetry,
-              retry_backoff: retryBackoff,
-              initial_backoff_sec: initialBackoffSec,
-              max_backoff_sec: maxBackoffSec,
-              max_delivery_time_sec: maxDeliveryTimeSec,
-              batch_size: batchSize,
-            }
-          : { enabled: false },
+        rate_limit_json: rateLimitJson,
       }
       if (!isCreateMode) {
         if (!routeUpdatedAt) {
@@ -752,8 +777,12 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
         return
       }
       const runtimeStreamId = typeof saved.stream_id === 'number' ? saved.stream_id : backendStreamId
-      if (typeof runtimeStreamId === 'number') navigateAfterConfirmedAction(streamRuntimePath(String(runtimeStreamId)))
-      else navigateAfterConfirmedAction('/routes')
+      if (typeof runtimeStreamId === 'number') {
+        navigateAfterConfirmedAction(
+          streamRuntimePath(String(runtimeStreamId)),
+          `Route "${nextBaseline.routeName.trim() || `#${saved.id}`}" ${isCreateMode ? 'created' : 'saved'}.`,
+        )
+      } else navigateAfterConfirmedAction('/routes')
     } catch (err) {
       if (isRouteStaleWriteError(err)) {
         setStaleConflict(true)
@@ -763,7 +792,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
         setSaveSuccess(null)
         return
       }
-      const message = err instanceof Error ? err.message : 'Route save failed.'
+      const message = formatApiErrorMessage(err, 'Route save failed.')
       setSaveError(`API save failed: ${message}`)
       setSaveSuccess(null)
     } finally {
@@ -775,7 +804,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
   const persistedRouteLabel = deliveryBaseline?.routeName?.trim() ?? ''
   const confirmationTargetName = isCreateMode
     ? routeName.trim() || 'New Route'
-    : `Route #${backendRouteId}${persistedRouteLabel && persistedRouteLabel !== ROUTE_EDIT_DEFAULTS.routeName ? ` — ${persistedRouteLabel}` : ''}`
+    : `Route #${backendRouteId}${persistedRouteLabel && persistedRouteLabel !== `Route #${backendRouteId}` ? ` — ${persistedRouteLabel}` : ''}`
 
   const saveStatusLabel = !canMutateWorkspace
     ? 'Read-only'
@@ -805,6 +834,16 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
         >
           Read-only session: delivery and transform changes, save, and protection, classification, and policy mutations
           are unavailable. Preview and inspection remain available.
+        </p>
+      ) : null}
+      {!isCreateMode && !enabled && disableReason ? (
+        <p
+          role="status"
+          data-testid="route-disable-reason"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-100"
+        >
+          <span className="font-semibold">This Route is off.</span> {disableReason.replace(/\.$/, '')}. To deliver new
+          events again, fix the cause, set Status to Enabled and save.
         </p>
       ) : null}
       <header className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-200/70 bg-white/80 p-3 dark:border-gdc-border dark:bg-gdc-card">
@@ -851,10 +890,6 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           </div>
           <p className="text-[13px] text-slate-600 dark:text-gdc-muted">
             Configure how data is delivered from the stream to the destination.
-          </p>
-          <p className="text-[11px] text-slate-500 dark:text-gdc-muted">
-            Save state ·{' '}
-            {isCreateMode ? 'API-backed (POST /api/v1/routes/)' : 'API-backed (PUT /api/v1/routes/{id})'}
           </p>
           {!isCreateMode && backendRouteId != null && canOpenGovernanceWorkspace ? (
             <Link
@@ -921,6 +956,12 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
       {exitSaveBusyNotice && isSaving ? (
         <p role="status" className="text-[11px] text-amber-800 dark:text-amber-200" data-testid="route-edit-navigation-saving-notice">
           Finish saving this Route before leaving the editor.
+        </p>
+      ) : null}
+      {transformDirty && deliveryDirty ? (
+        <p role="alert" className="text-[12px] font-medium text-amber-900 dark:text-amber-200" data-testid="route-edit-transform-save-blocked-hint">
+          Save Transform before Save Route. Route delivery save cannot discard the unsaved Transform draft;
+          this screen will remain open until the Transform is saved or discarded explicitly.
         </p>
       ) : null}
       {hasUnsavedChanges ? (
@@ -1027,11 +1068,11 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           ['Route Status', enabled ? 'Enabled' : 'Disabled'],
           ['Delivery Mode', deliveryMode],
           ['Processing', transformStatus || protectionStatus || classificationStatus || policyStatus ? `Transform: ${transformStatus ?? '—'} · Protection: ${protectionStatus ?? '—'} · Classification: ${classificationStatus ?? '—'} · Policy: ${policyStatus ?? '—'}` : '—'],
-          ['Route Updated', routeUpdatedAt ? new Date(routeUpdatedAt).toLocaleString() : '—'],
-          ['Last Started', streamLastStartedAt ? new Date(streamLastStartedAt).toLocaleString() : '—'],
+          ['Route Updated', routeUpdatedAt ? formatTimestampWithResolvedTimezone(routeUpdatedAt) : '—'],
+          ['Last Started', streamLastStartedAt ? formatTimestampWithResolvedTimezone(streamLastStartedAt) : '—'],
         ].map(([label, value]) => (
           <div key={label} className="min-w-0">
-            <p className="text-[10px] uppercase tracking-wide text-slate-500">{label}</p>
+            <p className="text-[10px] uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{label}</p>
             <p className="truncate pt-0.5 font-medium text-slate-800 dark:text-slate-100">{value}</p>
           </div>
         ))}
@@ -1157,7 +1198,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                       ))}
                     </select>
                   </Field>
-                  {streamCatalogLoading ? <p role="status" className="text-[11px] text-slate-500">Loading Streams…</p> : null}
+                  {streamCatalogLoading ? <p role="status" className="text-[11px] text-slate-500 dark:text-gdc-muted">Loading Streams…</p> : null}
                   {streamCatalogError ? <p role="alert" className="text-[11px] text-amber-700 dark:text-amber-300">{streamCatalogError}</p> : null}
                   {!streamCatalogLoading && streamCatalogEmpty ? (
                     <Link to="/streams/new" className="text-[11px] font-semibold text-violet-700 hover:underline dark:text-violet-300">
@@ -1183,6 +1224,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                 help={{ content: HELP_COPY.routeVsDestination.content }}
               >
                 <select
+                  aria-label="Destination"
                   value={backendDestinationId ?? ''}
                   onChange={(e) => {
                     const chosen = Number(e.target.value)
@@ -1211,7 +1253,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
           <PanelChrome title="Delivery Settings">
             <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-4">
               <Field label="Delivery Mode *" hint="Guarantee at-least-once delivery">
-                <select value={deliveryMode} onChange={(e) => setDeliveryMode(e.target.value as 'Reliable' | 'Best Effort')} className={inputCls}>
+                <select aria-label="Delivery Mode" value={deliveryMode} onChange={(e) => setDeliveryMode(e.target.value as 'Reliable' | 'Best Effort')} className={inputCls}>
                   <option value="Reliable">Reliable</option>
                   <option value="Best Effort">Best Effort</option>
                 </select>
@@ -1237,14 +1279,22 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                   example: HELP_COPY.routeFailurePolicy.example,
                 }}
               >
-                <select value={failurePolicy} onChange={(e) => setFailurePolicy(e.target.value as typeof failurePolicy)} className={inputCls}>
+                <select aria-label="Failure Policy" value={failurePolicy} onChange={(e) => setFailurePolicy(e.target.value as typeof failurePolicy)} className={inputCls}>
                   <option>Retry</option>
                   <option>Log and Continue</option>
                   <option>Pause Stream</option>
                   <option>Disable Route</option>
                 </select>
               </Field>
-              <Field label="Max Retry" hint="0 = unlimited">
+              {failurePolicy === 'Retry' ? (
+                <p className="text-[11px] text-slate-600 dark:text-gdc-muted sm:col-span-full" data-testid="route-retry-order-note">
+                  Routes of a Stream deliver one after another. While this Route retries, the Routes behind it wait; Max Delivery
+                  Time limits that wait. If the retries fail, the events are kept in Replay, and a Stream that polls its source reads
+                  the same events again until this Route delivers. Use Log and Continue when a failing Destination must not hold back
+                  the others.
+                </p>
+              ) : null}
+              <Field label="Max Retry" hint="Retries after the first attempt (0 = no retry, maximum 100)">
                 <input type="number" value={maxRetry} onChange={(e) => setMaxRetry(Number(e.target.value))} className={inputCls} />
               </Field>
               <Field label="Retry Backoff *" hint="Backoff strategy for retries">
@@ -1329,13 +1379,13 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
         <div className="col-span-12 space-y-3 xl:col-span-3">
           <PanelChrome title="Route Summary">
             <ul className="space-y-1.5 p-2.5 text-[12px]">
-              <li className="flex items-center justify-between"><span className="text-slate-500">Status</span><span className="font-semibold text-emerald-700 dark:text-emerald-400">{enabled ? 'Enabled' : 'Disabled'}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Delivery Mode</span><span className="font-semibold">{deliveryMode}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Failure Policy</span><span className="font-semibold">{failurePolicy}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Retry Backoff</span><span className="font-semibold">{retryBackoff}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Rate Limit</span><span className="font-semibold">{rateLimitEnabled ? `${perSecond} events/sec (Burst ${burstSize})` : 'Disabled'}</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Batch Size</span><span className="font-semibold">{batchSize} events</span></li>
-              <li className="flex items-center justify-between"><span className="text-slate-500">Destination</span><span className="font-semibold">{destinationLabel}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Status</span><span className="font-semibold text-emerald-700 dark:text-emerald-400">{enabled ? 'Enabled' : 'Disabled'}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Delivery Mode</span><span className="font-semibold">{deliveryMode}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Failure Policy</span><span className="font-semibold">{failurePolicy}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Retry Backoff</span><span className="font-semibold">{retryBackoff}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Rate Limit</span><span className="font-semibold">{rateLimitEnabled ? `${perSecond} events/sec (Burst ${burstSize})` : 'Disabled'}</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Batch Size</span><span className="font-semibold">{batchSize} events</span></li>
+              <li className="flex items-center justify-between"><span className="text-slate-500 dark:text-gdc-muted">Destination</span><span className="font-semibold">{destinationLabel}</span></li>
             </ul>
           </PanelChrome>
 
@@ -1385,7 +1435,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
                     data-testid={`route-help-${tab}`}
                   >
                     <span className="flex items-center gap-1 font-semibold text-violet-700 dark:text-violet-300"><HelpCircle className="h-3 w-3" />{label}</span>
-                    <span className="mt-0.5 block text-[10px] text-slate-500">{detail}</span>
+                    <span className="mt-0.5 block text-[10px] text-slate-500 dark:text-gdc-muted">{detail}</span>
                   </button>
                 ))}
               </div>
@@ -1396,7 +1446,7 @@ export function RouteEditPage({ routeIdOverride = null, embedded = false, onClos
 
       <p className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-gdc-muted">
         <ShieldCheck className="h-3 w-3" />
-        Delivery settings persist on the route entity; transform overrides use route_mappings and route_enrichments when enabled.
+        Delivery settings belong to this Route. Its own mapping and enrichment are used only when you turn them on.
       </p>
 
       {discardOpen ? (

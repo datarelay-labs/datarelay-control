@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from typing import Any
+
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 from sqlalchemy import Integer, cast, select
 from sqlalchemy.orm import Session
 
+from app.audit.models import AuditLog
 from app.governance_audit.models import (
     AUDIT_EVENT_POLICY_ACTIVATED,
     AUDIT_EVENT_POLICY_APPROVAL_ACTIVATED,
     AUDIT_EVENT_POLICY_APPROVED,
+    AUDIT_EVENT_POLICY_DELETED,
     AUDIT_EVENT_POLICY_REJECTED,
     AUDIT_EVENT_POLICY_REQUEST_CHANGES,
     AUDIT_EVENT_POLICY_SUBMITTED,
@@ -19,6 +24,7 @@ from app.governance_audit.models import (
     AUDIT_EVENT_QUARANTINE_DISCARDED,
     AUDIT_EVENT_QUARANTINE_RELEASED,
     AUDIT_EVENT_REPLAY_COMPLETED,
+    AUDIT_EVENT_REPLAY_DISCARDED,
     AUDIT_EVENT_REPLAY_FAILED,
     AUDIT_EVENT_REPLAY_STARTED,
     AUDIT_EVENT_VIOLATION_CREATED,
@@ -49,7 +55,7 @@ from app.governance_policies.models import GovernancePolicy
 from app.governance_violations.service import (
     _derive_violation_status,
     _humanize_quarantine_reason,
-    _load_replayed_stream_ids,
+    _load_replayed_quarantine_ids,
     _load_stream_names,
     _load_stream_policy_map,
     _resolve_policy_context,
@@ -68,6 +74,7 @@ from app.quarantine.models import (
     StreamQuarantineEvent,
 )
 from app.replay.metrics import (
+    REPLAY_EVENT_DISCARDED_STAGE,
     REPLAY_EVENT_REPLAY_STARTED_STAGE,
     REPLAY_EVENT_REPLAYED_STAGE,
     REPLAY_EVENT_REPLAY_FAILED_STAGE,
@@ -77,6 +84,7 @@ from app.replay.models import (
     REPLAY_CONTEXT_ORIGIN_KEY,
     REPLAY_CONTEXT_ORIGIN_QUARANTINE,
     REPLAY_CONTEXT_QUARANTINE_EVENT_ID_KEY,
+    REPLAY_STATUS_DISCARDED,
     REPLAY_STATUS_FAILED,
     REPLAY_STATUS_PENDING,
     REPLAY_STATUS_REPLAYED,
@@ -90,6 +98,7 @@ _MAX_LIMIT = 200
 
 _EVENT_SUMMARIES = {
     AUDIT_EVENT_POLICY_ACTIVATED: "Policy activated",
+    AUDIT_EVENT_POLICY_DELETED: "Policy deleted",
     AUDIT_EVENT_POLICY_SUBMITTED: "Submitted for review",
     AUDIT_EVENT_POLICY_APPROVED: "Policy approved",
     AUDIT_EVENT_POLICY_REJECTED: "Policy rejected",
@@ -102,10 +111,12 @@ _EVENT_SUMMARIES = {
     AUDIT_EVENT_REPLAY_STARTED: "Replay started",
     AUDIT_EVENT_REPLAY_COMPLETED: "Replay completed",
     AUDIT_EVENT_REPLAY_FAILED: "Replay failed",
+    AUDIT_EVENT_REPLAY_DISCARDED: "Replay discarded",
 }
 
 _EVENT_STATUS_MAP = {
     AUDIT_EVENT_POLICY_ACTIVATED: AUDIT_STATUS_ACTIVE,
+    AUDIT_EVENT_POLICY_DELETED: AUDIT_STATUS_DISCARDED,
     AUDIT_EVENT_POLICY_SUBMITTED: AUDIT_STATUS_IN_PROGRESS,
     AUDIT_EVENT_POLICY_APPROVED: AUDIT_STATUS_IN_PROGRESS,
     AUDIT_EVENT_POLICY_REJECTED: AUDIT_STATUS_OPEN,
@@ -118,6 +129,7 @@ _EVENT_STATUS_MAP = {
     AUDIT_EVENT_REPLAY_STARTED: AUDIT_STATUS_IN_PROGRESS,
     AUDIT_EVENT_REPLAY_COMPLETED: AUDIT_STATUS_DELIVERED,
     AUDIT_EVENT_REPLAY_FAILED: AUDIT_STATUS_FAILED,
+    AUDIT_EVENT_REPLAY_DISCARDED: AUDIT_STATUS_DISCARDED,
 }
 
 
@@ -212,6 +224,7 @@ def _policy_context_for_quarantine(
         stream_id=int(row.stream_id),
         stream_policies=stream_policies,
         runtime_policy_names=runtime_names,
+        held_at=row.created_at,
     )
     return ctx.policy_id, ctx.policy_name
 
@@ -343,6 +356,9 @@ def _events_from_replay_row(
     correlation_id = _correlation_id_for_quarantine(int(quarantine_row.id))
     events: list[_InternalAuditEvent] = []
 
+    context = row.delivery_context_json if isinstance(row.delivery_context_json, dict) else {}
+    attempt = context.get(DELIVERY_ATTEMPT_CONTEXT_KEY)
+    actor = (attempt.get("actor_username") if isinstance(attempt, dict) else None) or "Unknown"
     started_at = _replay_started_at(row)
     if started_at is not None:
         events.append(
@@ -356,7 +372,7 @@ def _events_from_replay_row(
                 stream_id=stream_id,
                 stream_name=stream_name,
                 summary=_summary_for_event(AUDIT_EVENT_REPLAY_STARTED),
-                actor=quarantine_row.released_by or "Operator",
+                actor=actor,
                 quarantine_event_id=int(quarantine_row.id),
                 replay_event_id=int(row.id),
             )
@@ -374,25 +390,28 @@ def _events_from_replay_row(
                 stream_id=stream_id,
                 stream_name=stream_name,
                 summary=_summary_for_event(AUDIT_EVENT_REPLAY_COMPLETED),
-                actor=quarantine_row.released_by or "Operator",
+                actor=actor,
                 quarantine_event_id=int(quarantine_row.id),
                 replay_event_id=int(row.id),
             )
         )
-    elif str(row.status) == REPLAY_STATUS_FAILED:
+    elif str(row.status) in {REPLAY_STATUS_FAILED, REPLAY_STATUS_DISCARDED}:
         event_time = row.updated_at or row.created_at
+        event_type = (
+            AUDIT_EVENT_REPLAY_FAILED if str(row.status) == REPLAY_STATUS_FAILED else AUDIT_EVENT_REPLAY_DISCARDED
+        )
         events.append(
             _InternalAuditEvent(
                 correlation_id=correlation_id,
                 event_time=event_time,
-                event_type=AUDIT_EVENT_REPLAY_FAILED,
-                status=AUDIT_STATUS_FAILED,
+                event_type=event_type,
+                status=_status_for_event_type(event_type),
                 policy_id=policy_id,
                 policy_name=policy_name,
                 stream_id=stream_id,
                 stream_name=stream_name,
-                summary=_summary_for_event(AUDIT_EVENT_REPLAY_FAILED),
-                actor=quarantine_row.released_by or "Operator",
+                summary=_summary_for_event(event_type),
+                actor=actor,
                 quarantine_event_id=int(quarantine_row.id),
                 replay_event_id=int(row.id),
             )
@@ -489,6 +508,50 @@ def _events_from_approval_row(row) -> list[_InternalAuditEvent]:
     ]
 
 
+def _events_from_deleted_policies(
+    db: Session, *, since: datetime, until: datetime, policy_id: int | None = None
+) -> list[_InternalAuditEvent]:
+    """Approval trail and deletion of policies that no longer exist, from the audit log (F-2765)."""
+
+    from app.governance_policies.service import POLICY_AUDIT_DELETE, POLICY_AUDIT_ENTITY
+
+    stmt = select(AuditLog).where(
+        AuditLog.action == POLICY_AUDIT_DELETE,
+        AuditLog.entity_type == POLICY_AUDIT_ENTITY,
+        AuditLog.created_at >= since,
+    )
+    if policy_id is not None:
+        stmt = stmt.where(AuditLog.entity_id == int(policy_id))
+    events: list[_InternalAuditEvent] = []
+    for row in db.execute(stmt.order_by(AuditLog.created_at.desc()).limit(_MAX_LIMIT)).scalars():
+        meta = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+        name = str(meta.get("entity_name") or f"Policy {row.entity_id}")
+        for item in meta.get("approval_history") or []:
+            step = SimpleNamespace(
+                policy_id=int(row.entity_id or 0),
+                event_type=item.get("event_type"),
+                actor=item.get("actor"),
+                comment=item.get("comment"),
+                created_at=datetime.fromisoformat(str(item.get("created_at"))),
+            )
+            events.extend(replace(ev, policy_name=name) for ev in _events_from_approval_row(step))
+        events.append(
+            _InternalAuditEvent(
+                correlation_id=_correlation_id_for_policy(int(row.entity_id or 0)),
+                event_time=row.created_at,
+                event_type=AUDIT_EVENT_POLICY_DELETED,
+                status=_status_for_event_type(AUDIT_EVENT_POLICY_DELETED),
+                policy_id=int(row.entity_id or 0),
+                policy_name=name,
+                stream_id=None,
+                stream_name=None,
+                summary=_summary_for_event(AUDIT_EVENT_POLICY_DELETED),
+                actor=row.actor_username or "Unknown",
+            )
+        )
+    return [ev for ev in events if since <= ev.event_time < until]
+
+
 def _collect_approval_audit_events(
     db: Session,
     *,
@@ -516,6 +579,7 @@ def _collect_approval_audit_events(
                     actor=ev.actor,
                 )
             events.append(ev)
+    events.extend(_events_from_deleted_policies(db, since=since, until=until))
     return events
 
 
@@ -547,6 +611,7 @@ def _events_from_delivery_logs(
         REPLAY_EVENT_REPLAY_STARTED_STAGE: AUDIT_EVENT_REPLAY_STARTED,
         REPLAY_EVENT_REPLAYED_STAGE: AUDIT_EVENT_REPLAY_COMPLETED,
         REPLAY_EVENT_REPLAY_FAILED_STAGE: AUDIT_EVENT_REPLAY_FAILED,
+        REPLAY_EVENT_DISCARDED_STAGE: AUDIT_EVENT_REPLAY_DISCARDED,
     }
     stmt = select(DeliveryLog).where(
         DeliveryLog.created_at >= since,
@@ -629,7 +694,7 @@ def _events_from_delivery_logs(
                 stream_id=int(stream_id) if stream_id is not None else None,
                 stream_name=stream_name,
                 summary=_summary_for_event(event_type),
-                actor="System",
+                actor=str(payload.get("actor_username") or "Unknown") if replay_id is not None else "System",
                 quarantine_event_id=quarantine_id,
                 replay_event_id=replay_id,
             )
@@ -808,7 +873,11 @@ def _collect_audit_events(
     return events
 
 
-def list_governance_audit_events(
+def list_governance_audit_events(db: Session, **filters: Any) -> list[GovernanceAuditEntry]:
+    return page_governance_audit_events(db, **filters)[0]
+
+
+def page_governance_audit_events(
     db: Session,
     *,
     window: str = AUDIT_WINDOW_24H,
@@ -818,7 +887,9 @@ def list_governance_audit_events(
     status: str | None = None,
     limit: int = _DEFAULT_LIMIT,
     per_source_limit: int | None = None,
-) -> list[GovernanceAuditEntry]:
+) -> tuple[list[GovernanceAuditEntry], int, bool]:
+    """Newest entries, the number of matching events read, and whether more may exist than were read."""
+
     since, until = _window_bounds(window)
     lim = max(1, min(int(limit), _MAX_LIMIT))
     if per_source_limit is not None:
@@ -837,9 +908,7 @@ def list_governance_audit_events(
             status=status,
         ):
             filtered.append(event)
-        if len(filtered) >= lim:
-            break
-    return [_internal_to_entry(event) for event in filtered]
+    return [_internal_to_entry(event) for event in filtered[:lim]], len(filtered), len(events) >= per_source
 
 
 def list_governance_dashboard_recent_activity(
@@ -920,6 +989,8 @@ def _current_status_for_replay_row(row: StreamReplayEvent) -> str:
         return AUDIT_STATUS_FAILED
     if status == REPLAY_STATUS_REPLAYING:
         return AUDIT_STATUS_IN_PROGRESS
+    if status == REPLAY_STATUS_DISCARDED:
+        return AUDIT_STATUS_DISCARDED
     if status == REPLAY_STATUS_PENDING:
         return AUDIT_STATUS_OPEN
     return AUDIT_STATUS_OPEN
@@ -931,6 +1002,8 @@ def _outcome_for_replay_row(row: StreamReplayEvent) -> str | None:
         return AUDIT_OUTCOME_DELIVERED
     if status == REPLAY_STATUS_FAILED:
         return AUDIT_OUTCOME_FAILED
+    if status == REPLAY_STATUS_DISCARDED:
+        return AUDIT_OUTCOME_DISCARDED
     return None
 
 
@@ -996,7 +1069,9 @@ def get_governance_audit_detail(
         stream_ids = {int(q_row.stream_id)}
         stream_names = _load_stream_names(db, stream_ids)
         stream_policies = _load_stream_policy_map(db, stream_ids)
-        replayed_streams = _load_replayed_stream_ids(db, stream_ids=stream_ids, since=since, until=until)
+        replayed_quarantine_ids = _load_replayed_quarantine_ids(
+            db, stream_ids=stream_ids, quarantine_event_ids={int(q_row.id)}
+        )
 
         events = _events_from_quarantine_row(
             db,
@@ -1037,12 +1112,9 @@ def get_governance_audit_detail(
         stream_name = stream_names.get(stream_id, f"Stream {stream_id}")
 
         violation_status = _derive_violation_status(
-            db,
             quarantine_status=str(q_row.status),
-            stream_id=stream_id,
-            event_time=q_row.created_at,
-            until=until,
-            replayed_streams=replayed_streams,
+            quarantine_event_id=int(q_row.id),
+            replayed_quarantine_ids=replayed_quarantine_ids,
         )
         related_violation = GovernanceAuditViolationRef(
             violation_id=_violation_id_for_quarantine(int(q_row.id)),
@@ -1159,7 +1231,24 @@ def get_governance_audit_detail(
         )
 
     policy_row = db.get(GovernancePolicy, int(resource_id))
-    if policy_row is None or policy_row.activated_at is None:
+    if policy_row is None:
+        events = _events_from_deleted_policies(db, since=since, until=until, policy_id=int(resource_id))
+        if not events:
+            raise GovernanceAuditNotFoundError(correlation_id)
+        return GovernanceAuditDetailResponse(
+            correlation_id=correlation_id,
+            policy_id=int(resource_id),
+            policy_name=events[0].policy_name,
+            stream_id=None,
+            stream_name=None,
+            current_status=_status_for_event_type(AUDIT_EVENT_POLICY_DELETED),  # type: ignore[arg-type]
+            outcome=None,
+            timeline=_build_timeline(events),
+            related_violation=None,
+            related_quarantine=None,
+            related_replay=None,
+        )
+    if policy_row.activated_at is None:
         raise GovernanceAuditNotFoundError(correlation_id)
 
     from app.governance_policies.models import StreamPolicyAssignment

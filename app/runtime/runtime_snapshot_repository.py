@@ -45,6 +45,7 @@ from app.runtime.operational_snapshot_service import (
     classify_route_health,
     classify_stream_health,
 )
+from app.streams.runtime_eligibility import is_push_only_stream_type
 
 UTC = timezone.utc
 _WINDOW_1M = timedelta(minutes=1)
@@ -472,6 +473,8 @@ def recompute_and_upsert_snapshots(
             failed_route_count=failed_route_count,
             healthy_route_count=healthy_route_count,
             route_count=route_count,
+            failing_route_count=sum(1 for h in route_healths if h == "ERROR"),
+            push_ingest=is_push_only_stream_type(stream.stream_type),
             now=now,
         )
         cp = checkpoints.get(stream.id)

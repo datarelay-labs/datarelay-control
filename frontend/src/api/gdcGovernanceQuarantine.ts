@@ -21,6 +21,12 @@ export type GovernanceQuarantineEntry = {
   status: QuarantineDisplayStatus
   quarantined_at: string
   violation_id: string | null
+  event_count?: number | null
+  poll_occurrences?: number | null
+  /** The delivery path that is held; one event is held once per Route. */
+  route_id?: number | null
+  route_name?: string | null
+  destination_name?: string | null
 }
 
 export type GovernanceQuarantineListResponse = {
@@ -67,6 +73,12 @@ export type GovernanceQuarantineViolationRef = {
   reason: string
 }
 
+export type GovernanceQuarantineHeldField = {
+  field_path: string
+  sensitive: boolean
+  policy: string
+}
+
 export type GovernanceQuarantineMetadata = {
   quarantine_event_id: number
   quarantine_source: string
@@ -75,6 +87,8 @@ export type GovernanceQuarantineMetadata = {
   updated_at: string
   released_at: string | null
   released_by: string | null
+  /** New fields the Schema Drift Policy held for a decision (older servers omit it). */
+  held_fields?: GovernanceQuarantineHeldField[]
 }
 
 export type GovernanceQuarantineRootCauseStrip = {
@@ -99,6 +113,8 @@ export type GovernanceQuarantineDetailResponse = {
   replay_unavailable_reason?: string | null
   related_violation: GovernanceQuarantineViolationRef | null
   related_quarantine: GovernanceQuarantineMetadata
+  /** Short non-sensitive values of the first held event. */
+  event_preview?: Record<string, string>
   quarantine_metadata: GovernanceQuarantineMetadata
   root_cause_strip: GovernanceQuarantineRootCauseStrip
 }

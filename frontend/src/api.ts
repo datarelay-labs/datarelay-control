@@ -36,6 +36,8 @@ function formatHttpErrorBody(status: number, body: unknown): string {
           if (item === null || typeof item !== 'object') return String(item)
           const entry = item as Record<string, unknown>
           const msg = typeof entry.msg === 'string' ? entry.msg : ''
+          // Our own validators write complete sentences; the framework adds "Value error, " in front.
+          if (msg.startsWith('Value error, ')) return msg.slice('Value error, '.length)
           const where = Array.isArray(entry.loc)
             ? entry.loc.filter((part) => part !== 'body' && part !== 'query').map(String).join('.')
             : ''
@@ -104,7 +106,7 @@ function defaultApiBaseUrl(): string {
     }
     return DEV_DEFAULT_API_BASE_URL
   }
-  // Production bundle: same-origin relative `/api/...` (nginx reverse-proxy, typically host :18080 in dev compose, or `vite preview` with proxy).
+  // Production bundle: same-origin relative `/api/...` (served behind the native nginx, default host :18080, or `vite preview` with proxy).
   if (typeof window !== 'undefined') {
     return ''
   }
@@ -244,7 +246,7 @@ export async function tryRefreshSession(): Promise<boolean> {
  * shows the login screen again.  Safe to call multiple times.
  */
 function handleAuthFailure(): void {
-  clearSession()
+  clearSession('reauthentication-required')
   if (typeof window === 'undefined') return
   // Avoid redirect loops on the login flow itself.
   const path = window.location.pathname || ''

@@ -1,0 +1,3 @@
+# Optional installed Control read-only MCP host dependency.
+# Install alongside the existing native product requirements, not as a second runtime.
+mcp==2.3.0

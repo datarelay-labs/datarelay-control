@@ -400,7 +400,7 @@ def test_route_update_duplicate_race_during_autoflush_returns_conflict(
     assert second.status_code == 201
     second_route_id = int(second.json()["id"])
 
-    real_duplicate_route = routes_router._duplicate_route
+    real_duplicate_route = routes_router.route_service._duplicate_route
     calls = 0
 
     def race_duplicate_route(db: Session, stream_id: int, destination_id: int, *, exclude_route_id: int | None = None):
@@ -417,7 +417,7 @@ def test_route_update_duplicate_race_during_autoflush_returns_conflict(
             exclude_route_id=exclude_route_id,
         )
 
-    monkeypatch.setattr(routes_router, "_duplicate_route", race_duplicate_route)
+    monkeypatch.setattr(routes_router.route_service, "_duplicate_route", race_duplicate_route)
 
     conflict = _put_route(
         client,

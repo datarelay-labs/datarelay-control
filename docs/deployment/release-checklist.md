@@ -17,30 +17,28 @@ A qualification failure that requires product changes unfreezes the candidate an
 
 ## Build and tests
 
-- [ ] Full backend CI entrypoint (matches GitHub Actions):  
-      `GDC_BACKEND_FULL_TEST_RESET_CONFIRM=YES_I_RESET_GDC_TEST_ONLY bash scripts/test/run-backend-full.sh --fresh-schema`  
-      (PostgreSQL-only lab on `127.0.0.1:55432`; see `docs/testing/backend-full-test.md`).
-- [ ] `python3 -m pytest tests/ -q` when iterating without the compose bootstrap (still PostgreSQL-only).
+- [ ] Full backend CI entrypoint (matches GitHub Actions): the Native runner  
+      `bash scripts/test/run-native-backend.sh PYTHON PG_BIN NEW_EVIDENCE full`  
+      (owned private PostgreSQL 16 cluster; see `docs/testing/backend-full-test.md`).
+- [ ] `python3 -m pytest tests/ -q` against a dedicated `gdc_pytest` catalog when iterating (still PostgreSQL-only).
 - [ ] `cd frontend && npm ci && npm test -- --run && npm run build`.
-- [ ] `docker compose config -q`, `docker compose -f docker-compose.platform.yml config -q`, and `docker compose -f deploy/docker-compose.https.yml config -q` succeed from a clean shell with production-like `.env` (no secrets committed).
-- [ ] Optional RC hardening: full dev E2E lab (`docs/testing/full-e2e-dev-validation.md`) — **not** required on every PR.
 
 ## Configuration and secrets
 
-- [ ] `.env` derived from `.env.example`; **no real secrets** in git.
-- [ ] `JWT_SECRET_KEY`, `SECRET_KEY`, `ENCRYPTION_KEY`, `GDC_PROXY_RELOAD_TOKEN`, and `POSTGRES_PASSWORD` (HTTPS / platform compose) are strong and unique per environment.
+- [ ] Native env file `/etc/datarelay-control/datarelay-control.env` written by the installer; **no real secrets** in git.
+- [ ] `JWT_SECRET_KEY`, `SECRET_KEY`, `ENCRYPTION_KEY` and `GDC_PROTECTION_HASH_SALT` are strong and unique per environment.
 - [ ] `REQUIRE_AUTH=true` for any externally reachable deployment.
 - [ ] `ENABLE_DEV_VALIDATION_LAB=false` (and related `ENABLE_DEV_VALIDATION_*` flags false) on production-facing hosts.
 
 ## TLS (browser entry)
 
-- [ ] PEM material present under `deploy/tls/` for HTTPS compose, or nginx/API volume strategy documented for `docker-compose.platform.yml`.
-- [ ] `GDC_TRUST_PROXY_HEADERS` and public port hints (`GDC_PUBLIC_HTTPS_PORT`, `GDC_ENTRY_*`) match the operator network path (`docs/deployment/https-reverse-proxy.md`).
+- [ ] PEM material present under `/var/lib/datarelay-control/tls/` and the generated nginx drop-in passes `nginx -t` (`docs/deployment/native-nginx.md`).
+- [ ] `GDC_TRUST_PROXY_HEADERS` and public port hints (`GDC_PUBLIC_HTTPS_PORT`) match the operator network path.
 
 ## Database
 
-- [ ] Alembic at `head` on the target database (`docker compose ... run --rm api alembic upgrade head`).
-- [ ] Backup policy in place (`scripts/release/backup-before-upgrade.sh` or enterprise backup) and restore drill documented (`docs/deployment/backup-restore.md`).
+- [ ] Alembic at `head` on the target database (the native migrate unit; see `docs/operations/migration-recovery-runbook.md`).
+- [ ] Backup policy in place (native backup or enterprise backup) and restore drill documented (`docs/deployment/native-backup-restore.md`).
 - [ ] Confirm **no** automated production DB reset scripts in deployment automation.
 
 ## Architecture guardrails (regression mindset)
@@ -57,12 +55,12 @@ A qualification failure that requires product changes unfreezes the candidate an
 
 ## Rollback readiness
 
-- [ ] Last known-good image tag or Git SHA recorded.
-- [ ] Recent `deploy/backups/*.sql.gz` retained off-host if required by policy.
+- [ ] Last known-good signed bundle and Git SHA recorded.
+- [ ] Recent backups under `/var/lib/datarelay-control/backups/` retained off-host if required by policy.
 
 ## Documentation pointers
 
-- Install: `docs/deployment/install-guide.md`
-- Upgrade: `docs/deployment/upgrade-guide.md`
-- TLS: `docs/deployment/https-reverse-proxy.md`
-- Full dev E2E (optional, not per-PR CI): `docs/testing/full-e2e-dev-validation.md`
+- Install: `docs/deployment/native-install-guide.md`
+- Upgrade and rollback: `docs/deployment/native-upgrade-rollback.md`
+- Backup and restore: `docs/deployment/native-backup-restore.md`
+- TLS: `docs/deployment/native-nginx.md`

@@ -255,7 +255,7 @@ export async function stubWiremock(
 }
 
 export async function echoHasMarker(echoUrl: string, pathSuffix: string, marker: string): Promise<boolean> {
-  // Prefer collector if available; else docker logs via optional helper endpoint.
+  // Prefer collector if available; else the optional echo admin endpoint.
   try {
     const res = await fetch(`${echoUrl}${pathSuffix.startsWith('/') ? pathSuffix : `/${pathSuffix}`}`, {
       method: 'GET',

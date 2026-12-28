@@ -49,6 +49,11 @@ class DestinationPreviewTest(DestinationBase):
     name: str
     destination_type: DestinationTypeLiteral
     config_json: dict
+    destination_id: int | None = Field(
+        default=None,
+        ge=1,
+        description="Saved destination being edited. Masked values are then filled in on the server from its stored configuration.",
+    )
 
 
 class DestinationUpdate(DestinationBase):

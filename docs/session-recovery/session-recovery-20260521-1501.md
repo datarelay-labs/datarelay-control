@@ -58,7 +58,7 @@ No application source files are untracked.
 - **Code:** Committed (`8ba2886`, `632c530` TS build fix).
 - **Backend:** `GET /api/v1/runtime/topology` in `app/runtime/router.py`.
 - **Frontend:** `/runtime/topology`, `runtime-topology-page.test.tsx`.
-- **Running API container:** Returns **404** for `/api/v1/runtime/topology` — container image predates topology commit (not rebuilt after push).
+- **Running API:** Returned **404** for `/api/v1/runtime/topology` — the running build predated the topology commit.
 - **Frontend tests:** `runtime-topology` vitest — **passed** (this snapshot).
 
 ### Pipeline debugger (spec 047)
@@ -66,7 +66,7 @@ No application source files are untracked.
 - **Code:** Committed (`20312d4`).
 - **Backend:** `POST /api/v1/runtime/streams/{stream_id}/pipeline-debug`.
 - **Frontend:** `pipeline-debugger-panel.test.tsx`.
-- **Running API:** Not verified against live container in this snapshot; in-repo tests pass.
+- **Running API:** Not verified against the live API in this snapshot; in-repo tests pass.
 - **Frontend tests:** `pipeline-debugger` vitest — **1 passed**.
 
 ### Audit logs MVP (new — not yet in specs-index)
@@ -76,23 +76,9 @@ No application source files are untracked.
 - **Backend:** `app/audit/*`, router at `/api/v1/audit-logs/` (trailing slash on list route).
 - **Frontend:** `/settings/audit-logs`, `gdcAudit.ts`, `audit-logs-page.tsx`.
 - **Journal integration:** Routers record events via `journal.record_audit_event` on connector/stream/route/destination mutations and auth events.
-- **Running API container:** Still on pre-audit image; exposes legacy `/api/v1/admin/audit-log` only. **404** on `/api/v1/audit-logs`.
+- **Running API:** Still on the pre-audit build; exposes legacy `/api/v1/admin/audit-log` only. **404** on `/api/v1/audit-logs`.
 - **Production DB (`gdc`):** `alembic_version` = `20260518_0022_net_cfg`; **`audit_logs` table does not exist**.
 - **Pytest:** `tests/test_audit_logs.py` — **4 passed, 1 failed** (`test_audit_logs_list_endpoint_filters` → HTTP 404 on `GET /api/v1/audit-logs`). Likely trailing-slash route registration vs test path; verify after reboot.
-
-## Current runtime topology (Docker Compose)
-
-All services **Up** and healthy where healthchecks apply (snapshot 2026-05-21 15:01):
-
-| Service | Status | Notes |
-|---------|--------|-------|
-| `api` | Up 3d (healthy) | Port 8000; **stale image** — alembic at `20260518_0022_net_cfg` inside container |
-| `frontend` | Up 3d (healthy) | nginx; may not include latest audit/topology UI until rebuild |
-| `postgres` | Up 3d (healthy) | `127.0.0.1:55432` |
-| `reverse-proxy` | Up 3d (healthy) | `18443`→80, `18080`→443 |
-| `gdc-wiremock-test` | Up 3d (healthy) | |
-| `gdc-syslog-test` | Up 3d | |
-| `gdc-webhook-receiver-test` | Up 4d | |
 
 Host memory at last check: **9.7 GiB total**, ~6.5 GiB used, **2.6 GiB swap used** (motivation for reboot).
 
@@ -101,11 +87,10 @@ Host memory at last check: **9.7 GiB total**, ~6.5 GiB used, **2.6 GiB swap used
 | Environment | Current revision | Head in repo | `audit_logs` table |
 |-------------|------------------|--------------|-------------------|
 | Repo (`alembic heads`) | — | `20260521_0023_audit` | N/A |
-| Docker `api` container | `20260518_0022_net_cfg` | behind | No |
-| Docker `postgres` / `gdc` DB | `20260518_0022_net_cfg` | behind | No |
+| Running API / `gdc` DB | `20260518_0022_net_cfg` | behind | No |
 | Pytest catalog (`gdc_ontology_test` @ :55440) | Migrated to head during test run | at head after pytest | Yes (after migrate) |
 
-**Conclusion:** Migration `20260521_0023_audit` is **in git but NOT applied** to the running Compose stack. Pytest applies migrations to the test catalog automatically.
+**Conclusion:** Migration `20260521_0023_audit` is **in git but NOT applied** to the running development database. Pytest applies migrations to the test catalog automatically.
 
 ## PostgreSQL test DB health
 
@@ -118,7 +103,6 @@ Host memory at last check: **9.7 GiB total**, ~6.5 GiB used, **2.6 GiB swap used
 | Target | Result | Notes |
 |--------|--------|-------|
 | `frontend` `npm run build` | **PASS** | tsc + vite; ~19.6s; chunk size warning only |
-| Docker images | Not rebuilt this session | api/frontend containers 3 days old |
 
 ## Tests executed (this snapshot)
 
@@ -130,14 +114,14 @@ Host memory at last check: **9.7 GiB total**, ~6.5 GiB used, **2.6 GiB swap used
 
 ## Known failures / issues
 
-1. **Stale Docker API/frontend** — Code at `50e6a7f` not deployed; live API missing topology and audit-logs routes; DB missing `audit_logs`.
+1. **Stale running API/frontend** — Code at `50e6a7f` not deployed; live API missing topology and audit-logs routes; DB missing `audit_logs`.
 2. **Pytest** `test_audit_logs_list_endpoint_filters` — 404 on `GET /api/v1/audit-logs` (investigate trailing slash vs `audit_router` `@router.get("/")`).
 3. **Memory pressure** — High swap use before planned reboot.
 
 ## Deferred work (post-reboot)
 
-1. Rebuild and restart Compose stack so API/frontend match `feature/next-work` HEAD.
-2. Run `alembic upgrade head` on production Compose DB (creates `audit_logs`).
+1. Redeploy the API/frontend so they match `feature/next-work` HEAD.
+2. Run `alembic upgrade head` on the development DB (creates `audit_logs`).
 3. Fix or confirm audit-logs list route path (trailing slash) and re-run `tests/test_audit_logs.py`.
 4. Add spec entry for audit logs MVP under `specs/` and `.specify/specs-index.md` if continuing that track.
 5. Smoke-test `/runtime/topology`, pipeline debugger panel, and `/settings/audit-logs` via reverse proxy after deploy.
@@ -156,7 +140,6 @@ Host memory at last check: **9.7 GiB total**, ~6.5 GiB used, **2.6 GiB swap used
 | `staged.patch` | Staged diff (empty) |
 | `untracked-files.txt` | `git ls-files --others --exclude-standard` |
 | `recent-commits.txt` | `git log --oneline -15` |
-| `recovery-commands.sh` | Post-reboot command script |
 
 ## Exact commands to continue after reboot
 
@@ -166,14 +149,8 @@ git checkout feature/next-work
 git pull origin feature/next-work
 git status
 
-# Rebuild runtime with latest code + migrations
-docker compose build api frontend
-docker compose up -d api frontend
-docker compose exec api alembic upgrade head
-
-# Verify migration + routes
-docker compose exec postgres psql -U gdc -d gdc -c "SELECT version_num FROM alembic_version;"
-docker compose exec postgres psql -U gdc -d gdc -c "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'audit_logs');"
+# Apply migrations to the development DB
+alembic upgrade head
 
 # Backend tests
 python3 -m pytest tests/test_audit_logs.py -q
@@ -182,8 +159,6 @@ python3 -m pytest tests/test_audit_logs.py -q
 cd frontend && npm run build && npm test -- --run runtime-topology audit-logs pipeline-debugger
 ```
 
-See `recovery-commands.sh` for the full scripted sequence.
-
 ## Recoverability assessment
 
 | Scenario | Recoverable? |
@@ -191,7 +166,7 @@ See `recovery-commands.sh` for the full scripted sequence.
 | Git source state | **Yes** — clean tree, all work committed and pushed |
 | Uncommitted patches | **N/A** — empty patches; nothing to apply |
 | Untracked source | **Yes** — none besides this recovery folder |
-| Runtime / DB state | **Requires action** — rebuild containers + `alembic upgrade head` |
+| Runtime / DB state | **Requires action** — redeploy + `alembic upgrade head` |
 | Test catalog | **Yes** — healthy; pytest auto-migrates |
 
 **Overall:** Git working tree is **fully recoverable** from remote. **Runtime stack is not** aligned with HEAD until rebuild + migration.

@@ -92,6 +92,14 @@ def describe_ssh_connect_failure(exc: BaseException, *, host: str, port: int) ->
     }
 
 
+def describe_remote_directory_failure(exc: OSError, remote_dir: str) -> str:
+    if isinstance(exc, FileNotFoundError):
+        return f"The directory {remote_dir} does not exist on the server. Check the Remote directory."
+    if isinstance(exc, PermissionError):
+        return f"This account is not allowed to list the directory {remote_dir}. Check its permissions on the server."
+    return f"The directory {remote_dir} could not be listed. Check the Remote directory."
+
+
 def probe_remote_file_source(
     source_config: dict[str, Any],
     stream_config: dict[str, Any],
@@ -123,7 +131,7 @@ def probe_remote_file_source(
     }
 
     if not remote_dir:
-        out["message"] = "stream_config.remote_directory is required for REMOTE_FILE_POLLING probe"
+        out["message"] = "Enter the Remote directory to run this test."
         out["error_type"] = "remote_file_probe_invalid_config"
         return out
 
@@ -170,7 +178,7 @@ def probe_remote_file_source(
         try:
             sftp.listdir_attr(remote_dir)
         except OSError as exc:
-            out["message"] = f"remote_directory not accessible: {type(exc).__name__}"
+            out["message"] = describe_remote_directory_failure(exc, remote_dir)
             out["error_type"] = "remote_directory_denied"
             out["latency_ms"] = int((time.perf_counter() - started) * 1000)
             return out
@@ -181,7 +189,7 @@ def probe_remote_file_source(
         out["matched_file_count"] = len(paths)
         out["sample_remote_paths"] = paths[:sample_path_limit]
         out["ok"] = True
-        out["message"] = "REMOTE_FILE_POLLING probe succeeded"
+        out["message"] = f"Connected and listed the directory. Files that match the pattern: {len(paths)}"
     finally:
         try:
             if sftp is not None:

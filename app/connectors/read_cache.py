@@ -88,8 +88,11 @@ def publish_connectors_catalog_epoch() -> None:
 
     path = _epoch_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not os.environ.get("GDC_CONNECTORS_CACHE_EPOCH_PATH", "").strip():
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not (
+            os.environ.get("GDC_CONNECTORS_CACHE_EPOCH_PATH", "").strip()
+            or os.environ.get("GDC_RUNTIME_DIR", "").strip()
+        ):
             try:
                 os.chmod(path.parent, 0o700)
             except OSError:

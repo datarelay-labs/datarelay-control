@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HTTPS / reverse-proxy smoke checks (host-side; defaults match docker-compose.platform.yml: 18080→80, 18443→443).
+# HTTPS / reverse-proxy smoke checks (host-side; override HTTP_BASE / HTTPS_BASE for the host nginx listener).
 set -euo pipefail
 
 HTTP_BASE="${HTTP_BASE:-http://127.0.0.1:18080}"

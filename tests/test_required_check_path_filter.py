@@ -113,15 +113,14 @@ def test_detect_release_paths() -> None:
     assert result["frontend"] == "false"
 
 
-def test_detect_minio_fixture_dockerfile_runs_backend() -> None:
-    result = _detect("docker/Dockerfile.minio-test")
+def test_detect_native_source_fixture_runs_backend() -> None:
+    result = _detect("scripts/test/native-source-fixtures.sh")
     assert result["backend"] == "true"
-    assert result["migration"] == "true"
     assert result["frontend"] == "false"
     assert result["release"] == "false"
 
 
-def test_minio_fixture_dockerfile_is_on_fixture_e2e_path_filters() -> None:
+def test_native_source_fixture_is_on_fixture_e2e_path_filters() -> None:
     for name in ("source-adapter-e2e.yml", "external-runtime-e2e.yml"):
         doc = _load_workflow(name)
         on = doc.get("on") or doc.get(True)
@@ -129,7 +128,7 @@ def test_minio_fixture_dockerfile_is_on_fixture_e2e_path_filters() -> None:
         pr = on.get("pull_request")
         assert isinstance(pr, dict)
         paths = pr.get("paths") or []
-        assert "docker/Dockerfile.minio-test" in paths
+        assert "scripts/test/native-source-fixtures.sh" in paths
 
 
 def test_detect_required_workflow_change_is_conservative() -> None:

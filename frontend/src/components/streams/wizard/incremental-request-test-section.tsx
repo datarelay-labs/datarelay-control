@@ -8,6 +8,7 @@ import {
   buildIncrementalRequestTestSignature,
   calculateIncrementalRequestTestCheckpoint,
   countRecordsNewerThanTestCheckpoint,
+  countRecordsOlderThanTestCheckpoint,
   incrementalPreviewKind,
   readCheckpointFromTestRecord,
   resolveCheckpointValuesForTest,
@@ -25,6 +26,8 @@ import {
   type WizardIncrementalRequestTestResult,
   type WizardState,
 } from './wizard-state'
+import { formatTimestampWithResolvedTimezone } from '../../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../../lib/api-error-message'
 
 function formatJson(value: unknown): string {
   try {
@@ -216,30 +219,31 @@ export function useIncrementalRequestTest(props: IncrementalRequestTestHookProps
       const sampleRecords = returned.slice(0, 2)
       const testedAt = Date.now()
       if (res.ok && res.response) {
+        const recordValues = returned.map((record) =>
+          readCheckpointFromTestRecord(record, checkpointSourcePath, eventArrayPath, eventRootPath),
+        )
         const newerRecordCount = returned.length
-          ? countRecordsNewerThanTestCheckpoint(
-              returned.map((record) =>
-                readCheckpointFromTestRecord(record, checkpointSourcePath, eventArrayPath, eventRootPath),
-              ),
-              checkpointCalc,
-            )
+          ? countRecordsNewerThanTestCheckpoint(recordValues, checkpointCalc)
           : null
+        const olderRecordCount = countRecordsOlderThanTestCheckpoint(recordValues, checkpointCalc)
         // Records at or before the checkpoint do not prove the incremental filter works.
         const noNewerRecords = returned.length > 0 && newerRecordCount === 0
         const result: WizardIncrementalRequestTestResult = {
-          status: noNewerRecords ? 'warning' : 'success',
+          status: noNewerRecords || olderRecordCount > 0 ? 'warning' : 'success',
           httpStatus: res.response.status_code,
           durationMs,
           returnedRecordCount: returned.length,
           newerRecordCount,
-          warningCode: noNewerRecords ? 'NO_NEWER_RECORDS' : null,
+          warningCode: noNewerRecords ? 'NO_NEWER_RECORDS' : olderRecordCount > 0 ? 'OLD_RECORDS_RETURNED' : null,
           testedCheckpointDisplay: checkpointCalc.displayValue,
           substitutedRequestBody,
           sampleRecords,
           rawResponseBody: res.response.raw_body ?? null,
           message: noNewerRecords
             ? `Request succeeded and returned ${returned.length} record(s), but none is newer than the tested checkpoint. Verify the request applies the checkpoint filter.`
-            : 'Incremental request looks good.',
+            : olderRecordCount > 0
+              ? `Request succeeded, but ${olderRecordCount} of ${returned.length} returned records ${olderRecordCount === 1 ? 'is' : 'are'} older than the tested checkpoint. The source may ignore the checkpoint filter; the same events would then be delivered again at every poll. Verify the request applies the checkpoint filter.`
+              : 'Incremental request looks good.',
           testedAt,
           signature,
         }
@@ -269,7 +273,7 @@ export function useIncrementalRequestTest(props: IncrementalRequestTestHookProps
         })
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = formatApiErrorMessage(err)
       const result: WizardIncrementalRequestTestResult = {
         status: 'error',
         httpStatus: null,
@@ -394,7 +398,7 @@ export function IncrementalRequestTestSection({
                 </span>
               ) : null}
               <span className="text-slate-500 dark:text-gdc-mutedStrong">
-                Tested at: {new Date(result.testedAt).toLocaleString()}
+                Tested at: {formatTimestampWithResolvedTimezone(new Date(result.testedAt).toISOString())}
               </span>
               {result.rawResponseBody ? (
                 <button

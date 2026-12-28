@@ -1,7 +1,7 @@
 import { CHECKPOINT_TEMPLATE_VARIABLES } from './incremental-fetch-templates'
 
 export const PAGINATION_QUERY_CHECKPOINT_HELPER =
-  'Query params use the same explicit checkpoint variables as the request body. GDC substitutes them only where you configure them — standalone {{checkpoint}} is deprecated.'
+  'Query params use the same explicit checkpoint variables as the request body. Data Relay substitutes them only where you configure them — standalone {{checkpoint}} is deprecated.'
 
 export const PAGINATION_CURSOR_PARAM_PLACEHOLDER = 'e.g. cursor — value: {{checkpoint.next_cursor}}'
 

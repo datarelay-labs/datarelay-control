@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import json
-import re
-from datetime import datetime, timezone
 from typing import Any, TypedDict
+
+from app.runtime.dataplane import compact_event_json as _native_compact_event_json
+from app.runtime.dataplane import format_delivery_lines, resolve_message_prefix
 
 DEFAULT_MESSAGE_PREFIX_TEMPLATE = "<134> gdc generic-connector event:"
 
 _MESSAGE_PREFIX_KEYS = frozenset({"message_prefix_enabled", "message_prefix_template"})
-
-_PLACEHOLDER_RE = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
 
 
 class MessagePrefixResolveContext(TypedDict, total=False):
@@ -28,24 +26,9 @@ class MessagePrefixResolveContext(TypedDict, total=False):
 
 
 def compact_event_json(event: dict[str, Any]) -> str:
-    return json.dumps(event, separators=(",", ":"))
+    """``json.dumps(event, separators=(",", ":"))`` (Rust data plane)."""
 
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _safe_str(value: Any) -> str:
-    if value is None:
-        return ""
-    return str(value)
-
-
-def _event_field(event: dict[str, Any], field: str) -> str:
-    raw = event.get(field)
-    if raw is None:
-        return ""
-    return _safe_str(raw)
+    return _native_compact_event_json(event)
 
 
 def resolve_message_prefix_template(
@@ -54,38 +37,15 @@ def resolve_message_prefix_template(
     event: dict[str, Any],
     context: MessagePrefixResolveContext | None = None,
 ) -> str:
-    """Replace supported ``{{...}}`` placeholders. Missing / unknown → empty string."""
+    """Replace supported ``{{...}}`` placeholders. Missing / unknown → empty string.
 
-    ctx = context or {}
-    ts = str(ctx.get("timestamp_iso") or "").strip() or _utc_now_iso()
+    Supported: ``timestamp`` (``context.timestamp_iso`` or the current UTC time),
+    ``stream.name``, ``stream.id``, ``destination.name``, ``destination.type``,
+    ``route.id`` and ``event.<field>`` (top-level event field). Rendering runs in
+    the Rust data plane.
+    """
 
-    def lookup(key: str) -> str:
-        k = key.strip()
-        if k == "timestamp":
-            return ts
-        if k == "stream.name":
-            return _safe_str(ctx.get("stream_name", ""))
-        if k == "stream.id":
-            sid = ctx.get("stream_id")
-            return _safe_str(sid) if sid is not None else ""
-        if k == "destination.name":
-            return _safe_str(ctx.get("destination_name", ""))
-        if k == "destination.type":
-            return _safe_str(ctx.get("destination_type", ""))
-        if k == "route.id":
-            rid = ctx.get("route_id")
-            return _safe_str(rid) if rid is not None else ""
-        if k.startswith("event."):
-            field = k[len("event.") :].strip()
-            if not field:
-                return ""
-            return _event_field(event, field)
-        return ""
-
-    def repl(match: re.Match[str]) -> str:
-        return lookup(match.group(1))
-
-    return _PLACEHOLDER_RE.sub(repl, template)
+    return resolve_message_prefix(template, event, context)
 
 
 def build_message_prefix_context(
@@ -138,19 +98,20 @@ def effective_message_prefix_template(route_formatter: dict[str, Any]) -> str:
     return DEFAULT_MESSAGE_PREFIX_TEMPLATE
 
 
-def _escape_syslog_prefix_controls(prefix: str) -> str:
-    """Keep source-derived prefix data from creating extra Syslog records.
+def _delivery_prefix_template(route_formatter: dict[str, Any], destination_type: str) -> str | None:
+    if not effective_message_prefix_enabled(route_formatter, destination_type):
+        return None
+    return effective_message_prefix_template(route_formatter)
 
-    This is only applied to the *computed prefix*, not the underlying JSON
-    event. Escape CR, LF, NUL, C0, DEL and Unicode line separators as visible
-    literal code-point sequences before framing.
+
+def _escapes_prefix_controls(destination_type: str) -> bool:
+    """Syslog prefixes escape CR, LF, NUL, C0, DEL, NEL and U+2028/2029 as ``\\uXXXX``.
+
+    This keeps source-derived prefix data from creating extra Syslog records; it only
+    applies to the computed prefix, never to the JSON event.
     """
-    return "".join(
-        f"\\u{ord(char):04x}"
-        if ord(char) < 32 or ord(char) in {127, 0x85, 0x2028, 0x2029}
-        else char
-        for char in prefix
-    )
+
+    return str(destination_type or "").upper().startswith("SYSLOG")
 
 
 def format_single_delivery_line(
@@ -162,15 +123,12 @@ def format_single_delivery_line(
 ) -> str:
     """One wire line: compact JSON, or resolved prefix + space + compact JSON."""
 
-    rf = dict(route_formatter or {})
-    payload = compact_event_json(event)
-    if not effective_message_prefix_enabled(rf, destination_type):
-        return payload
-    template = effective_message_prefix_template(rf)
-    resolved = resolve_message_prefix_template(template, event=event, context=prefix_context)
-    if str(destination_type or "").upper().startswith("SYSLOG"):
-        resolved = _escape_syslog_prefix_controls(resolved)
-    return f"{resolved.rstrip()} {payload}"
+    return format_delivery_lines_syslog(
+        [event],
+        route_formatter,
+        destination_type,
+        prefix_context=prefix_context,
+    )[0]
 
 
 def format_delivery_lines_syslog(
@@ -180,15 +138,13 @@ def format_delivery_lines_syslog(
     *,
     prefix_context: MessagePrefixResolveContext | None = None,
 ) -> list[str]:
+    """Wire lines for a batch (one Rust data-plane call per batch)."""
+
     rf = dict(route_formatter or {})
-    lines: list[str] = []
-    for event in events:
-        lines.append(
-            format_single_delivery_line(
-                event,
-                rf,
-                destination_type,
-                prefix_context=prefix_context,
-            )
-        )
-    return lines
+    template = _delivery_prefix_template(rf, destination_type)
+    return format_delivery_lines(
+        events,
+        template,
+        prefix_context,
+        _escapes_prefix_controls(destination_type) if template is not None else False,
+    )

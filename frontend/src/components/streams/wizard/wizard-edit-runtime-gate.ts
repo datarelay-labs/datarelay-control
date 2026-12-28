@@ -38,6 +38,7 @@ const PERSISTED_STREAM_FIELDS = [
   'sqlQuery',
   'dbQueryParams',
   'dbCheckpointColumn',
+  'dbCheckpointOrderColumn',
   'dbCheckpointMode',
   'incrementalRequestPattern',
   'incrementalRequestDraft',
@@ -207,9 +208,30 @@ export function mergeDeliveryPanelRouteDrafts(
     })
   }
   for (const localDraft of local) {
-    if (!serverKeys.has(localDraft.key)) merged.push(localDraft)
+    // A saved Route that the server no longer has was removed; only drafts that were never saved stay.
+    if (!serverKeys.has(localDraft.key) && !isSavedRouteKey(localDraft.key)) merged.push(localDraft)
   }
   return merged
+}
+
+function isSavedRouteKey(key: string): boolean {
+  return /^route-\d+$/.test(key)
+}
+
+/** Rows that point at a Route draft which is gone would be sent, and skipped, on every later save. */
+export function withoutRemovedRouteRows(state: WizardState): WizardState {
+  const keys = new Set(state.destinations.routeDrafts.map((draft) => draft.key))
+  const kept = (row: { routeDraftKey: string }) => !isSavedRouteKey(row.routeDraftKey) || keys.has(row.routeDraftKey)
+  const { routeOverrides, routeClassificationOverrides } = state.dataProtection
+  if (routeOverrides.every(kept) && routeClassificationOverrides.every(kept)) return state
+  return {
+    ...state,
+    dataProtection: {
+      ...state.dataProtection,
+      routeOverrides: routeOverrides.filter(kept),
+      routeClassificationOverrides: routeClassificationOverrides.filter(kept),
+    },
+  }
 }
 
 /** Confirmed destinations adopt only server delivery fields. Local overrides stay unconfirmed. */
@@ -218,7 +240,10 @@ export function confirmDeliveryPanelServerFields(
   serverDrafts: readonly WizardRouteDraft[],
 ): WizardState {
   const serverByKey = new Map(serverDrafts.map((draft) => [draft.key, draft]))
-  const routeDrafts = confirmed.destinations.routeDrafts.map((draft) => {
+  const known = confirmed.destinations.routeDrafts.filter(
+    (draft) => serverByKey.has(draft.key) || !isSavedRouteKey(draft.key),
+  )
+  const routeDrafts = known.map((draft) => {
     const server = serverByKey.get(draft.key)
     if (!server) return draft
     return {
@@ -232,5 +257,5 @@ export function confirmDeliveryPanelServerFields(
       messagePrefixTemplate: server.messagePrefixTemplate ?? draft.messagePrefixTemplate,
     }
   })
-  return { ...confirmed, destinations: { ...confirmed.destinations, routeDrafts } }
+  return withoutRemovedRouteRows({ ...confirmed, destinations: { ...confirmed.destinations, routeDrafts } })
 }

@@ -18,6 +18,7 @@ describe('StreamDeleteConfirmDialog', () => {
   it('states the permanent blast radius and keeps type-name confirmation', () => {
     render(
       <StreamDeleteConfirmDialog
+        streamId="3"
         streamName="billing-events"
         confirmValue=""
         onConfirmValueChange={() => undefined}
@@ -43,10 +44,30 @@ describe('StreamDeleteConfirmDialog', () => {
     expect(screen.getByTestId('stream-delete-dialog-confirm')).toBeDisabled()
   })
 
+  it('says which Stream it is when two have the same name (BFS F-2778)', () => {
+    render(
+      <StreamDeleteConfirmDialog
+        streamId="3"
+        connectorName="bfs27-wh"
+        streamName="bfs27-st-wh"
+        confirmValue="bfs27-st-wh"
+        onConfirmValueChange={() => undefined}
+        busy={false}
+        error={null}
+        running={false}
+        onOpenChange={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    )
+    expect(screen.getByTestId('stream-delete-dialog')).toHaveTextContent('bfs27-st-wh (Stream #3, Connector bfs27-wh)')
+    expect(screen.getByTestId('stream-delete-dialog-confirm')).toBeEnabled()
+  })
+
   it('blocks confirmation while the stream is running', () => {
     const onConfirm = vi.fn()
     render(
       <StreamDeleteConfirmDialog
+        streamId="3"
         streamName="billing-events"
         confirmValue="billing-events"
         onConfirmValueChange={() => undefined}
@@ -79,6 +100,7 @@ describe('StreamDeleteConfirmDialog', () => {
     it('lists quarantined events and pending replay jobs that the delete destroys', () => {
       render(
         <StreamDeleteConfirmDialog
+        streamId="3"
           {...base}
           impact={{ ...ZERO_HISTORY, quarantinedEvents: 3, pendingReplayJobs: 1 }}
           onConfirm={() => undefined}
@@ -97,6 +119,7 @@ describe('StreamDeleteConfirmDialog', () => {
     it('discloses released/discarded quarantine history, replayed jobs, backfill jobs and protection rules (E-130)', () => {
       render(
         <StreamDeleteConfirmDialog
+        streamId="3"
           {...base}
           impact={{
             ...ZERO_HISTORY,
@@ -133,6 +156,7 @@ describe('StreamDeleteConfirmDialog', () => {
     it('still requires the stream name to be typed when held data exists', () => {
       render(
         <StreamDeleteConfirmDialog
+        streamId="3"
           {...base}
           confirmValue=""
           impact={{ ...ZERO_HISTORY, quarantinedEvents: 2, pendingReplayJobs: 0 }}
@@ -145,6 +169,7 @@ describe('StreamDeleteConfirmDialog', () => {
     it('shows no held-data section when nothing is held', () => {
       render(
         <StreamDeleteConfirmDialog
+        streamId="3"
           {...base}
           impact={{ ...ZERO_HISTORY }}
           onConfirm={() => undefined}
@@ -165,6 +190,7 @@ describe('StreamDeleteConfirmDialog', () => {
 
       rerender(
         <StreamDeleteConfirmDialog
+        streamId="3"
           {...base}
           impact={{ status: 'error', message: 'HTTP 500' }}
           onConfirm={onConfirm}

@@ -10,7 +10,7 @@ import {
   effectiveStreamSeverity,
   normalizeSeverityInput,
   severityToRuntimeStatus,
-  worstOperationalSeverity,
+  groupOperationalSeverity,
   type StreamOperationalSeverity,
 } from './stream-operational-status'
 import { formatOperationalPercentKnown, formatThroughputEps } from './observability-format'
@@ -126,6 +126,7 @@ export function formatSuccessRate(pct: number, known: boolean): string {
 
 export type StreamRateRow = {
   events1h: number
+  windowDeliveries?: number | null
   ingestEps: number
   eps1m?: number | null
   eps5m?: number | null
@@ -351,7 +352,7 @@ export type GroupOperationalStats = {
 
 /**
  * Group status = worst stream operational severity (inheritance, not count/average).
- * Critical > Warning > Stopped > Healthy.
+ * Critical > Warning > Healthy > Stopped: the group is Stopped only when every Stream is.
  */
 export function computeGroupOperationalStats(rows: readonly StreamConsoleRow[]): GroupOperationalStats {
   let criticalCount = 0
@@ -368,10 +369,10 @@ export function computeGroupOperationalStats(rows: readonly StreamConsoleRow[]):
     else if (severity === 'warning') warningCount += 1
     else if (severity === 'stopped') stoppedCount += 1
     else healthyCount += 1
-    if (row.hasRuntimeApiSnapshot) totalEvents += row.events1h
+    totalEvents += row.windowDeliveries ?? 0
   }
 
-  const operationalSeverity = rows.length ? worstOperationalSeverity(severities) : 'healthy'
+  const operationalSeverity = rows.length ? groupOperationalSeverity(severities) : 'healthy'
 
   return {
     operationalSeverity,
@@ -385,11 +386,12 @@ export function computeGroupOperationalStats(rows: readonly StreamConsoleRow[]):
   }
 }
 
+/** An event sent on two Routes is two deliveries, so this is not a number of source events. */
 export function formatCompactEventCount(totalEvents: number): string {
   if (totalEvents <= 0) return ''
-  if (totalEvents >= 1_000_000) return `${(totalEvents / 1_000_000).toFixed(1)}M Events`
-  if (totalEvents >= 1_000) return `${(totalEvents / 1_000).toFixed(1)}K Events`
-  return `${totalEvents.toLocaleString()} Events`
+  if (totalEvents >= 1_000_000) return `${(totalEvents / 1_000_000).toFixed(1)}M deliveries`
+  if (totalEvents >= 1_000) return `${(totalEvents / 1_000).toFixed(1)}K deliveries`
+  return `${totalEvents.toLocaleString()} ${totalEvents === 1 ? 'delivery' : 'deliveries'}`
 }
 
 export function formatGroupHeaderSummary(stats: GroupOperationalStats): string {

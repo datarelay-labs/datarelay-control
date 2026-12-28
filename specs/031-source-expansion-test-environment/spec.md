@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define **isolated Docker-backed test infrastructure** and **fixture contracts** for automated validation of **DATABASE_QUERY**, **REMOTE_FILE_POLLING**, and **Data Backfill** behavior (`specs/028-database-query-source/spec.md`, `specs/029-remote-file-polling-source/spec.md`, `specs/030-data-backfill/spec.md`). This spec is **infrastructure and test-matrix authority only**: it does not change runtime semantics, StreamRunner transaction ownership, or checkpoint-after-delivery rules (`specs/002-runtime-pipeline/spec.md`, `.specify/memory/constitution.md`).
+Define **isolated native test fixtures** and **fixture contracts** for automated validation of **DATABASE_QUERY**, **REMOTE_FILE_POLLING**, and **Data Backfill** behavior (`specs/028-database-query-source/spec.md`, `specs/029-remote-file-polling-source/spec.md`, `specs/030-data-backfill/spec.md`). This spec is **infrastructure and test-matrix authority only**: it does not change runtime semantics, StreamRunner transaction ownership, or checkpoint-after-delivery rules (`specs/002-runtime-pipeline/spec.md`, `.specify/memory/constitution.md`).
 
 ## Non-goals
 
@@ -20,15 +20,15 @@ Define **isolated Docker-backed test infrastructure** and **fixture contracts** 
 
 ## A. DATABASE_QUERY tests
 
-### A.1 Docker services (isolated)
+### A.1 Fixture services (isolated)
 
-| Service name (compose) | Role |
+| Fixture name | Role |
 | --- | --- |
 | `postgres-query-test` | PostgreSQL wire target for `db_type: POSTGRESQL` adapter tests. |
 | `mysql-query-test` | MySQL wire target for `db_type: MYSQL` adapter tests. |
 | `mariadb-query-test` | MariaDB wire target for `db_type: MARIADB` adapter tests. |
 
-Each service must use a **dedicated image**, **non-default host ports** (avoid clashing with developer `5432` / `3306`), **named volumes scoped to this compose project**, and credentials **distinct from any production or platform database**. These containers simulate **customer databases** read by DATABASE_QUERY sources; they are **not** the GDC platform PostgreSQL.
+Each fixture must use a **dedicated private data directory**, **non-default loopback ports** (avoid clashing with developer `5432` / `3306`), and credentials **distinct from any production or platform database**. These fixtures simulate **customer databases** read by DATABASE_QUERY sources; they are **not** the GDC platform PostgreSQL.
 
 ### A.2 Seed data (relational)
 
@@ -60,9 +60,9 @@ Seeds must be **repeatable** (`CREATE IF NOT EXISTS` / `INSERT … ON CONFLICT` 
 
 ## B. REMOTE_FILE_POLLING tests
 
-### B.1 Docker services (isolated)
+### B.1 Fixture services (isolated)
 
-| Service name (compose) | Role |
+| Fixture name | Role |
 | --- | --- |
 | `sftp-test` | OpenSSH (or equivalent) with SFTP subsystem enabled; seeded home or chroot with `/data` tree. |
 | `ssh-scp-test` | SSH with SCP enabled; may share image with SFTP if documented; distinct hostname/keys from `sftp-test` for host-key isolation cases. |
@@ -71,7 +71,7 @@ Host keys, user accounts, and data roots must be **fixture-only**. No trust-on-f
 
 ### B.2 Seed files (remote layout)
 
-Under a consistent root (e.g. `/data` in container):
+Under a consistent root (e.g. `/data` in the fixture root):
 
 | Path | Content |
 | --- | --- |
@@ -128,19 +128,13 @@ Under a consistent root (e.g. `/data` in container):
 
 ---
 
-## D. Scripts (planned)
+## D. Scripts
 
-All paths are **normative targets** for implementation; scripts must be executable, idempotent where stated, and callable from CI and local dev.
+The active native fixture provisioning is `scripts/test/native-source-fixtures.sh`, started by `scripts/test/run-native-backend.sh` (modes `source`, `runtime`, `full`). Fixture scripts must be executable, idempotent where stated, and callable from CI and local dev; each fixture runs as a private loopback process with its own data directory and is removed when the runner exits.
 
 | Script | Responsibility |
 | --- | --- |
-| `scripts/testing/source-expansion/start-source-test-stack.sh` | `docker compose` up for query + remote fixtures; wait-for-healthy; print connection parameters (host ports, users) for test env only. |
-| `scripts/testing/source-expansion/stop-source-test-stack.sh` | Compose down; optional `--volumes` gated by **E. Safety**. |
-| `scripts/testing/source-expansion/seed-database-fixtures.sh` | Apply SQL seeds to **query-test** databases only; idempotent. |
-| `scripts/testing/source-expansion/seed-remote-file-fixtures.sh` | Copy or generate fixture tree into SFTP/SCP volumes; idempotent. |
-| `scripts/testing/source-expansion/run-source-expansion-e2e.sh` | Run pytest or equivalent E2E suite against the stack; non-zero exit on failure. |
-
-Compose file name and location (e.g. `docker-compose.source-expansion-test.yml` at repo root) are **implementation choices** but must be referenced from the start/stop scripts once added.
+| `scripts/testing/source-expansion/run-source-expansion-e2e.sh` | Run pytest or equivalent E2E suite against the fixtures; non-zero exit on failure. |
 
 ---
 
@@ -148,10 +142,10 @@ Compose file name and location (e.g. `docker-compose.source-expansion-test.yml` 
 
 | Rule | Detail |
 | --- | --- |
-| **Isolated containers and databases** | All services in this spec run under a dedicated compose project name and network; no host filesystem mounts to production data directories. |
+| **Isolated fixtures and databases** | All fixtures in this spec run as private loopback processes with dedicated data directories; never on production data directories. |
 | **Must not touch production/platform DB** | GDC application PostgreSQL (`DATABASE_URL` for the app) must never be targeted by seed scripts. Test catalog for stream definitions may use a **separate** test-only Postgres instance or documented test profile—never operator production. |
-| **Must not reuse `gdc` or `datarelay` unless explicitly documented** | Default database names, users, and compose project names must differ (e.g. `gdc_source_expansion_*`). Any exception requires a bold **EXCEPTION** subsection with owner approval and CI guardrails. |
-| **Destructive reset requires explicit confirmation** | `stop-source-test-stack.sh --volumes` or similar must prompt or require `CONFIRM=1`; document in script `--help`. |
+| **Must not reuse `gdc` or `datarelay` unless explicitly documented** | Default database names and users must differ (e.g. `gdc_source_expansion_*`). Any exception requires a bold **EXCEPTION** subsection with owner approval and CI guardrails. |
+| **Destructive reset requires explicit confirmation** | Any fixture data reset outside a runner-owned private directory must prompt or require `CONFIRM=1`; document in script `--help`. |
 | **Idempotent seeds** | Re-running seed scripts on a healthy stack leaves fixture state consistent without duplicate key explosions or unbounded growth (use fixed surrogate keys or TRUNCATE only fixture tables). |
 
 ---
@@ -161,7 +155,7 @@ Compose file name and location (e.g. `docker-compose.source-expansion-test.yml` 
 - `specs/028-database-query-source/spec.md`
 - `specs/029-remote-file-polling-source/spec.md`
 - `specs/030-data-backfill/spec.md`
-- `specs/018-continuous-test-environment/spec.md` (parallel continuous test stack)
+- `specs/018-continuous-test-environment/spec.md` (parallel continuous test environment)
 - `specs/002-runtime-pipeline/spec.md`
 - `specs/004-delivery-routing/spec.md`
 - `.specify/memory/constitution.md`

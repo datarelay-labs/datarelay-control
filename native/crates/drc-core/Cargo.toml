@@ -1,0 +1,18 @@
+[package]
+name = "drc-core"
+description = "Data Relay Control data-plane value model and Python-compatible JSON codec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ahash.workspace = true
+indexmap.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

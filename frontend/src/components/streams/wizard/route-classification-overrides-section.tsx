@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useContext, useMemo } from 'react'
+import { WizardDestinationNamesContext, wizardRouteLabel } from './wizard-destination-names'
 import {
   isDuplicateRouteClassificationOverride,
 } from './wizard-governance-persist'
@@ -31,21 +32,25 @@ function defaultClassificationOverride(): WizardRouteClassificationOverride {
 export function RouteClassificationOverridesSection({
   state,
   routeDrafts,
+  allRouteDrafts = routeDrafts,
   onChange,
 }: {
   state: Pick<WizardDataProtectionState, 'routeClassificationOverrides'>
   routeDrafts: readonly WizardRouteDraft[]
+  /** All Routes of the Stream, so that a Route has the same number here as in the other lists. */
+  allRouteDrafts?: readonly WizardRouteDraft[]
   onChange: (patch: Partial<WizardDataProtectionState>) => void
 }) {
   const overrides = state.routeClassificationOverrides
 
+  const destinationNames = useContext(WizardDestinationNamesContext)
   const routeLabels = useMemo(() => {
     const labels = new Map<string, string>()
-    routeDrafts.forEach((draft, index) => {
-      labels.set(draft.key, `Route ${index + 1} (dest #${draft.destinationId})`)
+    allRouteDrafts.forEach((draft, index) => {
+      labels.set(draft.key, wizardRouteLabel(index, draft.destinationId, destinationNames))
     })
     return labels
-  }, [routeDrafts])
+  }, [allRouteDrafts, destinationNames])
 
   const updateOverrides = (next: WizardRouteClassificationOverride[]) => {
     onChange({ routeClassificationOverrides: next })
@@ -61,12 +66,15 @@ export function RouteClassificationOverridesSection({
     })
   }
 
+  // A row without a Route is never shown again and is only reported as "skipped" at Deploy.
+  const availableDraft = routeDrafts.find(
+    (draft) => !isDuplicateRouteClassificationOverride(overrides, draft.key),
+  )
+
   const addOverride = () => {
-    const availableDraft = routeDrafts.find(
-      (draft) => !isDuplicateRouteClassificationOverride(overrides, draft.key),
-    )
+    if (!availableDraft) return
     const next = defaultClassificationOverride()
-    if (availableDraft) next.routeDraftKey = availableDraft.key
+    next.routeDraftKey = availableDraft.key
     onChange({ routeClassificationOverrides: [...overrides, next] })
   }
 
@@ -87,7 +95,7 @@ export function RouteClassificationOverridesSection({
         <button
           type="button"
           onClick={addOverride}
-          disabled={routeDrafts.length === 0}
+          disabled={availableDraft == null}
           className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200/90 bg-white px-2 text-[10px] font-semibold text-violet-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gdc-border dark:bg-gdc-card dark:text-violet-300"
           data-testid="route-classification-override-add"
         >

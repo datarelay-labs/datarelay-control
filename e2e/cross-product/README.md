@@ -4,19 +4,7 @@ Cartesian-product suite for Data Relay. **Does not replace** the existing 332-sc
 
 ## Commands
 
-```bash
-# From repo root
-./e2e/run-full-e2e-lab.sh generate-cross-product
-./e2e/run-full-e2e-lab.sh validate-cross-product
-./e2e/run-full-e2e-lab.sh run-cross-product
-GDC_XP_SHARD=xp-normal-000 ./e2e/run-full-e2e-lab.sh run-cross-product-shard
-./e2e/run-full-e2e-lab.sh merge-cross-product-results
-./e2e/run-full-e2e-lab.sh validate-cross-product-results
-./e2e/run-full-e2e-lab.sh cleanup-cross-product
-./e2e/run-full-e2e-lab.sh report-cross-product
-```
-
-Or via npm in `e2e/`:
+Run via npm in `e2e/`:
 
 - `npm run generate-cross-product`
 - `npm run validate-cross-product`

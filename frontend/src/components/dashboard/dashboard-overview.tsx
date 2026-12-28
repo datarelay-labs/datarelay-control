@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Ref
 import { lazy, Suspense, useLayoutEffect, useMemo, useState } from 'react'
 import { loadDashboardRefreshMs, persistDashboardRefreshMs } from '../../localPreferences'
 import { Link } from 'react-router-dom'
-import { NAV_PATH, newStreamPath } from '../../config/nav-paths'
+import { NAV_PATH, newStreamPath, schemaChangesPath } from '../../config/nav-paths'
 import { dashboardPriorityInvestigations } from './dashboard-priority-investigations'
 import { cn } from '../../lib/utils'
 import { useSessionCapabilities } from '../../lib/rbac'
@@ -26,6 +26,7 @@ import { useDashboardOverviewData } from './use-dashboard-overview-data'
 import { RuntimeFixtureModeBanner } from '../runtime/runtime-fixture-mode-banner'
 import { PagePurposeHeader, type PageHelpContent } from '../ui/page-purpose-header'
 import { buttonClassName } from '../ui/button-classes'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const DashboardLiveFlowsPanel = lazy(() => import('./dashboard-live-flows-panel')
   .then((module) => ({ default: module.DashboardLiveFlowsPanel })))
@@ -158,10 +159,10 @@ export function DashboardOverview() {
         { count: operationalIssues.lowVolumeStreams, label: 'Low-volume streams', to: NAV_PATH.streams + '?filter=low-volume' },
         { count: runtimeHealthAttention.routes, label: 'Routes needing health review', to: NAV_PATH.routes },
         { count: runtimeHealthAttention.destinations, label: 'Destinations needing health review', to: NAV_PATH.destinations },
-        { count: operationalIssues.schemaDriftCount, label: 'Schema changes to review', to: NAV_PATH.governance },
+        { count: operationalIssues.schemaDriftCount, label: 'Schema changes to review', to: schemaChangesPath(bundle?.dashboard?.open_schema_field_drift_streams) },
         { count: operationalIssues.destinationCapacityWarnings, label: 'Destination capacity warnings', to: NAV_PATH.destinations + '?filter=warning' },
       ].filter((item) => item.count != null && item.count > 0),
-    [operationalIssues, overallHealth.warning, overallHealth.critical, runtimeHealthAttention],
+    [bundle?.dashboard, operationalIssues, overallHealth.warning, overallHealth.critical, runtimeHealthAttention],
   )
   // Deferred alerts/dashboard reads may fail while the authoritative runtime
   // snapshot remains valid. Do not imply that every incident source was checked.
@@ -248,7 +249,7 @@ export function DashboardOverview() {
           <p className="min-w-0 flex-1">
             Operational snapshot last reported
             {snapshotTimestampValid ? (
-              <> at <time dateTime={snapshotUpdatedAt}>{new Date(snapshotUpdatedAt!).toLocaleString()}</time></>
+              <> at <time dateTime={snapshotUpdatedAt}>{formatTimestampWithResolvedTimezone(snapshotUpdatedAt)}</time></>
             ) : ' with an unverified timestamp'}.
             {' '}Current collection, Route delivery and configured inventory are not verified. Refresh before treating a status as live.
           </p>
@@ -319,7 +320,7 @@ export function DashboardOverview() {
                 className={cn(
                   'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
                   hasAnyAttention || attentionUnknown
-                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-300'
+                    ? 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
                     : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300',
                 )}
                 aria-hidden
@@ -421,7 +422,7 @@ export function DashboardOverview() {
                     to={item.to}
                     className="group flex items-center gap-2 rounded-lg border border-slate-200/80 px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-gdc-border dark:text-slate-100 dark:hover:bg-gdc-rowHover"
                   >
-                    <span className="font-semibold tabular-nums text-amber-600 dark:text-amber-300">{item.count}</span>
+                    <span className="font-semibold tabular-nums text-amber-800 dark:text-amber-300">{item.count}</span>
                     <span className="min-w-0 flex-1">{item.label}</span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-slate-600 dark:group-hover:text-slate-200" aria-hidden />
                   </Link>

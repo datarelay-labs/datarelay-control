@@ -263,7 +263,12 @@ def build_session_login_request_parts(
         login_url = merge_rendered_query_params(login_url, qflat, ctx)
 
     if mode == "form_urlencoded":
-        hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        # The login form starts with a JSON Content-Type. That never describes a form body, so it is replaced;
+        # any other Content-Type was chosen on purpose and is kept.
+        ct_key = next((k for k in hdrs if k.lower() == "content-type"), "Content-Type")
+        ct_media = hdrs.get(ct_key, "").split(";", 1)[0].strip().lower()
+        if ct_media in {"", "application/json"}:
+            hdrs[ct_key] = "application/x-www-form-urlencoded"
         raw_tmpl = str(auth_cfg.get("login_body_raw") or "").strip()
         if raw_tmpl:
             body_str = render_session_login_template(raw_tmpl, ctx)

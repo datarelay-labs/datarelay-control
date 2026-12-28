@@ -50,6 +50,16 @@ function replayPriority(status: string): GovernanceActionPriority {
   return 'medium'
 }
 
+/** The page where the operator works through one kind of open item. */
+const ATTENTION_PATH: Readonly<Record<string, string>> = {
+  failed_replays: `${NAV_PATH.governanceReplay}?status=FAILED`,
+  pending_replays: `${NAV_PATH.governanceReplay}?status=PENDING`,
+  failed_notifications: NAV_PATH.governanceNotifications,
+  pending_approvals: NAV_PATH.governanceApprovals,
+  open_violations: NAV_PATH.governanceViolations,
+  quarantined_events: NAV_PATH.governanceQuarantine,
+}
+
 export function sortGovernanceActionQueue(items: GovernanceActionQueueItem[]): GovernanceActionQueueItem[] {
   return [...items].sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority])
 }
@@ -76,7 +86,7 @@ export function buildGovernanceActionQueue(
       ctas: [
         {
           label: 'View details',
-          to: NAV_PATH.governanceOperations,
+          to: ATTENTION_PATH[row.category] ?? NAV_PATH.governanceOperations,
           testId: `gov-queue-view-${row.category}`,
         },
       ],

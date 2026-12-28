@@ -1,5 +1,5 @@
 import { Loader2, X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { OP_LABEL } from '../../lib/operator-vocabulary'
 
 type GovernanceInvestigationDrawerProps = {
@@ -39,7 +39,18 @@ export function GovernanceInvestigationDrawer({
   related,
   relatedTestId = 'governance-drawer-related',
 }: GovernanceInvestigationDrawerProps) {
-  if (!hasContent && !loading) return null
+  const open = hasContent || loading
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A confirmation dialog above the drawer handles its own Escape.
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose, open])
+
+  if (!open) return null
 
   return (
     <div
@@ -51,6 +62,8 @@ export function GovernanceInvestigationDrawer({
       <aside
         className="flex h-full w-full max-w-lg flex-col border-l border-slate-200 bg-white shadow-xl dark:border-gdc-border dark:bg-gdc-card"
         data-testid={testId}
+        role="dialog"
+        aria-label={title}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border-b border-slate-200 px-4 py-3 dark:border-gdc-border">
@@ -78,14 +91,14 @@ export function GovernanceInvestigationDrawer({
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           {loading ? (
-            <div className="flex items-center gap-2 text-sm text-slate-500">
+            <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-gdc-muted">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
               Loading…
             </div>
           ) : hasContent ? (
             <>
               <section className="space-y-2" data-testid={whatHappenedTestId}>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{OP_LABEL.whatHappened}</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{OP_LABEL.whatHappened}</p>
                 {whatHappened}
               </section>
 
@@ -93,7 +106,7 @@ export function GovernanceInvestigationDrawer({
                 className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-gdc-border"
                 data-testid={whyTestId}
               >
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{OP_LABEL.why}</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{OP_LABEL.why}</p>
                 {why}
               </section>
 
@@ -102,14 +115,14 @@ export function GovernanceInvestigationDrawer({
                   className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-gdc-border"
                   data-testid={relatedTestId}
                 >
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Related objects</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Related objects</p>
                   {related}
                 </section>
               ) : null}
 
               {whatShouldIDo ? (
                 <section className="space-y-2" data-testid={whatShouldIDoTestId}>
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{OP_LABEL.whatShouldIDo}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted">{OP_LABEL.whatShouldIDo}</p>
                   {whatShouldIDo}
                 </section>
               ) : null}

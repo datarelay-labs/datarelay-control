@@ -16,6 +16,17 @@ import {
 import { compatibleGovernancePreload } from '../../lib/stream-governance-snapshot'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
+import { Link } from 'react-router-dom'
+import { streamEditPath } from '../../config/nav-paths'
+import { deliveryBehaviorLabel } from './wizard/wizard-data-protection-summary'
+
+const DELIVERY_BEHAVIOR_TEXT: Record<string, string> = {
+  continue: deliveryBehaviorLabel('continue'),
+  quarantine: deliveryBehaviorLabel('quarantine'),
+  block: deliveryBehaviorLabel('block'),
+  require_review: 'Require review',
+}
 
 function countPolicyMetrics(rules: Array<PolicyRule | RoutePolicyRule>) {
   const enabled = rules.filter((r) => r.enabled)
@@ -109,7 +120,7 @@ export function PolicyPanel({
         setError('Policy APIs unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -130,7 +141,7 @@ export function PolicyPanel({
       setMessage('Rule updated.')
       await load()
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setMessage(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -166,6 +177,20 @@ export function PolicyPanel({
       {message ? (
         <p className="mt-2 text-[11px] font-medium text-emerald-800 dark:text-emerald-200" role="status">
           {message}
+        </p>
+      ) : null}
+
+      {routeEffective?.override_delivery_behavior ? (
+        <p
+          role="status"
+          data-testid="policy-override-note"
+          className="mt-2 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-2 text-[12px] text-violet-950 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-100"
+        >
+          In force for this Route: <strong>{DELIVERY_BEHAVIOR_TEXT[routeEffective.override_delivery_behavior] ?? routeEffective.override_delivery_behavior}</strong> (Override Policy). It is set under{' '}
+          <Link to={streamEditPath(String(streamId))} className="font-semibold underline underline-offset-2">
+            Route Processing of the Data Flow
+          </Link>
+          , not by the rules below.
         </p>
       ) : null}
 
@@ -209,7 +234,7 @@ export function PolicyPanel({
                   className={cn(opTd, 'text-slate-500 dark:text-gdc-muted')}
                   colSpan={canOperate && isRouteScope ? 5 : 4}
                 >
-                  {loading ? 'Loading…' : routeEffective && routeEffective.rule_count > 0 ? 'No route-local policy rules. Effective ' + routeEffective.processing_status + ' configuration applies from ' + routeEffective.persisted_source + ' scope (' + routeEffective.rule_count + ' rule(s)).' : 'No policy rules.'}
+                  {loading ? 'Loading…' : routeEffective && routeEffective.rule_count > 0 ? 'No route-local policy rules. Effective ' + routeEffective.processing_status + ' configuration applies from ' + routeEffective.persisted_source + ' scope (' + routeEffective.rule_count + ' rule(s)).' : routeEffective?.override_delivery_behavior ? 'No policy rules. The override above applies.' : 'No policy rules.'}
                 </td>
               </tr>
             ) : (

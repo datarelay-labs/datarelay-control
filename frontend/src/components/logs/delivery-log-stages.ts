@@ -5,7 +5,7 @@
  */
 
 import type { LogExplorerRow } from './logs-types'
-import { pipelineStageLabel } from './logs-types'
+import { pipelineStageCategory, pipelineStageLabel } from './logs-types'
 
 /** Pipeline lifecycle categories for manual Logs Explorer filtering (not URL tokens). */
 export const PIPELINE_STAGE_FILTER_OPTIONS = [
@@ -14,6 +14,7 @@ export const PIPELINE_STAGE_FILTER_OPTIONS = [
   'SOURCE',
   'PARSING',
   'MAPPING',
+  'GOVERNANCE',
   'DELIVERY',
   'RETRY',
   'CHECKPOINT',
@@ -141,6 +142,7 @@ export const STREAM_RUNNER_DELIVERY_LOG_STAGES = [
   'route_retry_success',
   'route_retry_failed',
   'source_rate_limited',
+  'source_item_skipped',
   'destination_rate_limited',
   'route_skip',
   'route_unknown_failure_policy',
@@ -186,6 +188,7 @@ const STAGE_DISPLAY_LABELS: Record<string, string> = {
   run_complete: 'Run complete',
   checkpoint_update: 'Checkpoint update',
   source_rate_limited: 'Source rate limited',
+  source_item_skipped: 'Source file not read completely',
   destination_rate_limited: 'Destination rate limited',
   schema_drift_policy: 'Schema Drift Policy',
   schema_drift_policy_auto_protect_applied: 'Auto Protect Applied',
@@ -249,5 +252,5 @@ export function rowMatchesStageFilter(
   if (isBackendDeliveryLogStageToken(stageFilter) && backendStage === stageFilter.toLowerCase()) {
     return true
   }
-  return pipelineStageLabel(row) === stageFilter
+  return (pipelineStageCategory(backendStage) ?? pipelineStageLabel(row)) === stageFilter
 }

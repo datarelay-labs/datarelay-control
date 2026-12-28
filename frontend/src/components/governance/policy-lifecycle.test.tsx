@@ -258,7 +258,7 @@ describe('Policy lifecycle UI', () => {
 
       await user.click(await screen.findByTestId('policy-lifecycle-activate'))
 
-      expect(await screen.findByRole('alert')).toHaveTextContent('GOVERNANCE_POLICY_LIFECYCLE')
+      expect(await screen.findByRole('alert')).toHaveTextContent('invalid status transition')
       expect(screen.queryByTestId('policy-activate-override-dialog')).not.toBeInTheDocument()
     })
   })

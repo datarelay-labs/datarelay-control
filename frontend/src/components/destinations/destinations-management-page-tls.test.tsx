@@ -77,7 +77,7 @@ describe('DestinationsManagementPage — SYSLOG_TLS', () => {
           tls_enabled: true,
           tls_verify_mode: 'strict',
           tls_server_name: 'splunk.internal',
-          tls_ca_cert_path: '/etc/gdc/tls/ca.pem',
+          tls_ca_cert_path: '/etc/datarelay-control/tls/ca.pem',
         },
         rate_limit_json: {},
         enabled: true,
@@ -158,7 +158,7 @@ describe('DestinationsManagementPage — SYSLOG_TLS', () => {
     fireEvent.change(screen.getByLabelText(/^host/i), { target: { value: 'siem.example' } })
     fireEvent.change(screen.getByLabelText(/^port/i), { target: { value: '6514' } })
     fireEvent.change(screen.getByLabelText(/CA Certificate Path/i), {
-      target: { value: '/etc/gdc/tls/ca.pem' },
+      target: { value: '/etc/datarelay-control/tls/ca.pem' },
     })
 
     fireEvent.click(screen.getByRole('button', { name: /save destination/i }))
@@ -171,7 +171,7 @@ describe('DestinationsManagementPage — SYSLOG_TLS', () => {
     expect(payload.destination_type).toBe('SYSLOG_TLS')
     expect(payload.config_json.tls_enabled).toBe(true)
     expect(payload.config_json.tls_verify_mode).toBe('strict')
-    expect(payload.config_json.tls_ca_cert_path).toBe('/etc/gdc/tls/ca.pem')
+    expect(payload.config_json.tls_ca_cert_path).toBe('/etc/datarelay-control/tls/ca.pem')
     expect(payload.config_json.host).toBe('siem.example')
     expect(payload.config_json.port).toBe(6514)
   })

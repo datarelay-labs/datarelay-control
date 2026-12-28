@@ -11,7 +11,8 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
-from app.pollers.http_query_params import httpx_body_kwargs
+from app.pollers.http_query_params import httpx_body_kwargs, merge_url_query_params
+from app.runtime.errors import without_errno
 from app.connectors.schemas import (
     ConnectorAuthLabEffectiveRequest,
     ConnectorAuthLabResponse,
@@ -249,31 +250,31 @@ def _parse_token_custom_headers(val: Any) -> dict[str, str]:
 def _vendor_jwt_validate_credentials(auth_cfg: dict[str, Any], mode: str) -> str | None:
     if mode == "basic_user_api_key":
         if not str(auth_cfg.get("user_id") or "").strip() or not str(auth_cfg.get("api_key") or ""):
-            return "user_id and api_key are required for basic_user_api_key"
+            return "Enter the User ID and the API Key."
     elif mode == "basic_user_password":
         uid = str(auth_cfg.get("user_id") or "").strip()
         pw = str(auth_cfg.get("basic_password") or auth_cfg.get("password") or "").strip()
         if not uid or not pw:
-            return "user_id and basic_password are required for basic_user_password"
+            return "Enter the User ID and the Password."
     elif mode == "basic_client_secret":
         cid = str(auth_cfg.get("oauth2_client_id") or auth_cfg.get("client_id") or "").strip()
         sec = str(auth_cfg.get("oauth2_client_secret") or auth_cfg.get("client_secret") or "").strip()
         if not cid or not sec:
-            return "oauth2_client_id and oauth2_client_secret are required for basic_client_secret"
+            return "Enter the Client ID and the Client Secret."
     elif mode == "bearer":
         tok = str(auth_cfg.get("bearer_token") or auth_cfg.get("refresh_token") or "").strip()
         if not tok:
             return "bearer_token or refresh_token is required for bearer token exchange"
     elif mode == "api_key_header":
         if not str(auth_cfg.get("api_key_name") or "").strip() or str(auth_cfg.get("api_key_value") or "") == "":
-            return "api_key_name and api_key_value are required for api_key_header"
+            return "Enter the name and the value of the API key header."
     elif mode == "api_key_query":
         if not str(auth_cfg.get("api_key_name") or "").strip() or str(auth_cfg.get("api_key_value") or "") == "":
-            return "api_key_name and api_key_value are required for api_key_query"
+            return "Enter the name and the value of the API key query parameter."
     elif mode == "custom_headers":
         ch = _parse_token_custom_headers(auth_cfg.get("token_custom_headers"))
         if not ch:
-            return "token_custom_headers must be a non-empty JSON object for custom_headers"
+            return "Enter at least one header in Token request custom headers (JSON)."
     return None
 
 
@@ -384,11 +385,12 @@ def merge_vendor_access_into_target(
         return headers, params
     if inj == "custom_header":
         name = str(auth_cfg.get("access_token_header_name") or "Authorization").strip()
-        if name.lower() == "authorization":
-            pref = str(auth_cfg.get("access_token_header_prefix") or "Bearer").strip()
-            headers[name] = f"{pref} {access_token}".strip() if pref else access_token
-        else:
-            headers[name] = access_token
+        pref = str(auth_cfg.get("access_token_header_prefix") or "Bearer").strip()
+        # "Bearer" is the stored default of every connector: a header other than Authorization gets the bare
+        # token unless the operator typed a prefix of its own (F-2811).
+        if name.lower() != "authorization" and pref.lower() == "bearer":
+            pref = ""
+        headers[name] = f"{pref} {access_token}" if pref else access_token
         return headers, params
     if inj in {"query_param", "query"}:
         qn = str(auth_cfg.get("access_token_query_name") or "access_token").strip() or "access_token"
@@ -511,7 +513,7 @@ def vendor_jwt_run_token_exchange(
             token_method_u,
             resolved_url,
             headers=tok_headers,
-            params=merged_q if merged_q else None,
+            params=merge_url_query_params(resolved_url, merged_q),
             follow_redirects=False,
             **body_kw,
         )
@@ -612,7 +614,7 @@ def _fail(
         status_code=status_code,
         response_sample=sample,
         error_code=error_code,
-        message=message,
+        message=without_errno(message),
         token_obtained=tok,
         session_cookie_obtained=sess,
     )
@@ -675,7 +677,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -692,7 +694,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 auth=(user, pw),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
@@ -709,7 +711,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -732,7 +734,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, headers),
             )
@@ -806,7 +808,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -904,7 +906,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -930,7 +932,7 @@ def execute_authenticated_http(
                 target_method_u,
                 target_url,
                 headers=res_headers,
-                params=params or None,
+                params=merge_url_query_params(target_url, params),
                 follow_redirects=False,
                 **resource_json_kw(target_method_u, target_body, res_headers),
             )
@@ -1154,7 +1156,7 @@ def _session_flow(
             target_method_u,
             target_url,
             headers=res_headers,
-            params=params or None,
+            params=merge_url_query_params(target_url, params),
             follow_redirects=False,
             **resource_json_kw(target_method_u, target_body, res_headers),
         )
@@ -1295,10 +1297,36 @@ def run_stream_api_authenticated_request(
     target_headers: dict[str, Any],
     target_params: dict[str, Any],
     target_body: Any,
+    approved_probe_route: Any = None,
 ) -> ConnectorAuthLabResponse:
     """Stream API Test: authenticated probe request against the connector base URL."""
 
     path_origin = connector_base_url.rstrip("/")
+    if approved_probe_route is not None:
+        from app.http.bounded_probe import ApprovedProbeRoute, BoundedProbeClient, ProbeRejected
+
+        normalized = normalize_auth_type(auth_type)
+        if (type(approved_probe_route) is not ApprovedProbeRoute
+                or target_url != approved_probe_route.url
+                or verify_ssl is not True or proxy is not None
+                or target_method != "GET" or target_params or target_body is not None
+                or normalized not in {"no_auth", "basic", "bearer", "api_key"}
+                or (normalized == "api_key" and str(auth_config.get("api_key_location") or "headers").lower()
+                    not in {"header", "headers"})):
+            raise ProbeRejected()
+        from app.http.saved_credential import resource_auth_for_executor, SavedCredentialRejected
+        try:
+            bounded_auth=resource_auth_for_executor({**dict(auth_config or {}),"auth_type":normalized})
+        except SavedCredentialRejected:
+            raise ProbeRejected() from None
+        return execute_authenticated_http(
+            BoundedProbeClient(approved_probe_route, reject_credential_echo=normalized!="no_auth"),
+            auth_type=normalized, auth_cfg=bounded_auth,
+            target_method=target_method, target_url=target_url,
+            target_headers=target_headers, target_params=target_params,
+            target_body=target_body, path_origin=path_origin,
+            mode="stream_api_test",
+        )
     with lab_client(
         api_origin,
         verify_ssl=verify_ssl,

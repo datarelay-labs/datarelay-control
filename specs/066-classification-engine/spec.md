@@ -15,7 +15,7 @@ Rule-based data classification after Sensitive Detection and before Protection.
 | pii | CONFIDENTIAL |
 | security_metadata | INTERNAL |
 
-Explicit `stream_classification_rules` override defaults when matched.
+Explicit `stream_classification_rules` override defaults when matched. A rule overrides the default of the sensitivity class it matches; other detected classes keep their default, and the highest level wins.
 
 ## Event fields
 

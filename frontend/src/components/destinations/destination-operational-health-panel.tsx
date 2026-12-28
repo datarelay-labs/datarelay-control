@@ -11,6 +11,7 @@ import { FailureRateIndicator } from '../runtime/operational-health/failure-rate
 import { HealthBadge } from '../runtime/operational-health/health-badge'
 import { HealthScoreCard } from '../runtime/operational-health/health-score-card'
 import { HealthTrendMiniChart } from '../runtime/operational-health/health-trend-mini-chart'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const DEFAULT_WINDOW: AnalyticsWindowToken = '24h'
 
@@ -92,7 +93,7 @@ export function DestinationOperationalHealthPanel({
           setError('Health and analytics APIs unavailable for this destination.')
         }
       } catch (e) {
-        if (!cancelled && gen === loadGenRef.current) setError(e instanceof Error ? e.message : String(e))
+        if (!cancelled && gen === loadGenRef.current) setError(formatApiErrorMessage(e))
       } finally {
         if (!cancelled && gen === loadGenRef.current) setLoading(false)
       }
@@ -237,10 +238,10 @@ export function DestinationOperationalHealthPanel({
               label="Failure ratio (outcomes)"
             />
             <div>
-              <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Latency p95 / avg</p>
+              <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Latency p95 / avg</p>
               <p className="mt-0.5 text-[12px] font-semibold tabular-nums text-slate-900 dark:text-slate-50">
                 {failures?.latency_ms_p95 != null ? `${Math.round(failures.latency_ms_p95)} ms` : syntheticScore?.metrics.latency_ms_p95 != null ? `${Math.round(syntheticScore.metrics.latency_ms_p95!)} ms` : '—'}
-                <span className="font-normal text-slate-500"> · </span>
+                <span className="font-normal text-slate-500 dark:text-gdc-muted"> · </span>
                 <span className="font-normal">
                   {failures?.latency_ms_avg != null ? `${Math.round(failures.latency_ms_avg)} ms` : syntheticScore?.metrics.latency_ms_avg != null ? `${Math.round(syntheticScore.metrics.latency_ms_avg!)} ms` : '—'}
                 </span>
@@ -257,7 +258,7 @@ export function DestinationOperationalHealthPanel({
             </p>
           ) : null}
           <div className="mt-2">
-            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Failure trend</p>
+            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:text-gdc-muted">Failure trend</p>
             <HealthTrendMiniChart values={failureTrendValues} strokeClassName="text-orange-600 dark:text-orange-400" />
           </div>
         </div>

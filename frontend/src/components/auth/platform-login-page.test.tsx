@@ -1,10 +1,46 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
-import { readSession } from '../../auth/session'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { clearSession, persistSession, readSession } from '../../auth/session'
 import { PlatformLoginPage } from './platform-login-page'
 
 describe('PlatformLoginPage', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  it('explains an ended session after redirect without exposing any account details', () => {
+    persistSession({
+      access_token: 'test-access', refresh_token: 'test-refresh',
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      user: { username: 'test-user', role: 'VIEWER', status: 'ACTIVE' },
+    })
+    clearSession('reauthentication-required')
+    render(<PlatformLoginPage onAuthenticated={vi.fn()} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Your session ended. Sign in again to continue.')
+    expect(screen.queryByText(/test-access|test-refresh|test-user/)).not.toBeInTheDocument()
+  })
+
+  it('does not report session expiry on an intentional sign-out', () => {
+    persistSession({
+      access_token: 'a', refresh_token: 'r', expires_at: '2099-01-01T00:00:00Z',
+      user: { username: 'test-user', role: 'VIEWER', status: 'ACTIVE' },
+    })
+    clearSession()
+    render(<PlatformLoginPage onAuthenticated={vi.fn()} />)
+    expect(screen.queryByText(/Your session ended/)).not.toBeInTheDocument()
+  })
+
+  it('explains expiry when a stored session is already past its expiry', () => {
+    persistSession({
+      access_token: 'a', refresh_token: 'r', expires_at: '2000-01-01T00:00:00Z',
+      user: { username: 'test-user', role: 'VIEWER', status: 'ACTIVE' },
+    })
+    render(<PlatformLoginPage onAuthenticated={vi.fn()} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Your session ended. Sign in again to continue.')
+  })
+
   it('centers the Foundation sign-in layout and preserves the current product identity', () => {
     render(<PlatformLoginPage onAuthenticated={vi.fn()} />)
     expect(screen.getByTestId('gdc-login-centered')).toHaveClass('gdc-login-centered')

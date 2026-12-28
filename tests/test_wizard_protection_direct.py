@@ -318,3 +318,51 @@ def test_wizard_upsert_skips_existing_finding_rule(db_session: Session) -> None:
     assert skipped[0]["field_path"] == "$.email"
     assert skipped[0]["reason"] == wizard_protection_skip_reason("$.email")
     assert skipped[0]["existing_rule_id"] == finding_rule.id
+
+
+def test_apply_protection_on_a_finding_the_wizard_already_protects_resolves_it(db_session: Session) -> None:
+    """BFS F-401: Apply protection for a field a wizard rule already protects resolves the
+    finding against that rule instead of failing with a conflict."""
+    from app.protection.operator_workflow import apply_finding_protection
+    from app.sensitive_detection.detection import persist_sensitive_hits
+    from app.sensitive_detection.models import (
+        FINDING_STATUS_ACKNOWLEDGED,
+        FINDING_STATUS_RESOLVED,
+        StreamSensitiveFinding,
+    )
+
+    stream_id = _seed_stream(db_session)
+    wizard_rule, _ = upsert_protection_rule_direct(
+        db_session,
+        stream_id=stream_id,
+        field_path="$.email",
+        sensitivity_class="pii",
+        protection_mode=PROTECTION_MODE_PARTIAL_MASK,
+        enabled=True,
+        actor_username="wizard",
+    )
+    persist_sensitive_hits(db_session, stream_id=stream_id, events=[{"email": "user@test.com"}])
+    db_session.commit()
+    finding = db_session.query(StreamSensitiveFinding).filter_by(stream_id=stream_id).one()
+    finding.status = FINDING_STATUS_ACKNOWLEDGED
+    finding.confirm_run_count = 3
+    db_session.commit()
+
+    rule, already_protected = apply_finding_protection(
+        db_session,
+        stream_id=stream_id,
+        field_path=finding.field_path,
+        sensitivity_class=finding.sensitivity_class,
+        protection_mode=PROTECTION_MODE_HASH,
+        source_finding_id=int(finding.id),
+        enabled=True,
+        actor_username="operator",
+    )
+    db_session.commit()
+
+    assert already_protected is True
+    assert rule.id == wizard_rule.id
+    assert rule.protection_mode == PROTECTION_MODE_PARTIAL_MASK
+    db_session.refresh(finding)
+    assert finding.status == FINDING_STATUS_RESOLVED
+    assert db_session.query(StreamProtectionRule).filter_by(stream_id=stream_id).count() == 1

@@ -6,7 +6,8 @@ import copy
 import json
 from typing import Any
 
-from app.parsers.event_extractor import MappingError, extract_events
+from app.runtime.dataplane import extract_events
+from app.runtime.errors import MappingError
 from app.runtime.errors import ParserError
 from app.templates.inference.arrays import detect_event_array_candidates, pick_default_array_path
 from app.templates.inference.enrichment import detect_enrichment_candidates

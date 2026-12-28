@@ -9,11 +9,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any, Protocol
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db.delivery_log_partitions import (
     list_delivery_log_monthly_partitions,
     partition_month_from_name,
@@ -159,7 +161,22 @@ def export_partition_placeholder(
 ) -> PartitionArchiveOutcome:
     """Prepare export metadata; optional future cold-storage upload."""
 
-    local_path = f"/var/lib/gdc/archive/{target.partition_name}.dump"
+    # The hook may be supplied by an external archive tool. Reject noncanonical
+    # partition names before constructing its filesystem path.
+    if partition_month_from_name(target.partition_name) is None:
+        return PartitionArchiveOutcome(
+            partition_name=target.partition_name,
+            status="error",
+            message="partition name is not a canonical delivery_logs monthly partition",
+        )
+    root = Path(settings.GDC_PARTITION_ARCHIVE_DIR)
+    if not root.is_absolute():
+        return PartitionArchiveOutcome(
+            partition_name=target.partition_name,
+            status="error",
+            message="GDC_PARTITION_ARCHIVE_DIR must be absolute",
+        )
+    local_path = str(root / f"{target.partition_name}.dump")
     compressed = compress_export_hook(source_path=local_path, destination_path=f"{local_path}.gz")
     remote_uri: str | None = None
     if exporter is not None and not dry_run:

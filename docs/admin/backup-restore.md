@@ -50,19 +50,6 @@ Artifacts:
 - Archive and `.sha256` sidecar are owner-only mode **0600**, including partial dumps. Running the script does not encrypt a database dump. The operator is responsible for encryption-at-rest, secure key custody, offsite replication and access to the backup directory.
 - Refuses to overwrite an existing or symlinked archive/digest with the same timestamp, and refuses a zero-byte archive. Backup receipts include byte count and the SHA256 of the exact completed `.dump` or `.dump.gz` file. This digest is **integrity evidence only**, not a signature, encryption, proven restorable archive or verified isolated restore.
 
-### Docker example (backup)
-
-If Postgres runs in a container named `postgres` and your app URL is on the host:
-
-```bash
-docker exec -e DATABASE_URL="$DATABASE_URL" -e GZIP_BACKUP=1 \
-  -v /secure/backups:/backups -w /work \
-  YOUR_CLIENT_IMAGE \
-  bash -lc 'export BACKUP_DIR=/backups && /work/scripts/ops/backup-postgres.sh'
-```
-
-Mount the repo or copy the script into the image so the path exists; adjust `YOUR_CLIENT_IMAGE` to an image that contains `pg_dump` and `bash`.
-
 ### Verification after backup
 
 ```bash
@@ -106,15 +93,6 @@ Invalid `PGRESTORE_JOBS` values (zero, negative or non-integer) are rejected
 retains the established default of 4 jobs. This preflight check does not
 authorize a restore or substitute for an isolated recovery drill.
 
-### Docker example (restore)
-
-```bash
-docker exec -e DATABASE_URL="$DATABASE_URL" -e CONFIRM_RESTORE=yes \
-  -v /secure/backups:/backups -v /path/to/gdc-platform:/work -w /work \
-  YOUR_CLIENT_IMAGE \
-  bash -lc './scripts/ops/restore-postgres.sh /backups/gdc-postgres-....dump'
-```
-
 ### Verification after restore
 
 ```bash
@@ -132,7 +110,7 @@ psql "$DATABASE_URL" -c '\dt'
 
 ## UI shortcut
 
-Under **Admin Settings → Maintenance Center**, use **Backup & Restore Runbook** to jump to hosted documentation. Operators without a hosted URL should open this file in the repository: `docs/admin/backup-restore.md`.
+Under **Admin Settings → Maintenance Center**, use **Backup & Restore Runbook** to jump to hosted documentation. Without a hosted URL the same place shows the backup steps for a native install.
 
 To point the UI link at your own docs server, set at **frontend build time**:
 

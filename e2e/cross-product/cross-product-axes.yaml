@@ -73,7 +73,7 @@ axes:
 
   payload_format:
     values: [JSON]
-    notes: Runtime parsers accept JSON only (app/parsers/event_extractor.py).
+    notes: Runtime parsers accept JSON only (native/crates/drc-plane/src/extract.rs).
 
   record_path_event_root_profile:
     values: [ROOT_ARRAY, NESTED_DATA_EVENTS]

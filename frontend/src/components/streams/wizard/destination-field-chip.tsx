@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Plus, Search } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { themePortalTarget } from '../../../lib/theme-portal-target'
 import { cn } from '../../../lib/utils'
 
 /** Curated common destination field names shown in the chip popover. */
@@ -317,7 +318,7 @@ export function DestinationFieldChip({
                 )}
               </div>
             </div>,
-            document.body,
+            themePortalTarget(),
           )
         : null}
     </>

@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest'
 import type { DestinationListItem } from '../../api/gdcDestinations'
 import type { OperationalSnapshotResponse } from '../../api/operationalSnapshot'
 import type { DestinationHealthRow } from '../../api/types/gdcApi'
+import type { RuntimeLogSearchItem } from '../../api/types/gdcApi'
+import { setDisplayTimezoneCache } from '../../lib/display-timezone-cache'
 import {
   buildDestinationRuntimeLookup,
   destinationDeliveryMetricsFromHealthRow,
   destinationIssuesForListRow,
   destinationUiHealthForListRow,
   listRuntimeMetricsForDestination,
+  mapLogToDeliveryActivity,
+  mapLogToRecentFailure,
   routeMetricsFromSnapshot,
   failureCountFromAnalytics,
   computeDestinationSuccessRate,
@@ -179,7 +183,8 @@ describe('destination-runtime-metrics', () => {
     const metrics = listRuntimeMetricsForDestination(row, lookup, snapshot, healthRow(), '1h')
     expect(metrics.connectedStreams).toBe(2)
     expect(metrics.connectedRoutes).toBe(2)
-    expect(metrics.currentEps).toBeCloseTo(100 / 3600, 4)
+    // The last minute, not the 100 deliveries spread over the hour (F-2836).
+    expect(metrics.currentEps).toBeCloseTo(4.2, 4)
     expect(metrics.successRatePct).toBe(90)
     expect(metrics.hasDeliveryActivity).toBe(true)
     expect(metrics.capacityUsagePct).toBeCloseTo(84, 4)
@@ -245,11 +250,28 @@ describe('destination-runtime-metrics', () => {
     expect(destinationIssuesForListRow(row, null)).toContain('Connection refused')
   })
 
+  it('distinguishes recovered live TLS delivery from historical failures and a previous failed probe', () => {
+    const row = { ...catalogRow(7), destination_type: 'SYSLOG_TLS' as const,
+      last_connectivity_test_success: false, last_connectivity_test_at: '2026-06-23T10:00:00Z',
+      last_connectivity_test_message: 'Certificate verification failed' }
+    const health = healthRow()
+    health.metrics.current_runtime_health = 'HEALTHY'
+    health.metrics.last_success_at = '2026-06-23T10:01:00Z'
+    const metrics = listRuntimeMetricsForDestination(row, buildDestinationRuntimeLookup(null), null, health)
+    expect(metrics.health).toBe('Healthy')
+    expect(metrics.successRatePct).toBe(90)
+    expect(metrics.recoveryNote).toMatch(/recovered after the last failed connection test/)
+    expect(metrics.recentIssues).toContain('Previous connection test failed: Certificate verification failed')
+    expect(metrics.recentIssues).toContain('Historical window: High failure rate')
+    expect(destinationUiHealthForListRow({ ...row, last_connectivity_test_at: '2026-06-23T10:02:00Z' }, health, null, undefined)).toBe('Critical')
+    expect(destinationUiHealthForListRow({ ...row, destination_type: 'SYSLOG_UDP' }, health, null, undefined)).toBe('Critical')
+  })
+
   it('derives delivery metrics from health row counts', () => {
     const metrics = destinationDeliveryMetricsFromHealthRow(healthRow(), '1h')
     expect(metrics.successRatePct).toBe(90)
     expect(metrics.hasDeliveryActivity).toBe(true)
-    expect(metrics.currentEps).toBeCloseTo(100 / 3600, 4)
+    expect(metrics.averageEps).toBeCloseTo(100 / 3600, 4)
   })
 
   it('returns idle health without snapshot row instead of fake healthy', () => {
@@ -261,7 +283,7 @@ describe('destination-runtime-metrics', () => {
     expect(metrics.health).toBe('Idle')
   })
 
-  it('shows Connectivity verified - No deliveries observed (not Healthy) when the probe passed but the runtime snapshot is absent', () => {
+  it('shows UDP receipt unconfirmed (not Healthy) when the probe passed but the runtime snapshot is absent', () => {
     const lookup = buildDestinationRuntimeLookup(null)
     const row = {
       ...catalogRow(99),
@@ -269,7 +291,7 @@ describe('destination-runtime-metrics', () => {
       last_connectivity_test_at: '2026-06-23T10:00:00Z',
     }
     const metrics = listRuntimeMetricsForDestination(row, lookup, null, null, '1h')
-    expect(metrics.health).toBe('Connectivity verified · No deliveries observed')
+    expect(metrics.health).toBe('UDP sent · Receipt unconfirmed')
     expect(metrics.health).not.toBe('Healthy')
   })
 
@@ -294,5 +316,15 @@ describe('destination-runtime-metrics', () => {
     expect(routeMetricsFromSnapshot(41, [base], []).successRate5m).toBeNull()
     const measured = { ...base, delivered_eps_1m: 3 } as OperationalSnapshotResponse['routes'][number]
     expect(routeMetricsFromSnapshot(41, [measured], []).successRate5m).toBe(100)
+  })
+})
+
+describe('destination activity times (F-1701)', () => {
+  it('uses the display time zone and names it', () => {
+    setDisplayTimezoneCache({ userTimezone: 'UTC' })
+    const log = { id: 1, created_at: '2026-12-26T17:04:41+09:00', route_id: 4, stream_id: 2 } as RuntimeLogSearchItem
+    expect(mapLogToDeliveryActivity(log, new Map()).time).toBe('2026-12-26 08:04:41 UTC')
+    expect(mapLogToRecentFailure(log, new Map()).at).toBe('2026-12-26 08:04:41 UTC')
+    setDisplayTimezoneCache({ userTimezone: null })
   })
 })

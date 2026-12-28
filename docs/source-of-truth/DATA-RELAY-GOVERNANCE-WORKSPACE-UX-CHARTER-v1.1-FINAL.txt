@@ -973,3 +973,10 @@ Users configure protection ownership at the Stream level.
 --------------------------------------------------
 
 The platform executes protection behavior at the Route level.
+
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Native MCP exposes existing default/route override intent and effective previews through the same services; human authorization and existing policy rules apply equally to UI and AI. No additional engine-centric Workspace. Planned only; docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md.

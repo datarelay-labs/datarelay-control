@@ -473,3 +473,28 @@ def test_last_dedup_runtime_stats_degraded_marker(monkeypatch: pytest.MonkeyPatc
 
     out = dedup_mod.last_dedup_runtime_stats(db_session, stream_id)
     assert out == {"degraded": True}
+
+def test_scheduled_run_without_session_applies_registry_dedup(db_session: Session) -> None:
+    """Scheduler path: ``run(context)`` carries no session, yet scoped dedup must
+    still see keys delivered by earlier runs (BFS F-001)."""
+
+    fixture = _seed_stream_runtime(db_session)
+    stream_id = int(fixture["stream_id"])
+    _enable_dedup(db_session, stream_id, key_field="id", scope="last_n_hours", window_hours=24)
+
+    event = {"id": "evt-repeat", "message": "hello", "vendor": "MappedVendor"}
+    first_sender = _FakeWebhookSender()
+    first = _build_runner(poller=_FakePoller(response={"items": [dict(event)]}), webhook_sender=first_sender)
+    first.run(load_stream_context(db_session, stream_id))
+    assert len(first_sender.calls) >= 1
+    db_session.expire_all()
+    assert len(_registry_logs(db_session, stream_id)) >= 1
+
+    second_sender = _FakeWebhookSender()
+    second = _build_runner(poller=_FakePoller(response={"items": [dict(event)]}), webhook_sender=second_sender)
+    summary = second.run(load_stream_context(db_session, stream_id))
+
+    assert second_sender.calls == []
+    dedup = summary.get("dedup_summary") or {}
+    assert dedup.get("registry_seed_duplicates") == 1
+    assert dedup.get("duplicate_events") == 1

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { handleTablistKeyDown } from '../../../lib/tablist-keyboard'
 import { cn } from '../../../lib/utils'
 import { RecordSelectionWorkspace, scrollRecordSelectionWorkspaceToTop } from './record-selection-workspace'
+import { DatabaseRecordSelection } from './database-record-selection'
 import { StepApiTest } from './step-api-test'
 import type { WizardConfigState, WizardState } from './wizard-state'
 import type { OperationalSampleId } from './wizard-operational-samples'
@@ -69,8 +70,7 @@ export function StepSample({
           Sample &amp; Record Selection
         </h3>
         <p className="max-w-3xl text-sm leading-relaxed text-slate-600 dark:text-gdc-muted">
-          Fetch a sample first, then confirm the record path, event root, and sync position before choosing
-          destinations.
+          {state.connector.sourceType === 'DATABASE_QUERY' ? 'Fetch SQL rows and review the configured runtime checkpoint before choosing destinations.' : 'Fetch a sample first, then confirm the record path, event root, and sync position before choosing destinations.'}
         </p>
       </header>
 
@@ -98,8 +98,8 @@ export function StepSample({
               className={cn(
                 'rounded-md px-3 py-2 text-sm font-semibold transition-colors',
                 active
-                  ? 'bg-white text-slate-900 shadow-sm dark:bg-gdc-section dark:text-slate-50'
-                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-gdc-mutedStrong dark:hover:bg-gdc-rowHover dark:hover:text-slate-100',
+                  ? 'bg-violet-50 text-violet-800 shadow-sm ring-1 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-200 dark:ring-violet-400/30'
+                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-gdc-muted dark:hover:bg-gdc-rowHover dark:hover:text-slate-100',
               )}
             >
               {tab.label}
@@ -119,7 +119,7 @@ export function StepSample({
             onAdvanceToRecordSelection={advanceToRecordSelection}
           />
         ) : null}
-        {activeTab === 'record_selection' ? (
+        {activeTab === 'record_selection' ? (state.connector.sourceType === 'DATABASE_QUERY' ? <DatabaseRecordSelection state={state} /> :
           <RecordSelectionWorkspace
             state={state}
             onSetEventArrayPath={onSetEventArrayPath}

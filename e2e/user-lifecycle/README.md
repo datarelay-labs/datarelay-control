@@ -30,7 +30,8 @@ Reuses `e2e/framework/` (ui-helpers, fixture-client redaction patterns) and exis
 
 ## Prerequisites
 
-- Docker fixtures already used by Full E2E Lab (or `./e2e/run-full-e2e-lab.sh up --route-processing=on` once)
+- Independently admitted, isolated Native lab fixtures for the active Native roadmap. Use `--skip-up` only after verifying the exact audit HEAD, owned database, API/UI ports, fixture protocols and run isolation; existing tracked-process checks still apply. The current Native backend CI fixtures are ephemeral and are not a persistent browser lab.
+- The runner does not start fixtures, the database, the API or the UI. Without `--skip-up` it fails before doing anything (including cleanup-only).
 - Node deps: `cd e2e && npm ci`
 - Playwright browsers: `cd e2e && npx playwright install chromium`
 - Host tools: `psql`, `alembic`, Python app importable from repo root
@@ -43,37 +44,37 @@ Reuses `e2e/framework/` (ui-helpers, fixture-client redaction patterns) and exis
 | DATABASE | PG fixture `55433`              |
 | S3       | MinIO `59000`                   |
 | SFTP     | `22222`                         |
-| WEBHOOK  | inbound receiver + echo `18091` |
+| WEBHOOK  | native collector on `18091` (`WEBHOOK_COLLECTOR_PORT=18091 python3 e2e/lab/collectors/webhook_collector.py`) |
 | Sink     | webhook echo receiver           |
 
 Disposable platform DB: `postgresql://gdc:gdc@127.0.0.1:55441/<run_db>` (never live `55432`).
 
 ## How to run
 
-The runner rebuilds the frontend from the current candidate by default and records the build HEAD. `ULC_REUSE_UI_DIST=1` may reuse `frontend/dist` only when the recorded build HEAD matches the current repository HEAD.
+The examples below require an independently prepared native lab and `--skip-up`. They are supporting machine runs, never formal Browser/FUE persona PASS evidence. With `--skip-up`, the executor must independently establish the served build identity. `ULC_REUSE_UI_DIST=1` may reuse `frontend/dist` only when the recorded build HEAD matches the current repository HEAD.
 
 For release Full User E2E, use `REQUIRE_AUTH=true`, unique API/UI ports and run-scoped PID/log directories, and follow the separate first-login/password-change proof in the canonical document.
 
 ```bash
 # Smoke (package self-test)
-./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --smoke
+./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --skip-up --smoke
 
 # Full overnight operator run
-./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --all
+./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --skip-up --all
 
 # Targeted
-./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --scenario connector-http
-./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --tag smoke,browser
+./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --skip-up --scenario connector-http
+./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --skip-up --tag smoke,browser
 
 # Headed debug
-./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --smoke --headed
+./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --skip-up --smoke --headed
 ```
 
 ## Resume / cleanup
 
 ```bash
-./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --resume <RUN_ID>
-./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --cleanup-only <RUN_ID>
+./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --skip-up --resume <RUN_ID>
+./e2e/user-lifecycle/run-user-lifecycle-e2e.sh --skip-up --cleanup-only <RUN_ID>
 ```
 
 State: `/tmp/data-relay-real-browser-e2e/<RUN_ID>/state.json`

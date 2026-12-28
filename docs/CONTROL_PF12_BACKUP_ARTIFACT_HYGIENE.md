@@ -53,18 +53,18 @@ capable of replacing both files can rewrite the digest.
 
 ## Macro C pre-upgrade backup path isolation
 
-Control also ships a separate `scripts/release/backup-before-upgrade.sh`
-for the native pre-upgrade PostgreSQL dump. Its existing lexical
+Control previously shipped a separate `scripts/release/backup-before-upgrade.sh`
+pre-upgrade PostgreSQL dump script (removed 2026-12-23). Its existing lexical
 `cd && pwd` containment check could accept a repository-internal symlink
 pointing to an unrelated directory **outside** the repository, despite
 stating that backup artifacts must remain under the product-owned root.
-An isolated fake-Docker RED regression reproduced a successful external
+An isolated RED regression with fake binaries reproduced a successful external
 archive write through `deploy/backups` symlink redirection. The script now
 compares physically canonical directories using `pwd -P` before opening its
 backup log or archive, so external backup roots fail closed. Normal private
 archive and SHA256 output, noclobber protection and all production recovery
 approval boundaries remain unchanged. This is a source-only test with fake
-Docker and no real DB or operator filesystem writes.
+binaries and no real DB or operator filesystem writes.
 
 ## Regression evidence and remaining gates
 

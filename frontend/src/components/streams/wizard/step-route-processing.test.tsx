@@ -175,7 +175,8 @@ describe('StepRouteProcessing', () => {
 
     fireEvent.click(screen.getByTestId('route-detail-tab-data_protection'))
     expect(screen.getByTestId('route-detail-data-protection')).toBeInTheDocument()
-    expect(screen.getByTestId('schema-drift-policy-section')).toBeInTheDocument()
+    // The Schema Drift Policy belongs to the Stream; a Route cannot store its own (BFS F-1305).
+    expect(screen.getByTestId('schema-drift-policy-stream-scope-note')).toBeInTheDocument()
     expect(screen.getByTestId('protection-rules-section')).toBeInTheDocument()
     expect(screen.getByTestId('route-default-delivery-behavior-section')).toBeInTheDocument()
     expect(screen.queryByTestId('route-detail-tab-protection')).not.toBeInTheDocument()
@@ -312,6 +313,59 @@ describe('StepRouteProcessing', () => {
     expect(inheritOf()).toEqual({ transform: false, protection: true, classification: true, policy: true })
   })
 
+  it('shows a saved Classification floor as an override and clears it with the toggle (BFS F-1905)', async () => {
+    const initial = readyState()
+    const key = initial.destinations.routeDrafts[0].key
+    const floor = { classificationLevel: 'RESTRICTED' as const, enabled: true }
+    initial.dataProtection.routeClassificationOverrides = [
+      { key: 'f1', routeDraftKey: key, ...floor },
+      { key: 'f2', routeDraftKey: 'another-route', ...floor },
+    ]
+    function Fixture() {
+      const [value, setValue] = useState(initial)
+      return (
+        <MemoryRouter>
+          <StepRouteProcessing
+            state={value}
+            onChangeMapping={() => {}}
+            onChangeMappingMode={() => {}}
+            onChangeFullEventJsonata={() => {}}
+            onChangeFullEventRegexConfigJson={() => {}}
+            onChangeEnrichment={() => {}}
+            onChangeDataProtection={(patch) =>
+              setValue((prior) => ({ ...prior, dataProtection: { ...prior.dataProtection, ...patch } }))
+            }
+            onChangeDestinations={(patch) =>
+              setValue((prior) => ({ ...prior, destinations: { ...prior.destinations, ...patch } }))
+            }
+          />
+          <output data-testid="floors">
+            {value.dataProtection.routeClassificationOverrides.map((o) => o.key).join(',')}
+          </output>
+        </MemoryRouter>
+      )
+    }
+    render(<Fixture />)
+    expect(screen.getByTestId('route-processing-mode-override')).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByTestId('route-detail-tab-data_protection'))
+    expect(screen.getByTestId('route-override-toggle-classification')).toBeChecked()
+    expect(screen.getByTestId('route-classification-override-row-f1')).toBeInTheDocument()
+    // The floor of another Route is not listed on this card.
+    expect(screen.queryByTestId('route-classification-override-row-f2')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('route-override-toggle-classification'))
+    expect(screen.getByTestId('floors').textContent).toBe('f2')
+
+    // Turning it on again adds a floor, because nothing else would be stored (BFS F-2001).
+    fireEvent.click(screen.getByTestId('route-processing-mode-override'))
+    fireEvent.click(screen.getByTestId('route-detail-tab-data_protection'))
+    fireEvent.click(screen.getByTestId('route-override-toggle-classification'))
+    expect(screen.getByTestId('floors').textContent).toMatch(/^f2,.+/)
+    fireEvent.click(screen.getByRole('button', { name: /^Remove$/ }))
+    expect(screen.getByTestId('floors').textContent).toBe('f2')
+    expect(screen.getByTestId('route-override-toggle-classification')).not.toBeChecked()
+  })
+
   it('patches route draft when enabled is toggled in delivery tab', async () => {
     const onChangeDestinations = vi.fn()
     render(
@@ -358,6 +412,34 @@ describe('StepRouteProcessing', () => {
     expect(await screen.findByTestId('route-processing-failure-policy-r1')).toBeInTheDocument()
     expect(screen.getByTestId('route-processing-eps-r1')).toBeInTheDocument()
     expect(screen.getByTestId('route-processing-burst-r1')).toBeInTheDocument()
+  })
+
+  it('turns the limit on when EPS is entered and the Route editor had it off (F-2830)', async () => {
+    const onChange = vi.fn()
+    const state = readyState()
+    state.destinations.routeDrafts = state.destinations.routeDrafts.map((draft) => ({
+      ...draft,
+      rateLimitJson: { enabled: false, max_retry: 3 },
+    }))
+    render(
+      <MemoryRouter>
+        <StepRouteProcessing
+          state={state}
+          onChangeMapping={() => {}}
+          onChangeMappingMode={() => {}}
+          onChangeFullEventJsonata={() => {}}
+          onChangeFullEventRegexConfigJson={() => {}}
+          onChangeEnrichment={() => {}}
+          onChangeDataProtection={() => {}}
+          onChangeDestinations={onChange}
+        />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByTestId('route-detail-tab-delivery'))
+    expect(await screen.findByTestId('route-processing-failure-policy-r1')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('route-processing-eps-r1'), { target: { value: '2' } })
+    expect(JSON.stringify(onChange.mock.calls.at(-1))).toContain('"rateLimitJson":{"enabled":true,"max_retry":3,"per_second":2}')
   })
 
   it('shows protection override status when route has field overrides', () => {

@@ -23,15 +23,14 @@ Policy-centric violation feed for Governance Operators from existing runtime dat
 ## Data sources
 
 - `stream_quarantine_events` — primary violation rows
-- `governance_policies` + `stream_policy_assignments` — policy name resolution
-- `stream_replay_events` + `delivery_logs` replay stages — REPLAYED status
-- `delivery_logs` — supplemental replay detection
+- `governance_policies` + `stream_policy_assignments` — link to the policy whose name was stored with the hold; never a policy activated later
+- `stream_replay_events` linked to the held event — REPLAYED status
 
 ## Violation status
 
 | Status | Derivation |
 |--------|------------|
 | QUARANTINED | quarantine row pending |
-| RELEASED | quarantine released, no replay |
-| REPLAYED | replay after violation on stream |
+| RELEASED | quarantine released, no replay of the held event |
+| REPLAYED | a replay job of this held event was delivered |
 | OPEN | discarded or unresolved |

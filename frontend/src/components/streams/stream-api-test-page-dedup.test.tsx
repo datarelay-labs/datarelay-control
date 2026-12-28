@@ -103,7 +103,7 @@ describe('StreamApiTestPage - deduplication control (F-131)', () => {
 
     await waitFor(() => expect(saveStreamDeduplication).toHaveBeenCalledTimes(1))
     expect(saveStreamDeduplication.mock.calls[0][1]).toMatchObject({ enabled: false })
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/mapping'))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/streams/1/edit'))
   })
 
   it('stays on the page with an error when the API still reports deduplication on', async () => {
@@ -127,7 +127,7 @@ describe('StreamApiTestPage - deduplication control (F-131)', () => {
     await screen.findByPlaceholderText('e.g. id')
     await waitFor(() => expect(screen.getByRole('button', { name: /save & continue/i })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: /save & continue/i }))
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/mapping'))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/streams/1/edit'))
     expect(saveStreamDeduplication).not.toHaveBeenCalled()
   })
 })

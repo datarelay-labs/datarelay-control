@@ -152,6 +152,14 @@ def test_list_quarantine_events(governance_read_client: TestClient, db_session: 
     assert row["classification"] == "RESTRICTED"
     assert row["status"] == "QUARANTINED"
     assert row["violation_id"] == f"q-{q_row.id}"
+    assert row["event_count"] == 1
+    assert row["poll_occurrences"] is None
+    q_row.metadata_json = {**q_row.metadata_json, "poll_occurrences": 3}
+    db_session.commit()
+    updated = governance_read_client.get("/api/v1/governance/quarantine?window=24h").json()
+    assert updated["total"] == 1
+    assert updated["quarantine_events"][0]["event_count"] == 1
+    assert updated["quarantine_events"][0]["poll_occurrences"] == 3
 
 
 def test_list_quarantine_filter_classification(governance_read_client: TestClient, db_session: Session) -> None:
@@ -263,7 +271,12 @@ def test_bulk_replay_quarantine(governance_write_client: TestClient, db_session:
         delivery_kind="base_route",
         status=REPLAY_STATUS_PENDING,
         protected_payload_json={"events": [{"id": 1}]},
-        delivery_context_json={"destination_type": "WEBHOOK"},
+        # Only a job that carries this held event may be replayed from it (BFS F-2758).
+        delivery_context_json={
+            "destination_type": "WEBHOOK",
+            REPLAY_CONTEXT_ORIGIN_KEY: REPLAY_CONTEXT_ORIGIN_QUARANTINE,
+            REPLAY_CONTEXT_QUARANTINE_EVENT_ID_KEY: q_row.id,
+        },
         event_count=1,
         created_at=now - timedelta(hours=1),
         updated_at=now,

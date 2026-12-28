@@ -1,4 +1,9 @@
-"""M7 Identity Vault — deterministic tokenization (hash-only persistence)."""
+"""M7 Identity Vault — deterministic tokenization (hash-only persistence).
+
+The vault (fingerprints, token allocation, persistence) is control plane. The
+payload side of tokenization (selecting values, canonical text, substituting
+tokens) runs in the Rust data plane through :mod:`app.protection.engine`.
+"""
 
 from __future__ import annotations
 
@@ -185,53 +190,6 @@ def get_or_create_token(
                 return str(existing.token_value)
 
     raise RuntimeError("failed to allocate identity vault token")
-
-
-def tokenizable_text(value: Any) -> str | None:
-    """Canonical text that identifies ``value`` in the identity vault.
-
-    Strings and plain numbers (numeric ids) are tokenizable; booleans, objects and arrays are not.
-    Numbers used to fall through to full-mask semantics, which delivered ``null`` (F-157).
-    """
-
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, str):
-        return value.strip()
-    if isinstance(value, (int, float)):
-        return str(value)
-    return None
-
-
-def tokenize_value(
-    db: Session | None,
-    *,
-    stream_id: int,
-    field_path: str,
-    value: Any,
-    token_map: dict[tuple[str, str], str] | None = None,
-) -> Any:
-    """Apply tokenization to a scalar value; non-strings use full-mask semantics."""
-
-    from app.protection.modes import full_mask_value
-
-    if value is None:
-        return None
-    text_value = tokenizable_text(value)
-    if text_value is None or not text_value:
-        return full_mask_value(value)
-    if token_map is not None:
-        cached = token_map.get(_canonical_token_key(field_path, text_value))
-        if cached is not None:
-            return cached
-    if db is None:
-        raise ValueError("database session required for tokenization")
-    return get_or_create_token(
-        db,
-        stream_id=stream_id,
-        field_path=field_path,
-        original_value=text_value,
-    )
 
 
 def stream_uses_tokenization(db: Session, stream_id: int) -> bool:

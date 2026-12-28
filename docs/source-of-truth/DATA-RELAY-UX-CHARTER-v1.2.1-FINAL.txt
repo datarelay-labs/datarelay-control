@@ -1285,3 +1285,10 @@ No product PASS from plan completion, test count, static screenshot or HTTP200.
 Final full Browser reconciliation and independent two-user Full User E2E stay on
 the same candidate. Merge, production, credentials and release still require
 separately necessary owner approval. All generated source/UI/docs remain English.
+
+
+==================================================
+DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12
+==================================================
+
+Native MCP is a second management surface, not another UI builder. User describes desired flow; authorized AI executes discovery, configuration, preview, explicit apply and diagnosis. Web UI retains Flow-First topology, manual edit and operational visibility; AI-created objects are the same objects and visible in UI. MCP connection UX should follow Link/Reach where compatible, under existing Administration. Human auth, ambiguous selection and high-impact effects follow existing authority. Planned only; docs/architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md.

@@ -331,8 +331,8 @@ describe('StepDelivery', () => {
 
     expect(testDestination).toHaveBeenCalledWith(1)
     const result = await within(card).findByRole('status')
-    expect(result).toHaveTextContent('Connection check passed')
-    expect(result).toHaveTextContent('Endpoint responded')
+    expect(result).toHaveTextContent('UDP sent — receipt unconfirmed')
+    expect(result).toHaveTextContent('Verify the event at the receiver')
     expect(result).toHaveTextContent('not end-to-end Stream delivery')
     expect(card).not.toHaveTextContent('Delivery proven')
     expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ routeDrafts: expect.anything() }))
@@ -359,7 +359,7 @@ describe('StepDelivery', () => {
     expect(result).toHaveTextContent('Connection check failed')
     expect(result).toHaveTextContent('Connection refused')
     expect(result).toHaveTextContent('Open destination')
-    expect(result).not.toHaveTextContent('Connection check passed')
+    expect(result).not.toHaveTextContent('UDP sent — receipt unconfirmed')
   })
 
   it('distinguishes test request failure from a failed endpoint check', async () => {
@@ -381,7 +381,7 @@ describe('StepDelivery', () => {
     expect(result).toHaveTextContent('Connection check unavailable')
     expect(result).toHaveTextContent('Check authentication and API connectivity')
     expect(result).not.toHaveTextContent('private-secret-value')
-    expect(result).not.toHaveTextContent('Connection check passed')
+    expect(result).not.toHaveTextContent('UDP sent — receipt unconfirmed')
   })
 
   it('replaces stale positive probe feedback during a new test and shows the new failed result', async () => {
@@ -402,12 +402,12 @@ describe('StepDelivery', () => {
     const card = await screen.findByTestId('destination-route-card-repeated-probe')
     await user.click(within(card).getByRole('button', { name: 'Actions for Stellar Syslog' }))
     await user.click(within(card).getByRole('menuitem', { name: 'Test destination' }))
-    expect(await within(card).findByText(/Connection check passed/)).toBeInTheDocument()
+    expect(await within(card).findByText(/UDP sent — receipt unconfirmed/)).toBeInTheDocument()
 
     await user.click(within(card).getByRole('button', { name: 'Actions for Stellar Syslog' }))
     await user.click(within(card).getByRole('menuitem', { name: 'Test destination' }))
     expect(within(card).getByTestId('destination-connectivity-loading-repeated-probe')).toHaveTextContent('Checking destination connectivity')
-    expect(within(card).queryByText(/Connection check passed/)).not.toBeInTheDocument()
+    expect(within(card).queryByText(/UDP sent — receipt unconfirmed/)).not.toBeInTheDocument()
     releaseTest({ success: false, message: 'Connection timed out', latency_ms: 45, tested_at: '2026-10-09T07:01:00Z' })
     expect(await within(card).findByRole('alert')).toHaveTextContent('Connection timed out')
     expect(within(card).queryByTestId('destination-connectivity-loading-repeated-probe')).not.toBeInTheDocument()
@@ -469,7 +469,7 @@ describe('StepDelivery', () => {
     expect(within(b).getByRole('menuitem', { name: 'Test destination' })).toBeDisabled()
     expect(testDestination).toHaveBeenCalledTimes(1)
     resolveFirst({ success: true, message: 'Endpoint responded', latency_ms: 4, tested_at: '2026-10-09T07:10:00Z' })
-    await within(a).findByText(/Connection check passed/)
+    await within(a).findByText(/UDP sent — receipt unconfirmed/)
     expect(within(b).getByRole('menuitem', { name: 'Test destination' })).toBeEnabled()
     await user.click(within(b).getByRole('menuitem', { name: 'Test destination' }))
     expect(testDestination).toHaveBeenCalledTimes(2)
@@ -581,6 +581,7 @@ describe('StepDelivery', () => {
       message: 'Sent 10 synthetic logical test events.',
     })
     expect(await within(dialog).findByText(/Test delivery ID: td-once/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/UDP receipt is unconfirmed/)).toBeInTheDocument()
   })
 
   it('shows a safe test-delivery failure without exposing raw transport errors', async () => {
@@ -899,6 +900,25 @@ describe('StepDelivery', () => {
     )
     expect(within(form).getByLabelText('Destination name')).toHaveValue('Retry receiver')
     expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ routeDrafts: expect.any(Array) }))
+  })
+
+  it('says why the server refused the inline destination (F-FUE1-02)', async () => {
+    createDestination.mockRejectedValueOnce(
+      new Error("409: [DESTINATION_NAME_CONFLICT] A destination named 'SOC' already exists. Choose a different name."),
+    )
+    render(
+      <MemoryRouter>
+        <StepDelivery state={buildInitialState()} onChange={vi.fn()} />
+      </MemoryRouter>,
+    )
+    await screen.findByText('Stellar Syslog')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Create destination here' }))
+    const form = screen.getByTestId('wizard-inline-destination-form')
+    await user.type(within(form).getByLabelText('Destination name'), 'SOC')
+    await user.type(within(form).getByLabelText('Webhook URL'), 'https://retry.example.test/events')
+    await user.click(within(form).getByRole('button', { name: 'Create and add delivery path' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent("A destination named 'SOC' already exists.")
   })
 
   it('cancels inline Destination creation without changing configured Route drafts', async () => {

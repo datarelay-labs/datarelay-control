@@ -19,7 +19,7 @@ describe('StepApiTest copy', () => {
     renderStep(state)
     expect(screen.getByText(/execute the configured HTTP request/i)).toBeInTheDocument()
     expect(
-      screen.getByText(/complete the HTTP endpoint path on the Stream Configuration step/i),
+      screen.getByText(/enter the Endpoint path in Connect → Request Configuration/i),
     ).toBeInTheDocument()
   })
 

@@ -110,6 +110,30 @@ describe('useDestinationDetailData ownership + stale protection', () => {
     expect(result.current.successRatePct).toBe(20)
   })
 
+  it('keeps last delivery, last activity and failed events apart during an outage (F-2743, F-2753)', async () => {
+    fetchDestinationById.mockResolvedValue(detail(9, 'Dest-9'))
+    getOperationalSnapshot.mockResolvedValue({
+      global: { health_status: 'ERROR', total_streams: 1 },
+      streams: [], problems: [],
+      routes: [{ route_id: 5, stream_id: 2, stream_name: 's', destination_id: 9, enabled: false, health_status: 'IDLE', turned_off_by_failure_policy: true }],
+      destinations: [{
+        destination_id: 9, enabled: true, health_status: 'ERROR', inbound_eps_1m: 0, failed_eps_1m: 0,
+        last_success_at: '2026-12-27T03:58:43Z', last_error_at: '2026-12-27T04:02:28Z',
+      }],
+      updated_at: '2026-12-27T04:02:30Z',
+    })
+    fetchDeliveryOutcomesByDestination.mockResolvedValue({
+      rows: [{ destination_id: 9, success_events: 19, failure_events: 56 }],
+    })
+    const { result } = renderHook(() => useDestinationDetailData(9))
+    await waitFor(() => expect(result.current.runtimeLoading).toBe(false))
+    expect(result.current.lastDeliveryAt).toBe('2026-12-27T03:58:43Z')
+    expect(result.current.lastActivityAt).toBe('2026-12-27T04:02:28Z')
+    expect(result.current.failed24h).toBe(56)
+    expect(result.current.successRatePct).toBe(25.33)
+    expect(result.current.connectedRoutes[0].turnedOffByFailurePolicy).toBe(true)
+  })
+
   it('distinguishes an unavailable delivery log search from verified zero results and recovers on refresh', async () => {
     fetchDestinationById.mockResolvedValue(detail(7, 'Dest-7'))
     searchRuntimeDeliveryLogs.mockRejectedValueOnce(new Error('log API unavailable'))

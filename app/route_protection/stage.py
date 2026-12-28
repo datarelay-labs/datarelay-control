@@ -1,4 +1,9 @@
-"""Route protection stage — reuses existing Protection Engine (M13.3)."""
+"""Route protection stage — reuses existing Protection Engine (M13.3).
+
+Rule resolution, caching and logging are control plane. Event processing is a
+single Rust data-plane pass per batch through :func:`protect_batch` (plus one
+tokenization-target scan when the identity vault is involved).
+"""
 
 from __future__ import annotations
 
@@ -13,7 +18,11 @@ from app.protection.metrics import build_protection_complete_payload, load_cumul
 from app.protection.models import PROTECTION_MODE_TOKENIZATION
 from app.route_protection.cache_key import protection_execution_cache_key
 from app.route_protection.config import RouteProtectionConfig
-from app.route_protection.resolver import merge_ephemeral_for_route, resolve_route_protection_config
+from app.route_protection.resolver import (
+    follow_protection_config,
+    merge_ephemeral_for_route,
+    resolve_route_protection_config,
+)
 from app.runners.route_context import RouteRuntimeContext, SharedBatchContext
 from app.runners.route_transform_config import transform_config_cache_key
 from app.runners.stream_runner_db import stage_persistence_session
@@ -60,17 +69,17 @@ def _canonical_protect_result(result: ProtectBatchResult) -> ProtectBatchResult:
     )
 
 
-def _requires_protection_persistence(
+def _tokenization_targets(
     events: list[dict[str, Any]],
     rules: list[Any],
-) -> bool:
+) -> list[dict[str, str]]:
     tokenization_rules = [
         rule
         for rule in rules
         if bool(getattr(rule, "enabled", True))
         and str(getattr(rule, "protection_mode", "")) == PROTECTION_MODE_TOKENIZATION
     ]
-    return bool(collect_tokenization_targets(events, tokenization_rules))
+    return collect_tokenization_targets(events, tokenization_rules)
 
 
 def _raise_on_protection_warnings(result: ProtectBatchResult) -> None:
@@ -110,20 +119,21 @@ def route_protection_stage(
     """Apply per-route protection using resolved config and shared ephemeral rules."""
 
     input_events = list(route_ctx.processing_state.current_events)
+    ephemeral_rules = shared_batch.ephemeral_rules_for(route_ctx)
     protection_config = resolve_route_protection_config(
         route_id=route_ctx.route_id,
         stream_id=route_ctx.stream_id,
         route_protection_rules=route_protection_rules,
         stream_protection_rules=stream_protection_rules,
         route_overrides=route_overrides,
-        ephemeral_auto_protect_rules=shared_batch.ephemeral_auto_protect_rules,
+        ephemeral_auto_protect_rules=ephemeral_rules,
     )
+    follower = route_ctx.processing_state.field_follower
+    if follower is not None and not protection_config.empty:
+        protection_config = follow_protection_config(protection_config, follower)
     route_ctx.effective_config.protection = protection_config
 
-    merged_ephemeral = merge_ephemeral_for_route(
-        shared_batch.ephemeral_auto_protect_rules,
-        protection_config,
-    )
+    merged_ephemeral = merge_ephemeral_for_route(ephemeral_rules, protection_config)
 
     transform = route_ctx.effective_config.transform
     transform_key = transform_config_cache_key(transform) if transform is not None else "__raw__"
@@ -145,7 +155,8 @@ def route_protection_stage(
     else:
         started = time.monotonic()
         all_rules = [*list(protection_config.rules), *(merged_ephemeral or [])]
-        requires_persistence = _requires_protection_persistence(input_events, all_rules)
+        tokenization_targets = _tokenization_targets(input_events, all_rules)
+        requires_persistence = bool(tokenization_targets)
         if preview_only and requires_persistence:
             # Do not mint/store a token or fabricate a successfully tokenized value.
             raise PreviewSideEffectRequiredError(stage="protection")
@@ -157,6 +168,7 @@ def route_protection_stage(
                     stream_id=route_ctx.stream_id,
                     db=protection_db,
                     ephemeral_rules=merged_ephemeral or None,
+                    tokenization_targets=tokenization_targets,
                 )
                 _raise_on_protection_warnings(result)
                 if protection_db is not None:

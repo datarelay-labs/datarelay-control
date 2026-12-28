@@ -59,6 +59,8 @@ class HttpsSettingsSaveResponse(BaseModel):
     proxy_reload_applied: bool = False
     proxy_https_effective: bool | None = None
     proxy_fallback_to_http: bool = False
+    # Address of the UI after the save, when the address the browser uses now no longer serves it.
+    reconnect_url: str | None = None
 
 
 class NetworkSettingsRead(BaseModel):
@@ -66,7 +68,6 @@ class NetworkSettingsRead(BaseModel):
     https_port: int
     env_example: dict[str, str]
     restart_required: bool = False
-    restart_command: str = "docker compose -f docker-compose.platform.yml up -d --force-recreate reverse-proxy"
 
     model_config = {"from_attributes": True}
 
@@ -79,16 +80,16 @@ class NetworkSettingsUpdate(BaseModel):
 class NetworkSettingsSaveResponse(NetworkSettingsRead):
     restart_required: bool = True
     message: str = (
-        "Network settings saved to the database and platform .env. Apply the reverse-proxy change to update published ports."
+        "Network settings saved. Apply them to reconfigure the native nginx listeners."
     )
 
 
 class NetworkSettingsApplyResponse(BaseModel):
     success: bool
-    command: str
-    stdout: str = ""
-    stderr: str = ""
-    exit_code: int
+    # applied, failed, pending (queued, no result yet) or unavailable (no apply queue on this host)
+    status: Literal["applied", "failed", "pending", "unavailable"]
+    request_id: str | None = None
+    nginx_test_output: str = ""
     message: str
 
 

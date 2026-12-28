@@ -300,10 +300,15 @@ def load_runtime_dashboard_summary(
     )
 
     open_schema_field_drift_count: int | None
+    open_schema_field_drift_streams: list[dict[str, Any]] = []
     try:
-        from app.schema_observation.operator_workflow import count_open_schema_field_drifts
+        from app.schema_observation.operator_workflow import (
+            count_open_schema_field_drifts,
+            list_open_schema_field_drift_streams,
+        )
 
         open_schema_field_drift_count = count_open_schema_field_drifts(db)
+        open_schema_field_drift_streams = list_open_schema_field_drift_streams(db)
     except Exception:
         logger.exception("dashboard_open_schema_field_drift_count_degraded")
         open_schema_field_drift_count = None
@@ -352,6 +357,7 @@ def load_runtime_dashboard_summary(
         ),
         validation_operational=validation_operational,
         open_schema_field_drift_count=open_schema_field_drift_count,
+        open_schema_field_drift_streams=open_schema_field_drift_streams,  # type: ignore[arg-type]
     )
 
 

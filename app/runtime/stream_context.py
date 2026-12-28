@@ -24,3 +24,6 @@ class StreamContext:
     replay_end: datetime | None = None
     dry_run: bool = False
     apply_dedup: bool = True
+    backfill_job_id: int | None = None
+    # Fingerprints of events an earlier page of the same backfill window already processed.
+    replay_seen: frozenset[str] = frozenset()

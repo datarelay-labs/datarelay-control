@@ -1,14 +1,16 @@
 name: Backend focused tests
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - "app/**"
       - "tests/**"
       - "requirements.txt"
+      - "native/**"
+      - ".github/actions/setup-native-toolchain/**"
       - "alembic/**"
       - "pytest.ini"
-      - "docker-compose*.yml"
       - "scripts/**"
 
 concurrency:
@@ -17,33 +19,21 @@ concurrency:
 
 jobs:
   pytest:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: gdc
-          POSTGRES_PASSWORD: gdc
-          POSTGRES_DB: gdc
-        ports:
-          - 55432:5432
-        options: >-
-          --health-cmd "pg_isready -U gdc -d gdc"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # requirements.txt builds datarelay-dataplane (Rust) from ./native/crates/drc-py.
+      - uses: ./.github/actions/setup-native-toolchain
+        with:
+          cache-key: native-wheel
+          save-cache: "false"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Ensure pytest catalog (gdc_pytest)
-        env:
-          TEST_DATABASE_URL: postgresql://gdc:gdc@127.0.0.1:55432/gdc_pytest
-        run: python3 scripts/test/ensure_gdc_pytest_catalog.py
-      - name: Run pytest (exclude WireMock integration)
-        env:
-          TEST_DATABASE_URL: postgresql://gdc:gdc@127.0.0.1:55432/gdc_pytest
-        run: python3 -m pytest -m "not wiremock_integration" --tb=short -q
+      - name: Native focused backend pytest (private PostgreSQL 16)
+        run: bash scripts/test/run-native-backend.sh "$(command -v python3)" /usr/lib/postgresql/16/bin "$RUNNER_TEMP/native-backend-evidence"

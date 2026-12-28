@@ -224,17 +224,10 @@ def cmd_seed_s3(args: argparse.Namespace) -> int:
 
 
 def cmd_seed_sftp(args: argparse.Namespace) -> int:
-    import subprocess
-
     from tests.e2e_runtime_helpers import upload_sftp_file
 
     run_id = args.run_id
-    container = os.environ.get("SOURCE_E2E_SFTP_CONTAINER", "gdc-sftp-test")
     for folder in ("a", "b"):
-        subprocess.check_call(
-            ["docker", "exec", container, "mkdir", "-p", f"/home/gdc/upload/{run_id}/{folder}"],
-            timeout=20,
-        )
         remote = f"{run_id}/{folder}/file1.ndjson"
         body = (json.dumps({"run_id": run_id, "folder": folder, "seq": 1, "message": f"marker-{run_id}-sftp-{folder}"}) + "\n").encode()
         upload_sftp_file(remote, body)
@@ -243,24 +236,24 @@ def cmd_seed_sftp(args: argparse.Namespace) -> int:
 
 
 def cmd_seed_sftp_event(args: argparse.Namespace) -> int:
-    import subprocess
-
     from tests.e2e_runtime_helpers import upload_sftp_file
 
     run_id = args.run_id
     folder = args.folder
     marker = args.marker
     filename = args.filename or f"delivery-{marker}.ndjson"
-    container = os.environ.get("SOURCE_E2E_SFTP_CONTAINER", "gdc-sftp-test")
-    subprocess.check_call(
-        ["docker", "exec", container, "mkdir", "-p", f"/home/gdc/upload/{run_id}/{folder}"],
-        timeout=20,
-    )
     remote = f"{run_id}/{folder}/{filename}"
     body = (json.dumps({"id": int(time.time()), "run_id": run_id, "folder": folder, "message": marker}) + "\n").encode()
     upload_sftp_file(remote, body)
     print(json.dumps({"put": f"/home/gdc/upload/{remote}", "marker": marker}))
     return 0
+
+
+def _pg_fixture_url() -> str:
+    return os.environ.get(
+        "SOURCE_E2E_PG_FIXTURE_URL",
+        "postgresql://gdc_fixture:gdc_fixture_pw@127.0.0.1:55433/gdc_query_fixture",
+    )
 
 
 def cmd_seed_db(args: argparse.Namespace) -> int:
@@ -285,10 +278,9 @@ INSERT INTO source_e2e_orders (event_id, message, email) VALUES
 INSERT INTO source_e2e_users (event_id, message, email) VALUES
  ('{run_id}-usr-1', 'marker-{run_id}-db-users', 'test@example.invalid');
 """
-    container = os.environ.get("SOURCE_E2E_PG_FIXTURE_CONTAINER", "gdc-postgres-query-test")
     try:
         subprocess.check_call(
-            ["docker", "exec", "-i", container, "psql", "-U", "gdc_fixture", "-d", "gdc_query_fixture", "-v", "ON_ERROR_STOP=1", "-c", sql],
+            ["psql", _pg_fixture_url(), "-v", "ON_ERROR_STOP=1", "-c", sql],
             timeout=20,
         )
         print(json.dumps({"ok": True, "tables": ["source_e2e_orders", "source_e2e_users"]}))
@@ -309,24 +301,9 @@ def cmd_seed_db_event(args: argparse.Namespace) -> int:
         f"INSERT INTO {table} (event_id, message, email) VALUES "
         f"('{args.event_id}', '{args.marker}', 'test@example.invalid');"
     )
-    container = os.environ.get("SOURCE_E2E_PG_FIXTURE_CONTAINER", "gdc-postgres-query-test")
     try:
         subprocess.check_call(
-            [
-                "docker",
-                "exec",
-                "-i",
-                container,
-                "psql",
-                "-U",
-                "gdc_fixture",
-                "-d",
-                "gdc_query_fixture",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-c",
-                sql,
-            ],
+            ["psql", _pg_fixture_url(), "-v", "ON_ERROR_STOP=1", "-c", sql],
             timeout=20,
         )
         print(json.dumps({"ok": True, "table": table, "marker": args.marker}))
@@ -334,32 +311,6 @@ def cmd_seed_db_event(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
-
-
-def cmd_echo_has(args: argparse.Namespace) -> int:
-    import subprocess
-    import re
-
-    logs = subprocess.check_output(
-        ["docker", "logs", "--tail", "8000", "gdc-webhook-receiver-test"],
-        stderr=subprocess.STDOUT,
-        text=True,
-        timeout=20,
-    )
-    found = args.marker in logs and args.path in logs
-    # tighter: same block
-    if found:
-        key = f'"path": "{args.path}"'
-        ok = False
-        for m in re.finditer(re.escape(key), logs):
-            end = logs.find('\n{\n    "path": ', m.end())
-            block = logs[m.start() : end if end >= 0 else len(logs)]
-            if args.marker in block:
-                ok = True
-                break
-        found = ok
-    print(json.dumps({"found": found}))
-    return 0 if found else 1
 
 
 def cmd_mark_password_change(args: argparse.Namespace) -> int:
@@ -664,10 +615,6 @@ def main() -> int:
     s.add_argument("--event-id", required=True)
     s.add_argument("--marker", required=True)
     s.set_defaults(func=cmd_seed_db_event)
-    s = sub.add_parser("echo-has")
-    s.add_argument("--marker", required=True)
-    s.add_argument("--path", required=True)
-    s.set_defaults(func=cmd_echo_has)
     s = sub.add_parser("mark-password-change")
     s.add_argument("--username", required=True)
     s.set_defaults(func=cmd_mark_password_change)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 from typing import Any
 from urllib.parse import urlparse
@@ -87,6 +88,13 @@ def _validate_webhook_post(cfg: dict[str, Any]) -> None:
         )
     if not parsed.netloc:
         raise ValueError("WEBHOOK_POST destination url must include a host")
+    if "timeout_seconds" in cfg:
+        try:
+            timeout = float(cfg["timeout_seconds"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Webhook timeout_seconds must be a finite number of at least 1 second") from exc
+        if isinstance(cfg["timeout_seconds"], bool) or not math.isfinite(timeout) or timeout < 1:
+            raise ValueError("Webhook timeout_seconds must be a finite number of at least 1 second")
 
 
 def _validate_syslog_tls(cfg: dict[str, Any]) -> None:
@@ -115,9 +123,11 @@ def _validate_syslog_tls(cfg: dict[str, Any]) -> None:
             f"Unsupported tls_verify_mode {raw_mode!r}; expected one of {TLS_VERIFY_MODES}"
         )
 
-    if cfg.get("tls_client_cert_path") and not cfg.get("tls_client_key_path"):
+    client_cert = str(cfg.get("tls_client_cert_path") or "").strip()
+    client_key = str(cfg.get("tls_client_key_path") or "").strip()
+    if client_cert and not client_key:
         raise ValueError("tls_client_cert_path requires tls_client_key_path")
-    if cfg.get("tls_client_key_path") and not cfg.get("tls_client_cert_path"):
+    if client_key and not client_cert:
         raise ValueError("tls_client_key_path requires tls_client_cert_path")
 
     for timeout_key in ("connect_timeout", "write_timeout"):

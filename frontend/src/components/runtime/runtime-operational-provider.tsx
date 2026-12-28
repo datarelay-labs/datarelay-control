@@ -31,6 +31,7 @@ import {
   type StabilizedOperationalSnapshot,
 } from '../../lib/snapshot-stabilize'
 import { recordSnapshotRefreshRerender } from '../../lib/runtime-ui-instrumentation'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const REFRESH_MS: Record<RuntimeRefreshEvery, number> = {
   '10s': 10_000,
@@ -157,7 +158,7 @@ export function RuntimeOperationalProvider({ children }: { children: ReactNode }
         logOperationalSnapshotRefresh(reason, data.updated_at)
       } catch (e) {
         if (!isCurrent()) return
-        const message = e instanceof Error ? e.message : 'Failed to load operational snapshot.'
+        const message = formatApiErrorMessage(e, 'Failed to load operational snapshot.')
         if (showInitialLoader) {
           setSnapshot(null)
           setRawSnapshot(null)

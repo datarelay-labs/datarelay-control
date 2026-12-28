@@ -31,4 +31,24 @@ describe('RemoteFileConnectorFields', () => {
     expect(screen.getByText(/Strict mode/i)).toBeInTheDocument()
     expect(screen.getByText(/ssh-keyscan/i)).toBeInTheDocument()
   })
+
+  it('says that an emptied key is removed on save (F-FUE1-13)', () => {
+    const form: ConnectorWritePayload = {
+      source_type: 'REMOTE_FILE_POLLING',
+      host: 'sftp.example.com',
+      remote_username: 'u',
+      remote_password: 'new',
+      remote_private_key: '',
+    }
+    render(
+      <RemoteFileConnectorFields
+        form={form}
+        set={vi.fn()}
+        passwordConfigured={false}
+        privateKeyConfigured
+        passphraseConfigured={false}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('The saved private key is removed when you save.')
+  })
 })

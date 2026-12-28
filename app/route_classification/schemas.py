@@ -63,4 +63,6 @@ class RouteClassificationEffectiveResponse(BaseModel):
     rule_count: int
     processing_status: RouteClassificationProcessingStatus
     latest_rule_updated_at: datetime | None = None
+    # Override Classification of Route Processing: the lowest level any event of this Route gets.
+    override_level: str | None = None
     message: str

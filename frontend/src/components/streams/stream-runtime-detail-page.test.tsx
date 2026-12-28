@@ -212,6 +212,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('StreamRuntimeDetailPage invalid route identity', () => {
+  it.each(['-1', '2%00', '0', '99999999999999999'])('rejects invalid stream id %s before loading runtime data', async (id) => {
+    mockFetchStreamById.mockClear()
+    renderRuntimePage(id)
+    expect(await screen.findByText('Stream unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Streams' })).toBeInTheDocument()
+    expect(mockFetchStreamById).not.toHaveBeenCalled()
+  })
+})
+
 describe('StreamRuntimeDetailPage routes section', () => {
   it('shows connected destination fields for stream routes', async () => {
     vi.stubGlobal(
@@ -375,25 +385,35 @@ describe('StreamRuntimeDetailPage webhook receiver', () => {
 })
 
 describe('StreamRuntimeDetailPage backfill modal', () => {
-  it('opens modal, runs replay, shows delivery summary', async () => {
+  it.each([
+    { status: 'COMPLETED', summary: { status: 'completed', sent: 2, failed: 0, skipped: 0 }, error: null },
+    { status: 'FAILED', summary: null, error: 'Replay source unavailable' },
+    {
+      status: 'FAILED',
+      summary: { status: 'failed', sent: 0, failed: 0, held: 3, skipped: 0 },
+      error: 'Nothing was delivered. A policy kept the events back on 1 Route(s); see Quarantine and Violations in Governance.',
+    },
+    { status: 'RUNNING', summary: null, error: null },
+    { status: 'CANCELLED', summary: null, error: null },
+  ])('shows replay job $status even without a delivery summary', async ({ status, summary, error }) => {
     const user = userEvent.setup()
     vi.mocked(gdcBackfill.replayStreamBackfill).mockResolvedValue({
       id: 99,
       stream_id: 42,
       source_type: 'HTTP_API_POLLING',
-      status: 'COMPLETED',
+      status,
       backfill_mode: 'TIME_RANGE_REPLAY',
       requested_by: 'test',
       created_at: '2026-05-12T12:00:00Z',
       started_at: '2026-05-12T12:00:01Z',
-      completed_at: '2026-05-12T12:00:02Z',
-      failed_at: null,
+      completed_at: status === 'COMPLETED' || status === 'CANCELLED' ? '2026-05-12T12:00:02Z' : null,
+      failed_at: status === 'FAILED' ? '2026-05-12T12:00:02Z' : null,
       source_config_snapshot_json: {},
       checkpoint_snapshot_json: null,
       runtime_options_json: {},
       progress_json: {},
-      error_summary: null,
-      delivery_summary_json: { status: 'completed', sent: 2, failed: 0, skipped: 0 },
+      error_summary: error,
+      delivery_summary_json: summary,
     })
 
     vi.stubGlobal(
@@ -461,8 +481,18 @@ describe('StreamRuntimeDetailPage backfill modal', () => {
     expect(await screen.findByTestId('stream-backfill-live-confirm-dialog')).toBeInTheDocument()
     await user.click(screen.getByTestId('stream-backfill-live-confirm-dialog-confirm'))
     expect(gdcBackfill.replayStreamBackfill).toHaveBeenCalled()
-    expect(await screen.findByTestId('stream-backfill-result')).toBeInTheDocument()
-    expect(screen.getByText('Sent').closest('li')).toHaveTextContent('2')
+    const result = within(await screen.findByTestId('stream-backfill-result'))
+    expect(result.getByText(status, { exact: true })).toBeInTheDocument()
+    if (summary) {
+      expect(result.getByText('Sent').closest('li')).toHaveTextContent(String(summary.sent))
+      expect(result.getByText('Failed').closest('li')).toHaveTextContent('0')
+      // F-1606: a policy hold is named, not counted as a failure.
+      expect(result.queryAllByText('Held by policy')).toHaveLength('held' in summary ? 2 : 0)
+    } else {
+      expect(result.getByText('Delivery summary unavailable.')).toBeInTheDocument()
+      expect(result.queryByText('Sent', { exact: true })).not.toBeInTheDocument()
+    }
+    if (error) expect(result.getByText(error)).toBeInTheDocument()
   })
 })
 
@@ -903,7 +933,7 @@ describe('StreamRuntimeDetailPage M17.2 layout', () => {
     const row = link.closest('tr')
     expect(row).not.toBeNull()
     expect(within(row!).getByText('Completed')).toBeInTheDocument()
-    expect(within(row!).getAllByText('—')).toHaveLength(4)
+    expect(within(row!).getAllByText('—')).toHaveLength(5)
     expect(screen.getByTestId('stream-run-history-timeline-basis')).toHaveTextContent(/not verified by runtime metrics/i)
     expect(within(history).queryByText(/^evt-/)).not.toBeInTheDocument()
   })
@@ -1323,7 +1353,7 @@ describe('StreamRuntimeDetailPage lifecycle cleanup', () => {
       expect(governanceSpy).toHaveBeenCalledTimes(2)
     })
     expect(await screen.findByText('Schema drift detected')).toBeInTheDocument()
-    expect(screen.getAllByText(/3 field added/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText(/3 fields added/i).length).toBeGreaterThanOrEqual(1)
   })
 
   it('ignores stale governance responses after stream switch', async () => {
@@ -1378,7 +1408,7 @@ describe('StreamRuntimeDetailPage lifecycle cleanup', () => {
     )
     await Promise.resolve()
     await Promise.resolve()
-    expect(screen.queryByText(/9 field added/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/9 fields added/i)).not.toBeInTheDocument()
     expect(screen.getByText('Schema drift detected')).toBeInTheDocument()
   })
 
@@ -1521,6 +1551,10 @@ describe('StreamRuntimeDetailPage diagnosis overview', () => {
     const checkpoint = await screen.findByTestId('stream-diagnosis-cause-checkpoint')
     expect(checkpoint).toHaveAttribute('data-tone', 'not_applicable')
     expect(checkpoint).toHaveTextContent('Push ingest does not use a checkpoint.')
+    // F-1504: a push source has nothing to run by hand or to backfill.
+    expect(screen.getByTestId('stream-runtime-push-source-note')).toHaveTextContent('send an event to that URL')
+    expect(screen.queryByRole('button', { name: 'Run Now' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('stream-run-backfill-open')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('stream-detail-tab-metrics'))
     expect(screen.getByTestId('stream-monitoring-observability')).toBeInTheDocument()
     expect(screen.queryByTestId('stream-diagnosis-overview')).not.toBeInTheDocument()
@@ -1606,6 +1640,8 @@ describe('StreamRuntimeDetailPage diagnosis overview', () => {
     const source = await screen.findByTestId('stream-diagnosis-cause-source')
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'inactive'))
     expect(source).toHaveTextContent('Stopped')
+    expect(screen.getByTestId('stream-runtime-manual-run-note')).toHaveTextContent(/advance the live checkpoint/)
+    expect(screen.getByTestId('stream-runtime-manual-run-note')).toHaveTextContent(/scheduler remains stopped/)
     expect(screen.getByTestId('stream-diagnosis-summary')).toHaveTextContent(/stopped or paused/i)
     expect(document.querySelector('[data-testid^="stream-diagnosis-cause-"][data-tone="attention"]')).toBeNull()
   })
@@ -1661,6 +1697,8 @@ describe('StreamRuntimeDetailPage diagnosis overview', () => {
     const user = userEvent.setup()
     await user.click(screen.getByTestId('stream-detail-tab-schema'))
     expect(screen.getByTestId('stream-detail-delivery-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('schema-drift-panel')).toBeInTheDocument()
+    expect(screen.queryByTestId('schema-drift-reset-baseline')).not.toBeInTheDocument()
     const { getSessionCapabilities } = await import('../../lib/rbac')
     const { readSession } = await import('../../auth/session')
     expect(readSession()?.user.role).toBe('VIEWER')
@@ -1798,13 +1836,11 @@ describe('StreamRuntimeDetailPage exact-run proof', () => {
 
     await user.click(screen.getByRole('button', { name: 'Run Now' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      '502: [SOURCE_HTTP_ERROR] HTTP 404 from /known-missing-path',
-    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^HTTP 404 from \/known-missing-path$/)
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'critical'))
-    expect(source).toHaveTextContent('Latest Run Now failed at the source')
+    expect(source).toHaveTextContent('The latest run failed at the source')
     expect(source).not.toHaveTextContent('No source failure is indicated')
-    expect(screen.getByTestId('stream-diagnosis-summary')).toHaveTextContent('[SOURCE_HTTP_ERROR] HTTP 404')
+    expect(screen.getByTestId('stream-diagnosis-summary')).toHaveTextContent('HTTP 404 from /known-missing-path')
     expect(screen.getByTestId('stream-diagnosis-step-edit-stream')).toHaveTextContent('Edit stream')
     expect(screen.getByTestId('stream-diagnosis-step-run-once')).toHaveTextContent('Run Now')
     expect(screen.getAllByText('ERROR', { exact: true }).length).toBeGreaterThan(0)
@@ -1823,7 +1859,7 @@ describe('StreamRuntimeDetailPage exact-run proof', () => {
     expect(recovered).toHaveAttribute('data-status', 'proven')
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'clear'))
     expect(source).toHaveTextContent('No source failure is indicated by the current runtime status.')
-    expect(screen.queryByText('502: [SOURCE_HTTP_ERROR] HTTP 404 from /known-missing-path')).not.toBeInTheDocument()
+    expect(screen.queryByText('HTTP 404 from /known-missing-path')).not.toBeInTheDocument()
   })
 
 
@@ -1866,13 +1902,13 @@ describe('StreamRuntimeDetailPage exact-run proof', () => {
     await user.click(screen.getByRole('button', { name: 'Run Now' }))
 
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'critical'))
-    expect(screen.getByRole('alert')).toHaveTextContent('[SOURCE_HTTP_ERROR] HTTP 404')
+    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 404 from /known-missing-path')
 
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
 
     await waitFor(() => expect(source).toHaveAttribute('data-tone', 'clear'))
     expect(source).toHaveTextContent('No source failure is indicated by the current runtime status.')
-    expect(screen.queryByText(/SOURCE_HTTP_ERROR/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/HTTP 404 from/)).not.toBeInTheDocument()
   })
 
   it('shows proven, failed, partial, and unverified tones with the exact run id', async () => {

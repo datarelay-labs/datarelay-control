@@ -14,6 +14,7 @@ import { useSessionCapabilities } from '../../lib/rbac'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
 import { gdcUi } from '../../lib/gdc-ui-tokens'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type Props = {
   reloadToken: number
@@ -55,6 +56,26 @@ function cleanupStatusBadge(status: string | null | undefined) {
   )
 }
 
+/** What the scheduled cleanup starts to delete once the edited policy is saved (F-2766). */
+function newlyDeletedData(saved: RetentionPolicyDto, draft: RetentionPolicyDto): string[] {
+  if (!draft.cleanup_scheduler_enabled) return []
+  return (
+    [
+      ['Logs', saved.logs, draft.logs],
+      ['Runtime metrics', saved.runtime_metrics, draft.runtime_metrics],
+      ['Preview cache', saved.preview_cache, draft.preview_cache],
+      ['Backup temp', saved.backup_temp, draft.backup_temp],
+    ] as const
+  ).flatMap(([label, before, after]) => {
+    if (!after.enabled) return []
+    if (!saved.cleanup_scheduler_enabled || !before.enabled) {
+      return [`${label}: data older than ${after.retention_days} days is deleted (automatic cleanup was off).`]
+    }
+    if (after.retention_days >= before.retention_days) return []
+    return [`${label}: data older than ${after.retention_days} days is deleted (kept for ${before.retention_days} days until now).`]
+  })
+}
+
 const SECTION_STEP = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-gdc-muted'
 
 export function AdminRetentionSettings({
@@ -76,6 +97,7 @@ export function AdminRetentionSettings({
   const [retention, setRetention] = useState<RetentionPolicyDto | null>(null)
   const [retentionErr, setRetentionErr] = useState<string | null>(null)
   const [retentionOpen, setRetentionOpen] = useState(false)
+  const [confirmDeletions, setConfirmDeletions] = useState<string[] | null>(null)
   const [retDraft, setRetDraft] = useState<RetentionPolicyDto | null>(null)
   const [lastCleanupRun, setLastCleanupRun] = useState<RetentionCleanupRunResponseDto | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -86,7 +108,7 @@ export function AdminRetentionSettings({
     try {
       setRetention(await getAdminRetentionPolicy())
     } catch (e) {
-      setRetentionErr(e instanceof Error ? e.message : String(e))
+      setRetentionErr(formatApiErrorMessage(e))
     }
   }, [])
 
@@ -109,7 +131,7 @@ export function AdminRetentionSettings({
         setPageMsg(`Cleanup ${dryRun ? '(dry-run) ' : ''}completed: ${summary || 'no work'}.`)
         void load()
       } catch (e) {
-        const message = e instanceof Error ? e.message : String(e)
+        const message = formatApiErrorMessage(e)
         setPageErr(message)
         setActionErr(`Cleanup ${dryRun ? '(dry-run) ' : ''}failed: ${message}`)
       } finally {
@@ -119,8 +141,26 @@ export function AdminRetentionSettings({
     [load, readOnly, setBusy, setPageErr, setPageMsg],
   )
 
-  const saveRetention = async () => {
+  const saveRetention = async (deletionsConfirmed = false) => {
     if (!retDraft || readOnly) return
+    const badDays = (
+      [
+        ['Logs', retDraft.logs.retention_days],
+        ['Runtime metrics', retDraft.runtime_metrics.retention_days],
+        ['Preview cache', retDraft.preview_cache.retention_days],
+        ['Backup temp', retDraft.backup_temp.retention_days],
+      ] as const
+    ).filter(([, days]) => !Number.isInteger(days) || days < 1 || days > 3650)
+    if (badDays.length > 0) {
+      setPageMsg(null)
+      setPageErr(`${badDays.map(([label]) => label).join(', ')}: days must be a whole number from 1 to 3650.`)
+      return
+    }
+    const deletions = retention ? newlyDeletedData(retention, retDraft) : []
+    if (deletions.length > 0 && !deletionsConfirmed) {
+      setConfirmDeletions(deletions)
+      return
+    }
     setBusy(true)
     setPageErr(null)
     setPageMsg(null)
@@ -144,7 +184,7 @@ export function AdminRetentionSettings({
       setPageMsg('Retention policy saved.')
       void load()
     } catch (e) {
-      setPageErr(e instanceof Error ? e.message : String(e))
+      setPageErr(formatApiErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -613,6 +653,22 @@ export function AdminRetentionSettings({
           </div>
         </div>
       ) : null}
+      <DangerousActionDialog
+        open={confirmDeletions != null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeletions(null)
+        }}
+        title="Save this policy and delete older data?"
+        impactBullets={confirmDeletions ?? []}
+        reversibility={`Deleted data cannot be restored. The next automatic cleanup runs within ${retDraft?.cleanup_interval_minutes ?? 60} minutes.`}
+        risk="high"
+        primaryLabel="Save policy"
+        dataTestId="retention-shorter-dialog"
+        onConfirm={() => {
+          setConfirmDeletions(null)
+          void saveRetention(true)
+        }}
+      />
       <DangerousActionDialog
         open={confirmRun != null}
         onOpenChange={(open) => {

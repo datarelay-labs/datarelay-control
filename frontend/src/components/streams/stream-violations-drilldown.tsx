@@ -92,7 +92,7 @@ export function StreamViolationsDrilldown({
           Governance violations (last 30 days)
         </h3>
         {state.kind === 'loading' ? (
-          <p className="mt-2 text-xs text-slate-500" data-testid="stream-violations-loading">
+          <p className="mt-2 text-xs text-slate-500 dark:text-gdc-muted" data-testid="stream-violations-loading">
             Loading violations...
           </p>
         ) : null}
@@ -131,7 +131,7 @@ export function StreamViolationsDrilldown({
               ))}
             </ul>
             {state.total > state.violations.length ? (
-              <p className="mt-2 text-[11px] text-slate-500">
+              <p className="mt-2 text-[11px] text-slate-500 dark:text-gdc-muted">
                 Showing {state.violations.length} of {state.total}.
               </p>
             ) : null}
@@ -149,7 +149,7 @@ export function StreamViolationsDrilldown({
           Policy Block drops the whole event batch for a route. Blocked events do not create violations or
           quarantine items, so this count comes from the runtime log.
         </p>
-        {blocked.kind === 'loading' ? <p className="mt-2 text-xs text-slate-500">Loading...</p> : null}
+        {blocked.kind === 'loading' ? <p className="mt-2 text-xs text-slate-500 dark:text-gdc-muted">Loading...</p> : null}
         {blocked.kind === 'unavailable' ? (
           <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" data-testid="stream-policy-blocked-unavailable">
             Policy block evidence is unavailable. Absence of a count does not prove nothing was blocked.

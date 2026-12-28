@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.classification.field_keys import stamp_classification_level
+from app.classification.field_keys import read_classification_levels, stamp_classification_levels
 from app.classification.levels import (
     _SUPPORTED_RULE_CONDITION_CLASSES,
     default_level_from_findings,
@@ -66,18 +66,29 @@ def resolve_classification_level(
     finding_classes: set[str],
     rules: list[ClassificationRuleLike],
 ) -> tuple[str, int]:
-    """Explicit rules override default sensitivity mapping when any rule matches."""
+    """Highest level over all detected classes.
+
+    An explicit rule replaces the default of the class it matches. The other classes in the
+    same events keep their default, so a rule for one field cannot lower the level that
+    another field asks for (BFS F-2738).
+    """
 
     enabled = [r for r in rules if bool(getattr(r, "enabled", True))]
     matched_levels: list[str] = []
+    ruled_classes: set[str] = set()
     for rule in enabled:
         if not rule_condition_matches(rule.condition_json, finding_classes=finding_classes):
             continue
         level = normalize_level(str(rule.classification_level))
         if level is not None:
             matched_levels.append(level)
+            ruled_classes.add(str(rule.condition_json["sensitivity_class"]))
     if matched_levels:
-        return max_level(matched_levels), len(matched_levels)
+        levels = list(matched_levels)
+        other_classes = finding_classes - ruled_classes
+        if other_classes:
+            levels.append(default_level_from_findings(other_classes))
+        return max_level(levels), len(matched_levels)
     return default_level_from_findings(finding_classes), 0
 
 
@@ -105,12 +116,7 @@ def classify_batch(
         rules=rules,
     )
 
-    classified = 0
-    for raw in events:
-        if not isinstance(raw, dict):
-            continue
-        stamp_classification_level(raw, level)
-        classified += 1
+    classified = stamp_classification_levels(events, level)
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
     return ClassificationBatchResult(
@@ -151,13 +157,8 @@ def evaluate_batch(
 
 
 def classification_levels_from_events(events: list[dict[str, Any]]) -> set[str]:
-    from app.classification.field_keys import read_classification_level
-
     levels: set[str] = set()
-    for ev in events:
-        if not isinstance(ev, dict):
-            continue
-        raw = read_classification_level(ev)
+    for raw in set(read_classification_levels(events)):
         if raw is not None:
             normalized = normalize_level(raw)
             if normalized is not None:

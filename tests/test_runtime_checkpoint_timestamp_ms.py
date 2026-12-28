@@ -24,6 +24,7 @@ from app.http.shared_request_builder import (
 )
 from app.runtime.incremental_fetch import (
     build_delivery_checkpoint_update,
+    build_fetch_checkpoint_update,
     build_fetch_window,
     parse_incremental_fetch_config,
     prepare_fetch_checkpoint_context,
@@ -175,3 +176,22 @@ def test_framework_delivery_checkpoint_rewrites_legacy_iso_last_timestamp_ms() -
     )
     # Old code preserved the ISO string through setdefault and wrote it back.
     assert merged["last_timestamp_ms"] == 1793275200000
+
+
+def test_numeric_event_id_checkpoint_crosses_digit_boundary_with_duplicate_legacy_tie():
+    config = {
+        "event_array_path": "$.items",
+        "checkpoint": {"mode": "Event ID", "cursor_path": "$.items[*].id",
+                       "secondary_cursor_path": "$.items[*].id",
+                       "cursor_paths": ["$.items[*].id", "$.items[*].id"],
+                       "comparator": "lexicographical"},
+    }
+    parsed = parse_incremental_fetch_config(config)
+    assert parsed.strategy == "cursor"
+    assert parsed.cursor_field == "$.id"
+    assert parsed.tie_breaker_field is None
+    result = build_fetch_checkpoint_update(
+        events=[{"id": 10000}, {"id": 9999}], stream_config=config,
+        existing_checkpoint={"connector_cursor": 9999}, fetch_succeeded=True,
+    )
+    assert result["connector_cursor"] == 10000

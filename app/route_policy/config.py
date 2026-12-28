@@ -9,6 +9,9 @@ PersistedSource = Literal["route", "stream", "empty"]
 RuleSource = Literal["route", "stream"]
 PolicyDecision = Literal["allow", "audit", "block", "require_review", "quarantine"]
 
+# Decision reason of a Route whose whole batch an operator already discarded from Quarantine.
+QUARANTINE_DISCARDED_REASON = "quarantine_discarded"
+
 
 @dataclass(frozen=True, slots=True)
 class RoutePolicyResolution:

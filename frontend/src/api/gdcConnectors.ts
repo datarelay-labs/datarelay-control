@@ -77,6 +77,7 @@ export type ConnectorRead = {
   db_username?: string | null
   db_password_configured?: boolean | null
   ssl_mode?: string | null
+  ssl_ca_pem?: string | null
   connection_timeout_seconds?: number | null
   remote_username?: string | null
   remote_password_configured?: boolean | null
@@ -85,6 +86,7 @@ export type ConnectorRead = {
   remote_private_key_configured?: boolean | null
   remote_private_key_passphrase_configured?: boolean | null
   known_hosts_configured?: boolean | null
+  known_hosts_text?: string | null
   receiver_key?: string | null
   receiver_path?: string | null
   webhook_auth_mode?: 'no_auth' | 'shared_secret_header' | 'bearer_token' | string | null
@@ -136,6 +138,7 @@ export type ConnectorWritePayload = {
   db_username?: string | null
   db_password?: string | null
   ssl_mode?: string | null
+  ssl_ca_pem?: string | null
   connection_timeout_seconds?: number | null
   db_password_configured?: boolean | null
   remote_username?: string | null
@@ -144,6 +147,10 @@ export type ConnectorWritePayload = {
   remote_file_protocol?: 'sftp' | 'sftp_compatible_scp' | 'scp' | string | null
   remote_private_key?: string | null
   remote_private_key_passphrase?: string | null
+  /** Remove the saved private key and passphrase; a blank key alone keeps them. */
+  remote_private_key_clear?: boolean
+  /** Remove the saved password; a blank password alone keeps it. */
+  remote_password_clear?: boolean
   known_hosts_text?: string | null
   receiver_key?: string | null
   webhook_auth_mode?: 'no_auth' | 'shared_secret_header' | 'bearer_token' | string | null

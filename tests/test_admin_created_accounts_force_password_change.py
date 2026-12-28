@@ -141,6 +141,17 @@ def test_admin_created_account_must_change_password_then_works(
         ] is False
 
 
+def test_forced_change_refuses_the_same_password(admin_client: TestClient, db_session: Session) -> None:
+    """BFS F-2761: the administrator still knows the first password."""
+
+    _admin_creates(admin_client, "same-password", "GOVERNANCE_OPERATOR")
+    token = _login(admin_client, "same-password", TEMP_PASSWORD).json()["access_token"]
+    refused = _change_password(token, TEMP_PASSWORD, TEMP_PASSWORD)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"]["message"] == "The new password must be different from the current password."
+    assert _row(db_session, "same-password").must_change_password is True
+
+
 def test_admin_password_reset_forces_a_new_change(admin_client: TestClient, db_session: Session) -> None:
     username = "f202-reset-target"
     created = _admin_creates(admin_client, username, "OPERATOR")

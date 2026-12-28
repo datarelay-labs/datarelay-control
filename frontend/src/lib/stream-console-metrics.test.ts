@@ -77,19 +77,22 @@ describe('stream-console-metrics group operations', () => {
     expect(groupHealthLabelFromSeverity(stats.operationalSeverity)).toBe('Warning')
   })
 
-  it('inherits Stopped when worst stream is Stopped', () => {
-    const stats = computeGroupOperationalStats([
+  it('is Stopped only when every stream is Stopped (BFS F-1419)', () => {
+    const mixed = computeGroupOperationalStats([
       row({ id: '1', name: 'Healthy', status: 'RUNNING' }),
       row({ id: '2', name: 'Paused', status: 'STOPPED' }),
     ])
+    expect(mixed.operationalSeverity).toBe('healthy')
+    expect(mixed.stoppedCount).toBe(1)
+    const stats = computeGroupOperationalStats([row({ id: '2', name: 'Paused', status: 'STOPPED' })])
     expect(stats.operationalSeverity).toBe('stopped')
     expect(groupHealthLabelFromSeverity(stats.operationalSeverity)).toBe('Stopped')
   })
 
   it('formats group header summary with stream and issue counts', () => {
     const stats = computeGroupOperationalStats([
-      row({ id: '1', name: 'A', status: 'RUNNING', events1h: 1_150_000 }),
-      row({ id: '2', name: 'B', status: 'ERROR', routesError: 1, events1h: 1_150_000 }),
+      row({ id: '1', name: 'A', status: 'RUNNING', windowDeliveries: 1_150_000 }),
+      row({ id: '2', name: 'B', status: 'ERROR', routesError: 1, windowDeliveries: 1_150_000 }),
       row({ id: '3', name: 'C', status: 'DEGRADED', routesError: 1, deliveryPct: 80, deliveryPctKnown: true, events1h: 0 }),
       row({ id: '4', name: 'D', status: 'DEGRADED', routesError: 1, deliveryPct: 85, deliveryPctKnown: true, events1h: 0 }),
     ])
@@ -97,7 +100,7 @@ describe('stream-console-metrics group operations', () => {
     expect(summary).toContain('4 Streams')
     expect(summary).toContain('1 Critical')
     expect(summary).toContain('2 Warning')
-    expect(summary).toMatch(/2\.3M Events/)
+    expect(summary).toMatch(/2\.3M deliveries/)
   })
 
   it('does not inherit success rate when throughput weight is zero', () => {
@@ -179,5 +182,15 @@ describe('stream-console-metrics delivery outcome display', () => {
     const twoMinAgoUtc = new Date(Date.now() - 120_000).toISOString().slice(0, 19).replace('T', ' ')
     expect(formatRelativeShort(twoMinAgoUtc)).toBe('2m ago')
     expect(checkpointFreshnessLabel(twoMinAgoUtc, false)).toBe('Healthy')
+  })
+})
+
+describe('deliveries in the group header (F-2756)', () => {
+  it('never shows the current rate as a count', () => {
+    const rate = row({ id: '1', name: 'A', status: 'RUNNING', events1h: 720 })
+    expect(formatGroupHeaderSummary(computeGroupOperationalStats([rate]))).toBe('1 Stream')
+    expect(formatGroupHeaderSummary(computeGroupOperationalStats([{ ...rate, windowDeliveries: 412 }]))).toBe(
+      '1 Stream \u00b7 412 deliveries',
+    )
   })
 })

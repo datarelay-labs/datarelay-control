@@ -41,11 +41,20 @@ export function useShellRuntimeStatus(enabled: boolean) {
     void refresh()
     const timer = window.setInterval(() => void refresh(), 45_000)
     const onHeaderRefresh = () => void refresh(true)
+    const onRuntimeMutation = () => {
+      // Invalidate the previous observation immediately: it predates a saved lifecycle change.
+      setRead({ snapshot: null, fixture: false, loading: true })
+      void refresh(true)
+    }
     window.addEventListener(GDC_HEADER_REFRESH_EVENT, onHeaderRefresh)
+    window.addEventListener('gdc-runtime-control-updated', onRuntimeMutation)
+    window.addEventListener('gdc-runtime-run-once', onRuntimeMutation)
     return () => {
       alive = false
       window.clearInterval(timer)
       window.removeEventListener(GDC_HEADER_REFRESH_EVENT, onHeaderRefresh)
+      window.removeEventListener('gdc-runtime-control-updated', onRuntimeMutation)
+      window.removeEventListener('gdc-runtime-run-once', onRuntimeMutation)
     }
   }, [enabled, visible])
 

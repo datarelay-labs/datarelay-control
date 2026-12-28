@@ -79,6 +79,7 @@ def run_bounded_destination_test_delivery(
     *,
     count: int,
     registry: DestinationAdapterRegistry | None = None,
+    test_delivery_id: str | None = None,
 ) -> dict[str, Any]:
     """Send exactly count logical synthetic events through the existing adapter."""
 
@@ -92,7 +93,10 @@ def run_bounded_destination_test_delivery(
 
     config = dict(destination.config_json or {})
     tested_at = _iso_now()
-    test_delivery_id = uuid4().hex
+    if test_delivery_id is not None and (type(test_delivery_id) is not str
+            or len(test_delivery_id) != 32 or any(c not in "0123456789abcdef" for c in test_delivery_id)):
+        raise ValueError("Invalid test delivery ID")
+    test_delivery_id = test_delivery_id or uuid4().hex
     events = _synthetic_events(count=count, test_delivery_id=test_delivery_id, tested_at=tested_at)
     adapter = (registry or DestinationAdapterRegistry()).get(destination_type)
     adapter.send(
@@ -114,6 +118,8 @@ def run_bounded_destination_test_delivery(
         "message": (
             f"Sent {count} synthetic logical test event{'s' if count != 1 else ''}. "
             "Transport retries are not counted as additional logical events."
+            + (" UDP receipt is unconfirmed. Verify the test delivery ID at the receiver."
+               if destination_type == "SYSLOG_UDP" else "")
         ),
     }
 

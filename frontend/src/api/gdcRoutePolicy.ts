@@ -26,6 +26,7 @@ export type RoutePolicyEffective = {
   rule_count: number
   processing_status: 'Inherited' | 'Overridden' | 'Mixed'
   latest_rule_updated_at?: string | null
+  override_delivery_behavior?: string | null
 }
 
 export async function fetchRoutePolicyRules(

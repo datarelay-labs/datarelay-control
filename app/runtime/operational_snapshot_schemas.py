@@ -26,6 +26,10 @@ class OperationalGlobalSnapshot(BaseModel):
     total_eps_5m: float
     avg_latency_ms: float | None = None
     last_activity_at: datetime | None = None
+    # Source events of the last 5 minutes, each counted once also when it is read again after a
+    # failed delivery (BFS F-2744). None when they could not be read.
+    incoming_events_5m: int | None = None
+    delivered_events_5m: int | None = None
 
 
 class OperationalStreamSnapshot(BaseModel):
@@ -61,6 +65,7 @@ class OperationalRouteSnapshot(BaseModel):
     destination_type: str | None = None
     enabled: bool
     failure_policy: str | None = None
+    turned_off_by_failure_policy: bool = False
     health_status: OperationalHealthStatus
     delivered_eps_1m: float
     failed_eps_1m: float

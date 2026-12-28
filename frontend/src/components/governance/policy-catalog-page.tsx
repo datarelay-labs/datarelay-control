@@ -12,6 +12,7 @@ import { PolicyEditorDrawer } from './policy-editor-drawer'
 import { policyCanDelete, policyStatusBadgeClass, policyStatusLabel } from './policy-lifecycle'
 import { PolicyRuntimeNotice } from './policy-runtime-notice'
 import { DangerousActionDialog } from '../ui/dangerous-action-dialog'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function StatusBadge({ status }: { status: string }) {
   return (
@@ -46,7 +47,7 @@ export function PolicyCatalogPage() {
       setPolicies(data?.policies ?? [])
       if (data == null) setError(governanceAccessDeniedMessage('Governance policies') ?? 'Governance policy APIs unavailable.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -76,7 +77,7 @@ export function PolicyCatalogPage() {
       setDeleteDialogPolicy(null)
       await load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setDeletingId(null)
     }

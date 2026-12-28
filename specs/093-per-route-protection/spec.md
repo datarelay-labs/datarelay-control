@@ -517,7 +517,14 @@ merge_ephemeral_for_route(ephemeral_rules, route_protection_config):
   return filtered_ephemeral_rules
 ```
 
-Ephemeral rules **must** originate from shared-phase schema drift policy (§8.1) — not re-computed per route.
+Ephemeral rules originate from the shared-phase schema drift policy (§8.1). A Route that inherits the whole shared Transform uses that result unchanged.
+
+**Route Transform override (amended 2026-12-24, BFS F-1001).** The shared phase resolves unknown fields on the shared Transform output only. A field that this output drops or renames (for example in Full-event mode) can still be present in the output of a Route that overrides the Transform. For such a Route the same Stream policy is evaluated once more on the Route's own Transform output, before the Protection stage:
+
+- Configuration stays Stream scoped and Sensitive Detection is not re-run; only the path evaluation uses the Route output.
+- The Route result is added to the shared result. It never removes a shared rule or weakens a shared quarantine or review signal.
+- Routes with the same effective Transform share one evaluation per batch.
+- Route overrides (`Audit only`, explicit modes) and persisted rules keep the precedence shown above.
 
 ---
 
@@ -636,7 +643,7 @@ When `GDC_ROUTE_PROCESSING_ENABLED=true`, the route-processing path **must** cal
 | Requirement | Rationale |
 |-------------|-----------|
 | Shared-phase schema drift policy | Auto Protect ephemeral rules; M13.5 quarantine signal source |
-| `schema_drift_policy_result` on shared batch | Protection stage + future Policy stage consume without re-run |
+| `schema_drift_policy_result` on shared batch | Protection and Policy stages consume it; a Route with a Transform override consumes the result extended with its own output (§6.8) |
 | `ephemeral_auto_protect_rules` accessor | Route protection merge per §6.8 |
 
 **Rejected:** Skipping schema drift policy when flag ON — breaks Auto Protect and downstream Policy signals (design review §2.2 gap).

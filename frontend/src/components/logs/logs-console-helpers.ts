@@ -1,4 +1,5 @@
 import type { LogExplorerRow } from './logs-types'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 /** Never turn manually pasted URL identities into false-empty delivery evidence. */
 export function safeOperationalResourceId(raw: string | null | undefined): number | undefined {
@@ -196,6 +197,36 @@ const GIVE_UP_REASON_LABEL: Record<string, string> = {
   stop_requested: 'The stream was stopped while retrying',
 }
 
+const GOVERNANCE_FACT_LABELS: ReadonlyArray<[string, string]> = [
+  ['decision', 'Policy decision'],
+  ['matched_policy_count', 'Policies matched'],
+  ['audit_event_count', 'Audit decisions'],
+  ['classification_level', 'Classification'],
+  ['matched_rule_count', 'Rules matched'],
+  ['rule_count', 'Protection rules applied'],
+]
+
+/**
+ * The governance decision a governance-stage row recorded, as label/value pairs. An
+ * audit decision is only counted at runtime, so this is where an operator sees that a
+ * batch was delivered under an Audit only rule (BFS F-403).
+ */
+export function governanceDecisionFacts(row: LogExplorerRow): { label: string; value: string }[] {
+  const payload = retryPayload(row)
+  // List rows carry the recorded values as governance_facts; a row with its payload
+  // sample carries them there (BFS F-502).
+  const listed = row.contextJson.governance_facts
+  const fromList =
+    listed && typeof listed === 'object' && !Array.isArray(listed) ? (listed as Record<string, unknown>) : {}
+  const facts: { label: string; value: string }[] = []
+  for (const [key, label] of GOVERNANCE_FACT_LABELS) {
+    const raw = fromList[key] ?? payload[key] ?? row.contextJson[key]
+    if (typeof raw === 'number' && Number.isFinite(raw)) facts.push({ label, value: String(raw) })
+    else if (typeof raw === 'string' && raw.trim() !== '') facts.push({ label, value: raw.trim() })
+  }
+  return facts
+}
+
 function retryPayload(row: LogExplorerRow): Record<string, unknown> {
   const sample = row.contextJson.payload_sample
   return sample && typeof sample === 'object' && !Array.isArray(sample) ? (sample as Record<string, unknown>) : {}
@@ -215,7 +246,7 @@ export function buildRetryTimelineEntries(row: LogExplorerRow): RetryTimelineEnt
     const a = item as Record<string, unknown>
     const attempt = typeof a.attempt === 'number' ? a.attempt : out.length + 1
     const startedAt = typeof a.started_at === 'string' ? a.started_at : ''
-    const atLabel = startedAt ? formatLogTimeUtc(startedAt) : '—'
+    const atLabel = startedAt ? formatLogTime(startedAt) : '—'
     const delay = typeof a.delay_before_sec === 'number' ? a.delay_before_sec : null
     const outcome = a.outcome === 'succeeded' ? 'succeeded' : 'failed'
     const status = typeof a.http_status === 'number' ? `HTTP ${a.http_status}` : null
@@ -246,13 +277,13 @@ export function retryTimelineSummary(row: LogExplorerRow): RetryTimelineSummary 
   }
 }
 
-/** Show operational log time in one explicit basis; never imply a zone for an unzoned string. */
-export function formatLogTimeUtc(timeIso: string): string {
+/** Log time in the operator's display time zone, always labelled; never imply a zone for an unzoned string. */
+export function formatLogTime(timeIso: string): string {
   const raw = timeIso.trim()
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw) || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(raw)) {
     return 'Time basis unavailable'
   }
   const epoch = Date.parse(raw)
   if (!Number.isFinite(epoch)) return 'Timestamp unavailable'
-  return `${new Date(epoch).toISOString().slice(0, 23).replace('T', ' ')} UTC`
+  return formatTimestampWithResolvedTimezone(raw, { precision: 'millisecond' })
 }

@@ -2,8 +2,8 @@
 """Create the gdc_pytest (or gdc_e2e_test) catalog on the lab server if missing (idempotent).
 
 Connects via the ``postgres`` maintenance database on the same host/port/credentials as
-``TEST_DATABASE_URL`` / ``DATABASE_URL``. Safe to run against existing volumes where
-``docker-entrypoint-initdb.d`` did not run.
+``TEST_DATABASE_URL`` / ``DATABASE_URL``. Safe to run against an existing cluster where
+the pytest catalog was never created.
 """
 
 from __future__ import annotations

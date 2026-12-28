@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+
+_ERRNO_PREFIX = re.compile(r"\[Errno -?\d+\] ")
+
+
+def without_errno(message: str) -> str:
+    """Operators read "Connection refused", not the number in front of it."""
+
+    return _ERRNO_PREFIX.sub("", message)
 
 
 class PlatformError(Exception):
@@ -16,7 +26,7 @@ class SourceFetchError(PlatformError):
     """
 
     def __init__(self, message: str, *, detail: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
+        super().__init__(without_errno(message))
         self.detail = dict(detail or {})
 
 
@@ -61,7 +71,7 @@ class DestinationSendError(PlatformError):
         http_status: int | None = None,
         delivered_event_count: int | None = None,
     ) -> None:
-        super().__init__(message)
+        super().__init__(without_errno(message))
         self.http_status = http_status
         self.delivered_event_count = delivered_event_count
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import platform
 import sys
-from dataclasses import dataclass
 from typing import Any, Literal
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,11 +21,12 @@ from app.auth.security import get_password_hash, verify_password
 from app.auth.login_throttle import (
     check_login_allowed, client_ip_from_request, record_login_failure,
 )
-from app.config import settings
+from app.config import API_IMPLEMENTATION_VERSION, settings
 from app.database import get_db, get_db_read_bounded
 from app.platform_admin.cert_service import (
     backup_tls_pem_files,
     generate_self_signed_certificate,
+    read_certificate_names_pem,
     read_certificate_not_after_pem,
     verify_tls_pem_pair,
 )
@@ -117,29 +117,22 @@ from app.platform_admin.schemas import (
 from app.platform_admin.network_config import (
     NetworkPortConfig,
     NetworkPortValidationError,
-    apply_reverse_proxy_recreate,
     read_platform_env_ports,
-    update_platform_env_ports,
     validate_network_ports,
 )
-from app.platform_admin.nginx_runtime import (
-    apply_nginx_runtime,
-    probe_proxy_health,
-    tls_ready_for_proxy,
+from app.platform_admin.native_nginx_dispatch import (
+    NativeApplyOutcome,
+    active_listener_ports,
+    active_listener_state,
+    request_native_nginx_apply,
 )
+from app.platform_admin.nginx_runtime import tls_ready_for_proxy
 from app.platform_admin.validation import normalize_username, validate_dns_sans, validate_ip_sans
 from app.scheduler.runtime_state import scheduler_uptime_seconds
 from app.admin.support_bundle import build_support_bundle_zip_bytes
 from app.auth.role_guard import ROLE_ADMINISTRATOR, require_roles, resolve_auth_context
 
 router = APIRouter()
-
-
-@dataclass(frozen=True)
-class ProxyConfigSyncResult:
-    proxy_reload_ok: bool
-    proxy_https_effective: bool
-    proxy_reload_detail: str
 
 
 def _retention_block(r: object, cat: str) -> RetentionDataTypeBlock:
@@ -171,7 +164,7 @@ def _retention_read(row: object) -> RetentionPolicyRead:
     elif not bool(r.cleanup_scheduler_enabled):
         msg = "Retention cleanup scheduler is disabled in the retention policy."
     else:
-        msg = "Retention cleanup scheduler thread is not running in this process."
+        msg = "Retention cleanup scheduler is not running. Check the datarelay-control-scheduler service."
     return RetentionPolicyRead(
         logs=_retention_block(r, "logs"),
         runtime_metrics=_retention_block(r, "runtime_metrics"),
@@ -357,23 +350,34 @@ def _build_current_access_url(request: Request, *, https_enabled: bool) -> str:
     return f"{scheme}://{host}"
 
 
+def _reconnect_url(
+    request: Request, *, outcome: NativeApplyOutcome, redirect: bool, ports: NetworkPortConfig
+) -> str | None:
+    """Where the UI answers now, when the listener the browser came through is gone or redirects."""
+
+    if not outcome.applied:
+        return None
+    on_https = _build_current_access_url(request, https_enabled=False).startswith("https://")
+    if on_https and not outcome.tls_active:
+        return _browser_http_url(request, http_port=ports.http_port)
+    if not on_https and outcome.tls_active and redirect:
+        return _browser_https_url(request, https_port=ports.https_port)
+    return None
+
+
 def _effective_cert_expiry(row: object, cert_path: Path) -> datetime | None:
     if getattr(row, "cert_not_after", None):
         return row.cert_not_after
     return read_certificate_not_after_pem(cert_path)
 
 
-def _compute_proxy_status(
-    *, reload_url_configured: bool, row: object, health_ok: bool | None
-) -> Literal["ok", "degraded", "unknown", "not_configured"]:
-    if not reload_url_configured:
-        return "not_configured"
-    if getattr(row, "proxy_last_reload_ok", None) is False:
+def _compute_proxy_status(row: object) -> Literal["ok", "degraded", "unknown", "not_configured"]:
+    """Status of the last native nginx apply recorded for the HTTPS settings row."""
+
+    last_ok = getattr(row, "proxy_last_reload_ok", None)
+    if last_ok is False:
         return "degraded"
-    if (settings.GDC_PROXY_INTERNAL_HEALTH_URL or "").strip():
-        if health_ok is False:
-            return "degraded"
-    if reload_url_configured and getattr(row, "proxy_last_reload_ok", None) is None:
+    if last_ok is None:
         return "unknown"
     return "ok"
 
@@ -397,6 +401,12 @@ def _mask_config_version_snapshot(entity_type: str, snapshot: dict[str, Any]) ->
 
 
 def _effective_network_ports(row: object) -> NetworkPortConfig:
+    live = active_listener_ports()
+    if live is not None:
+        try:
+            return validate_network_ports(*live)
+        except NetworkPortValidationError:
+            pass
     env_cfg = read_platform_env_ports()
     if env_cfg is not None:
         return env_cfg
@@ -416,28 +426,33 @@ def _network_read(row: object, *, restart_required: bool = False) -> NetworkSett
     )
 
 
-def _sync_proxy_config_from_https_toggle(db: Session, *, https_port: int) -> ProxyConfigSyncResult:
-    """Write nginx site config from the authoritative Admin HTTPS toggle."""
+def _record_native_apply(https_row: object, outcome: NativeApplyOutcome) -> None:
+    """Persist the last native apply outcome; only an applied result is success."""
+
+    https_row.proxy_last_reload_at = utcnow()
+    https_row.proxy_last_reload_ok = True if outcome.applied else (None if outcome.status == "pending" else False)
+    https_row.proxy_last_reload_detail = (f"{outcome.status}: {outcome.message}")[:1024]
+    https_row.proxy_last_https_effective = outcome.tls_active if outcome.applied else None
+
+
+def _apply_native_listeners(db: Session, *, http_port: int, https_port: int) -> NativeApplyOutcome:
+    """Ask the native nginx apply helper to apply the authoritative Admin settings."""
 
     https_row = get_https_config_row(db)
     cert_path, key_path = _tls_paths()
-    outcome = apply_nginx_runtime(
-        desired_https=bool(https_row.enabled),
-        desired_redirect=bool(https_row.redirect_http_to_https),
-        cert_host_path=cert_path,
-        key_host_path=key_path,
+    tls_requested = bool(https_row.enabled)
+    if tls_requested:
+        tls_ok, _ = tls_ready_for_proxy(cert_path, key_path)
+        tls_requested = bool(tls_ok)
+    outcome = request_native_nginx_apply(
+        tls_enabled=tls_requested,
+        redirect_http_to_https=bool(https_row.redirect_http_to_https),
+        http_port=http_port,
         https_port=https_port,
     )
-    https_row.proxy_last_reload_at = utcnow()
-    https_row.proxy_last_reload_ok = outcome.reload_ok
-    https_row.proxy_last_reload_detail = (outcome.reload_detail or "")[:1024]
-    https_row.proxy_last_https_effective = outcome.used_https_block
+    _record_native_apply(https_row, outcome)
     db.flush()
-    return ProxyConfigSyncResult(
-        proxy_reload_ok=outcome.reload_ok,
-        proxy_https_effective=outcome.used_https_block,
-        proxy_reload_detail=outcome.reload_detail,
-    )
+    return outcome
 
 
 @router.get("/network-settings", response_model=NetworkSettingsRead)
@@ -464,7 +479,6 @@ def update_network_settings(
     row = get_network_config_row(db)
     row.http_port = cfg.http_port
     row.https_port = cfg.https_port
-    env_update = update_platform_env_ports(cfg)
     journal.record_audit_event(
         db,
         action="NETWORK_SETTINGS_UPDATED",
@@ -473,18 +487,16 @@ def update_network_settings(
         details={
             "http_port": cfg.http_port,
             "https_port": cfg.https_port,
-            "env_path": str(env_update.env_path),
-            "env_backup_path": str(env_update.backup_path),
             "restart_required": True,
         },
     )
     db.commit()
-    db.refresh(row)
-    read = _network_read(row, restart_required=True)
+    # Echo the requested (saved) ports; the env file keeps the applied ones
+    # until the native apply helper reconfigures nginx.
     return NetworkSettingsSaveResponse(
-        http_port=read.http_port,
-        https_port=read.https_port,
-        env_example=read.env_example,
+        http_port=cfg.http_port,
+        https_port=cfg.https_port,
+        env_example={"GDC_HTTP_PORT": str(cfg.http_port), "GDC_HTTPS_PORT": str(cfg.https_port)},
         restart_required=True,
     )
 
@@ -496,41 +508,35 @@ def apply_network_settings(
     _admin: str = Depends(require_roles(ROLE_ADMINISTRATOR)),
 ) -> NetworkSettingsApplyResponse:
     row = get_network_config_row(db)
-    cfg = _effective_network_ports(row)
-    proxy_sync = _sync_proxy_config_from_https_toggle(db, https_port=cfg.https_port)
-    result = apply_reverse_proxy_recreate(http_port=cfg.http_port, https_port=cfg.https_port)
-    https_row = get_https_config_row(db)
-    if result.success:
-        https_row.proxy_last_reload_at = utcnow()
-        https_row.proxy_last_reload_ok = True
-        https_row.proxy_last_reload_detail = "reverse proxy recreated from network settings apply"
-        https_row.proxy_last_https_effective = proxy_sync.proxy_https_effective
+    # The saved row is the requested configuration; the native env file holds
+    # what is currently applied.
+    cfg = validate_network_ports(row.http_port, row.https_port)
+    outcome = _apply_native_listeners(db, http_port=cfg.http_port, https_port=cfg.https_port)
     journal.record_audit_event(
         db,
-        action="NETWORK_SETTINGS_APPLY_REVERSE_PROXY_RECREATE",
+        action="NETWORK_SETTINGS_APPLY_NATIVE_NGINX",
         actor_username="system",
         request=request,
         details={
-            "command": result.command,
-            "success": result.success,
-            "exit_code": result.exit_code,
-            "https_effective": proxy_sync.proxy_https_effective,
-            "config_reload_ok_before_recreate": proxy_sync.proxy_reload_ok,
-            "config_reload_detail_before_recreate": proxy_sync.proxy_reload_detail,
+            "request_id": outcome.request_id,
+            "status": outcome.status,
+            "http_port": cfg.http_port,
+            "https_port": cfg.https_port,
+            "https_effective": outcome.tls_active,
         },
     )
     db.commit()
-    message = (
-        "Reverse proxy recreated. Reconnect using the configured HTTP/HTTPS port if the browser disconnects."
-        if result.success
-        else "Reverse proxy recreate failed. Review stdout and stderr."
-    )
+    if outcome.applied:
+        message = "Listener settings applied. Reconnect using the configured HTTP/HTTPS port if the browser disconnects."
+    elif outcome.status == "pending":
+        message = "Listener settings were queued for the native nginx apply helper; the result is not available yet."
+    else:
+        message = outcome.message
     return NetworkSettingsApplyResponse(
-        success=result.success,
-        command=result.command,
-        stdout=result.stdout,
-        stderr=result.stderr,
-        exit_code=result.exit_code,
+        success=outcome.applied,
+        status=outcome.status,
+        request_id=outcome.request_id,
+        nginx_test_output=outcome.nginx_test_output,
         message=message,
     )
 
@@ -542,12 +548,12 @@ def read_https_settings(request: Request, db: Session = Depends(get_db)) -> Http
     ips = list(row.certificate_ip_addresses or [])
     dns = list(row.certificate_dns_names or [])
     cert_path, key_path = _tls_paths()
+    if not ips and not dns:
+        # The installer made the certificate; an administrator who adds a name must see the
+        # names that saving would replace.
+        ips, dns = read_certificate_names_pem(cert_path)
     current = _build_current_access_url(request, https_enabled=bool(row.enabled))
-    reload_url_configured = bool((settings.GDC_PROXY_RELOAD_URL or "").strip())
     health_ok: bool | None = None
-    if (settings.GDC_PROXY_INTERNAL_HEALTH_URL or "").strip():
-        ok_h, _ = probe_proxy_health()
-        health_ok = ok_h
 
     tls_ok, _ = tls_ready_for_proxy(cert_path, key_path) if row.enabled else (False, "")
     https_listener = bool(
@@ -557,13 +563,16 @@ def read_https_settings(request: Request, db: Session = Depends(get_db)) -> Http
         and getattr(row, "proxy_last_reload_ok", None) is not False
     )
     http_listener = True
-    if (settings.GDC_PROXY_INTERNAL_HEALTH_URL or "").strip():
-        http_listener = bool(health_ok)
+    redirect_configured = bool(row.redirect_http_to_https)
+    native_state = active_listener_state()
+    if native_state is not None:
+        # The root helper records what nginx really serves. The installer sets the listener up
+        # without an apply request, so the saved row alone said "TLS pending" (BFS F-1320).
+        https_listener = native_state["tls_active"]
+        redirect_configured = native_state["redirect_http_to_https"]
 
-    redirect_effective = bool(row.redirect_http_to_https and https_listener)
-    proxy_status: Literal["ok", "degraded", "unknown", "not_configured"] = _compute_proxy_status(
-        reload_url_configured=reload_url_configured, row=row, health_ok=health_ok
-    )
+    redirect_effective = bool(redirect_configured and https_listener)
+    proxy_status: Literal["ok", "degraded", "unknown", "not_configured"] = _compute_proxy_status(row)
     fb = "fell back" in (getattr(row, "proxy_last_reload_detail", None) or "").lower()
 
     return HttpsSettingsRead(
@@ -649,46 +658,41 @@ def update_https_settings(payload: HttpsSettingsUpdate, request: Request, db: Se
             "regenerate_certificate": payload.regenerate_certificate,
         },
     )
+    # From here on the row is the administrator's choice. Without this mark the next read would
+    # take the live listener state again and silently undo a first "HTTPS off" (BFS F-1417).
+    row.proxy_last_reload_at = utcnow()
+    row.proxy_last_reload_ok = None
+    row.proxy_last_reload_detail = "requested: waiting for the native nginx apply helper."
     db.commit()
 
-    outcome = apply_nginx_runtime(
-        desired_https=bool(payload.enabled),
-        desired_redirect=bool(payload.redirect_http_to_https),
-        cert_host_path=cert_path,
-        key_host_path=key_path,
-        https_port=_effective_network_ports(get_network_config_row(db)).https_port,
-    )
-    row2 = get_https_config_row(db)
-    row2.proxy_last_reload_at = utcnow()
-    row2.proxy_last_reload_ok = outcome.reload_ok
-    row2.proxy_last_reload_detail = (outcome.reload_detail or "")[:1024]
-    row2.proxy_last_https_effective = outcome.used_https_block
+    network_row = get_network_config_row(db)
+    ports = _effective_network_ports(network_row)
+    outcome = _apply_native_listeners(db, http_port=ports.http_port, https_port=ports.https_port)
     db.commit()
 
-    reload_url_set = bool((settings.GDC_PROXY_RELOAD_URL or "").strip())
-    restart_required = (not reload_url_set) or (not outcome.reload_ok)
-    if restart_required and not reload_url_set:
+    fell_back = bool(outcome.applied and payload.enabled and not outcome.tls_active)
+    if outcome.applied and fell_back:
         msg = (
-            "HTTPS settings saved and nginx configuration was written. "
-            "Reload the reverse proxy container (or set GDC_PROXY_RELOAD_URL) to apply changes."
-        )
-    elif restart_required:
-        msg = "HTTPS settings saved, but the reverse proxy reload failed; HTTP fallback may be active. Check proxy logs."
-    elif outcome.fell_back_to_http:
-        msg = (
-            "HTTPS settings saved; TLS listener failed to load and the proxy fell back to HTTP-only "
+            "HTTPS settings saved; the TLS listener did not validate and nginx was applied HTTP-only "
             "so the UI stays reachable."
         )
+    elif outcome.applied:
+        msg = "HTTPS settings saved and nginx was reconfigured."
+    elif outcome.status == "pending":
+        msg = "HTTPS settings saved and queued for the native nginx apply helper; the result is not available yet."
     else:
-        msg = "HTTPS settings saved and the reverse proxy was reloaded successfully."
+        msg = f"HTTPS settings saved, but nginx was not reconfigured: {outcome.message}"
 
     return HttpsSettingsSaveResponse(
         certificate_not_after=cert_not_after,
-        restart_required=restart_required,
+        restart_required=not outcome.applied,
         message=msg,
-        proxy_reload_applied=outcome.reload_ok,
-        proxy_https_effective=outcome.used_https_block,
-        proxy_fallback_to_http=outcome.fell_back_to_http,
+        proxy_reload_applied=outcome.applied,
+        proxy_https_effective=outcome.tls_active if outcome.applied else None,
+        proxy_fallback_to_http=fell_back,
+        reconnect_url=_reconnect_url(
+            request, outcome=outcome, redirect=bool(payload.redirect_http_to_https), ports=ports
+        ),
     )
 
 
@@ -1018,12 +1022,12 @@ def system_info(db: Session = Depends(get_db)) -> SystemInfoResponse:
         reachable = False
 
     now = datetime.now(timezone.utc)
-    tz = os.environ.get("TZ")
+    tz = os.environ.get("TZ") or datetime.now().astimezone().tzname()
     _su = scheduler_uptime_seconds()
 
     return SystemInfoResponse(
         app_name=settings.APP_NAME,
-        app_version="0.1.0",
+        app_version=API_IMPLEMENTATION_VERSION,
         app_env=settings.APP_ENV,
         python_version=sys.version.split()[0],
         database_reachable=reachable,
@@ -1235,6 +1239,12 @@ def read_safe_config_rollback_preview(
             "CONFIG_CURRENT_REVISION_UNKNOWN",
             "Cannot verify the authoritative live revision.",
             status.HTTP_409_CONFLICT,
+        )
+    if target == "after" and int(row.version) == current_version:
+        raise _http_error(
+            "CONFIG_REVISION_IS_CURRENT",
+            "This is the current revision. Choose an older revision to compare it with the current configuration.",
+            HTTP_422_UNPROCESSABLE_CONTENT,
         )
     try:
         current = _capture_live(db, str(row.entity_type), int(row.entity_id))

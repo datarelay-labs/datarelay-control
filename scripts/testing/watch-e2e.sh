@@ -63,7 +63,6 @@ while true; do
     art=".test-history/artifacts/smoke/$ts"
     mkdir -p "$art"
     tail -n 200 "$LOG_LAST" >"$art/pytest-tail.txt" 2>/dev/null || true
-    docker compose -f "$GDC_TEST_COMPOSE_FILE" logs --no-color --tail=200 postgres-test wiremock-test 2>/dev/null >"$art/compose-tail.txt" || true
   fi
 
   sleep "$INTERVAL"

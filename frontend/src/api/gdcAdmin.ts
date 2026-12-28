@@ -32,6 +32,8 @@ export type HttpsSettingsSaveDto = {
   proxy_reload_applied: boolean
   proxy_https_effective: boolean | null
   proxy_fallback_to_http: boolean
+  /** Where the UI answers now, when the address the browser uses no longer serves it. */
+  reconnect_url?: string | null
 }
 
 export type ManagementAccessPreviewDraft = {
@@ -60,7 +62,6 @@ export type NetworkSettingsDto = {
   https_port: number
   env_example: Record<string, string>
   restart_required: boolean
-  restart_command: string
 }
 
 export type NetworkSettingsSaveDto = NetworkSettingsDto & {
@@ -68,12 +69,20 @@ export type NetworkSettingsSaveDto = NetworkSettingsDto & {
   message: string
 }
 
+/**
+ * Result of asking the native nginx apply helper to reconfigure the listeners.
+ * - applied: listeners reconfigured
+ * - pending: request queued, no result yet (not a success)
+ * - unavailable: this host has no native apply queue; nothing changed
+ * - failed: request rejected; the previous nginx configuration is kept
+ */
+export type NetworkSettingsApplyStatus = 'applied' | 'failed' | 'pending' | 'unavailable'
+
 export type NetworkSettingsApplyDto = {
   success: boolean
-  command: string
-  stdout: string
-  stderr: string
-  exit_code: number
+  status: NetworkSettingsApplyStatus
+  request_id: string | null
+  nginx_test_output: string
   message: string
 }
 
@@ -678,7 +687,7 @@ export async function downloadAdminSupportBundle(): Promise<void> {
   try {
     const a = document.createElement('a')
     a.href = url
-    a.download = filename && filename.trim() ? filename : 'gdc-support-bundle.zip'
+    a.download = filename && filename.trim() ? filename : 'datarelay-control-support.zip'
     a.rel = 'noopener'
     document.body.appendChild(a)
     a.click()

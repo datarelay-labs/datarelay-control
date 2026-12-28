@@ -1,0 +1,82 @@
+name: Native data plane (Rust)
+
+# Rust workspace checks and the datarelay-dataplane wheel. Runs on every pull
+# request (no path filter, so it can be a required check) and on pushes that
+# touch the native build inputs.
+
+on:
+  pull_request:
+  push:
+    branches: [main, main-v2]
+    paths:
+      - "native/**"
+      - "scripts/native/**"
+      - "requirements.txt"
+      - ".github/actions/setup-native-toolchain/**"
+      - ".github/workflows/native-dataplane.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  MATURIN_VERSION: "1.16.0"
+
+jobs:
+  rust-workspace:
+    name: cargo fmt / clippy / test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-native-toolchain
+        with:
+          cache-key: native-check
+      - name: cargo fmt --check
+        run: bash scripts/native/check-workspace.sh fmt
+      - name: cargo clippy -D warnings
+        run: bash scripts/native/check-workspace.sh clippy
+      - name: cargo test --workspace
+        run: bash scripts/native/check-workspace.sh test
+
+  dataplane-wheel:
+    name: datarelay-dataplane wheel
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-native-toolchain
+        with:
+          cache-key: native-wheel
+      - name: Install maturin
+        run: python -m pip install "maturin==${MATURIN_VERSION}" "auditwheel==6.4.2"
+      - name: Build wheel and import it from a clean virtualenv
+        run: bash scripts/native/build-wheel.sh --out dist-native --smoke --compatibility manylinux_2_34
+      - name: Inspect release wheel compatibility and checksum
+        run: |
+          test "$(find dist-native -maxdepth 1 -name '*-cp312-abi3-manylinux_2_34_x86_64.whl' | wc -l)" -eq 1
+          (cd dist-native && sha256sum -c SHA256SUMS)
+          auditwheel show dist-native/*.whl | tee dist-native/AUDITWHEEL.txt
+          grep -q 'manylinux_2_34_x86_64' dist-native/AUDITWHEEL.txt
+      - name: Third-party Rust license inventory (policy check)
+        run: |
+          python3 scripts/native/license-inventory.py --check --output dist-native/THIRD_PARTY_RUST_CRATES.json
+          python3 scripts/native/license-inventory.py --format markdown --output dist-native/THIRD_PARTY_RUST_CRATES.md
+          cat dist-native/THIRD_PARTY_RUST_CRATES.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Source install via requirements.txt binds the control plane to the Rust data plane
+        run: |
+          python -m venv /tmp/source-install
+          /tmp/source-install/bin/python -m pip install --disable-pip-version-check -r requirements.txt
+          /tmp/source-install/bin/python -c "import app.runtime.dataplane, datarelay_dataplane; print('datarelay_dataplane', datarelay_dataplane.__version__)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: datarelay-dataplane-wheel
+          path: dist-native/
+          retention-days: 7
+          if-no-files-found: error

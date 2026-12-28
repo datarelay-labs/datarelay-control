@@ -103,6 +103,23 @@ def count_open_schema_field_drifts(db: Session) -> int:
     return int(raw or 0)
 
 
+def list_open_schema_field_drift_streams(db: Session, *, limit: int = 10) -> list[dict[str, Any]]:
+    """Streams with OPEN findings, most first, so a page can link to the one to review (F-2770)."""
+
+    from app.streams.models import Stream
+
+    open_count = func.count(StreamSchemaFieldDrift.id)
+    rows = db.execute(
+        select(Stream.id, Stream.name, open_count)
+        .join(StreamSchemaFieldDrift, StreamSchemaFieldDrift.stream_id == Stream.id)
+        .where(StreamSchemaFieldDrift.status == DRIFT_STATUS_OPEN)
+        .group_by(Stream.id, Stream.name)
+        .order_by(open_count.desc(), Stream.id)
+        .limit(limit)
+    ).all()
+    return [{"stream_id": int(sid), "stream_name": str(name), "open_count": int(count)} for sid, name, count in rows]
+
+
 def build_drift_summary(db: Session, stream_id: int) -> dict[str, Any]:
     row = get_observed_schema_row(db, stream_id)
     counts = dict(

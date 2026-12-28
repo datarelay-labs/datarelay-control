@@ -1,7 +1,7 @@
 import { Loader2, RefreshCw, Shield } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { NAV_PATH } from '../../config/nav-paths'
+import { NAV_PATH, routeEditPath, streamEditPath } from '../../config/nav-paths'
 import {
   fetchGovernanceWorkspaceSnapshot,
   type GovernanceWorkspaceSnapshot,
@@ -23,6 +23,7 @@ import {
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
 import { StatusBadge, type StatusTone } from '../shell/status-badge'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 type ProcessingStatus = GovernanceProcessingStatus
 
@@ -155,7 +156,7 @@ export function GovernanceWorkspacePage() {
     } catch (e) {
       if (abort.signal.aborted) return
       if (gen !== snapshotsLoadGenRef.current) return
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       if (gen === snapshotsLoadGenRef.current) {
         setSnapshotsLoading(false)
@@ -214,7 +215,7 @@ export function GovernanceWorkspacePage() {
       setRoutesByStream({})
       setSelectedStreamId(null)
       setContext({ kind: 'none' })
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -330,7 +331,7 @@ export function GovernanceWorkspacePage() {
               <tbody>
                 {loading && streams.length === 0 ? (
                   <tr className={opTr}>
-                    <td className={cn(opTd, 'text-slate-500')} colSpan={3}>Loading streams…</td>
+                    <td className={cn(opTd, 'text-slate-500 dark:text-gdc-muted')} colSpan={3}>Loading streams…</td>
                   </tr>
                 ) : streams.length === 0 ? (
                   <tr className={opTr}>
@@ -361,6 +362,7 @@ export function GovernanceWorkspacePage() {
                           >
                             {stream.name?.trim() || `Stream #${stream.id}`}
                           </button>
+                          <p className="text-[10px] text-slate-500 dark:text-gdc-muted">Stream #{stream.id}</p>
                         </td>
                         <td className={opTd}>
                           <StatusBadge tone={streamStatusTone(status)}>{status}</StatusBadge>
@@ -384,11 +386,17 @@ export function GovernanceWorkspacePage() {
           </h2>
           {selectedStream ? (
             <p className="mt-1 text-[11px] text-slate-500 dark:text-gdc-muted">
-              {selectedStream.name?.trim() || `Stream #${selectedStream.id}`}
+              {selectedStream.name?.trim() || `Stream #${selectedStream.id}`}{' '}
+              <Link
+                to={streamEditPath(String(selectedStream.id))}
+                className="font-semibold text-violet-700 underline-offset-2 hover:underline dark:text-violet-300"
+              >
+                Edit Stream #{selectedStream.id}
+              </Link>
             </p>
           ) : null}
           {loading && !summary && snapshotsLoading ? (
-            <p className="mt-3 text-[11px] text-slate-500">Loading summary…</p>
+            <p className="mt-3 text-[11px] text-slate-500 dark:text-gdc-muted">Loading summary…</p>
           ) : !selectedStream ? (
             <p className="mt-3 text-[11px] text-slate-500 dark:text-gdc-muted">Select a stream to view governance summary.</p>
           ) : (
@@ -448,7 +456,7 @@ export function GovernanceWorkspacePage() {
               <tbody>
                 {snapshotsLoading && selectedSnapshots.length === 0 ? (
                   <tr className={opTr}>
-                    <td className={cn(opTd, 'text-slate-500')} colSpan={5}>Loading routes…</td>
+                    <td className={cn(opTd, 'text-slate-500 dark:text-gdc-muted')} colSpan={5}>Loading routes…</td>
                   </tr>
                 ) : selectedStreamId == null ? (
                   <tr className={opTr}>
@@ -469,7 +477,15 @@ export function GovernanceWorkspacePage() {
                       data-testid={`governance-workspace-route-row-${snapshot.routeId}`}
                       data-context-focus={focused ? 'route' : undefined}
                     >
-                      <td className={opTd}>{snapshot.routeName}</td>
+                      <td className={opTd}>
+                        <Link
+                          to={routeEditPath(String(snapshot.routeId))}
+                          title="Edit this Route"
+                          className="font-semibold text-violet-700 underline-offset-2 hover:underline dark:text-violet-300"
+                        >
+                          {snapshot.routeName}
+                        </Link>
+                      </td>
                       <td className={opTd}>
                         <ProcessingStatusBadge status={snapshot.transform} />
                       </td>

@@ -29,6 +29,7 @@ describe('Destination detail exact URL identity gate', () => {
       expect(screen.getByText(/Invalid destination id. Open a destination from the Destinations list./i))
         .toBeInTheDocument()
       expect(useDestinationDetailData).toHaveBeenCalledWith(null)
+      expect(screen.getByRole('link', { name: 'Back to Destinations' })).toHaveAttribute('href', '/destinations')
       expect(screen.queryByText('Loading destination…')).not.toBeInTheDocument()
     },
   )

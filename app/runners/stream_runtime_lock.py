@@ -20,7 +20,9 @@ _GUARD = threading.Lock()
 _HANDLES: dict[tuple[str, int], IO[str]] = {}
 
 
-def _lock_dir() -> Path:
+def lock_directory() -> Path:
+    """Directory shared by the API and the scheduler process (created when missing)."""
+
     raw = (os.environ.get("GDC_STREAM_RUN_LOCK_DIR") or "").strip()
     if raw:
         path = Path(raw)
@@ -31,7 +33,7 @@ def _lock_dir() -> Path:
 
 
 def _lock_path(kind: str, stream_id: int) -> Path:
-    return _lock_dir() / f"{kind}-{int(stream_id)}.lock"
+    return lock_directory() / f"{kind}-{int(stream_id)}.lock"
 
 
 def try_acquire(kind: str, stream_id: int) -> bool:
@@ -109,7 +111,7 @@ def is_held(kind: str, stream_id: int) -> bool:
 def active_stream_ids(kind: str) -> list[int]:
     """Best-effort list of stream IDs with a lock file that is currently held."""
 
-    root = _lock_dir()
+    root = lock_directory()
     prefix = f"{kind}-"
     suffix = ".lock"
     out: list[int] = []
@@ -138,7 +140,7 @@ def cleanup_unowned_lock_files(*, kinds: tuple[str, ...] = ("run", "worker")) ->
     and confuse operators. Never deletes a file that is currently held.
     """
 
-    root = _lock_dir()
+    root = lock_directory()
     removed = 0
     try:
         entries = list(root.iterdir())

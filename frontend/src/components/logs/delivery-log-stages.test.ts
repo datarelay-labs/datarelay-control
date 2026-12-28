@@ -56,4 +56,22 @@ describe('delivery-log-stages', () => {
     })
     expect(governanceOutcomePresentation('route_send_failed')).toBeNull()
   })
+
+  it('matches a category although rows carry the raw stage as their label (F-FUE1-11)', () => {
+    const cases: Array<[string, string]> = [
+      ['route_retry_failed', 'RETRY'],
+      ['route_send_success', 'DELIVERY'],
+      ['route_send_failed', 'DELIVERY'],
+      ['source_fetch', 'SOURCE'],
+      ['parse', 'PARSING'],
+      ['run_failed', 'POLLING'],
+      ['checkpoint_update', 'CHECKPOINT'],
+      ['policy_quarantine', 'GOVERNANCE'],
+    ]
+    for (const [stage, category] of cases) {
+      const row = { ...rowWithStage(stage), pipelineStage: stage.toUpperCase() }
+      expect(rowMatchesStageFilter(row, category, undefined), stage).toBe(true)
+      expect(rowMatchesStageFilter(row, category === 'MAPPING' ? 'SOURCE' : 'MAPPING', undefined), stage).toBe(false)
+    }
+  })
 })

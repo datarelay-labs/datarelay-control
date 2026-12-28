@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from sqlalchemy import desc, select, text
 from sqlalchemy.orm import Session
 
+from app.build_identity import load_build_identity
 from app.checkpoints.models import Checkpoint
 from app.config import settings
 from app.connectors.models import Connector
@@ -30,6 +31,7 @@ from app.platform_admin.repository import (
 )
 from app.routes.models import Route
 from app.security.secrets import (
+    MASKED_SECRET_SENTINEL,
     mask_secrets_and_pem,
     mask_source_auth_json,
     mask_source_config_json,
@@ -49,7 +51,6 @@ _SENSITIVE_SETTINGS_FIELDS = frozenset(
         "ENCRYPTION_KEY",
         "MINIO_SECRET_KEY",
         "MINIO_ACCESS_KEY",
-        "GDC_PROXY_RELOAD_TOKEN",
         "VALIDATION_ECHO_QUERY_KEY",
         "VALIDATION_ECHO_HEADER_VALUE",
         "VALIDATION_ALERT_NOTIFY_GENERIC_URLS",
@@ -86,6 +87,33 @@ def _json_safe_dt(obj: Any) -> Any:
     if isinstance(obj, datetime):
         return obj.isoformat()
     return obj
+
+
+# Whole events and event values. A bundle leaves the site, so it carries their shape, not their content.
+_EVENT_CONTENT_KEYS = frozenset(
+    {"last_success_event", "payload_preview", "sample_values", "sample_event", "sample_payload", "extracted_events"}
+)
+# The webhook receiver key is part of the ingest URL and the only protection in "No auth" mode.
+_BUNDLE_SECRET_KEYS = frozenset({"receiver_key"})
+_EVENT_CONTENT_OMITTED = "<event content omitted>"
+
+
+def _without_event_content(value: Any) -> Any:
+    """Drop customer event content and the receiver key from a configuration document (BFS F-1415)."""
+
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            if key in _EVENT_CONTENT_KEYS and item not in (None, "", [], {}):
+                out[key] = _EVENT_CONTENT_OMITTED
+            elif key in _BUNDLE_SECRET_KEYS and item:
+                out[key] = MASKED_SECRET_SENTINEL
+            else:
+                out[key] = _without_event_content(item)
+        return out
+    if isinstance(value, list):
+        return [_without_event_content(item) for item in value]
+    return value
 
 
 def _dump_json(data: Any) -> bytes:
@@ -178,9 +206,11 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
 
     generated_at = datetime.now(timezone.utc)
     stamp = generated_at.strftime("%Y%m%dT%H%M%SZ")
-    filename = f"gdc-support-bundle-{stamp}.zip"
+    filename = f"datarelay-control-support-{stamp}.zip"
 
     files: dict[str, bytes] = {}
+    identity = load_build_identity()
+    build = {key: identity.get(key) for key in ("git_sha", "git_dirty", "built_at")}
 
     # --- app / version / config ---
     db_reachable = True
@@ -196,6 +226,7 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
             "generated_at_utc": generated_at.isoformat(),
             "api_openapi_version": _fastapi_version(),
             "app_name": settings.APP_NAME,
+            "build": build,
             "app_env": settings.APP_ENV,
             "api_prefix": settings.API_PREFIX,
             "require_auth": settings.REQUIRE_AUTH,
@@ -235,7 +266,9 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
                 "enabled": s.enabled,
                 "created_at": s.created_at,
                 "updated_at": s.updated_at,
-                "config_json": redact_pem_literals(mask_source_config_json(s.source_type, dict(s.config_json or {}))),
+                "config_json": _without_event_content(
+                    redact_pem_literals(mask_source_config_json(s.source_type, dict(s.config_json or {})))
+                ),
                 "auth_json": redact_pem_literals(mask_source_auth_json(s.source_type, dict(s.auth_json or {}))),
             }
             for s in sources
@@ -256,7 +289,7 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
                 "polling_interval": st.polling_interval,
                 "created_at": st.created_at,
                 "updated_at": st.updated_at,
-                "config_json": mask_secrets_and_pem(dict(st.config_json or {})),
+                "config_json": _without_event_content(mask_secrets_and_pem(dict(st.config_json or {}))),
                 "rate_limit_json": mask_secrets_and_pem(dict(st.rate_limit_json or {})),
             }
             for st in streams
@@ -382,7 +415,9 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
                 "id": cp.id,
                 "stream_id": cp.stream_id,
                 "checkpoint_type": cp.checkpoint_type,
-                "checkpoint_value_json": mask_secrets_and_pem(dict(cp.checkpoint_value_json or {})),
+                "checkpoint_value_json": _without_event_content(
+                    mask_secrets_and_pem(dict(cp.checkpoint_value_json or {}))
+                ),
                 "updated_at": cp.updated_at,
             }
             for cp in cps
@@ -403,7 +438,7 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
                 ],
                 "note": (
                     "Client-side build-time values are not included here; compare the deployed "
-                    "static asset environment with compose/Kubernetes manifests."
+                    "static frontend build receipt of the installed native release."
                 ),
             },
         }
@@ -411,6 +446,8 @@ def build_support_bundle_zip_bytes(db: Session) -> tuple[bytes, str]:
 
     manifest = {
         "generated_at_utc": generated_at.isoformat(),
+        "product": "Data Relay Control",
+        "build": build,
         "bundle_format": "gdc-support-bundle-v1",
         "files": sorted(files.keys()),
         "limits": {

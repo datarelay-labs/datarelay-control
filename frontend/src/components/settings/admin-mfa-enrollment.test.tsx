@@ -90,6 +90,20 @@ describe('Administration self-service TOTP MFA', () => {
     expect(screen.queryByTestId('admin-mfa-recovery-codes')).not.toBeInTheDocument()
   })
 
+  it('returns to setup after the server expires the pending enrollment', async () => {
+    mocks.confirm.mockRejectedValueOnce(new Error('400: [MFA_SETUP_EXPIRED] MFA enrollment expired.'))
+    const user = userEvent.setup()
+    render(<AdminMfaEnrollment />)
+    await user.type(await screen.findByLabelText('Current password'), 'my-password')
+    await user.click(screen.getByRole('button', { name: 'Set up authenticator' }))
+    await user.type(await screen.findByLabelText('6-digit code from your authenticator'), '123456')
+    await user.click(screen.getByRole('button', { name: 'Verify and enable MFA' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('MFA enrollment expired. Start setup again.')
+    expect(screen.getByTestId('admin-mfa-start')).toBeInTheDocument()
+    expect(screen.queryByTestId('admin-mfa-manual-key')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('admin-mfa-recovery-codes')).not.toBeInTheDocument()
+  })
+
   it('does not offer enrollment when already enabled or session unavailable', async () => {
     mocks.status.mockResolvedValueOnce({ enabled: true })
     const view = render(<AdminMfaEnrollment />)

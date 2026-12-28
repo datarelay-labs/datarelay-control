@@ -235,11 +235,11 @@ def evaluate_http_access(*, role: str, method: str, path: str) -> AccessDenied |
                 "Governance access requires an authorized Governance or Connector Operator role.",
             )
         if m not in SAFE_METHODS and not is_viewer_allowed_post(path) and not is_governance_read_post(path):
-            if path.endswith("/activate") or ("/approvals/" in path and path.endswith("/activate")):
+            if path.endswith("/activate") or path.endswith("/retire"):
                 if not can_policy_activate(role):
                     return AccessDenied(
                         "GOVERNANCE_ACTIVATE_FORBIDDEN",
-                        "Policy activation requires Governance Approver role.",
+                        "Activating or retiring a policy requires Governance Approver role.",
                     )
             elif "/approvals/" in path and (path.endswith("/approve") or path.endswith("/reject")):
                 if not can_policy_approve(role):
@@ -260,7 +260,10 @@ def evaluate_http_access(*, role: str, method: str, path: str) -> AccessDenied |
                         "Replay execution requires Governance Operator role.",
                     )
             elif "/governance/replay" in path and (
-                path.endswith("/execute") or path.endswith("/bulk-execute")
+                path.endswith("/execute")
+                or path.endswith("/bulk-execute")
+                or path.endswith("/discard")
+                or path.endswith("/bulk-discard")
             ):
                 if not can_replay_action(role):
                     return AccessDenied(

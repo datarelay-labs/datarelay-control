@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { newStreamPath } from '../../config/nav-paths'
+import { newStreamPath, streamEditWizardStepPath } from '../../config/nav-paths'
 import {
   createDestination,
   deleteDestination,
@@ -64,6 +64,7 @@ import {
   QueueDepthCell,
   extractCapacityConfig,
 } from './destination-mini-charts'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
 
 const DESTINATIONS_HELP: PageHelpContent = {
   docsHref: '/help/delivery',
@@ -112,6 +113,7 @@ type FormState = {
   port: string
   url: string
   webhookPayloadMode: WebhookPayloadMode
+  webhookTimeout: string
   enabled: boolean
   tlsVerifyMode: TlsVerifyMode
   tlsCaCertPath: string
@@ -144,6 +146,7 @@ const INITIAL_FORM: FormState = {
   port: '514',
   url: '',
   webhookPayloadMode: 'SINGLE_EVENT_OBJECT',
+  webhookTimeout: '10',
   enabled: true,
   tlsVerifyMode: 'strict',
   tlsCaCertPath: '',
@@ -195,19 +198,14 @@ function extraConfigHeaders(form: FormState): Record<string, unknown> {
 }
 
 /** Unmanaged keys to send, or none when the destination type was changed in the form. */
-function preservedExtraConfig(form: FormState, forProbe: boolean): Record<string, unknown> {
-  if (form.extraConfigType !== form.destination_type) return {}
-  const out: Record<string, unknown> = { ...form.extraConfig }
-  if (forProbe && 'headers' in out) {
-    // The unsaved-form probe has no stored row to restore masked values from; never send the
-    // placeholder as if it were the real header value.
-    const kept = Object.fromEntries(
-      Object.entries(extraConfigHeaders(form)).filter(([, v]) => v !== MASKED_HEADER_PLACEHOLDER),
-    )
-    if (Object.keys(kept).length > 0) out.headers = kept
-    else delete out.headers
-  }
-  return out
+function preservedExtraConfig(form: FormState): Record<string, unknown> {
+  return form.extraConfigType === form.destination_type ? { ...form.extraConfig } : {}
+}
+
+/** The part of the form a connection test depends on. */
+function connectionFingerprint(form: FormState): string {
+  const { destination_type, config_json } = payloadFromForm(form)
+  return JSON.stringify([destination_type, config_json])
 }
 
 function defaultPortFor(type: DestinationListItem['destination_type']): string {
@@ -241,16 +239,16 @@ function buildCapacityRateLimitJson(form: FormState): Record<string, unknown> {
   return rl
 }
 
-function payloadFromForm(form: FormState, options: { forProbe?: boolean } = {}): DestinationWritePayload {
+function payloadFromForm(form: FormState): DestinationWritePayload {
   const rate_limit_json = buildCapacityRateLimitJson(form)
-  const extra = preservedExtraConfig(form, options.forProbe === true)
+  const extra = preservedExtraConfig(form)
 
   if (form.destination_type === 'WEBHOOK_POST') {
     return {
       name: form.name.trim(),
       destination_type: 'WEBHOOK_POST',
       enabled: form.enabled,
-      config_json: { ...extra, url: form.url.trim(), payload_mode: form.webhookPayloadMode },
+      config_json: { ...extra, url: form.url.trim(), payload_mode: form.webhookPayloadMode, timeout_seconds: Number(form.webhookTimeout) },
       rate_limit_json,
     }
   }
@@ -300,6 +298,7 @@ function formFromRow(row: DestinationListItem): FormState {
     port: String(cfg.port ?? defaultPortFor(row.destination_type)),
     url: String(cfg.url ?? ''),
     webhookPayloadMode: normalizeWebhookPayloadMode(cfg.payload_mode),
+    webhookTimeout: row.destination_type === 'WEBHOOK_POST' && cfg.timeout_seconds != null ? String(cfg.timeout_seconds) : '10',
     enabled: row.enabled,
     tlsVerifyMode: normalizeTlsVerifyMode(cfg.tls_verify_mode),
     tlsCaCertPath: String(cfg.tls_ca_cert_path ?? ''),
@@ -324,10 +323,23 @@ function formatEps(eps: number | null): string {
 
 
 function protocolLabel(form: FormState): string {
-  if (form.destination_type === 'WEBHOOK_POST') return 'HTTPS POST'
+  if (form.destination_type === 'WEBHOOK_POST') {
+    const url = form.url.trim().toLowerCase()
+    return url.startsWith('https://') ? 'HTTPS POST' : url.startsWith('http://') ? 'HTTP POST' : 'HTTP(S) POST'
+  }
   if (form.destination_type === 'SYSLOG_TLS') return 'TCP + TLS'
   if (form.destination_type === 'SYSLOG_TCP') return 'TCP'
   return 'UDP'
+}
+
+function validateTransportForm(form: FormState): string | null {
+  if (form.destination_type === 'SYSLOG_TLS' && Boolean(form.tlsClientCertPath.trim()) !== Boolean(form.tlsClientKeyPath.trim())) {
+    return 'Client certificate and client key paths must be provided together.'
+  }
+  if (form.destination_type === 'WEBHOOK_POST' && (!form.webhookTimeout.trim() || !Number.isFinite(Number(form.webhookTimeout)) || Number(form.webhookTimeout) < 1)) {
+    return 'Webhook timeout must be a finite number of at least 1 second.'
+  }
+  return null
 }
 
 function validateCapacityForm(form: FormState): string | null {
@@ -352,6 +364,7 @@ function validateCapacityForm(form: FormState): string | null {
 }
 
 type TestBottomToast = {
+  udp?: boolean
   destinationName: string
   success: boolean
   message: string
@@ -504,7 +517,7 @@ function Pagination({
   const to = Math.min(page * pageSize, total)
 
   return (
-    <div className="flex items-center justify-between px-3 py-2 text-[11px] text-slate-400 dark:text-gdc-muted">
+    <div className="flex items-center justify-between px-3 py-2 text-[11px] text-slate-600 dark:text-gdc-muted">
       <div className="flex items-center gap-2">
         <span>Rows per page</span>
         <select
@@ -541,10 +554,13 @@ function Pagination({
 // ─── Form-level probe result (persisted until save/close) ─────────────────────
 
 type FormProbeResult = {
+  udp?: boolean
   success: boolean
   latencyMs: number
   message: string
   testedAt: string
+  /** Connection fields the test ran with. */
+  fingerprint: string
 }
 
 // ─── Capacity Recommendation Card ─────────────────────────────────────────────
@@ -611,8 +627,7 @@ function CapacityRecommendationCard({
       <div className="space-y-2 text-[12px]">
         {/* Traffic metrics */}
         {([
-          { label: 'Current Traffic', value: currentEps != null ? `${fmtEps(currentEps)} EPS` : '—' },
-          { label: '5 Min Avg', value: currentEps != null ? `${fmtEps(currentEps)} EPS` : '—' },
+          { label: 'Current Traffic (last minute)', value: currentEps != null ? `${fmtEps(currentEps)} EPS` : '—' },
           { label: 'Peak (24h)', value: peakEps != null ? `${fmtEps(peakEps)} EPS` : '—' },
         ] as const).map(({ label, value }) => (
           <div key={label} className="flex items-center justify-between gap-2">
@@ -630,7 +645,7 @@ function CapacityRecommendationCard({
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-slate-500 dark:text-gdc-muted">Recommended</span>
-            <span className={cn('tabular-nums font-semibold', recommendedEps != null ? 'text-slate-700 dark:text-slate-300' : 'text-slate-500 italic')}>
+            <span className={cn('tabular-nums font-semibold', recommendedEps != null ? 'text-slate-700 dark:text-slate-300' : 'text-slate-500 dark:text-gdc-muted italic')}>
               {recommendedEps != null ? `${recommendedEps.toLocaleString()} EPS` : 'Unavailable'}
             </span>
           </div>
@@ -704,7 +719,7 @@ function TestConnectionResultCard({ result }: { result: FormProbeResult }) {
         <div className="flex items-center justify-between gap-2">
           <span className="text-slate-500 dark:text-gdc-muted">Connection</span>
           <span className={cn('font-bold', result.success ? 'text-emerald-400' : 'text-red-400')}>
-            {result.success ? '✓ Success' : '✗ Failed'}
+            {result.success ? (result.udp ? 'Sent — receipt unconfirmed' : '✓ Success') : '✗ Failed'}
           </span>
         </div>
         {result.success && result.latencyMs > 0 && (
@@ -712,6 +727,9 @@ function TestConnectionResultCard({ result }: { result: FormProbeResult }) {
             <span className="text-slate-500 dark:text-gdc-muted">Latency</span>
             <span className="tabular-nums font-semibold text-slate-800 dark:text-slate-200">{result.latencyMs.toFixed(1)} ms</span>
           </div>
+        )}
+        {result.success && result.udp && (
+          <p className="text-slate-500 dark:text-gdc-muted">UDP does not confirm receiver receipt. Verify the event at the receiver.</p>
         )}
         {!result.success && result.message && (
           <div className="flex items-start justify-between gap-2">
@@ -721,7 +739,7 @@ function TestConnectionResultCard({ result }: { result: FormProbeResult }) {
         )}
         <div className="flex items-center justify-between gap-2">
           <span className="text-slate-500 dark:text-gdc-muted">Last Tested</span>
-          <span className="text-slate-400 dark:text-gdc-muted">{result.testedAt}</span>
+          <span className="text-slate-600 dark:text-gdc-muted">{result.testedAt}</span>
         </div>
       </div>
     </div>
@@ -788,6 +806,13 @@ export function DestinationsManagementPage() {
 
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
+  const [savedNotice, setSavedNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!savedNotice) return undefined
+    const timer = window.setTimeout(() => setSavedNotice(null), 8000)
+    return () => window.clearTimeout(timer)
+  }, [savedNotice])
+  const [deletedMessage, setDeletedMessage] = useState<string | null>(null)
   const [sheetMode, setSheetMode] = useState<SheetMode>(
     returnToSavedWizardDraft && canMutateDestinations ? 'create' : 'closed',
   )
@@ -798,6 +823,12 @@ export function DestinationsManagementPage() {
   const [newHeaderName, setNewHeaderName] = useState('')
   const [newHeaderValue, setNewHeaderValue] = useState('')
   const [headerError, setHeaderError] = useState<string | null>(null)
+  const pendingWebhookHeader = form.destination_type === 'WEBHOOK_POST' && Boolean(newHeaderName.trim() || newHeaderValue.length)
+  const clearHeaderDraft = () => {
+    setNewHeaderName('')
+    setNewHeaderValue('')
+    setHeaderError(null)
+  }
   const addWebhookHeader = () => {
     const name = newHeaderName.trim()
     if (!HEADER_NAME_RE.test(name)) {
@@ -832,11 +863,17 @@ export function DestinationsManagementPage() {
   )
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | null>(null)
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false)
-  const [probeOk, setProbeOk] = useState<boolean | null>(null)
+  const [probeOkState, setProbeOk] = useState<boolean | null>(null)
   const [probeBusy, setProbeBusy] = useState(false)
-  const [probeBanner, setProbeBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
-  const [probeResult, setProbeResult] = useState<FormProbeResult | null>(null)
+  const [probeBannerState, setProbeBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
+  const [probeResultState, setProbeResult] = useState<FormProbeResult | null>(null)
+  // A result belongs to the connection fields it was measured with; it is not shown next to edited ones.
+  const probeStale = probeResultState != null && probeResultState.fingerprint !== connectionFingerprint(form)
+  const probeOk = probeStale ? null : probeOkState
+  const probeBanner = probeStale ? null : probeBannerState
+  const probeResult = probeStale ? null : probeResultState
   const [testBusyId, setTestBusyId] = useState<number | null>(null)
+  const testBusyRef = useRef(false)
   const [actionBusyId, setActionBusyId] = useState<number | null>(null)
   const [deleteModal, setDeleteModal] = useState<{ row: DestinationListItem; confirm: string } | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -851,7 +888,15 @@ export function DestinationsManagementPage() {
     setDeleteImpact({ status: 'loading' })
     void fetchDestinationDeleteImpact(deleteModalId)
       .then((impact) => {
-        if (!cancelled) setDeleteImpact({ status: 'ready', impact })
+        if (cancelled) return
+        if (impact.destination_id !== deleteModalId || [
+          impact.routes, impact.streams, impact.delivery_logs_retained,
+          impact.pending_replay_jobs, impact.completed_replay_jobs,
+        ].some((count) => !Number.isInteger(count) || count < 0)) {
+          setDeleteImpact({ status: 'error', message: 'Delete impact does not match the selected destination or is incomplete.' })
+          return
+        }
+        setDeleteImpact({ status: 'ready', impact })
       })
       .catch((e: unknown) => {
         if (!cancelled) setDeleteImpact({ status: 'error', message: formatApiErrorMessage(e, 'request failed') })
@@ -959,6 +1004,7 @@ export function DestinationsManagementPage() {
 
   function openCreateSheet() {
     if (!canMutateDestinations) return
+    clearHeaderDraft()
     setEditingId(null)
     setEditingRow(null)
     setSheetMode('create')
@@ -974,6 +1020,7 @@ export function DestinationsManagementPage() {
 
   function openEditSheet(row: DestinationOverviewRow) {
     if (!canMutateDestinations) return
+    clearHeaderDraft()
     const next = formFromRow(row)
     setEditingId(row.id)
     setEditingRow(row)
@@ -989,6 +1036,7 @@ export function DestinationsManagementPage() {
   }
 
   function forceCloseSheet() {
+    clearHeaderDraft()
     setSheetMode('closed')
     setEditingId(null)
     setEditingRow(null)
@@ -1007,7 +1055,7 @@ export function DestinationsManagementPage() {
 
   function closeSheet() {
     if (saving) return
-    if (sheetMode !== 'closed' && isDestinationFormDirty(formBaseline, form)) {
+    if (sheetMode !== 'closed' && (isDestinationFormDirty(formBaseline, form) || pendingWebhookHeader)) {
       setDiscardConfirmOpen(true)
       return
     }
@@ -1016,6 +1064,13 @@ export function DestinationsManagementPage() {
 
   async function onProbeForm() {
     if (!canTestDestinations || !canMutateDestinations) return
+    setProbeOk(null)
+    setProbeResult(null)
+    setProbeBanner(null)
+    if (pendingWebhookHeader) {
+      setHeaderError('Request header not added. Select Add header or Clear draft before testing.')
+      return
+    }
     if (!form.name.trim()) {
       setProbeBanner({ tone: 'error', text: 'Enter a name before running the connection test.' })
       return
@@ -1028,29 +1083,39 @@ export function DestinationsManagementPage() {
       setProbeBanner({ tone: 'error', text: 'Enter both host and port before testing.' })
       return
     }
+    const transportError = validateTransportForm(form)
+    if (transportError) {
+      setProbeBanner({ tone: 'error', text: transportError })
+      return
+    }
     setProbeBusy(true)
-    setProbeBanner(null)
     setLocalError(null)
+    const fingerprint = connectionFingerprint(form)
     try {
-      const payload = payloadFromForm(form, { forProbe: true })
-      const result = await previewTestDestination(payload)
-      const testedAt = new Date().toLocaleTimeString()
+      // Stored header values stay on the server: the masked ones are filled in there from the saved destination.
+      const result = await previewTestDestination({
+        ...payloadFromForm(form),
+        ...(sheetMode === 'edit' && editingId != null ? { destination_id: editingId } : {}),
+      })
+      const testedAt = formatTimestampWithResolvedTimezone(new Date().toISOString(), { precision: 'second' })
       setProbeOk(result.success)
       setProbeResult({
+        udp: form.destination_type === 'SYSLOG_UDP',
         success: result.success,
         latencyMs: Number(result.latency_ms),
         message: result.message,
         testedAt,
+        fingerprint,
       })
       setProbeBanner({
         tone: result.success ? 'success' : 'error',
-        text: `${result.success ? 'Test finished (ok)' : 'Test finished (failed)'} · ${result.message} · ${Number(result.latency_ms).toFixed(1)} ms`,
+        text: `${result.success ? (form.destination_type === 'SYSLOG_UDP' ? 'Sent — receipt unconfirmed' : 'Test finished (ok)') : 'Test finished (failed)'} · ${result.message} · ${Number(result.latency_ms).toFixed(1)} ms`,
       })
     } catch (err) {
-      const testedAt = new Date().toLocaleTimeString()
-      const message = err instanceof Error ? err.message : 'Connection test request failed.'
+      const testedAt = formatTimestampWithResolvedTimezone(new Date().toISOString(), { precision: 'second' })
+      const message = formatApiErrorMessage(err, 'Connection test request failed.')
       setProbeOk(false)
-      setProbeResult({ success: false, latencyMs: 0, message, testedAt })
+      setProbeResult({ success: false, latencyMs: 0, message, testedAt, fingerprint })
       setProbeBanner({ tone: 'error', text: message })
     } finally {
       setProbeBusy(false)
@@ -1060,6 +1125,10 @@ export function DestinationsManagementPage() {
   async function onSubmitSheet(e: React.FormEvent) {
     e.preventDefault()
     if (!canMutateDestinations) return
+    if (pendingWebhookHeader) {
+      setHeaderError('Request header not added. Select Add header or Clear draft before saving.')
+      return
+    }
     if (!form.name.trim()) {
       setLocalError('Destination name is required. Enter a name before saving.')
       return
@@ -1082,8 +1151,14 @@ export function DestinationsManagementPage() {
       return
     }
 
+    const transportError = validateTransportForm(form)
+    if (transportError) {
+      setLocalError(transportError)
+      return
+    }
     setSaving(true)
     setLocalError(null)
+    setSavedNotice(null)
     try {
       const payload = payloadFromForm(form)
       if (sheetMode === 'create') {
@@ -1109,10 +1184,17 @@ export function DestinationsManagementPage() {
           ...payload,
           expected_updated_at: expectedUpdatedAt,
         })
+        // A test from before this edit says nothing about the saved connection.
+        setTestResultById((prev) => {
+          const next = new Map(prev)
+          next.delete(editingId)
+          return next
+        })
         setFormBaseline(form)
         setExpectedUpdatedAt(updated.updated_at ?? expectedUpdatedAt)
         forceCloseSheet()
       }
+      setSavedNotice(`Destination "${form.name.trim()}" saved.`)
       await refresh()
       if (probeOk === false) {
         setLocalError('Saved. Last connection test had not succeeded — verify connectivity when possible.')
@@ -1123,7 +1205,7 @@ export function DestinationsManagementPage() {
           'This destination changed since you started editing. Your unsaved changes are still preserved. Refresh/review the latest destination before saving again.',
         )
       } else {
-        setLocalError(err instanceof Error ? err.message : 'Save failed.')
+        setLocalError(formatApiErrorMessage(err, 'Save failed.'))
       }
     } finally {
       setSaving(false)
@@ -1135,12 +1217,14 @@ export function DestinationsManagementPage() {
     if (row.enabled) {
       return `'${row.name}' is still enabled. Disable it before deleting.`
     }
-    const routeCount = row.routes?.length ?? 0
+    const freshImpact = deleteImpact.status === 'ready' && deleteImpact.impact.destination_id === row.id ? deleteImpact.impact : null
+    const routeCount = Math.max(row.routes?.length ?? 0, freshImpact?.routes ?? 0)
     if (routeCount > 0) {
-      const streams = row.streams_using_count ?? 0
+      const streams = Math.max(row.streams_using_count ?? 0, freshImpact?.streams ?? 0)
       return `'${row.name}' is used by ${routeCount} route${routeCount === 1 ? '' : 's'} on ${streams} stream${streams === 1 ? '' : 's'}. Remove those routes from their streams before deleting.`
     }
     if (deleteImpact.status === 'loading') return 'Checking delivery history and replay jobs before delete\u2026'
+    if (deleteImpact.status === 'ready' && !freshImpact) return 'Delete impact has not been verified for this destination. Reopen the dialog.'
     if (deleteImpact.status === 'error') {
       return `Could not check delivery history and replay jobs (${deleteImpact.message}). Close this dialog and try again.`
     }
@@ -1171,16 +1255,19 @@ export function DestinationsManagementPage() {
   function openDeleteFlow(row: DestinationListItem) {
     if (!canMutateDestinations) return
     setLocalError(null)
+    setDeleteImpact({ status: 'loading' })
     setDeleteModal({ row, confirm: '' })
   }
 
   async function executeDelete() {
     if (!canMutateDestinations || !deleteModal) return
-    if (deleteModal.confirm.trim() !== deleteModal.row.name.trim()) return
+    if (deleteModal.confirm.trim() !== deleteModal.row.name.trim() || deleteBlockReason(deleteModal.row) || deleteBusy) return
     setDeleteBusy(true)
+    setDeletedMessage(null)
     setLocalError(null)
     try {
       await deleteDestination(deleteModal.row.id)
+      setDeletedMessage(`Destination "${deleteModal.row.name}" was deleted.`)
       setDeleteModal(null)
       await refresh()
     } catch (err) {
@@ -1191,7 +1278,8 @@ export function DestinationsManagementPage() {
   }
 
   async function onTestRow(row: DestinationListItem) {
-    if (!canTestDestinations) return
+    if (!canTestDestinations || testBusyRef.current) return
+    testBusyRef.current = true
     setTestBusyId(row.id)
     setLocalError(null)
     const testTime = new Date().toISOString().slice(0, 19).replace('T', ' ')
@@ -1212,13 +1300,14 @@ export function DestinationsManagementPage() {
       })
       showTestToast({
         destinationName: row.name,
+        udp: row.destination_type === 'SYSLOG_UDP',
         success: result.success,
         message: result.message,
         latencyMs: Number(result.latency_ms),
         tlsDetail: extractTlsDetail(result.detail ?? null),
       })
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Test request failed.'
+      const errMsg = formatApiErrorMessage(err, 'Test request failed.')
       setTestResultById((prev) => {
         const next = new Map(prev)
         next.set(row.id, { time: testTime, success: false, latencyMs: 0, message: errMsg })
@@ -1232,6 +1321,7 @@ export function DestinationsManagementPage() {
         tlsDetail: null,
       })
     } finally {
+      testBusyRef.current = false
       setTestBusyId(null)
     }
   }
@@ -1248,7 +1338,7 @@ export function DestinationsManagementPage() {
       await updateDestinationWithFreshToken(row.id, { enabled: true })
       await refresh()
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Update failed.')
+      setLocalError(formatApiErrorMessage(err, 'Update failed.'))
     } finally {
       setActionBusyId(null)
     }
@@ -1263,7 +1353,7 @@ export function DestinationsManagementPage() {
       setDisableDialogRow(null)
       await refresh()
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Update failed.')
+      setLocalError(formatApiErrorMessage(err, 'Update failed.'))
     } finally {
       setActionBusyId(null)
     }
@@ -1368,6 +1458,15 @@ export function DestinationsManagementPage() {
           {error ?? localError}
         </div>
       )}
+      {savedNotice && !error && !localError ? (
+        <p
+          role="status"
+          data-testid="destination-saved-notice"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200"
+        >
+          {savedNotice}
+        </p>
+      ) : null}
       {runtimeError && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
           Runtime metrics unavailable: {runtimeError}
@@ -1394,8 +1493,19 @@ export function DestinationsManagementPage() {
         </div>
       ) : null}
 
+      {deletedMessage ? (
+        <p
+          role="status"
+          data-testid="destination-deleted-message"
+          className="rounded-md border border-emerald-500/25 bg-emerald-500/[0.07] px-3 py-2 text-sm text-emerald-950 dark:text-emerald-100/90"
+        >
+          {deletedMessage}
+        </p>
+      ) : null}
+
       {/* Table / Card toolbar */}
       <div className="flex flex-wrap items-center gap-2" data-testid="destinations-list-toolbar">
+        {testBusyId != null && <span role="status" className="text-xs text-slate-600 dark:text-gdc-muted">Testing destination connection…</span>}
         <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
           Destinations
           <span className="ml-1.5 tabular-nums text-slate-500 dark:text-gdc-muted">({filteredRows.length})</span>
@@ -1499,10 +1609,10 @@ export function DestinationsManagementPage() {
                     <tr className="border-b border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section">
                       <th className={TH}>Destination</th>
                       <th className={cn(TH, 'text-center')}>Capacity Usage</th>
-                      <th className={TH}>EPS (Current)</th>
-                      <th className={cn(TH, 'text-center')}>Success Rate</th>
+                      <th className={TH} title="Delivered events per second in the last minute">EPS (Current)</th>
+                      <th className={cn(TH, 'text-center')}>Success Rate ({timeRange})</th>
                       <th className={TH}>Queue Depth</th>
-                      <th className={TH}>Status</th>
+                      <th className={TH}>Current status</th>
                       <th className={cn(TH, 'text-right')}>Actions</th>
                     </tr>
                   </thead>
@@ -1525,7 +1635,7 @@ export function DestinationsManagementPage() {
                             {/* Destination */}
                             <td className={cn(TD, 'min-w-[180px]')}>
                               <div className="flex items-start gap-2">
-                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section text-[11px] font-bold text-slate-400 dark:text-gdc-muted">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section text-[11px] font-bold text-slate-600 dark:text-gdc-muted">
                                   {row.name.slice(0, 2).toUpperCase()}
                                 </div>
                                 <div className="min-w-0">
@@ -1570,6 +1680,7 @@ export function DestinationsManagementPage() {
                             {/* Status */}
                             <td className={TD}>
                               <HealthBadge health={rt.health} />
+                              {rt.recoveryNote ? <p className="mt-1 max-w-48 text-[10px] text-slate-600 dark:text-gdc-muted">{rt.recoveryNote}</p> : null}
                             </td>
 
                             {/* Actions */}
@@ -1679,6 +1790,11 @@ export function DestinationsManagementPage() {
                 <p className="mt-1 text-[12px] text-red-700/90 dark:text-red-200/90">Fix the highlighted fields, then save again.</p>
               </div>
             ) : null}
+            {probeStale && (
+              <p role="status" data-testid="destination-probe-stale" className="text-[12px] text-slate-600 dark:text-gdc-muted">
+                The connection fields changed after the last test. Run Test Connection again.
+              </p>
+            )}
             {probeBanner && (
               <div
                 role="status"
@@ -1732,16 +1848,20 @@ export function DestinationsManagementPage() {
                           value={form.destination_type}
                           onChange={(e) => {
                             const next = e.target.value as FormState['destination_type']
+                            if (pendingWebhookHeader && next !== 'WEBHOOK_POST') {
+                              setHeaderError('Request header not added. Select Add header or Clear draft before changing type.')
+                              return
+                            }
                             setForm((s) => {
                               const isSyslogChange = next !== s.destination_type && next !== 'WEBHOOK_POST'
                               return { ...s, destination_type: next, port: isSyslogChange ? defaultPortFor(next) : s.port }
                             })
                           }}
                         >
-                          <option value="SYSLOG_UDP">SYSLOG_UDP</option>
-                          <option value="SYSLOG_TCP">SYSLOG_TCP</option>
-                          <option value="SYSLOG_TLS">SYSLOG_TLS</option>
-                          <option value="WEBHOOK_POST">WEBHOOK_POST</option>
+                          <option value="SYSLOG_UDP">Syslog UDP</option>
+                          <option value="SYSLOG_TCP">Syslog TCP</option>
+                          <option value="SYSLOG_TLS">Syslog TLS</option>
+                          <option value="WEBHOOK_POST">Webhook (HTTP POST)</option>
                         </select>
                       </label>
                     </div>
@@ -1820,6 +1940,10 @@ export function DestinationsManagementPage() {
                               Add header
                             </button>
                           </div>
+                          {pendingWebhookHeader && <p className="text-xs text-amber-700 dark:text-amber-300">
+                            Header draft is not included until you select Add header.{' '}
+                            <button type="button" onClick={clearHeaderDraft} className="font-semibold underline">Clear draft</button>
+                          </p>}
                           {headerError ? (
                             <p role="alert" className="text-[12px] text-red-600 dark:text-red-400">
                               {headerError}
@@ -1847,6 +1971,16 @@ export function DestinationsManagementPage() {
                             <option value="BATCH_JSON_ARRAY">Batch JSON Array</option>
                           </select>
                         </label>
+                        <label className="block text-[13px] font-medium text-slate-700 dark:text-slate-300">
+                          Webhook Timeout (s)
+                          <input type="number" min={1} step="any" value={form.webhookTimeout}
+                            onChange={(e) => setForm((s) => ({ ...s, webhookTimeout: e.target.value }))}
+                            className="mt-1.5 h-10 w-full rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 text-[13px] text-slate-900 dark:text-slate-50" />
+                        </label>
+                        <p className="text-xs text-slate-500 dark:text-gdc-muted">Applies to connection tests and delivery read/write timeouts. Retries are at-least-once: a receiver may accept a request before its response times out. Use receiver-side deduplication where supported.</p>
+                        {form.url.trim().toLowerCase().startsWith('http://') && (
+                          <p className="text-xs text-amber-700 dark:text-amber-300">HTTP is unencrypted. Use HTTPS to protect credentials and events in transit.</p>
+                        )}
                       </div>
                     ) : (
                       <div className="space-y-4">
@@ -1881,7 +2015,7 @@ export function DestinationsManagementPage() {
                             <legend className="px-1 text-[12px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300">
                               TLS Settings
                             </legend>
-                            <label className="block text-[13px] font-medium text-slate-400 dark:text-gdc-muted">
+                            <label className="block text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                               Verification Mode
                               <select
                                 className="mt-1.5 h-10 w-full rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 text-[13px] text-slate-900 dark:text-slate-50"
@@ -1897,14 +2031,15 @@ export function DestinationsManagementPage() {
                                 Insecure mode disables certificate verification. Use only for lab/local testing.
                               </p>
                             )}
+                            <p className="text-xs text-slate-500 dark:text-gdc-muted">Certificate and key paths refer to files on the server that runs Data Relay Control, not your browser or workstation. Client certificate and key must be configured together.</p>
                             <div className="grid gap-3 sm:grid-cols-2">
                               {[
-                                { label: 'CA Certificate Path (optional)', key: 'tlsCaCertPath' as const, placeholder: '/etc/gdc/tls/ca.pem' },
+                                { label: 'CA Certificate Path (optional)', key: 'tlsCaCertPath' as const, placeholder: '/etc/datarelay-control/tls/ca.pem' },
                                 { label: 'SNI Server Name (optional)', key: 'tlsServerName' as const, placeholder: 'defaults to host' },
-                                { label: 'Client Certificate Path (optional)', key: 'tlsClientCertPath' as const, placeholder: '/etc/gdc/tls/client.crt' },
-                                { label: 'Client Key Path (optional)', key: 'tlsClientKeyPath' as const, placeholder: '/etc/gdc/tls/client.key' },
+                                { label: 'Client Certificate Path (optional)', key: 'tlsClientCertPath' as const, placeholder: '/etc/datarelay-control/tls/client.crt' },
+                                { label: 'Client Key Path (optional)', key: 'tlsClientKeyPath' as const, placeholder: '/etc/datarelay-control/tls/client.key' },
                               ].map(({ label, key, placeholder }) => (
-                                <label key={key} className="text-[13px] font-medium text-slate-400 dark:text-gdc-muted">
+                                <label key={key} className="text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                                   {label}
                                   <input
                                     placeholder={placeholder}
@@ -1918,7 +2053,7 @@ export function DestinationsManagementPage() {
                                 { label: 'Connect Timeout (s)', key: 'tlsConnectTimeout' as const },
                                 { label: 'Write Timeout (s)', key: 'tlsWriteTimeout' as const },
                               ].map(({ label, key }) => (
-                                <label key={key} className="text-[13px] font-medium text-slate-400 dark:text-gdc-muted">
+                                <label key={key} className="text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                                   {label}
                                   <input
                                     type="number"
@@ -1936,7 +2071,7 @@ export function DestinationsManagementPage() {
                       </div>
                     )}
 
-                    <label className="inline-flex items-center gap-2 text-[13px] text-slate-400 dark:text-gdc-muted">
+                    <label className="inline-flex items-center gap-2 text-[13px] text-slate-600 dark:text-gdc-muted">
                       <input
                         type="checkbox"
                         checked={form.enabled}
@@ -1966,13 +2101,14 @@ export function DestinationsManagementPage() {
                   <div className="space-y-4">
                     {/* Maximum Throughput */}
                     <div>
-                      <p className="mb-1.5 text-[13px] font-medium text-slate-400 dark:text-gdc-muted">
+                      <p className="mb-1.5 text-[13px] font-medium text-slate-600 dark:text-gdc-muted">
                         Maximum Throughput (EPS)
                         <HelpTooltip content="Expected maximum events per second. Used for capacity gauges and alerts only — does not throttle delivery." ariaLabel="Maximum throughput help" />
                       </p>
                       <div className="flex items-center gap-2">
                         <input
                           type="number"
+                          aria-label="Maximum Throughput"
                           min={1}
                           max={1000000}
                           step={1}
@@ -1983,6 +2119,7 @@ export function DestinationsManagementPage() {
                           onChange={(e) => setForm((s) => ({ ...s, capacityLimitEps: e.target.value }))}
                         />
                         <select
+                          aria-label="Maximum Throughput unit"
                           disabled={form.capacityUnlimited}
                           className="h-10 rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 text-[13px] text-slate-900 dark:text-slate-50 focus:border-slate-400 dark:focus:border-slate-500 focus:outline-none disabled:opacity-40"
                           value="EPS"
@@ -1990,7 +2127,7 @@ export function DestinationsManagementPage() {
                         >
                           <option value="EPS">EPS</option>
                         </select>
-                        <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-400 dark:text-gdc-muted">
+                        <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-600 dark:text-gdc-muted">
                           <input
                             type="checkbox"
                             checked={form.capacityUnlimited}
@@ -2083,35 +2220,12 @@ export function DestinationsManagementPage() {
                   </div>
                 </section>
 
-                <div className="border-t border-slate-200/80 dark:border-gdc-border" />
-
-                {/* ── Section 3: Advanced ── */}
-                <section>
-                  <div className="mb-3 flex items-center gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-200/80 dark:border-gdc-border text-[11px] font-bold text-slate-500 dark:text-gdc-muted">3</span>
-                    <div>
-                      <p className="text-[13px] font-semibold text-slate-500 dark:text-gdc-muted">Advanced <span className="text-[11px] font-normal text-slate-600 dark:text-gdc-muted">(Optional)</span></p>
-                      <p className="text-[11px] text-slate-600 dark:text-gdc-muted">Additional connection settings.</p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {['Timeout & Retry', 'Buffer & Performance', 'Compression', 'TLS / Security', 'Other Settings'].map((label) => (
-                      <button
-                        key={label}
-                        type="button"
-                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200/80 dark:border-gdc-border bg-white dark:bg-gdc-section px-3 py-1.5 text-[11px] text-slate-500 dark:text-gdc-muted hover:border-slate-600 hover:text-slate-400 dark:text-gdc-muted"
-                        disabled
-                      >
-                        <ChevronRight className="h-3 w-3" />
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-
                 {probeOk === false && (
                   <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-[12px] leading-relaxed text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100">
-                    The last connection test did not succeed. You can still save; verify host, port, or URL and firewall rules.
+                    The last connection test did not succeed. You can still save.{' '}
+                    {form.destination_type === 'SYSLOG_TLS' && /certificate|issuer|verify|hostname|trust|\bCA\b/i.test(probeResult?.message ?? '')
+                      ? 'Check the trusted CA certificate path, server certificate chain, TLS server name and any required client certificate and key. Keep certificate verification enabled and retest.'
+                      : 'Verify host, port, or URL and firewall rules.'}
                   </div>
                 )}
               </div>
@@ -2136,7 +2250,7 @@ export function DestinationsManagementPage() {
                     : liveUsagePct >= warnPct ? `${liveUsagePct}% Capacity`
                     : `${liveUsagePct}% Capacity`
                   const healthColor =
-                    form.capacityUnlimited ? 'text-slate-400 dark:text-gdc-muted border-slate-600 bg-slate-700/30'
+                    form.capacityUnlimited ? 'text-slate-600 dark:text-gdc-muted border-slate-600 bg-slate-700/30'
                     : liveUsagePct == null ? 'text-slate-500 dark:text-gdc-muted border-slate-700 bg-transparent'
                     : liveUsagePct >= critPct ? 'text-red-300 border-red-500/40 bg-red-500/10'
                     : liveUsagePct >= warnPct ? 'text-amber-300 border-amber-500/40 bg-amber-500/10'
@@ -2276,7 +2390,7 @@ export function DestinationsManagementPage() {
               </p>
               <p className="mt-1 line-clamp-3 text-[12px] leading-snug text-slate-700 dark:text-slate-300">
                 <span className={testBottomToast.success ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300'}>
-                  {testBottomToast.success ? 'Success' : 'Failed'}
+                  {testBottomToast.success ? (testBottomToast.udp ? 'Sent — receipt unconfirmed' : 'Success') : 'Failed'}
                 </span>
                 {testBottomToast.latencyMs > 0 && (
                   <span className="text-slate-500 dark:text-gdc-muted"> · {testBottomToast.latencyMs.toFixed(1)} ms</span>
@@ -2284,7 +2398,7 @@ export function DestinationsManagementPage() {
                 <span className="text-slate-500 dark:text-gdc-muted"> · {testBottomToast.message}</span>
               </p>
               {testBottomToast.tlsDetail && (
-                <p data-testid="tls-test-detail" className="mt-1 text-[11px] font-mono text-slate-400 dark:text-gdc-muted">
+                <p data-testid="tls-test-detail" className="mt-1 text-[11px] font-mono text-slate-600 dark:text-gdc-muted">
                   TLS · {testBottomToast.tlsDetail.verifyMode ?? '—'}
                   {testBottomToast.tlsDetail.negotiatedVersion ? ` · ${testBottomToast.tlsDetail.negotiatedVersion}` : ''}
                   {testBottomToast.tlsDetail.cipher ? ` · ${testBottomToast.tlsDetail.cipher}` : ''}
@@ -2311,18 +2425,27 @@ export function DestinationsManagementPage() {
             if (!open && !deleteBusy) setDeleteModal(null)
           }}
           title="Delete destination permanently?"
-          targetName={deleteModal.row.name}
+          targetName={`${deleteModal.row.name} (Destination #${deleteModal.row.id})`}
           impactBullets={[
             'Removes this destination configuration permanently.',
             'Every route that uses this destination must be removed from its stream first.',
             ...deleteHistoryBullets(),
           ]}
           dependencies={[
-            { label: 'Connected routes', count: deleteModal.row.routes?.length ?? 0 },
-            { label: 'Streams using destination', count: deleteModal.row.streams_using_count ?? 0 },
+            { label: 'Connected routes', count: Math.max(deleteModal.row.routes?.length ?? 0, deleteImpact.status === 'ready' && deleteImpact.impact.destination_id === deleteModal.row.id ? deleteImpact.impact.routes : 0) },
+            { label: 'Streams using destination', count: Math.max(deleteModal.row.streams_using_count ?? 0, deleteImpact.status === 'ready' && deleteImpact.impact.destination_id === deleteModal.row.id ? deleteImpact.impact.streams : 0) },
+          ]}
+          recoveryLinks={[
+            ...(deleteModal.row.routes ?? []).slice(0, 10).map((route) => ({
+              label: `${route.stream_name} (Stream #${route.stream_id}, Route #${route.route_id})`,
+              to: streamEditWizardStepPath(String(route.stream_id), 'destinations'),
+            })),
+            ...((deleteModal.row.routes?.length ?? 0) > 0 || (deleteImpact.status === 'ready' && deleteImpact.impact.routes > 0)
+              ? [{ label: 'View current destination dependencies', to: destinationDetailPath(String(deleteModal.row.id)) }]
+              : []),
           ]}
           blockReason={deleteBlockReason(deleteModal.row)}
-          reversibility="Delete is permanent. Disable instead to stop delivery while keeping configuration."
+          reversibility="Active destination deletion is permanent. Saved configuration revisions and audit records are retained under their retention rules. Disable instead to stop delivery while keeping configuration."
           confirmMode="type-name"
           expectedTypeName={deleteModal.row.name}
           typeNameValue={deleteModal.confirm}
@@ -2345,6 +2468,7 @@ export function DestinationsManagementPage() {
           impactBullets={[
             'Stops delivery on routes that use this destination.',
             'Configuration is kept — re-enable when ready.',
+            'Events processed while this destination is disabled may be skipped. Re-enabling does not automatically catch up; review available Replay recovery or source reprocessing.'
           ]}
           dependencies={
             disableDialogRow.routes.length > 0
@@ -2354,7 +2478,7 @@ export function DestinationsManagementPage() {
                 ]
               : []
           }
-          reversibility="Reversible — enable the destination again to resume delivery."
+          reversibility="Reversible configuration — enabling resumes new delivery, not automatic backfill."
           risk="medium"
           primaryLabel="Disable destination"
           busy={actionBusyId === disableDialogRow.id}

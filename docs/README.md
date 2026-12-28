@@ -26,7 +26,6 @@
 | [Known Limitations](./release/KNOWN-LIMITATIONS.md) | Route bundle persist, scale, experimental flags |
 | [OSS v1.0 GA Checklist](./release/OSS-v1.0-GA-CHECKLIST.md) | Pre-release verification checklist |
 | [Production Checklist](./release/production-checklist.md) | Go-live security and operations |
-| [Installation Validation](./release/installation-validation.md) | Post-install verification steps |
 | [Release Readiness Audit](./release/release-readiness-audit.md) | M20.4 OSS surface audit |
 | [CHANGELOG](../CHANGELOG.md) | Version history |
 
@@ -37,6 +36,8 @@
 | Document | Description |
 |----------|-------------|
 | [Route Processing Persist Roadmap](./architecture/route-processing-persist-roadmap.md) | v1.x route bundle persist backlog |
+| [Rust Data Plane](./architecture/rust-data-plane.md) | Python control plane / Rust runtime data plane split, boundary and security properties |
+| [Native Linux Install](./architecture/native-linux-install.md) | Native-only design; internal lifecycle implemented, actual host qualification pending |
 | [Route Processing UX Spec](./ux/DATA-RELAY-ROUTE-PROCESSING-UX-SPEC.md) | Inherit/override UX contract |
 | [Runtime Capability Matrix](./runtime/runtime-capability-matrix.md) | Feature availability matrix |
 | [Schema Drift Runtime Spec](./ux/DATA-RELAY-SCHEMA-DRIFT-POLICY-RUNTIME-SPEC.md) | Schema drift policy behavior |
@@ -89,11 +90,16 @@
 
 | Document | Description |
 |----------|-------------|
-| [Install Guide](./deployment/install-guide.md) | Detailed installation |
-| [Upgrade Guide](./deployment/upgrade-guide.md) | Version upgrade procedure |
-| [HTTPS Reverse Proxy](./deployment/https-reverse-proxy.md) | TLS termination |
-| [Backup & Restore (deployment)](./deployment/backup-restore.md) | Deployment-level backup |
-| [Docker Platform](./docker-platform.md) | Compose topology |
+| [Native Linux Install (design)](./architecture/native-linux-install.md) | Active native-only deployment roadmap |
+| [Native Install Guide](./deployment/native-install-guide.md) | Candidate admission and read-only status |
+| [Native Upgrade / Rollback](./deployment/native-upgrade-rollback.md) | Lifecycle planning, recovery and removal |
+| [Native Backup / Restore](./deployment/native-backup-restore.md) | Preservation and recovery requirements |
+| [Native Offline Install](./deployment/native-offline-install.md) | Signed bundle verification and isolated admission |
+| [Native HTTPS / nginx](./deployment/native-nginx.md) | Installed HTTPS observation and operator boundary |
+| [Release Checklist](./deployment/release-checklist.md) | Release candidate checklist |
+| [Uvicorn / Gunicorn guidance](./deployment/uvicorn-gunicorn-production.md) | API process and timeout sizing |
+
+Native Linux is the only supported deployment path (2026-12-23 owner decision).
 
 ---
 
@@ -102,8 +108,8 @@
 | Document | Description |
 |----------|-------------|
 | [Backend Full Test](./testing/backend-full-test.md) | Backend test suite guide |
-| [Dev Validation Lab](./testing/dev-validation-lab.md) | Internal lab (non-OSS) |
 | [E2E Regression](./testing/e2e-regression.md) | End-to-end test matrix |
+| [Building the Rust Data Plane](./development/native-dataplane-build.md) | Rust toolchain, wheel build, native CI gates |
 
 ---
 
@@ -146,3 +152,12 @@ Example JSON configurations: [`../samples/`](../samples/)
 ---
 
 *Data Relay documentation index. Authority structure reviewed: 2026-09-20.*
+
+
+---
+
+<!-- DATA RELAY CONTROL NATIVE MCP — OWNER DIRECTION 2026-12-12 -->
+
+## Planned product workstream
+
+[Native MCP Product & Architecture Charter](architecture/DATA-RELAY-CONTROL-NATIVE-MCP-CHARTER.md) — AI-assisted configuration and operations, MCP-01–10, competitor evidence and client acceptance. Owner-approved direction, not implemented or released.

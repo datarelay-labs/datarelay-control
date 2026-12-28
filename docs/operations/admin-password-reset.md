@@ -4,7 +4,6 @@ This document defines the **only supported operator workflow** for resetting the
 
 Policy implementation: `app/platform_admin/admin_password_policy.py`  
 Seed CLI: `python -m app.db.seed`  
-Recovery script: `./scripts/admin/reset-admin-password.sh`
 
 ## Policy contract
 
@@ -19,21 +18,12 @@ Operational data is never modified by admin password recovery:
 
 - connectors, sources, streams, mappings, enrichments, destinations, routes, checkpoints, delivery_logs, runtime configuration, and non-admin credentials.
 
-## Official reset command (recommended)
+## Official reset command
+
+Run from the active native release (`/opt/datarelay-control/current`) with its venv and the product env file loaded, so the command targets the same catalog as the running API:
 
 ```bash
-GDC_SEED_ADMIN_PASSWORD='YourNewPwd1!' ./scripts/admin/reset-admin-password.sh
-```
-
-The script runs inside the `api` container, sets `GDC_RECONCILE_ADMIN_PASSWORD=true`, and calls `python -m app.db.seed --platform-admin-only`.
-
-## Equivalent API container command
-
-```bash
-docker compose -f docker-compose.platform.yml exec \
-  -e GDC_SEED_ADMIN_PASSWORD='YourNewPwd1!' \
-  -e GDC_RECONCILE_ADMIN_PASSWORD=true \
-  api \
+GDC_SEED_ADMIN_PASSWORD='YourNewPwd1!' GDC_RECONCILE_ADMIN_PASSWORD=true \
   python -m app.db.seed --platform-admin-only
 ```
 
@@ -53,7 +43,7 @@ Setting only `GDC_SEED_ADMIN_PASSWORD` on bootstrap/seed **without** `GDC_RECONC
 
 - `must_change_password` remains `true` until the user completes `POST /api/v1/auth/change-password`.
 - `token_version` is bumped; outstanding JWTs for `admin` are invalidated.
-- Validate login: `GDC_VALIDATE_ADMIN_PASSWORD='…' ./scripts/dev/validate-platform-ready.sh`
+- Validate login by signing in with the new password and completing the forced change.
 
 ## Accounts created or reset by an administrator
 

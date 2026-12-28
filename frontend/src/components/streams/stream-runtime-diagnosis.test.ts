@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { OperationalIssue, StreamGovernanceSnapshot } from '../../lib/stream-governance-snapshot'
 import {
   buildStreamDiagnosis,
+  deriveAutoDisabledRoutes,
   deriveFailingRoutes,
+  deriveRecoveredRoutes,
+  derivePausedByFailurePolicy,
   deriveSourceObserved,
   isCheckpointBehindDelivery,
   type BuildStreamDiagnosisInput,
@@ -41,6 +44,12 @@ function input(overrides: Partial<BuildStreamDiagnosisInput> = {}): BuildStreamD
 }
 
 describe('buildStreamDiagnosis', () => {
+  it('names a Transform failure of the latest run instead of a clear mapping (BFS F-2727)', () => {
+    const diagnosis = buildStreamDiagnosis(input({ transformFailureMessage: 'JSONata evaluation failed: x' }))
+    expect(diagnosis.causes.find((item) => item.key === 'mapping')).toMatchObject({ tone: 'critical' })
+    expect(diagnosis.whatHappened).toContain('JSONata evaluation failed: x')
+  })
+
   it('keeps a calm summary when evidence shows no failure', () => {
     const diagnosis = buildStreamDiagnosis(input())
     expect(diagnosis.whatHappened).toMatch(/No source, mapping, schema drift/i)
@@ -128,7 +137,7 @@ describe('buildStreamDiagnosis', () => {
       tone: 'clear',
       detail: 'Latest checkpoint is cursor-42.',
     })
-    expect(diagnosis.whatHappened).toContain('Latest Run Now failed at the source')
+    expect(diagnosis.whatHappened).toContain('The latest run failed at the source')
     expect(diagnosis.nextSteps.map((step) => step.label)).toEqual(
       expect.arrayContaining(['Edit stream', 'Run Now']),
     )
@@ -294,6 +303,21 @@ describe('failing route identification (F-146)', () => {
     expect(diagnosis.whatHappened).toContain('Route #12')
   })
 
+  it('counts a retry that succeeded in the same millisecond as recovery (F-2718)', () => {
+    const row = { ...rows.find((r) => r.route_id === 12)!, last_failure_at: '2026-12-27T02:45:37.120100Z' }
+    expect(deriveFailingRoutes([{ ...row, last_success_at: '2026-12-27T02:45:37.120900Z' }])).toEqual([])
+    expect(deriveFailingRoutes([{ ...row, last_success_at: '2026-12-27T02:45:37.120050Z' }])).toHaveLength(1)
+  })
+
+  it('says that the failures ended when the success rate is still low (F-2748)', () => {
+    const issue = { key: 'low-success', label: 'Low delivery success', tone: 'warning' as const, detail: 'Success rate 34.8% is below 90%.' }
+    const detail = (overrides: Partial<BuildStreamDiagnosisInput>) =>
+      buildStreamDiagnosis(input({ issues: [issue], deliveryPctKnown: true, deliveryPct: 34.8, failingRoutes: [], ...overrides }))
+        .causes.find((cause) => cause.key === 'destination')?.detail
+    expect(detail({ failedDeliveriesLastHour: 61 })).toContain('The failures have ended')
+    expect(detail({ failedDeliveriesLastHour: 0 })).not.toContain('The failures have ended')
+  })
+
   it('is critical when the failing Route never succeeded', () => {
     const diagnosis = buildStreamDiagnosis(
       input({ failingRoutes: [{ routeId: 7, destinationName: 'syslog-x', message: 'HTTP 500', allFailing: true }] }),
@@ -304,5 +328,152 @@ describe('failing route identification (F-146)', () => {
   it('stays Clear when no Route fails', () => {
     const diagnosis = buildStreamDiagnosis(input({ failingRoutes: [] }))
     expect(diagnosis.causes.find((cause) => cause.key === 'destination')?.tone).toBe('clear')
+  })
+})
+
+describe('failure policy and blocked evidence (BFS F-1801, F-1804, F-1806, F-1807)', () => {
+  const row = {
+    route_id: 15,
+    destination_name: 'siem',
+    enabled: true,
+    failure_policy: 'PAUSE_STREAM_ON_FAILURE',
+    disable_reason: null,
+    last_failure_at: '2026-12-26T10:32:00Z',
+    last_error_message: 'Connection refused',
+  }
+  const base: BuildStreamDiagnosisInput = {
+    streamId: '2',
+    displayStatus: 'RUNNING',
+    hasRuntimeEvidence: true,
+    governance: {
+      schemaDrift: null,
+      sensitive: { open_count: 0 },
+      protection: null,
+      policy: null,
+      dynamicRouting: null,
+      failover: null,
+      replay: { pending_count: 1 },
+      quarantine: { quarantined_count: 0 },
+    } as unknown as StreamGovernanceSnapshot,
+    issues: [],
+    showCheckpointObservability: false,
+    checkpointLabel: null,
+    deliveryPctKnown: true,
+    deliveryPct: 98.5,
+    events1h: 10,
+    sourceObserved: true,
+    recentErrorMessage: null,
+    canMutateWorkspace: true,
+    canRuntimeControl: true,
+    canBackfill: false,
+  }
+  const causeOf = (input: BuildStreamDiagnosisInput, key: string) =>
+    buildStreamDiagnosis(input).causes.find((item) => item.key === key)
+
+  it('names the Route whose failure policy paused the Stream and offers Start', () => {
+    const paused = derivePausedByFailurePolicy('PAUSED', [
+      { ...row, route_id: 3, failure_policy: 'LOG_AND_CONTINUE', last_failure_at: '2026-12-26T11:00:00Z' },
+      row,
+    ])
+    const diagnosis = buildStreamDiagnosis({ ...base, displayStatus: 'STOPPED', pausedByFailurePolicy: paused })
+    expect(diagnosis.whatHappened).toContain('A failure policy paused this Stream (Route #15 \u2192 siem: Connection refused)')
+    expect(diagnosis.causes[0]).toMatchObject({ tone: 'critical', statusLabel: 'Paused' })
+    expect(diagnosis.nextSteps[0]).toMatchObject({ kind: 'start' })
+    expect(derivePausedByFailurePolicy('STOPPED', [row])).toBeNull()
+    expect(derivePausedByFailurePolicy('PAUSED', [])).toEqual({ route: null })
+  })
+
+  it('reports a Route that its failure policy turned off, but not one an operator turned off', () => {
+    const auto = deriveAutoDisabledRoutes([
+      { ...row, enabled: false, disable_reason: 'Turned off by its failure policy after a failed delivery: x' },
+      { ...row, route_id: 16, enabled: false, disable_reason: 'Maintenance' },
+    ])
+    expect(auto.map((item) => item.routeId)).toEqual([15])
+    expect(causeOf({ ...base, autoDisabledRoutes: auto }, 'destination')).toMatchObject({
+      tone: 'critical',
+      detail: expect.stringContaining('A failure policy turned off 1 route (Route #15'),
+    })
+  })
+
+  it('names a source file that could not be read completely (F-2820)', () => {
+    const source = causeOf(
+      { ...base, skippedSourceFiles: { count: 1, latest: '12:00:00', message: 'p/bad.json: not valid JSON objects in line 1; nothing was read from it' } },
+      'source',
+    )
+    expect(source?.tone).toBe('attention')
+    expect(source?.detail).toContain('p/bad.json')
+  })
+
+  it('does not claim that no destination failed when a delivery failed in the last hour', () => {
+    const destination = causeOf({ ...base, failedDeliveriesLastHour: 1 }, 'destination')
+    expect(destination?.tone).toBe('attention')
+    expect(destination?.detail).toBe(
+      '1 delivery failed in the last hour (success 98.5%). 1 event waits in Replay.',
+    )
+    // F-2819: a success on another Route is no recovery, so the recovered Route is named.
+    const recoveredRoutes = deriveRecoveredRoutes([
+      { ...row, route_id: 9, destination_name: 'tcp', enabled: true, failed_last_hour: 1, last_failure_at: '2026-12-27T02:00:00Z', last_success_at: '2026-12-27T02:01:00Z' },
+      { ...row, route_id: 8, destination_name: 'udp', enabled: true, failed_last_hour: 1, last_failure_at: '2026-12-27T02:02:00Z', last_success_at: '2026-12-27T02:01:00Z' },
+    ])
+    expect(causeOf({ ...base, failedDeliveriesLastHour: 1, recoveredRoutes }, 'destination')?.detail).toBe(
+      '1 delivery failed in the last hour (success 98.5%). Later deliveries succeeded on Route #9 \u2192 tcp. 1 event waits in Replay.',
+    )
+    expect(causeOf({ ...base, failedDeliveriesLastHour: 0 }, 'destination')?.tone).toBe('clear')
+  })
+
+  it('tells that Block delivery dropped events', () => {
+    expect(causeOf({ ...base, blockedLastHour: 2 }, 'protection')).toMatchObject({
+      tone: 'attention',
+      detail: expect.stringContaining('dropped events 2 times in the last hour'),
+    })
+    // Also while something waits in quarantine (BFS F-1902).
+    const governance = { ...base.governance!, quarantine: { ...base.governance!.quarantine!, quarantined_count: 3 } }
+    const both = causeOf({ ...base, governance, blockedLastHour: 2 }, 'protection')
+    expect(both?.tone).toBe('critical')
+    expect(both?.detail).toContain('3 events in quarantine. Block delivery')
+    expect(both?.detail).toContain('dropped events 2 times')
+  })
+})
+
+describe('next steps lead to the place of the fix (F-2746, F-2749)', () => {
+  it('starts with the Connector when the source sign-in fails', () => {
+    const diagnosis = buildStreamDiagnosis(
+      input({
+        displayStatus: 'ERROR',
+        currentRunFailureMessage: 'Source fetch failed: HTTP 401',
+        connector: { id: 7, name: 'orders-api' },
+      }),
+    )
+    expect(diagnosis.nextSteps[0]).toMatchObject({ label: 'Check Connector orders-api', href: '/connectors/7' })
+  })
+
+  it('starts with the Destination of a failing Route', () => {
+    const diagnosis = buildStreamDiagnosis(
+      input({
+        failingRoutes: [{ routeId: 5, destinationId: 9, destinationName: 'webhook2', message: 'refused', allFailing: true }],
+        connector: { id: 7, name: 'orders-api' },
+      }),
+    )
+    expect(diagnosis.nextSteps[0]).toMatchObject({ label: 'Check Destination webhook2', href: '/destinations/9' })
+    expect(diagnosis.nextSteps.some((step) => step.id === 'connector')).toBe(false)
+  })
+
+  it('starts with the Route that its failure policy turned off', () => {
+    const diagnosis = buildStreamDiagnosis(
+      input({
+        autoDisabledRoutes: [{ routeId: 5, destinationId: 9, destinationName: 'webhook2', message: null, allFailing: true }],
+      }),
+    )
+    expect(diagnosis.nextSteps.slice(0, 2).map((step) => step.href)).toEqual(['/routes/5/edit', '/destinations/9'])
+  })
+
+  it('names rejected posts as a source problem', () => {
+    const diagnosis = buildStreamDiagnosis(
+      input({ rejectedPosts: { count: 5, since: '04:13:43', latest: '04:14:12' }, connector: { id: 3, name: null } }),
+    )
+    expect(diagnosis.whatHappened).toContain(
+      '5 posts from the sender were rejected in the last hour because of a wrong or missing secret (HTTP 401), first at 04:13:43, latest at 04:14:12',
+    )
+    expect(diagnosis.nextSteps[0]).toMatchObject({ label: 'Check the Connector', href: '/connectors/3' })
   })
 })

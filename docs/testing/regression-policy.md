@@ -31,14 +31,14 @@ Align local runs with `docs/testing/cursor-development-workflow.md`:
 
 - **PostgreSQL only** for E2E and CI services; no SQLite fallback.
 - **Dedicated test database** via `TEST_DATABASE_URL` (see `tests/conftest.py`).
-- **WireMock** required for HTTP source and webhook assertions; default local test stack uses port **28080** (`docker-compose.test.yml`).
-- **Syslog E2E** uses in-process listeners inside pytest (see `docs/testing/e2e-regression.md`); the `syslog-test` compose service is a lightweight TCP/UDP sink for manual or network isolation checks only.
+- **WireMock** required for HTTP source and webhook assertions; the Native runner starts it on port **28080**.
+- **Syslog E2E** uses in-process listeners inside pytest (see `docs/testing/e2e-regression.md`).
 
 ## Artifacts
 
-- Local scripts write junit summaries and log tails under `.test-history/` (see `docs/testing/continuous-test-environment.md`).
+- Local scripts write junit summaries and log tails under `.test-history/`.
 - Failure-only artifact dirs: `run-smoke-tests.sh` and `watch-e2e.sh` populate `.test-history/artifacts/smoke/<timestamp>/` only when pytest exits non-zero.
-- CI jobs print WireMock container logs on failure.
+- CI jobs keep the WireMock fixture log in the Native runner evidence on failure.
 
 ## Flaky signals
 
@@ -48,4 +48,4 @@ Align local runs with `docs/testing/cursor-development-workflow.md`:
 ## Related specs
 
 - `specs/014-wiremock-template-e2e/spec.md` — WireMock E2E scope
-- `specs/018-continuous-test-environment/spec.md` — dev-only continuous test stack
+- `specs/018-continuous-test-environment/spec.md` — dev-only continuous test environment

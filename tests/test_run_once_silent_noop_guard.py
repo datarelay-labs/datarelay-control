@@ -282,6 +282,11 @@ def test_d_lock_failure_returns_409(
     """D: lock not acquired → HTTP 409 RUN_ALREADY_ACTIVE; 2xx forbidden."""
 
     sid = _seed_s3_stream(db_session)
+
+    def forbidden_load(*args, **kwargs):
+        pytest.fail("Context must not be loaded before run admission")
+
+    monkeypatch.setattr("app.runners.stream_loader.load_stream_context", forbidden_load)
     held = StreamRunner._get_lock(sid)
     assert held.acquire(blocking=False)
     try:
@@ -502,3 +507,21 @@ def test_lock_contention_concurrent_run_once_one_success(
     with results_lock:
         observed = sorted(results)
     assert observed == [200, 409], f"expected one success and one lock conflict, got {observed!r}"
+
+
+def test_context_rejection_releases_run_ownership(monkeypatch, client, db_session):
+    sid = _seed_s3_stream(db_session)
+    from app.runners import stream_runtime_lock
+
+    def unavailable(*args, **kwargs):
+        assert StreamRunner.is_lock_held(sid)
+        assert stream_runtime_lock.is_held("run", sid)
+        raise ValueError("fixture context unavailable")
+
+    monkeypatch.setattr("app.runners.stream_loader.load_stream_context", unavailable)
+    response = client.post(f"/api/v1/runtime/streams/{sid}/run-once")
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["error_code"] == "STREAM_RUN_UNAVAILABLE"
+    assert not StreamRunner.is_lock_held(sid)
+    assert not stream_runtime_lock.is_held("run", sid)
+    assert _stage_counts(db_session, sid)["run_started"] == 0

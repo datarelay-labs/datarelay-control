@@ -6,17 +6,20 @@ import {
   fetchStreamSchemaFieldDriftsSummary,
   resetStreamSchemaBaseline,
   type SchemaFieldDriftFinding,
+  type SchemaDriftStatusFilter,
   type StreamSchemaFieldDriftsSummaryResponse,
 } from '../../api/gdcSchemaDrift'
 import { notifyStreamGovernanceChanged } from '../../lib/stream-governance-events'
 import { compatibleGovernancePreload } from '../../lib/stream-governance-snapshot'
 import { cn } from '../../lib/utils'
 import { opTable, opTd, opTh, opThRow, opTr } from '../dashboard/widgets/operational-table-styles'
+import { formatTimestampWithResolvedTimezone } from '../../lib/platform-timestamps'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 function formatDriftTime(iso: string | null | undefined): string {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString()
+    return formatTimestampWithResolvedTimezone(iso)
   } catch {
     return iso
   }
@@ -50,7 +53,8 @@ export function SchemaDriftPanel({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [summary, setSummary] = useState<StreamSchemaFieldDriftsSummaryResponse | null>(preload ?? null)
-  const [findings, setFindings] = useState<SchemaFieldDriftFinding[]>([])
+  const [findings, setFindings] = useState<SchemaFieldDriftFinding[] | null>(null)
+  const [statusFilter, setStatusFilter] = useState<SchemaDriftStatusFilter>('open')
   const [actionBusy, setActionBusy] = useState(false)
   const [resetReason, setResetReason] = useState('')
   const [message, setMessage] = useState<string | null>(null)
@@ -62,31 +66,32 @@ export function SchemaDriftPanel({
   const load = useCallback(async (opts?: { skipSummary?: boolean }) => {
     setLoading(true)
     setError(null)
+    setFindings(null)
     try {
       const skipSummary = opts?.skipSummary === true
       if (skipSummary) {
-        const d = await fetchStreamSchemaFieldDrifts(streamId, 'open')
-        setFindings(d?.findings ?? [])
-        if (preloadRef.current == null && d == null) {
-          setError('Schema drift APIs unavailable.')
+        const d = await fetchStreamSchemaFieldDrifts(streamId, statusFilter)
+        setFindings(Array.isArray(d?.findings) ? d.findings : null)
+        if (d == null || !Array.isArray(d.findings)) {
+          setError('Schema drift findings unavailable.')
         }
         return
       }
       const [s, d] = await Promise.all([
         fetchStreamSchemaFieldDriftsSummary(streamId),
-        fetchStreamSchemaFieldDrifts(streamId, 'open'),
+        fetchStreamSchemaFieldDrifts(streamId, statusFilter),
       ])
       setSummary(s)
-      setFindings(d?.findings ?? [])
-      if (s == null && d == null) {
-        setError('Schema drift APIs unavailable.')
+      setFindings(Array.isArray(d?.findings) ? d.findings : null)
+      if (d == null || !Array.isArray(d.findings)) {
+        setError('Schema drift findings unavailable.')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setLoading(false)
     }
-  }, [streamId])
+  }, [streamId, statusFilter])
 
   useEffect(() => {
     const skipSummary = preloadRef.current != null
@@ -98,12 +103,13 @@ export function SchemaDriftPanel({
     setActionBusy(true)
     setMessage(null)
     try {
-      await acknowledgeSchemaFieldDrift(streamId, findingId)
+      const result = await acknowledgeSchemaFieldDrift(streamId, findingId)
+      if (!result) throw new Error('Acknowledgement result unavailable. Refresh before retrying.')
       setMessage('Finding acknowledged.')
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -115,16 +121,13 @@ export function SchemaDriftPanel({
     setMessage(null)
     try {
       const res = await resetStreamSchemaBaseline(streamId, resetReason.trim())
+      if (!res) throw new Error('Baseline reset result unavailable. Refresh before retrying.')
       setResetReason('')
-      setMessage(
-        res
-          ? `Baseline reset to v${res.baseline_version}; ${res.resolved_open_finding_count} open finding(s) resolved.`
-          : 'Baseline reset completed.',
-      )
+      setMessage(`Baseline reset to v${res.baseline_version}; ${res.resolved_open_finding_count} open finding(s) resolved.`)
       await load()
       notifyStreamGovernanceChanged(streamId)
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
+      setError(formatApiErrorMessage(e))
     } finally {
       setActionBusy(false)
     }
@@ -186,6 +189,16 @@ export function SchemaDriftPanel({
         </div>
       </dl>
 
+      <label className="mt-3 flex items-center gap-2 text-[11px] text-slate-600 dark:text-gdc-muted">
+        Finding status
+        <select value={statusFilter} disabled={loading || actionBusy}
+          onChange={(e) => setStatusFilter(e.target.value as SchemaDriftStatusFilter)}
+          className="rounded border border-slate-200 bg-white px-2 py-1 text-slate-900 dark:border-gdc-border dark:bg-gdc-card dark:text-slate-100">
+          <option value="open">Open</option>
+          <option value="acknowledged">Acknowledged</option>
+          <option value="all">All (including resolved)</option>
+        </select>
+      </label>
       <div className="mt-3 overflow-x-auto">
         <table className={opTable}>
           <thead>
@@ -199,10 +212,10 @@ export function SchemaDriftPanel({
             </tr>
           </thead>
           <tbody>
-            {findings.length === 0 ? (
+            {!findings?.length ? (
               <tr className={opTr}>
                 <td className={cn(opTd, 'text-slate-500 dark:text-gdc-muted')} colSpan={canOperate ? 6 : 5}>
-                  {loading ? 'Loading…' : 'No open drift findings.'}
+                  {loading ? 'Loading…' : findings == null ? 'Findings unavailable.' : 'No findings for this status.'}
                 </td>
               </tr>
             ) : (
@@ -219,6 +232,7 @@ export function SchemaDriftPanel({
                         type="button"
                         disabled={actionBusy || f.status !== 'open'}
                         onClick={() => void onAcknowledge(f.id)}
+                        title="Marks the finding as seen. The Schema Drift Policy keeps applying to this field until you reset the baseline."
                         className="rounded border border-slate-200/90 px-2 py-0.5 text-[10px] font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-gdc-border dark:hover:bg-gdc-rowHover"
                       >
                         Acknowledge

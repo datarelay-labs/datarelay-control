@@ -6,6 +6,7 @@ import {
 } from '../../api/gdcRuntimePipelineDebug'
 import { fetchMappingSourceSample, type MappingSourceSampleResult } from '../../utils/mappingSourceSample'
 import { cn } from '../../lib/utils'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 const STAGE_PANEL =
   'max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-md border border-slate-200/80 bg-slate-950/[0.03] p-2 font-mono text-[11px] leading-snug text-slate-800 dark:border-gdc-border dark:bg-gdc-section dark:text-slate-100'
@@ -59,7 +60,7 @@ export function PipelineDebuggerPanel({ streamId }: PipelineDebuggerPanelProps) 
         eventArrayPath: '',
         eventRootPath: '',
         sampleEventIndex: 0,
-        message: e instanceof Error ? e.message : 'Failed to load sample',
+        message: formatApiErrorMessage(e, 'Failed to load sample'),
         recordsLabel: '—',
         fetchedAt: '',
       })
@@ -94,7 +95,7 @@ export function PipelineDebuggerPanel({ streamId }: PipelineDebuggerPanelProps) 
       } catch (e: unknown) {
         if (!mountedRef.current) return
         setResult(null)
-        setError(e instanceof Error ? e.message : 'Pipeline debug failed')
+        setError(formatApiErrorMessage(e, 'Pipeline debug failed'))
       } finally {
         if (mountedRef.current) setLoading(false)
       }

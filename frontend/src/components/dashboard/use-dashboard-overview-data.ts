@@ -22,6 +22,7 @@ import { shouldSuppressApiLoadError } from '../../auth/password-change-gate'
 import { useMountAbortController } from '../../hooks/use-mount-abort-signal'
 import { isRequestAborted } from '../../lib/request-abort'
 import { logDashboardClientMetric } from '../../telemetry/dashboardClientMetrics'
+import { formatApiErrorMessage } from '../../lib/api-error-message'
 
 export type DashboardOverviewBundle = {
   dashboard: DashboardSummaryResponse | null
@@ -200,7 +201,7 @@ export function useDashboardOverviewData(window: ExtendedMetricsWindow, refreshM
         if (import.meta.env.DEV) {
           console.error('[dashboard overview] load failed', err)
         }
-        const msg = err instanceof Error ? err.message : 'Could not load the dashboard.'
+        const msg = formatApiErrorMessage(err, 'Could not load the dashboard.')
         if (token !== loadGenerationRef.current) return
         setLoadError(msg)
         setBundle((prev) => (prev?.operationalSnapshot != null ? prev : EMPTY_DASHBOARD_BUNDLE))

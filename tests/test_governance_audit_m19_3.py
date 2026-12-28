@@ -130,8 +130,10 @@ def test_list_audit_empty(governance_client: TestClient) -> None:
 def test_list_audit_quarantine_lifecycle(governance_client: TestClient, db_session: Session) -> None:
     seeded = _seed_stream_runtime(db_session)
     stream_id = int(seeded["stream_id"])
-    policy = _create_policy(db_session, name="Customer Data Protection", stream_id=stream_id)
     now = datetime.now(timezone.utc)
+    policy = _create_policy(
+        db_session, name="Customer Data Protection", stream_id=stream_id, activated_at=now - timedelta(hours=3)
+    )
     q_row = _create_quarantine(
         db_session,
         stream_id=stream_id,
@@ -208,7 +210,7 @@ def test_delivery_failure_replay_success_lifecycle_without_quarantine(
 ) -> None:
     seeded = _seed_stream_runtime(db_session)
     stream_id = int(seeded["stream_id"])
-    policy = _create_policy(db_session, name="Replay Delivery Policy", stream_id=stream_id)
+    _create_policy(db_session, name="Replay Delivery Policy", stream_id=stream_id)
     replay_row = _insert_replay_row(
         db_session,
         seeded=seeded,
@@ -238,13 +240,14 @@ def test_delivery_failure_replay_success_lifecycle_without_quarantine(
         "REPLAY_STARTED",
         "REPLAY_COMPLETED",
     ]
-    assert all(event["policy_id"] == policy.id for event in lifecycle)
+    # A failed delivery was not caused by the policy assigned to the Stream (BFS F-2762).
+    assert all(event["policy_id"] is None for event in lifecycle)
 
     detail = governance_client.get(f"/api/v1/governance/audit/{correlation_id}?window=24h")
     assert detail.status_code == 200
     body = detail.json()
     assert body["correlation_id"] == correlation_id
-    assert body["policy_id"] == policy.id
+    assert body["policy_id"] is None
     assert body["stream_id"] == stream_id
     assert body["current_status"] == "DELIVERED"
     assert body["outcome"] == "DELIVERED"
@@ -263,7 +266,7 @@ def test_delivery_failure_replay_failed_lifecycle_without_quarantine(
 ) -> None:
     seeded = _seed_stream_runtime(db_session)
     stream_id = int(seeded["stream_id"])
-    policy = _create_policy(db_session, name="Replay Failure Policy", stream_id=stream_id)
+    _create_policy(db_session, name="Replay Failure Policy", stream_id=stream_id)
     replay_row = _insert_replay_row(
         db_session,
         seeded=seeded,
@@ -302,7 +305,7 @@ def test_delivery_failure_replay_failed_lifecycle_without_quarantine(
     ]
     assert len(lifecycle) == 1
     assert lifecycle[0]["event_type"] == "REPLAY_FAILED"
-    assert lifecycle[0]["policy_id"] == policy.id
+    assert lifecycle[0]["policy_id"] is None
 
     detail = governance_client.get(f"/api/v1/governance/audit/{correlation_id}?window=24h")
     assert detail.status_code == 200
