@@ -30,7 +30,7 @@ import {
   type WizardRouteDraft,
   type WizardState,
 } from './wizard-state'
-import { persistWizardDataProtectionIntents, resolveWizardProtectionIntents } from './wizard-data-protection-persist'
+import { persistWizardDataProtectionIntents, resolveWizardProtectionIntents, unusableProtectionRowsError } from './wizard-data-protection-persist'
 import { precheckWizardProtectionPaths } from './wizard-data-protection-path-resolve'
 import { mergeSchemaDriftPolicyIntoConfigJson } from './wizard-schema-drift-policy-persist'
 import { persistWizardStreamGovernance } from './wizard-governance-persist'
@@ -472,7 +472,9 @@ export async function persistWizardStreamEdits(
   // Atomic start: a Data Protection path that cannot be resolved must fail the whole save before the
   // first write, otherwise the stream/mapping/governance are persisted while the banner says the
   // save failed (F-149).
-  const protectionPrecheck = await precheckEditDataProtectionPaths(state, confirmed)
+  const unusableRows = unusableProtectionRows(state, confirmed)
+  const protectionPrecheck =
+    unusableRows.length > 0 ? unusableRows : await precheckEditDataProtectionPaths(state, confirmed)
   if (protectionPrecheck.length > 0) {
     return {
       ok: false,
@@ -729,6 +731,24 @@ export async function persistWizardStreamEdits(
 
 function dataProtectionIntentKey(state: WizardState | null): string {
   return JSON.stringify(state?.dataProtection.intents ?? [])
+}
+
+/** Changed protection rows, shared or of one Route, that could not be stored as a rule (BFS F-2910). */
+function unusableProtectionRows(state: WizardState, confirmed: WizardState | null): string[] {
+  const errors: string[] = []
+  if (confirmed == null || dataProtectionIntentKey(state) !== dataProtectionIntentKey(confirmed)) {
+    const shared = unusableProtectionRowsError(state.dataProtection.intents)
+    if (shared) errors.push(`data-protection: ${shared}`)
+  }
+  for (const draft of state.destinations.routeDrafts) {
+    if (draft.inherit?.protection !== false) continue
+    const intents = draft.overrides?.protection?.intents ?? []
+    const before = confirmed?.destinations.routeDrafts.find((saved) => saved.key === draft.key)
+    if (before && JSON.stringify(before.overrides?.protection?.intents ?? []) === JSON.stringify(intents)) continue
+    const own = unusableProtectionRowsError(intents)
+    if (own) errors.push(`Route protection: ${own}`)
+  }
+  return errors
 }
 
 /** Path errors for a Data Protection create that would run in this save (empty when nothing to create). */

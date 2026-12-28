@@ -678,10 +678,10 @@ function DeployConfigurationSummary({
               <ConfigRow label={WIZARD_LABEL.checkpointType} value={state.stream.checkpointFieldType || '—'} />
               {state.connector.sourceType === 'HTTP_API_POLLING' && state.stream.checkpointSourcePath.trim() ? (
                 <p className="text-[11px] leading-relaxed text-slate-600 dark:text-gdc-muted" data-testid="deploy-first-run-note">
-                  The first run has no saved position yet, so request values that use it are left out and the API decides which
-                  events it returns, often only the newest. Older events that the test showed may not be collected. To collect
-                  them, use Run Backfill on the Stream page after the start, or use {'{{start_ts}}'} in the request to begin 24
-                  hours back.
+                  The first run has no saved position yet, so it sends the same start value as a test without a saved position:
+                  0 where the request asks for a time or cursor. If the API then returns only its newest events, collect the
+                  older ones with Run Backfill on the Stream page after the start, or use {'{{start_ts}}'} in the request to
+                  begin 24 hours back.
                 </p>
               ) : null}
             </ConfigBlock>

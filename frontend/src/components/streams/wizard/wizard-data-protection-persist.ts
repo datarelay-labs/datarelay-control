@@ -245,6 +245,18 @@ export async function resolveWizardProtectionIntents(
   return { resolved, errors, warnings }
 }
 
+/**
+ * Rows with text that is not a `$.` path. They are not rules, so a save must refuse them instead of
+ * leaving them out and reporting success (BFS F-2910). Rows without any text are unfinished and ignored.
+ */
+export function unusableProtectionRowsError(intents: readonly WizardDataProtectionIntent[]): string | null {
+  const fields = intents
+    .map((intent) => intent.detectedField.trim())
+    .filter((field, index) => field.length > 0 && !wizardDataProtectionIntentReady(intents[index]))
+  if (fields.length === 0) return null
+  return `These protection rows were not saved because a field path must start with "$.", for example $.${fields[0]}: ${fields.join(', ')}. Fix or remove them and save again.`
+}
+
 export function wizardProtectionSkipWarning(fieldPath: string): string {
   return `${fieldPath} already has a runtime protection rule. Wizard rule was skipped.`
 }
@@ -263,6 +275,11 @@ export async function persistWizardDataProtectionIntents(
     saved: false,
     errors: [],
     warnings: [],
+  }
+  const unusable = unusableProtectionRowsError(state.dataProtection.intents)
+  if (unusable) {
+    result.errors.push(unusable)
+    return result
   }
   // A first save with nothing to protect writes nothing. A replace (Edit Stream) always
   // reaches the server, so an empty intent clears the rules the wizard wrote earlier.

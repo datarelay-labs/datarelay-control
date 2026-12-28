@@ -488,6 +488,13 @@ def _has_checkpoint_position(context: dict[str, Any] | None) -> bool:
     )
 
 
+def _renders_to_a_value(value: Any, context: dict[str, Any] | None) -> bool:
+    """True when every ``{{checkpoint.*}}`` placeholder resolves and the result is not empty."""
+
+    rendered = str(render_runtime_checkpoint_templates(value, context)).strip()
+    return rendered != "" and "{{" not in rendered
+
+
 @dataclass(frozen=True)
 class SharedHttpRequestPlan:
     """Normalized outbound HTTP resource identity before connector auth is applied."""
@@ -547,11 +554,19 @@ def build_shared_http_request(
     common_src = dict(_lookup(source_config, ["headers", "common_headers"], {}) or {})
     stream_hdr = dict(_lookup(stream_config, ["headers"], {}) or {})
     params_raw = dict(_lookup(stream_config, ["params", "query_params"], {}) or {})
-    params_raw = drop_placeholder_pagination_params(
+    position_ctx = runtime_checkpoint_ctx if mode == "runtime" else api_test_ctx
+    without_empty = drop_placeholder_pagination_params(
         stream_config,
         dict(params_raw),
-        checkpoint_available=_has_checkpoint_position(runtime_checkpoint_ctx if mode == "runtime" else api_test_ctx),
+        checkpoint_available=_has_checkpoint_position(position_ctx),
     )
+    # Only a value that would be empty is left out. A placeholder with a start value ("0") is sent by the
+    # first run as well, because the source test sends it (BFS F-2908).
+    params_raw = {
+        key: value
+        for key, value in params_raw.items()
+        if key in without_empty or _renders_to_a_value(value, position_ctx)
+    }
 
     if mode == "runtime":
         connector_headers = (

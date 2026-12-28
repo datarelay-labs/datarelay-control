@@ -49,10 +49,28 @@ def test_checkpoint_parameter_named_since_is_sent_by_the_test() -> None:
 
 
 @pytest.mark.parametrize("checkpoint", [None, {}])
+@pytest.mark.parametrize("name", ["last_timestamp", "last_timestamp_ms", "cursor", "next_cursor"])
+def test_first_request_sends_the_start_value_of_the_test(checkpoint: dict | None, name: str) -> None:
+    """The source test sends since=0; leaving it out made the first run start elsewhere (BFS F-2908)."""
+    stream = {"endpoint": "/v1/orders", "params": {"since": "{{checkpoint.%s}}" % name, "limit": "500"}}
+    source = {"base_url": "http://source"}
+    # The start position that the source test uses when nothing is saved (preview_service).
+    neutral = {"cursor": "0", "value": "0", "last_seen": "0", "last_timestamp": "0", "last_timestamp_ms": "0", "next_cursor": "0"}
+    tested = build_shared_http_request(
+        source_config=source, stream_config=stream, mode="api_test", api_test_checkpoint=neutral
+    )
+    first_run = build_shared_http_request(
+        source_config=source, stream_config=stream, mode="runtime", checkpoint_value=checkpoint
+    )
+    assert first_run.params == {"since": "0", "limit": "500"}
+    assert first_run.params == tested.params
+
+
+@pytest.mark.parametrize("checkpoint", [None, {}])
 def test_first_request_has_no_empty_since(checkpoint: dict | None) -> None:
     plan = build_shared_http_request(
         source_config={"base_url": "http://source"},
-        stream_config=_STREAM,
+        stream_config={"endpoint": "/v1/orders", "params": {"since": "{{checkpoint.last_event_id}}", "limit": "500"}},
         mode="runtime",
         checkpoint_value=checkpoint,
     )

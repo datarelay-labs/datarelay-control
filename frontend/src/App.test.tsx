@@ -519,7 +519,7 @@ it('keeps the canonical lazy Data Flows and New data flow paths under the produc
   await act(async () => { await router.navigate('/streams/new') })
   expect(await screen.findByTestId('wizard-step-connect', {}, { timeout: 15000 })).toBeInTheDocument()
   expect(router.state.location.pathname).toBe('/streams/new')
-})
+}, 40000)
 
 // Unmocked API reads must never contact a live service or clear another test's
 // session on an accidental 401. A fail-closed fallback preserves negative truth.

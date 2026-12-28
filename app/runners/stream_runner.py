@@ -3254,7 +3254,7 @@ class StreamRunner(BaseRunner):
             unseen = [event for event, fp in zip(in_window, identities) if fp not in run_opts.replay_seen]
             self._window_page = {
                 "http": source_type == "HTTP_API_POLLING",
-                "read_times": event_times(events, stream_config) if source_type == "HTTP_API_POLLING" else [],
+                "read_times": event_times(events, stream_config, source_type=source_type),
                 "in_window": len(in_window),
                 "new": len(unseen),
                 "identities": identities,

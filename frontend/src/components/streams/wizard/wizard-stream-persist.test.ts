@@ -63,7 +63,8 @@ vi.mock('../../../api/gdcStreams', () => ({
   updateStream: (...args: unknown[]) => updateStream(...args),
 }))
 
-vi.mock('./wizard-data-protection-persist', () => ({
+vi.mock('./wizard-data-protection-persist', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./wizard-data-protection-persist')>()),
   persistWizardDataProtectionIntents: vi.fn(async () => ({ saved: true, errors: [] })),
   resolveWizardProtectionIntents: vi.fn(async () => ({ resolved: [], errors: [], warnings: [] })),
 }))
@@ -1202,7 +1203,7 @@ describe('wizard-stream-persist route sync + transform', () => {
       s.dataProtection.intents = [
         {
           id: 'intent-1',
-          detectedField: 'email',
+          detectedField: '$.email',
           sensitivityClass: 'pii',
           protectionAction: 'mask_partial',
           deliveryBehavior: 'deliver',
@@ -1275,7 +1276,7 @@ describe('wizard-stream-persist route sync + transform', () => {
     const { persistWizardStreamGovernance } = await import('./wizard-governance-persist')
     const intent = {
       id: 'intent-1',
-      detectedField: 'email',
+      detectedField: '$.email',
       sensitivityClass: 'pii',
       protectionAction: 'hash',
       deliveryBehavior: 'deliver',
@@ -1321,7 +1322,7 @@ describe('wizard-stream-persist route sync + transform', () => {
   it('writes nothing of a Data Protection change whose paths cannot be checked (BFS F-503)', async () => {
     const intent = {
       id: 'intent-1',
-      detectedField: 'email',
+      detectedField: '$.email',
       sensitivityClass: 'pii',
       protectionAction: 'hash',
       deliveryBehavior: 'deliver',
@@ -1356,7 +1357,7 @@ describe('wizard-stream-persist route sync + transform', () => {
   it('clears wizard-owned Data Protection rules when every saved intent is removed', async () => {
     const confirmed = editState((s) => {
       s.dataProtection.intents = [
-        { id: 'intent-1', detectedField: 'email', protectionAction: 'hash', deliveryBehavior: 'deliver' } as never,
+        { id: 'intent-1', detectedField: '$.email', protectionAction: 'hash', deliveryBehavior: 'deliver' } as never,
       ]
     })
     const cleared = editState((s) => {
@@ -1381,7 +1382,7 @@ describe('wizard-stream-persist route sync + transform', () => {
     const added = editState((s) => {
       s.stream.name = 'Renamed'
       s.dataProtection.intents = [
-        { key: 'intent-1', detectedField: 'email', protectionAction: 'mask_partial', deliveryBehavior: 'continue' },
+        { key: 'intent-1', detectedField: '$.email', protectionAction: 'mask_partial', deliveryBehavior: 'continue' },
       ]
     })
     const result = await persistWizardStreamEdits(100, added, { confirmedState: confirmed })
@@ -1409,6 +1410,43 @@ describe('wizard-stream-persist route sync + transform', () => {
     expect(result.errors.join(' ')).toMatch(/\$\.not_in_sample/)
     expect(updateStream).not.toHaveBeenCalled()
     expect(saveStreamMappingUiConfigStrict).not.toHaveBeenCalled()
+    expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
+  })
+
+  it('refuses protection rows whose field path does not start with $. instead of dropping them (BFS F-2910)', async () => {
+    const intent = (field: string) => ({
+      key: `intent-${field}`,
+      detectedField: field,
+      protectionAction: 'hash' as const,
+      deliveryBehavior: 'block' as const,
+    })
+    const confirmed = editState((s) => {
+      s.dataProtection.intents = []
+    })
+    const shared = editState((s) => {
+      s.dataProtection.intents = [intent('staff_no'), intent('$.block_me'), intent('')]
+    })
+    const oneRoute = editState((s) => {
+      s.dataProtection.intents = []
+      s.destinations.routeDrafts = [
+        {
+          key: 'route-a',
+          destinationId: 5,
+          enabled: true,
+          inherit: { ...DEFAULT_ROUTE_PROCESSING_INHERIT, protection: false },
+          overrides: { protection: { intents: [intent('quar_me')] } },
+        } as never,
+      ]
+    })
+    updateStream.mockClear()
+    vi.mocked(persistWizardDataProtectionIntents).mockClear()
+    for (const [state, field] of [[shared, 'staff_no'], [oneRoute, 'quar_me']] as const) {
+      const result = await persistWizardStreamEdits(100, state, { confirmedState: confirmed })
+      expect(result.ok).toBe(false)
+      expect(result.errors).toHaveLength(1)
+      expect(result.errors[0]).toMatch(new RegExp(`must start with "\\$\\.".*: ${field}\\. Fix or remove`))
+    }
+    expect(updateStream).not.toHaveBeenCalled()
     expect(persistWizardDataProtectionIntents).not.toHaveBeenCalled()
   })
 
@@ -1645,7 +1683,7 @@ describe('wizard-stream-persist route sync + transform', () => {
     })
     const added = editState((s) => {
       s.dataProtection.intents = [
-        { key: 'intent-1', detectedField: 'email', protectionAction: 'mask_partial', deliveryBehavior: 'continue' },
+        { key: 'intent-1', detectedField: '$.email', protectionAction: 'mask_partial', deliveryBehavior: 'continue' },
       ]
     })
     vi.mocked(persistWizardDataProtectionIntents).mockClear()

@@ -57,8 +57,9 @@ def test_pagination_none_does_not_add_cursor_limit_placeholders() -> None:
         },
     }
     src = {"base_url": "https://stellar.example"}
+    # A value that would be empty is left out; the cursor starts at 0 as in the source test (BFS F-2908).
     first = build_shared_http_request(source_config=src, stream_config=stm, mode="runtime", checkpoint_value=None)
-    assert first.params == {"fixed": "ok"}
+    assert first.params == {"cursor": "0", "fixed": "ok"}
 
     # With a stored position the operator's own request is sent as written (FUE F-FUE1-01).
     later = build_shared_http_request(

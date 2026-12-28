@@ -110,10 +110,12 @@ def events_in_window(
     return kept
 
 
-def event_times(events: list[dict[str, Any]], stream_config: dict[str, Any]) -> list[int]:
-    """Readable event times (epoch ms) in the order the API returned the events."""
+def event_times(events: list[dict[str, Any]], stream_config: dict[str, Any], *, source_type: str) -> list[int]:
+    """Readable event times (epoch ms) in the order the API returned the events; empty for other sources."""
 
     times: list[int] = []
+    if source_type != "HTTP_API_POLLING":
+        return times
     for event in events:
         if isinstance(event, dict):
             at = checkpoint_timestamp_ms(
